@@ -55,7 +55,9 @@ some cases override this in the `$cases` table.
   keeps SOS x64 and x86 side by side, and downloads ProcDump from Sysinternals (signature checked).
 - fxmixed-x64: Visual Studio or Build Tools with the C++ and C++/CLI workload. Without the .NET Framework SDK there is no `mscoree.lib`;
   the build generates one from `src/MixedLib/mscoree.def`.
-- Admin cases: an elevated shell. iisexpress-fx-x64 needs IIS Express 10 (official MSI `iisexpress_amd64_en-US.msi` from download.microsoft.com; not in winget).
+- Admin cases: an elevated shell. iisexpress-fx-x64 needs IIS Express 10: it is not in winget; install the official MSI
+  (https://download.microsoft.com/download/C/E/8/CE8D18F5-D4C0-45B5-B531-ADECD637A1AA/iisexpress_amd64_en-US.msi, check its Authenticode signature)
+  with `msiexec /i iisexpress_amd64_en-US.msi /qn /norestart`. fx-ngen-x64 runs `ngen install` before the run and `ngen uninstall` after it.
 
 ## Run
 

@@ -1102,3 +1102,49 @@ Truth = the original file with the same TimeDateStamp + SizeOfImage. Dump kinds:
 | LibBytes.dll | +clr | Flat/Flat | 0/2 | ok, =truth | - | ok, =truth |
 
 
+
+## Admin cases (elevated run, 2026-12-05)
+
+IIS Express 10 (official MSI) and `ngen install` of the fx-x64 app; same columns as above.
+
+| case | dump | MB | CLR | arch | N | dyn | new | legacy | sos | new ms | legacy ms (exit, peak MB) | sos ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fx-ngen-x64 | cdb-ma | 113 | Desktop 4.8.10008.0 | X64 | 7 | 1 | 7/7/7/7 | 6/6/6/6 | 7/7/7/7 | 236 | 503 (0, 227) | 848 |
+| fx-ngen-x64 | dd-heap | 40 | Desktop 4.8.10008.0 | X64 | 6 | 1 | 5/5/5/5 | 0/0/0/0 | 6/5/5/5 | 150 | 210 (0, 0) | 1748 |
+| iisexpress-fx-x64 | cdb-ma | 362 | Desktop 4.8.10008.0 | X64 | 79 | 2 | 79/79/79/78 | 79/79/79/78 | 79/79/79/78 | 942 | 1990 (0, 432) | 1794 |
+| iisexpress-fx-x64 | dd-heap | 207 | Desktop 4.8.10008.0 | X64 | 43 | 2 | 14/14/14/13 | 0/0/0/0 | 43/16/16/15 | 292 | 1194 (0, 35) | 45141 |
+| iisexpress-fx-x64 | pd-ma | 362 | Desktop 4.8.10008.0 | X64 | 79 | 2 | 79/79/79/78 | 79/79/79/78 | 79/79/79/78 | 997 | 2056 (0, 416) | 1815 |
+
+### iisexpress-fx-x64 / cdb-ma (3 rows)
+
+| module | lists | layout | missing pages | new | legacy | sos |
+|---|---|---|---|---|---|---|
+| Microsoft.VisualBasic.Activities.Compiler.dll | os | Unknown/Image | 0/933 | bodies 1199/1492, =truth | bodies 1199/1492, =truth | bodies 1199/1492, =truth |
+| System.Data.dll | os | Unknown/Image | 0/867 | bodies 13072/13103, =truth | bodies 13072/13103, =truth | bodies 13072/13103, =truth |
+| System.Data.ni.dll | os+clr | Unknown/Image | 0/2424 | bodies 13073/13103, DIFF md=True il=False | bodies 13073/13103, DIFF md=True il=False | bodies 13073/13103, DIFF md=True il=False |
+
+### fx-ngen-x64 / cdb-ma (1 rows)
+
+| module | lists | layout | missing pages | new | legacy | sos |
+|---|---|---|---|---|---|---|
+| LibBytes.dll | +clr | Unknown/Flat | 0/2 | ok, =truth | - | ok, =truth |
+
+### fx-ngen-x64 / dd-heap (6 rows)
+
+| module | lists | layout | missing pages | new | legacy | sos |
+|---|---|---|---|---|---|---|
+| LibBytes.dll | +clr | Unknown/Flat | 0/2 | ok, =truth | - | ok, =truth |
+| LibFrom.dll | os+clr | Unknown/Unknown | 0/0 | FAIL: InvalidDataException: PE header page is not in the dump | FAIL: Exception: Fail to read Memory64ListStream | BAD: BadImageFormatException: Image is either too small or contains an invalid byte offset or count. |
+| System.ni.dll | os+clr | Unknown/Image | 0/3193 | ok, =truth | FAIL: Exception: Fail to read Memory64ListStream | ok, =truth |
+| mscorlib.ni.dll | os+clr | Unknown/Image | 0/5725 | ok, =truth | FAIL: Exception: Fail to read Memory64ListStream | ok, =truth |
+| LibRef.ni.dll | os+clr | Unknown/Image | 0/5 | ok, =truth | FAIL: Exception: Fail to read Memory64ListStream | ok, =truth |
+| FxApp.ni.exe | os+clr | Unknown/Image | 0/7 | ok, =truth | FAIL: Exception: Fail to read Memory64ListStream | ok, =truth |
+
+### iisexpress-fx-x64 / pd-ma
+
+Same 3 rows as cdb-ma.
+
+### iisexpress-fx-x64 / dd-heap (43 rows)
+
+new extracts the 14 modules whose image pages are in the heap dump (NGEN images and the like); the 29 IL images (System.Web*, bin, App_Code, App_Web_*, App_global.asax) have no header page: new FAIL (header page not in dump), legacy FAIL (no Memory64ListStream), sos BAD except 2 (System.Web, System.EnterpriseServices) that cdb mapped from disk. Full rows: run report.ps1 on the work folder.
+
