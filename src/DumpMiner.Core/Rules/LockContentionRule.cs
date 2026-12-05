@@ -22,6 +22,7 @@ internal sealed class LockContentionRule : IRule
         Title = "Lock contention",
         Problem = "lock-contention",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.Objects,
         Description =
             "Reports a Monitor or System.Threading.Lock held by a live thread that three or more threads wait for at "
             + "once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "

@@ -25,6 +25,7 @@ public sealed record RuleCatalog
                 Title = r.Title,
                 Problem = r.Problem,
                 Cost = r.Cost,
+                HeapAccess = r.HeapAccess,
                 Description = r.Description,
                 MessageTemplate = r.MessageFormat.Format,
                 HelpUri = r.HelpUri,
@@ -47,6 +48,9 @@ public sealed record RuleInfo
 
     /// <summary>How much of the dump the rule has to read.</summary>
     public required RuleCost Cost { get; init; }
+
+    /// <summary>What the rule must read from the heap before it can rule its problem out.</summary>
+    public required HeapAccess HeapAccess { get; init; }
 
     /// <summary>What the rule detects and when it can be wrong.</summary>
     public required string Description { get; init; }

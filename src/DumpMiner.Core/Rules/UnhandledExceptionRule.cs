@@ -18,6 +18,7 @@ internal sealed class UnhandledExceptionRule : IRule
         Title = "Unhandled exception",
         Problem = "unhandled-exception",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.None,
         Description =
             "Reports the managed exception that ended the process. A Linux core records the thread whose signal ended "
             + "the process; when that thread was throwing a managed exception, the finding has high confidence. A "

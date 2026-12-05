@@ -35,8 +35,9 @@ public sealed class ReportSerializationTests
         Assert.Equal("loh", json["evidence"]!["E5"]!["generations"]![1]!["generation"]!.GetValue<string>());
         Assert.Equal("object", json["findings"]![0]!["subjects"]![3]!["kind"]!.GetValue<string>());
         Assert.Equal(
-            ["found", "found", "ruled-out", "not-applicable", "failed", "skipped", "cancelled"],
+            ["found", "found", "ruled-out", "not-applicable", "failed", "skipped", "cancelled", "inconclusive"],
             json["rules"]!.AsArray().Select(r => r!["outcome"]!.GetValue<string>()));
+        Assert.Equal("heap-contents-partial", json["rules"]![7]!["reasonCode"]!.GetValue<string>());
     }
 
     [Fact]

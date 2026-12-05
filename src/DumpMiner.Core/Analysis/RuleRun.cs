@@ -28,10 +28,13 @@ public sealed record RuleRun
     public required RuleOutcome Outcome { get; init; }
 
     /// <summary>
-    /// Why the problem was ruled out, why the rule does not apply, or why it failed, was skipped or was cancelled;
-    /// null when the rule found its problem.
+    /// Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped
+    /// or was cancelled; null when the rule found its problem.
     /// </summary>
     public string? Message { get; init; }
+
+    /// <summary>Why the rule was skipped or could not decide, for programs; null for the other outcomes.</summary>
+    public OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Findings the rule reported.</summary>
     public required IReadOnlyList<string> FindingIds { get; init; }
@@ -53,8 +56,14 @@ public enum RuleOutcome
     /// <summary>The rule looked for its problem and showed that it is not present.</summary>
     RuledOut,
 
-    /// <summary>The rule cannot run on this dump, for example because the dump has no heap.</summary>
+    /// <summary>The problem cannot occur in this dump, for example because a feature it needs is not in use.</summary>
     NotApplicable,
+
+    /// <summary>
+    /// The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed
+    /// nor ruled out. <see cref="RuleRun.ReasonCode"/> says what is missing.
+    /// </summary>
+    Inconclusive,
 
     /// <summary>The rule threw an error; its problem is neither confirmed nor ruled out.</summary>
     Failed,
@@ -75,4 +84,27 @@ public enum RuleCost
 
     /// <summary>Walks the managed heap; grows with the number of objects.</summary>
     Heap,
+}
+
+/// <summary>Why a rule was skipped or could not decide.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<OutcomeReason>))]
+public enum OutcomeReason
+{
+    /// <summary>The rule's cost is above the limit the caller set.</summary>
+    CostLimit,
+
+    /// <summary>No .NET runtime in the dump could be opened.</summary>
+    NoRuntime,
+
+    /// <summary>
+    /// The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can
+    /// miss objects or references. A new dump that includes the heap can decide.
+    /// </summary>
+    HeapNotInDump,
+
+    /// <summary>
+    /// The heap walk sees every object and reference, but the dump lacks the contents of some objects without
+    /// references, such as parts of large arrays that were never written, which macOS dumps leave out.
+    /// </summary>
+    HeapContentsPartial,
 }

@@ -42,6 +42,23 @@
               }
             ]
           },
+          "heapAccess": {
+            "description": "What the rule must read from the heap before it can rule its problem out.",
+            "oneOf": [
+              {
+                "const": "none",
+                "description": "Nothing beyond runtime state and thread stacks."
+              },
+              {
+                "const": "objects",
+                "description": "Which objects exist, their types and sizes, the references between them, and the fields of objects that hold references. Counts and sizes built from these are exact when the heap is walkable."
+              },
+              {
+                "const": "contents",
+                "description": "Also the text of strings or the elements of arrays of values, which only a dump of the whole heap holds."
+              }
+            ]
+          },
           "description": {
             "description": "What the rule detects and when it can be wrong.",
             "type": "string"
@@ -61,6 +78,7 @@
           "title",
           "problem",
           "cost",
+          "heapAccess",
           "description",
           "messageTemplate",
           "helpUri"

@@ -10,7 +10,9 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Runs rules on a dump: cheaper rules first, one at a time, in ID order within a cost, so IDs in the report are
-/// deterministic. A rule that throws is reported as failed and the others still run.
+/// deterministic. A rule that throws is reported as failed and the others still run. A rule that rules its problem
+/// out on a dump that lacks the heap data it reads (<see cref="RuleDescriptor.HeapAccess"/>) is reported as
+/// inconclusive.
 /// </summary>
 public sealed class AnalysisRunner
 {
@@ -18,7 +20,7 @@ public sealed class AnalysisRunner
     private readonly TimeProvider _time;
 
     /// <summary>Creates a runner for <paramref name="rules"/>.</summary>
-    /// <exception cref="ArgumentException">Two rules have the same ID.</exception>
+    /// <exception cref="ArgumentException">Two rules have the same ID, or a rule that walks the heap declares no heap access.</exception>
     public AnalysisRunner(IEnumerable<IRule> rules, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -26,6 +28,11 @@ public sealed class AnalysisRunner
         if (_rules.CountBy(r => r.Descriptor.Id).FirstOrDefault(c => c.Value > 1) is { Key: { } duplicate })
         {
             throw new ArgumentException($"Two rules have the ID {duplicate}.", nameof(rules));
+        }
+
+        if (_rules.FirstOrDefault(r => r.Descriptor is { Cost: RuleCost.Heap, HeapAccess: HeapAccess.None }) is { } unguarded)
+        {
+            throw new ArgumentException($"{unguarded.Descriptor.Id} walks the heap, so its heap access cannot be None.", nameof(rules));
         }
 
         _time = timeProvider ?? TimeProvider.System;
@@ -89,11 +96,11 @@ public sealed class AnalysisRunner
             RuleCompleted completed;
             if (descriptor.Cost > options.MaxCost)
             {
-                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, $"Its cost ({descriptor.Cost}) is above the limit ({options.MaxCost}).");
+                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, $"Its cost ({descriptor.Cost}) is above the limit ({options.MaxCost}).", OutcomeReason.CostLimit);
             }
             else if (state is null)
             {
-                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, "No .NET runtime in the dump could be opened.");
+                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, "No .NET runtime in the dump could be opened.", OutcomeReason.NoRuntime);
             }
             else if (cancelled || cancellationToken.IsCancellationRequested)
             {
@@ -121,7 +128,7 @@ public sealed class AnalysisRunner
                 if (state is not null && stageRan && !cancelled)
                 {
                     firstVerdictMs ??= Elapsed(started);
-                    yield return new StageCompleted(descriptor.Cost, VerdictBuilder.Build(state.Findings, runs));
+                    yield return new StageCompleted(descriptor.Cost, VerdictBuilder.Build(state.Findings, runs, state.HeapState));
                 }
 
                 stageRan = false;
@@ -140,10 +147,10 @@ public sealed class AnalysisRunner
             ? Report(dump, AnalysisStatus.Failed, VerdictBuilder.NotAnalyzed(dump), [], [], Empty, runs, timing)
             : Report(
                 dump,
-                runs.Any(r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled) || dump.Runtimes.Any(r => r.Error is not null)
+                runs.Any(r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled or RuleOutcome.Inconclusive) || dump.Runtimes.Any(r => r.Error is not null)
                     ? AnalysisStatus.Partial
                     : AnalysisStatus.Complete,
-                VerdictBuilder.Build(state.Findings, runs),
+                VerdictBuilder.Build(state.Findings, runs, state.HeapState),
                 state.Findings,
                 state.Links,
                 state.Evidence,
@@ -184,8 +191,11 @@ public sealed class AnalysisRunner
             (run, links) = result.Value switch
             {
                 Detected detected => (Entry(descriptor, RuleOutcome.Found, null) with { FindingIds = [.. detected.Findings.Select(f => f.Id)] }, detected.Links),
+                RuledOut ruledOut when state.HeapState.Shortfall(descriptor.HeapAccess) is { } code =>
+                    (Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 RuledOut ruledOut => (Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 NotApplicable notApplicable => (Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
+                Inconclusive inconclusive => (Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
         }
@@ -208,9 +218,10 @@ public sealed class AnalysisRunner
         return new RuleCompleted(run, context.CreatedFindings, evidence);
     }
 
-    private static RuleCompleted WithoutFindings(RuleDescriptor rule, RuleOutcome outcome, string message) => new(Entry(rule, outcome, message), [], Empty);
+    private static RuleCompleted WithoutFindings(RuleDescriptor rule, RuleOutcome outcome, string message, OutcomeReason? reason = null) =>
+        new(Entry(rule, outcome, message, reason), [], Empty);
 
-    private static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message) => new()
+    private static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null) => new()
     {
         RuleId = rule.Id,
         Title = rule.Title,
@@ -219,6 +230,7 @@ public sealed class AnalysisRunner
         HelpUri = rule.HelpUri,
         Outcome = outcome,
         Message = message,
+        ReasonCode = reason,
         FindingIds = [],
         EvidenceIds = [],
         Subjects = [],
