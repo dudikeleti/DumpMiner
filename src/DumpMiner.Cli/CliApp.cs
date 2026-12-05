@@ -422,9 +422,17 @@ internal sealed class CliApp
             }
 
             _output.WriteLine(string.Create(c, $"Threads:       {runtime.Threads}"));
-            _output.WriteLine(string.Create(c, $"Managed heap:  {runtime.ManagedHeapBytes:N0} bytes ({(runtime.IsServerGC == true ? "server" : "workstation")} GC)"));
+            _output.WriteLine(string.Create(c, $"Managed heap:  {runtime.ManagedHeapBytes:N0} bytes ({(runtime.IsServerGC == true ? "server" : "workstation")} GC), {InDump(runtime.ManagedHeapCoverage)}"));
         }
     }
+
+    /// <summary>Rounds down, so a heap the dump lacks any part of never shows as 100%.</summary>
+    private static string InDump(double? coverage) => coverage switch
+    {
+        1 => "all of it in the dump",
+        { } share => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump"),
+        null => "not measured",
+    };
 
     private static string DescribeDac(DacCandidate? dac) => dac switch
     {

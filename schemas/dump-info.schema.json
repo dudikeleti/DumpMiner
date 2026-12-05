@@ -155,6 +155,13 @@
                   "null"
                 ]
               },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
               "isServerGC": {
                 "description": "Whether the process used server GC, or null.",
                 "type": [
@@ -214,6 +221,7 @@
               "dacNotes",
               "threads",
               "managedHeapBytes",
+              "managedHeapCoverage",
               "isServerGC",
               "error",
               "errorCode"

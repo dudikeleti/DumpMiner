@@ -60,6 +60,11 @@ opened, `errorCode` says why; the codes are listed in
 `dump` property of the analysis report
 ([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
 
+`managedHeapCoverage` is the share of the managed heap's objects that the dump
+holds, from 0 to 1. A dump written without the heap (for example a crash dump of
+type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
+only a coverage of 1 means a heap walk sees every object.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions

@@ -50,6 +50,10 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 /// <param name="DacNotes">How the DAC was searched for.</param>
 /// <param name="Threads">Number of threads known to the runtime, or <see langword="null"/> when the runtime could not be opened.</param>
 /// <param name="ManagedHeapBytes">Total size of the managed heap segments, or <see langword="null"/>.</param>
+/// <param name="ManagedHeapCoverage">
+/// Share of the heap's object bytes that the dump holds, from 0 to 1, or <see langword="null"/> when the runtime could
+/// not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects.
+/// </param>
 /// <param name="IsServerGC">Whether the process used server GC, or <see langword="null"/>.</param>
 /// <param name="Error">Why the runtime could not be opened, or <see langword="null"/> on success.</param>
 /// <param name="ErrorCode">The kind of error, for programs; <see langword="null"/> on success.</param>
@@ -61,6 +65,7 @@ public sealed record RuntimeSummary(
     IReadOnlyList<string> DacNotes,
     int? Threads,
     ulong? ManagedHeapBytes,
+    double? ManagedHeapCoverage,
     bool? IsServerGC,
     string? Error,
     RuntimeOpenError? ErrorCode);
