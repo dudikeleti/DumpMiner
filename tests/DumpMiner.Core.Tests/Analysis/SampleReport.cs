@@ -1,0 +1,143 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+
+namespace DumpMiner.Tests.Analysis;
+
+/// <summary>A report that uses every part of the contract, for serialization and writer tests.</summary>
+internal static class SampleReport
+{
+    private static readonly ThreadRef Worker = new() { ManagedThreadId = 4, OSThreadId = 1234 };
+    private static readonly ThreadRef Other = new() { ManagedThreadId = 5, OSThreadId = 1235 };
+
+    private static readonly Frame[] Stack =
+    [
+        new() { Kind = FrameKind.Runtime, Name = "HelperMethodFrame", InstructionPointer = "0x0" },
+        new() { Kind = FrameKind.Managed, Name = "System.Threading.Monitor.Enter", Module = "System.Private.CoreLib.dll", InstructionPointer = "0x7f00001000" },
+        new() { Kind = FrameKind.Managed, Name = "Shop.Ledger.Transfer", Module = "Shop.dll", InstructionPointer = "0x7f00002000" },
+    ];
+
+    public static AnalysisReport Create() => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Tool = new ToolInfo { Name = "DumpMiner", Version = "2.0.0-test" },
+        Dump = new DumpSummary(
+            "/dumps/shop.dmp",
+            DumpOS.Linux,
+            "X64",
+            [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "/usr/share/dotnet/libcoreclr.so", new DacCandidate("/usr/share/dotnet/libmscordaccore.so", DacSource.RuntimeDirectory, Verified: true), [], 12, 1_048_576, false, null)]),
+        Status = AnalysisStatus.Partial,
+        Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.", FindingIds = ["F1"] },
+        Findings =
+        [
+            new Finding
+            {
+                Id = "F1",
+                RuleId = "DM9001",
+                Problem = "deadlock",
+                Role = FindingRole.Cause,
+                Severity = Severity.Critical,
+                Confidence = Confidence.High,
+                Message = new FindingMessage
+                {
+                    Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+                    Arguments = [new() { Text = "4 and 5", EvidenceId = "E1" }, new() { Text = "Shop.Account", EvidenceId = "E2" }],
+                },
+                Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer")],
+                EvidenceIds = ["E1", "E2"],
+            },
+            new Finding
+            {
+                Id = "F2",
+                RuleId = "DM9002",
+                Problem = "memory-growth",
+                Role = FindingRole.Contributing,
+                Severity = Severity.Medium,
+                Confidence = Confidence.Low,
+                Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
+                Subjects = [Subject.Field("Shop.Cache.Items"), Subject.Module("Shop.dll")],
+                EvidenceIds = ["E3", "E4", "E5", "E6"],
+            },
+        ],
+        Links = [new CausalLink { From = "F2", To = "F1", Relation = CausalRelation.ContributesTo }],
+        Evidence = new OrderedDictionary<string, Evidence>
+        {
+            ["E1"] = new ThreadGroupEvidence { Title = "2 threads blocked in Monitor.Enter", StackSignature = "0123456789abcdef", Threads = [Worker, Other], Frames = Stack, FrameCount = 4096, FrameCountIsLowerBound = true },
+            ["E2"] = new LockTableEvidence
+            {
+                Title = "2 locks held",
+                Locks =
+                [
+                    new LockEntry { LockObject = new ObjectRef { Address = "0x7f1000", Type = "Shop.Account" }, Kind = LockKind.SyncBlock, Owner = Worker, Waiters = [Other] },
+                    new LockEntry { LockObject = new ObjectRef { Address = "0x7f2000", Type = "Shop.Account" }, Kind = LockKind.ThreadingLock, Waiters = [] },
+                ],
+            },
+            ["E3"] = new ObjectPathEvidence
+            {
+                Title = "Shop.Cache.Items keeps 64 arrays alive",
+                Root = new PathRoot { Kind = RootKind.StaticField, Name = "Shop.Cache.Items" },
+                Steps = [new PathStep { Address = "0x7f3000", Type = "System.Collections.Generic.List<byte[]>" }, new PathStep { Address = "0x7f4000", Type = "System.Byte[]", Field = "_items" }],
+                Signature = "fedcba9876543210",
+            },
+            ["E4"] = new CounterEvidence { Title = "64 MB in Shop.Cache", Name = "retained-bytes", Value = 67_108_864, Unit = CounterUnit.Bytes },
+            ["E5"] = new GcStateEvidence
+            {
+                Title = "Workstation GC, LOH 64 MB",
+                IsServerGC = false,
+                HeapCount = 1,
+                Generations = [new GenerationSize { Generation = GcGeneration.Gen0, SizeBytes = 1024 }, new GenerationSize { Generation = GcGeneration.LargeObjectHeap, SizeBytes = 67_108_864 }],
+            },
+            ["E6"] = new ExceptionEvidence
+            {
+                Title = "System.InvalidOperationException on thread 4",
+                Thread = Worker,
+                Exception = new ExceptionDetail
+                {
+                    Address = "0x7f5000",
+                    Type = "System.InvalidOperationException",
+                    Message = "Cache is full.",
+                    HResult = unchecked((int)0x80131509),
+                    Frames = Stack,
+                    FrameCount = Stack.Length,
+                    FrameCountIsLowerBound = false,
+                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
+                },
+            },
+        },
+        Rules =
+        [
+            Run("DM9001", "deadlock", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F1"]),
+            Run("DM9002", "memory-growth", RuleCost.Heap, RuleOutcome.Found, findingIds: ["F2"]),
+            Run("DM9003", "blocked-finalizer", RuleCost.Stacks, RuleOutcome.RuledOut, "The finalizer thread is idle.", evidenceIds: ["E1"], subjects: [Subject.Thread(2)]),
+            Run("DM9004", "large-object-cache", RuleCost.Heap, RuleOutcome.NotApplicable, "The dump has no heap."),
+            Run("DM9005", "sync-over-async", RuleCost.Stacks, RuleOutcome.Failed, "InvalidOperationException: the stack could not be read."),
+            Run("DM9006", "event-handler-leak", RuleCost.Heap, RuleOutcome.Skipped, "Excluded by the cost limit."),
+            Run("DM9007", "lock-contention", RuleCost.Heap, RuleOutcome.Cancelled, "The analysis was cancelled."),
+        ],
+        Timing = new AnalysisTiming { OpenMs = 120.5, FirstFindingMs = 130.25, FirstVerdictMs = 131, TotalMs = 480.125, RuleMs = new Dictionary<string, double> { ["DM9001"] = 9.5, ["DM9002"] = 210.25, ["DM9003"] = 0.5, ["DM9004"] = 0.125, ["DM9005"] = 3 } },
+    };
+
+    private static RuleRun Run(
+        string id,
+        string problem,
+        RuleCost cost,
+        RuleOutcome outcome,
+        string? message = null,
+        string[]? findingIds = null,
+        string[]? evidenceIds = null,
+        Subject[]? subjects = null) => new()
+        {
+            RuleId = id,
+            Title = $"Rule {id}",
+            Problem = problem,
+            Cost = cost,
+            HelpUri = new Uri($"https://example.com/rules/{id}"),
+            Outcome = outcome,
+            Message = message,
+            FindingIds = findingIds ?? [],
+            EvidenceIds = evidenceIds ?? [],
+            Subjects = subjects ?? [],
+        };
+}

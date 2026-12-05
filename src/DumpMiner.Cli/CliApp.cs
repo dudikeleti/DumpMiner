@@ -4,7 +4,7 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 
 namespace DumpMiner.Cli;
@@ -80,7 +80,7 @@ internal static class CliApp
 
         if (json)
         {
-            output.WriteLine(JsonSerializer.Serialize(summary, CliJsonContext.Default.DumpSummary));
+            output.WriteLine(JsonSerializer.Serialize(summary, AnalysisJsonContext.Default.DumpSummary));
         }
         else
         {
@@ -132,7 +132,3 @@ internal static class CliApp
         _ => $"{dac.Path} (same runtime build, verified)",
     };
 }
-
-[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
-[JsonSerializable(typeof(DumpSummary))]
-internal sealed partial class CliJsonContext : JsonSerializerContext;
