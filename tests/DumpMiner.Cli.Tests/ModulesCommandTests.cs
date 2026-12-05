@@ -40,7 +40,8 @@ public sealed class ModulesCommandTests : IDisposable
         string notADac = Path.Combine(_directory, "not-a-dac.so");
         File.WriteAllText(notADac, "not a library");
 
-        var (exitCode, json, _) = Run("modules", CorpusDump(), "--dac", notADac, "--json");
+        // Without the signature check, which rejects the file first on Windows, every OS fails at loading it.
+        var (exitCode, json, _) = Run("modules", CorpusDump(), "--dac", notADac, "--no-verify-dac-signature", "--json");
 
         Assert.Equal(CliApp.Incomplete, exitCode);
         ModuleReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ModuleReport)!;
