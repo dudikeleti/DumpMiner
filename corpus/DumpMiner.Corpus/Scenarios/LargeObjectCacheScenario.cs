@@ -21,6 +21,12 @@ internal sealed class LargeObjectCacheScenario : Scenario
 
     public override string Problem => "memory-growth";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+        [new(Problem, [Subject.Field(facts["retainedBy"]!.GetValue<string>()), Subject.Type(facts["arrayType"]!.GetValue<string>())])];
+
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
+        [new("large-retention", [Subject.Field(facts["retainedBy"]!.GetValue<string>())])];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         for (int i = 0; i < Entries; i++)

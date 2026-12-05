@@ -28,7 +28,7 @@ internal abstract class Scenario
     public abstract string Description { get; }
 
     /// <summary>
-    /// Problem category: <c>none</c> for control cases, otherwise a short kebab-case name
+    /// Problem category: <c>none</c> for control and trap cases, otherwise a short kebab-case name
     /// such as <c>deadlock</c> or <c>unhandled-exception</c>.
     /// </summary>
     public abstract string Problem { get; }
@@ -41,6 +41,15 @@ internal abstract class Scenario
     /// before the crash and this method does not return.
     /// </summary>
     public abstract JsonObject Arrange(ScenarioContext context);
+
+    /// <summary>The findings a correct analysis reports, built from the facts <see cref="Arrange"/> returned.</summary>
+    public abstract IReadOnlyList<ExpectedFinding> Expected(JsonObject facts);
+
+    /// <summary>
+    /// Findings that are true of the dump but not required: reporting them is not a false positive,
+    /// and missing them is not a miss.
+    /// </summary>
+    public virtual IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [];
 }
 
 /// <summary>Services a scenario can use while it arranges its state.</summary>

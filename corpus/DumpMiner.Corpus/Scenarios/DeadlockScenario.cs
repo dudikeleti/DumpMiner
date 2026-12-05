@@ -19,6 +19,16 @@ internal sealed class DeadlockScenario : Scenario
 
     public override string Problem => "deadlock";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+    [
+        new(Problem, [
+            .. facts["threads"]!.AsArray().Select(t => Subject.Thread(t!["managedThreadId"]!.GetValue<int>())),
+            Subject.Type(facts["lockType"]!.GetValue<string>())]),
+    ];
+
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
+        [new("lock-contention", [Subject.Type(facts["lockType"]!.GetValue<string>())])];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         var checking = new Banking.Account("checking");

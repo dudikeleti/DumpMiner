@@ -40,7 +40,6 @@ public sealed class ModuleExtractionTests : IDisposable
         Assert.NotNull(session.Runtime);
         var extractor = new ModuleExtractor(session);
 
-        var compared = new List<string>();
         var results = new List<string>();
         ModuleExtraction? application = null;
         foreach (DumpModule module in extractor.Modules)
@@ -53,10 +52,6 @@ public sealed class ModuleExtractionTests : IDisposable
             {
                 AssertSameFile(original, written, extraction.SignatureOmitted);
                 comparison = "equal to";
-                if (extraction.Source == ModuleFileSource.Dump)
-                {
-                    compared.Add(module.Name);
-                }
             }
 
             results.Add($"{module.Name}: {extraction.Source}, {comparison} the file on disk");
@@ -78,8 +73,55 @@ public sealed class ModuleExtractionTests : IDisposable
         }
         else
         {
-            Assert.True(compared.Contains(Application), summary);
+            AssertDumpPagesMatchTheFile(session, application.Module);
         }
+    }
+
+    /// <summary>
+    /// A dump holds the pages of the application's image that the process read, which depends on the build; every byte
+    /// rebuilt from a page the dump holds must be the file's.
+    /// </summary>
+    private static void AssertDumpPagesMatchTheFile(DumpSession session, DumpModule module)
+    {
+        ReadMemory read = session.Target.DataReader.Read;
+        ulong imageBase = ulong.Parse(module.ImageBase.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        RebuiltImage image = PeImageRebuilder.Rebuild(read, imageBase);
+        byte[] expected = File.ReadAllBytes(module.Path!);
+        PEHeaders headers = Headers(module.Path!);
+        Assert.Equal(expected.Length, image.File.Length);
+
+        int compared = 0;
+        Span<byte> one = stackalloc byte[1];
+        for (int offset = 0; offset < expected.Length; offset++)
+        {
+            if (AddressOf(headers, image.Layout, imageBase, offset) is { } address && read(address, one) == 1)
+            {
+                Assert.True(expected[offset] == image.File[offset], $"{module.Name} rebuilt from the dump differs from {module.Path} at offset {offset}.");
+                compared++;
+            }
+        }
+
+        Assert.True(compared >= headers.PEHeader!.SizeOfHeaders, $"Only {compared} bytes of {module.Name} are in the dump.");
+    }
+
+    /// <summary>Where the byte at a file offset is in memory, or null for file padding a loaded image does not map.</summary>
+    private static ulong? AddressOf(PEHeaders headers, ImageLayout layout, ulong imageBase, int offset)
+    {
+        if (layout == ImageLayout.Flat || offset < headers.PEHeader!.SizeOfHeaders)
+        {
+            return imageBase + (ulong)offset;
+        }
+
+        foreach (SectionHeader section in headers.SectionHeaders)
+        {
+            int length = section.VirtualSize == 0 ? section.SizeOfRawData : Math.Min(section.SizeOfRawData, section.VirtualSize);
+            if (offset >= section.PointerToRawData && offset < section.PointerToRawData + length)
+            {
+                return imageBase + (ulong)section.VirtualAddress + (ulong)(offset - section.PointerToRawData);
+            }
+        }
+
+        return null;
     }
 
     private static bool HeadersInDump(DumpSession session, DumpModule module)

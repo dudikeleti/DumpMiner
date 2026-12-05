@@ -22,6 +22,12 @@ internal sealed class BlockedFinalizerScenario : Scenario
 
     public override string Problem => "blocked-finalizer";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+        [new(Problem, [Subject.Method(facts["blockingMethod"]!.GetValue<string>())])];
+
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
+        [new("finalizer-backlog", [Subject.Type(facts["blockedType"]!.GetValue<string>())])];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         CreateGarbage(1);
