@@ -56,7 +56,7 @@ public sealed class CorpusLabelTests
 
     [Theory]
     [MemberData(nameof(Variants))]
-    public void DumpInspector_opens_a_minidump_variant_and_finds_no_heap(string id)
+    public void Minidump_variant_has_the_threads_but_not_the_heap(string id)
     {
         var (corpusCase, variant) = CorpusCase.LoadVariant(id);
         Assert.Equal("mini", variant.Type);
@@ -66,8 +66,18 @@ public sealed class CorpusLabelTests
         var runtime = Assert.Single(summary.Runtimes);
         Assert.Null(runtime.Error);
         Assert.True(runtime.Threads > 0);
-        Assert.Equal(0UL, runtime.ManagedHeapBytes);
+
+        // .NET still lists the heap's segments in a minidump; what is missing is the objects in them. A few heap
+        // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer).
+        using var full = corpusCase.Open();
+        using var mini = corpusCase.Open(variant.Path);
+        int inFull = ScenarioObjects(full);
+        int inMini = ScenarioObjects(mini);
+        Assert.True(inFull > 0 && inMini * 10 <= inFull, $"Scenario objects: {inMini} in the minidump, {inFull} in the full dump.");
     }
+
+    private static int ScenarioObjects(OpenDump dump) =>
+        dump.Heap.EnumerateObjects().Count(o => o.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Cases))]

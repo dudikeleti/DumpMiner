@@ -147,7 +147,9 @@ internal static class Generator
             }
             else
             {
-                TakeDump(message["pid"]!.GetValue<int>(), dumpPath, timeout);
+                int pid = message["pid"]!.GetValue<int>();
+                TakeDump(pid, DumpType.WithHeap, dumpPath, timeout);
+                TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout);
             }
 
             return Labels(scenario, framework, message, dumpPath, host.NetFramework);
@@ -190,10 +192,10 @@ internal static class Generator
     /// The runtime starts createdump as its own child, so this needs no ptrace rights over a sibling process
     /// (Linux with Yama ptrace_scope 1) and works the same way on Windows and macOS.
     /// </summary>
-    private static void TakeDump(int pid, string dumpPath, TimeSpan timeout)
+    private static void TakeDump(int pid, DumpType type, string dumpPath, TimeSpan timeout)
     {
         var client = new DiagnosticsClient(pid);
-        var write = Task.Run(() => client.WriteDump(DumpType.WithHeap, dumpPath, logDumpGeneration: false));
+        var write = Task.Run(() => client.WriteDump(type, dumpPath, logDumpGeneration: false));
         try
         {
             if (!write.Wait(timeout))
@@ -235,7 +237,8 @@ internal static class Generator
                 ["type"] = netFramework ? "full" : "heap",
                 ["os"] = OSName(),
                 ["architecture"] = message["architecture"]?.GetValue<string>(),
-                ["variants"] = netFramework
+                // A crash dump is written once, by the runtime, so a crash has no variants.
+                ["variants"] = scenario.Trigger == DumpTrigger.Live
                     ? new JsonArray(new JsonObject { ["file"] = MiniDumpFileName, ["type"] = "mini" })
                     : new JsonArray(),
             },

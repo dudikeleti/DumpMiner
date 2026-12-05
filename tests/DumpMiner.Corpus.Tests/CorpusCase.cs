@@ -142,9 +142,12 @@ public sealed class CorpusCase
     }
 
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
-    public OpenDump Open()
+    public OpenDump Open() => Open(DumpPath);
+
+    /// <summary>Opens another dump of this case, such as a variant, the same way.</summary>
+    public OpenDump Open(string path)
     {
-        var target = DataTarget.LoadDump(DumpPath, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature });
+        var target = DataTarget.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature });
         try
         {
             ClrInfo clr = Assert.Single(target.ClrVersions);

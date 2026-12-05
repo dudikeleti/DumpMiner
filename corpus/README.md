@@ -60,7 +60,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
 `list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux,
-and on Windows two .NET Framework full dumps of about 110 MB each as well.
+and a minidump of about 8 MB for each of the 36 live cases; on Windows, two .NET
+Framework full dumps of about 110 MB each and their minidumps as well.
 
 ### Large dumps
 
@@ -82,11 +83,15 @@ channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
 are needed. Crash dumps are written by the runtime itself
 (`DOTNET_DbgEnableMiniDump`, heap dump). .NET Framework has no such channel, so
 its dumps are written with `MiniDumpWriteDump` from dbghelp as full-memory
-dumps, the kind `procdump -ma` writes. Right after the full dump, the generator
-also writes `dump.mini.dmp`, a minidump of the same process (`MiniDumpNormal`):
-thread stacks and the module list, but no heap and no module images. It tests
-how analysis copes with the least a dump can hold; the labels describe the full
-dump.
+dumps, the kind `procdump -ma` writes.
+
+Right after the dump of a live case, the generator also writes `dump.mini.dmp`,
+a minidump of the same process (`dotnet-dump collect --type Mini`, or
+`MiniDumpNormal` for .NET Framework): thread stacks, the module list and the
+runtime's own data, such as the exception a thread is throwing, but none of the
+heap's objects. .NET still lists the heap's segments in it. It tests how
+analysis copes with the least a dump can hold; the labels describe the full
+dump. A crash is dumped once, by the runtime, so crash cases have no minidump.
 
 ## Output
 
