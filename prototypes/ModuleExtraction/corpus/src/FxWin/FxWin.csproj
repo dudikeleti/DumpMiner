@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net48</TargetFramework><UseWindowsForms>true</UseWindowsForms><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><LangVersion>latest</LangVersion><Prefer32Bit>false</Prefer32Bit><PlatformTarget Condition="'$(AppPlatform)' != ''">$(AppPlatform)</PlatformTarget></PropertyGroup>
+  <ItemGroup><Compile Include="..\Common\Loader.cs" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\LibRef\LibRef.csproj" /></ItemGroup>
+</Project>

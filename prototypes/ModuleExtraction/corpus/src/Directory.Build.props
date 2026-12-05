@@ -1,0 +1,3 @@
+<Project>
+  <!-- Isolate the corpus sample apps from the modx project's Directory.Build.props. -->
+</Project>

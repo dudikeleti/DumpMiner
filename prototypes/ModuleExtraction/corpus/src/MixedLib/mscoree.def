@@ -1,0 +1,8 @@
+LIBRARY mscoree.dll
+EXPORTS
+  _CorDllMain
+  _CorExeMain
+  CorBindToRuntimeEx
+  GetCORVersion
+  CLRCreateInstance
+  CorExitProcess
