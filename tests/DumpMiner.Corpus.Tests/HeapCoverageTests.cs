@@ -21,16 +21,30 @@ public sealed class HeapCoverageTests : IDisposable
     {
         var corpusCase = CorpusCase.Load(id);
         var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
+        double? coverage;
         using (var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken))
         {
-            Assert.Equal(1, Assert.Single(session.Summary.Runtimes).ManagedHeapCoverage);
+            coverage = Assert.Single(session.Summary.Runtimes).ManagedHeapCoverage;
         }
 
         // The measure may use the dump's memory regions; reading every page must give the same answer.
         using OpenDump dump = corpusCase.Open();
-        (ulong Start, ulong End)[] objects = [.. dump.Heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.End))];
-        ulong total = objects.Aggregate(0UL, (sum, r) => sum + (r.End - r.Start));
+        ReadMemory read = dump.Runtime.DataTarget.DataReader.Read;
+        var missing = new List<string>();
+        ulong total = 0, held = 0;
+        foreach (var segment in dump.Heap.Segments)
+        {
+            (ulong Start, ulong End) range = (segment.ObjectRange.Start, segment.ObjectRange.End);
+            ulong inSegment = HeapCoverage.HeldByProbing(read, [range], TestContext.Current.CancellationToken);
+            total += range.End - range.Start;
+            held += inSegment;
+            if (inSegment < range.End - range.Start)
+            {
+                missing.Add($"{segment.Kind} segment {range.Start:x}-{range.End:x} (committed to {segment.CommittedMemory.End:x}): {range.End - range.Start - inSegment} bytes missing");
+            }
+        }
+
         Assert.True(total > 0);
-        Assert.Equal(total, HeapCoverage.HeldByProbing(dump.Runtime.DataTarget.DataReader.Read, objects, TestContext.Current.CancellationToken));
+        Assert.True(coverage == 1 && held == total, $"Coverage {coverage}, probing {held} of {total} bytes. {string.Join("; ", missing)}");
     }
 }
