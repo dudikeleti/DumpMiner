@@ -56,6 +56,9 @@ dump as much as for those who do it every week.
 | P4 | Desktop app |
 | P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions |
 
+The [roadmap](docs/roadmap.md) has the detail for each phase, and the
+[architecture decision records](docs/adr/README.md) explain the choices behind it.
+
 ## Building from source
 
 Requirements: the .NET 11 SDK (the exact version is pinned in
