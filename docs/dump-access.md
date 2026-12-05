@@ -1,0 +1,102 @@
+# Opening dumps
+
+To read the .NET runtime in a dump, DumpMiner needs that runtime's data access
+component (DAC): a native library built for the exact runtime build that wrote
+the dump. DumpMiner finds it with no setup in most cases.
+
+## Where the DAC comes from
+
+DumpMiner tries, in order:
+
+1. The DAC given with `--dac`. It is used as is, without verification.
+2. The runtime directory recorded in the dump, if it exists on this machine and
+   holds the same runtime build.
+3. The .NET runtimes installed on this machine, if one is the same build.
+4. The symbol cache, then the symbol servers (Microsoft's public server by
+   default).
+
+A local runtime counts as the same build only when its build identity (GNU build
+ID, Mach-O UUID, or PE timestamp and size) matches the one recorded in the dump.
+Downloaded files are verified before they enter the cache and every time they are
+used; see [ADR 0013](adr/0013-download-dacs-into-a-verified-cache.md).
+
+The DAC must also be built for this machine's operating system and for the
+architecture DumpMiner runs as, so a dump is opened on the operating system it was
+taken on, by a DumpMiner of the dumped process's architecture unless a symbol
+server publishes a DAC that reads it from another one.
+
+## Options
+
+`info` and `analyze` take the same options for opening a dump.
+
+| Option | Effect |
+|---|---|
+| `--symbol-server <url>` | Symbol server to use instead of Microsoft's. Repeat it to query several servers in order. HTTPS only, except for a server on this machine. |
+| `--symbol-cache <dir>` | Cache directory. The layout is the standard `<file>/<index>/<file>`, so an existing symbol cache can be reused. |
+| `--offline` | Use only this machine and the cache; never access the network. |
+| `--dac <file>` | Use this DAC. |
+| `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
+
+The default cache is `DumpMiner/symbols` under the user's local application data
+folder. On Linux and macOS DumpMiner creates its cache folders so that only the
+user can write to them, because a DAC is code that DumpMiner loads. It refuses a
+cached file when every user can write to it or to a folder of the cache, but it
+does not check who owns them: give `--symbol-cache` only a folder that no
+untrusted account can write to.
+
+The same cache serves module images that a dump lacks, which the runtime reader
+needs for metadata in heap and mini dumps. Only files of a .NET installation
+recorded in the dump (its `shared` folder, or `Microsoft.NET` for .NET Framework)
+are requested from symbol servers, by file name, timestamp and size. Every other
+module, such as the application's own assemblies, is taken from this machine or the
+cache, so its name never leaves the machine. `info --json` lists what was fetched or
+refused for module images in `symbolNotes`.
+
+## Machines without network access
+
+Run `dumpminer info <dump> --offline`. If the DAC is missing, the notes name the
+exact cache path to copy it to and the URL it can be downloaded from on another
+machine. For a .NET 10 dump, also copy the runtime binary the notes name
+(`libcoreclr.so`, `libcoreclr.dylib` or `coreclr.dll`): DumpMiner reads its
+version stamp to confirm that the DAC belongs to the same build.
+
+On Windows, the DAC signature check is done by Windows and includes certificate
+revocation, which can contact the certificate authority's servers even with
+`--offline`. Without network access and without revocation data cached by Windows,
+the check can fail; for a DAC from a trusted source, use `--no-verify-dac-signature`.
+
+## How the DAC was verified
+
+`info --json` reports where the DAC came from in `dac.source`:
+
+| Source | Meaning |
+|---|---|
+| `user-specified` | Given with `--dac`. |
+| `runtime-directory` | The runtime directory recorded in the dump. |
+| `installed-runtime` | A .NET runtime installed on this machine. |
+| `symbol-cache` | The symbol cache. |
+| `symbol-server` | Downloaded from a symbol server during this run. |
+
+and how it was matched to the dumped runtime in `dac.verification`:
+
+| Verification | Meaning |
+|---|---|
+| `build-identity` | The DAC, or the runtime next to it, has the build identity recorded in the dump. |
+| `same-version-and-commit` | The DAC has the same version and source commit stamp as the dumped runtime. |
+| `symbol-server-index` | The symbol server publishes the DAC under the runtime's build identity; nothing else could be checked. |
+| `none` | The DAC was given with `--dac`. |
+
+## Errors
+
+When a runtime cannot be opened, `info` exits with code 1, and the JSON output
+has `error` (a message) and `errorCode`:
+
+| errorCode | Meaning | What to do |
+|---|---|---|
+| `cross-platform` | The dump comes from another operating system. | Open it on that OS, for example in a container or VM. |
+| `cross-architecture` | The dumped process has another architecture, and no DAC for it runs in this process. | Run a DumpMiner built for that architecture. |
+| `dac-not-found` | No DAC for this build on this machine or on the servers. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
+| `dac-unavailable-offline` | Not on this machine or in the cache, and offline. | Run without `--offline`, or copy the file to the path in the notes. |
+| `dac-fetch-failed` | A server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced. | The notes say what failed; check the network or proxy, or the cache folder's permissions. |
+| `dac-signature-rejected` | The DAC failed the Windows signature check. | If it comes from a trusted source, use `--no-verify-dac-signature`. |
+| `dac-load-failed` | A DAC was found but the runtime could not be opened with it. | See the message and notes. |

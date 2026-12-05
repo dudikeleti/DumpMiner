@@ -3,14 +3,38 @@
 
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 
 namespace DumpMiner.Dumps;
 
-/// <summary>Reads the <see cref="ModuleIdentity"/> of a native module file on disk (ELF, Mach-O or PE).</summary>
+/// <summary>File format of a native module.</summary>
+internal enum ModuleFormat
+{
+    /// <summary>Portable Executable (Windows, and managed assemblies on every OS).</summary>
+    PE,
+
+    /// <summary>ELF (Linux).</summary>
+    Elf,
+
+    /// <summary>Mach-O (macOS).</summary>
+    MachO,
+}
+
+/// <summary>What the headers of a module file say about it.</summary>
+/// <param name="Format">File format.</param>
+/// <param name="Architecture">Processor architecture, or <see langword="null"/> when the format names one DumpMiner does not know.</param>
+/// <param name="Identity">Build identity, or <see langword="null"/> when the file does not record one.</param>
+/// <param name="IsComplete">Whether the file is long enough to hold every section its headers describe.</param>
+internal sealed record ModuleFileInfo(ModuleFormat Format, Architecture? Architecture, ModuleIdentity? Identity, bool IsComplete);
+
+/// <summary>Reads the <see cref="ModuleIdentity"/> and format of a module file on disk (ELF, Mach-O or PE).</summary>
 public static class ModuleIdentityReader
 {
+    private const uint PtLoad = 1;
     private const uint PtNote = 4;
     private const uint NtGnuBuildId = 3;
+    private const uint LcSegment = 0x1;
+    private const uint LcSegment64 = 0x19;
     private const uint LcUuid = 0x1B;
     private const int MaxHeaderBytes = 1 << 20;
 
@@ -18,25 +42,30 @@ public static class ModuleIdentityReader
     /// Returns the identity of the file at <paramref name="path"/>, or <see langword="null"/> when the file
     /// does not exist, cannot be read, or is not a supported module format.
     /// </summary>
-    public static ModuleIdentity? TryRead(string path)
+    public static ModuleIdentity? TryRead(string path) => TryReadInfo(path)?.Identity;
+
+    /// <summary>Returns the identity of the module in <paramref name="stream"/>, or <see langword="null"/>.</summary>
+    public static ModuleIdentity? TryRead(Stream stream) => TryReadInfo(stream)?.Identity;
+
+    /// <summary>
+    /// Returns what the headers of the file at <paramref name="path"/> say, or <see langword="null"/> when the
+    /// file does not exist, cannot be read, or is not a supported module format.
+    /// </summary>
+    internal static ModuleFileInfo? TryReadInfo(string path)
     {
         try
         {
             using var stream = File.OpenRead(path);
-            return TryRead(stream);
+            return TryReadInfo(stream);
         }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
     }
 
-    /// <summary>Returns the identity of the module in <paramref name="stream"/>, or <see langword="null"/>.</summary>
-    public static ModuleIdentity? TryRead(Stream stream)
+    /// <summary>Returns what the headers of the module in <paramref name="stream"/> say, or <see langword="null"/>.</summary>
+    internal static ModuleFileInfo? TryReadInfo(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
 
@@ -67,18 +96,35 @@ public static class ModuleIdentityReader
         return null;
     }
 
-    private static ModuleIdentity? ReadPe(Stream stream)
+    private static ModuleFileInfo? ReadPe(Stream stream)
     {
         try
         {
             using var reader = new PEReader(stream, PEStreamOptions.LeaveOpen);
             var headers = reader.PEHeaders;
-            if (headers.PEHeader is null)
+            if (headers.PEHeader is not { } peHeader)
             {
                 return null;
             }
 
-            return new ModuleIdentity(null, headers.CoffHeader.TimeDateStamp, headers.PEHeader.SizeOfImage);
+            // The certificate table is the only data directory addressed by file offset rather than RVA.
+            long required = (long)peHeader.CertificateTableDirectory.RelativeVirtualAddress + peHeader.CertificateTableDirectory.Size;
+            foreach (var section in headers.SectionHeaders)
+            {
+                required = Math.Max(required, (long)section.PointerToRawData + section.SizeOfRawData);
+            }
+
+            Architecture? architecture = headers.CoffHeader.Machine switch
+            {
+                Machine.Amd64 => Architecture.X64,
+                Machine.I386 => Architecture.X86,
+                Machine.Arm64 => Architecture.Arm64,
+                Machine.ArmThumb2 => Architecture.Arm,
+                _ => null,
+            };
+
+            var identity = new ModuleIdentity(null, headers.CoffHeader.TimeDateStamp, peHeader.SizeOfImage);
+            return new ModuleFileInfo(ModuleFormat.PE, architecture, identity, stream.Length >= required);
         }
         catch (BadImageFormatException)
         {
@@ -86,7 +132,7 @@ public static class ModuleIdentityReader
         }
     }
 
-    private static ModuleIdentity? ReadElf(Stream stream)
+    private static ModuleFileInfo? ReadElf(Stream stream)
     {
         byte[] header = ReadBytes(stream, 0, 64);
         if (header.Length < 52 || header[5] != 1)
@@ -95,38 +141,54 @@ public static class ModuleIdentityReader
         }
 
         bool is64Bit = header[4] == 2;
-        ulong phOffset = is64Bit ? BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(0x20)) : BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x1C));
-        int phEntrySize = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(is64Bit ? 0x36 : 0x2A));
-        int phCount = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(is64Bit ? 0x38 : 0x2C));
+        if (is64Bit && header.Length < 64)
+        {
+            return null;
+        }
+
+        var h = header.AsSpan();
+        Architecture? architecture = BinaryPrimitives.ReadUInt16LittleEndian(h[0x12..]) switch
+        {
+            62 => Architecture.X64,
+            3 => Architecture.X86,
+            183 => Architecture.Arm64,
+            40 => Architecture.Arm,
+            243 => Architecture.RiscV64,
+            258 => Architecture.LoongArch64,
+            _ => null,
+        };
+        ulong phOffset = is64Bit ? BinaryPrimitives.ReadUInt64LittleEndian(h[0x20..]) : BinaryPrimitives.ReadUInt32LittleEndian(h[0x1C..]);
+        ulong shOffset = is64Bit ? BinaryPrimitives.ReadUInt64LittleEndian(h[0x28..]) : BinaryPrimitives.ReadUInt32LittleEndian(h[0x20..]);
+        int phEntrySize = BinaryPrimitives.ReadUInt16LittleEndian(h[(is64Bit ? 0x36 : 0x2A)..]);
+        int phCount = BinaryPrimitives.ReadUInt16LittleEndian(h[(is64Bit ? 0x38 : 0x2C)..]);
+        int shEntrySize = BinaryPrimitives.ReadUInt16LittleEndian(h[(is64Bit ? 0x3A : 0x2E)..]);
+        int shCount = BinaryPrimitives.ReadUInt16LittleEndian(h[(is64Bit ? 0x3C : 0x30)..]);
         if (phEntrySize < (is64Bit ? 56 : 32) || phCount == 0)
         {
             return null;
         }
 
+        ulong required = shOffset == 0 ? 0 : shOffset + ((ulong)shEntrySize * (ulong)shCount);
+        string? buildId = null;
         byte[] table = ReadBytes(stream, (long)phOffset, phEntrySize * phCount);
         for (int i = 0; i + phEntrySize <= table.Length; i += phEntrySize)
         {
             var entry = table.AsSpan(i, phEntrySize);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(entry) != PtNote)
-            {
-                continue;
-            }
-
+            uint type = BinaryPrimitives.ReadUInt32LittleEndian(entry);
             ulong offset = is64Bit ? BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]) : BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]);
             ulong size = is64Bit ? BinaryPrimitives.ReadUInt64LittleEndian(entry[0x20..]) : BinaryPrimitives.ReadUInt32LittleEndian(entry[16..]);
-            if (size is 0 or > MaxHeaderBytes)
+            if (type == PtLoad)
             {
-                continue;
+                required = Math.Max(required, offset + size);
             }
-
-            string? buildId = FindGnuBuildId(ReadBytes(stream, (long)offset, (int)size));
-            if (buildId is not null)
+            else if (type == PtNote && buildId is null && size is > 0 and <= MaxHeaderBytes)
             {
-                return new ModuleIdentity(buildId, 0, 0);
+                buildId = FindGnuBuildId(ReadBytes(stream, (long)offset, (int)size));
             }
         }
 
-        return null;
+        var identity = buildId is null ? null : new ModuleIdentity(buildId, 0, 0);
+        return new ModuleFileInfo(ModuleFormat.Elf, architecture, identity, (ulong)stream.Length >= required);
     }
 
     private static string? FindGnuBuildId(ReadOnlySpan<byte> notes)
@@ -155,7 +217,7 @@ public static class ModuleIdentityReader
         return null;
     }
 
-    private static ModuleIdentity? ReadMachO(Stream stream, bool is64Bit)
+    private static ModuleFileInfo? ReadMachO(Stream stream, bool is64Bit)
     {
         int headerSize = is64Bit ? 32 : 28;
         byte[] header = ReadBytes(stream, 0, headerSize);
@@ -164,6 +226,14 @@ public static class ModuleIdentityReader
             return null;
         }
 
+        Architecture? architecture = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)) switch
+        {
+            0x01000007 => Architecture.X64,
+            0x0100000C => Architecture.Arm64,
+            7 => Architecture.X86,
+            12 => Architecture.Arm,
+            _ => null,
+        };
         int commandCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(16));
         int commandsSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(20));
         if (commandsSize is <= 0 or > MaxHeaderBytes)
@@ -171,6 +241,8 @@ public static class ModuleIdentityReader
             return null;
         }
 
+        ulong required = (ulong)(headerSize + commandsSize);
+        string? uuid = null;
         ReadOnlySpan<byte> commands = ReadBytes(stream, headerSize, commandsSize);
         for (int i = 0; i < commandCount && commands.Length >= 8; i++)
         {
@@ -181,15 +253,24 @@ public static class ModuleIdentityReader
                 return null;
             }
 
-            if (command == LcUuid && size >= 24)
+            switch (command)
             {
-                return new ModuleIdentity(Convert.ToHexString(commands.Slice(8, 16)), 0, 0);
+                case LcUuid when size >= 24:
+                    uuid = Convert.ToHexString(commands.Slice(8, 16));
+                    break;
+                case LcSegment64 when size >= 56:
+                    required = Math.Max(required, BinaryPrimitives.ReadUInt64LittleEndian(commands[40..]) + BinaryPrimitives.ReadUInt64LittleEndian(commands[48..]));
+                    break;
+                case LcSegment when size >= 40:
+                    required = Math.Max(required, (ulong)BinaryPrimitives.ReadUInt32LittleEndian(commands[32..]) + BinaryPrimitives.ReadUInt32LittleEndian(commands[36..]));
+                    break;
             }
 
             commands = commands[size..];
         }
 
-        return null;
+        var identity = uuid is null ? null : new ModuleIdentity(uuid, 0, 0);
+        return new ModuleFileInfo(ModuleFormat.MachO, architecture, identity, (ulong)stream.Length >= required);
     }
 
     private static int Align4(int value) => (value + 3) & ~3;

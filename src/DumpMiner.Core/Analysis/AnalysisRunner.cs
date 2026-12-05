@@ -40,7 +40,8 @@ public sealed class AnalysisRunner
     /// <summary>Analyses the dump at <paramref name="dumpPath"/> and returns the report.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read.</exception>
-    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or the symbol options name a server that cannot be used.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled while the dump was opened, before any rule ran.</exception>
     public AnalysisReport Analyze(string dumpPath, AnalysisOptions? options = null, CancellationToken cancellationToken = default)
     {
         foreach (AnalysisUpdate update in Run(dumpPath, options, cancellationToken))
@@ -57,7 +58,8 @@ public sealed class AnalysisRunner
     /// <summary>
     /// Analyses the dump at <paramref name="dumpPath"/> and reports progress as it happens; the last update is
     /// <see cref="AnalysisCompleted"/>. The dump is opened when enumeration starts and closed when it ends, so
-    /// opening errors are thrown from the first <c>MoveNext</c>. Cancellation ends the analysis with a partial report.
+    /// opening errors are thrown from the first <c>MoveNext</c>. Cancellation while the dump is opened throws
+    /// <see cref="OperationCanceledException"/> from there too; later, it ends the analysis with a partial report.
     /// </summary>
     /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
     public IEnumerable<AnalysisUpdate> Run(string dumpPath, AnalysisOptions? options = null, CancellationToken cancellationToken = default)

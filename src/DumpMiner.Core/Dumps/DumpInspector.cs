@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Symbols;
+
 namespace DumpMiner.Dumps;
 
 /// <summary>Options for opening a dump.</summary>
@@ -15,7 +17,14 @@ public sealed record DumpOpenOptions
     /// </summary>
     public bool VerifyDacSignature { get; init; } = true;
 
-    /// <summary>Gets the DAC locator; defaults to <see cref="DacLocator.CreateDefault"/>.</summary>
+    /// <summary>Gets the symbol servers, cache and offline mode used for DACs and for module images missing from the dump.</summary>
+    public SymbolStoreOptions Symbols { get; init; } = new();
+
+    /// <summary>
+    /// Gets the DAC locator; defaults to <see cref="DacLocator.CreateDefault"/> over a store built from <see cref="Symbols"/>.
+    /// A custom locator brings its own store, so give it the same symbol options: <see cref="Symbols"/> still serves
+    /// the module images the runtime reader fetches.
+    /// </summary>
     public DacLocator? DacLocator { get; init; }
 }
 
@@ -24,7 +33,14 @@ public sealed record DumpOpenOptions
 /// <param name="OS">Operating system the dump was taken on.</param>
 /// <param name="Architecture">Processor architecture of the dumped process.</param>
 /// <param name="Runtimes">CLR instances found in the dump; empty for a process without .NET.</param>
-public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IReadOnlyList<RuntimeSummary> Runtimes);
+public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IReadOnlyList<RuntimeSummary> Runtimes)
+{
+    /// <summary>
+    /// What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol
+    /// cache and on symbol servers while the dump is opened.
+    /// </summary>
+    public IReadOnlyList<string> SymbolNotes { get; init; } = [];
+}
 
 /// <summary>Summary of one CLR instance in a dump.</summary>
 /// <param name="Kind">Kind of runtime.</param>
@@ -36,6 +52,7 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 /// <param name="ManagedHeapBytes">Total size of the managed heap segments, or <see langword="null"/>.</param>
 /// <param name="IsServerGC">Whether the process used server GC, or <see langword="null"/>.</param>
 /// <param name="Error">Why the runtime could not be opened, or <see langword="null"/> on success.</param>
+/// <param name="ErrorCode">The kind of error, for programs; <see langword="null"/> on success.</param>
 public sealed record RuntimeSummary(
     RuntimeKind Kind,
     string? Version,
@@ -45,7 +62,8 @@ public sealed record RuntimeSummary(
     int? Threads,
     ulong? ManagedHeapBytes,
     bool? IsServerGC,
-    string? Error);
+    string? Error,
+    RuntimeOpenError? ErrorCode);
 
 /// <summary>Opens dumps and reports what they contain.</summary>
 public static class DumpInspector
@@ -53,6 +71,7 @@ public static class DumpInspector
     /// <summary>Reads the dump at <paramref name="dumpPath"/> and summarizes it.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read, or it is damaged.</exception>
+    /// <exception cref="ArgumentException"><see cref="DumpOpenOptions.Symbols"/> names a symbol server that cannot be used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static DumpSummary Summarize(string dumpPath, DumpOpenOptions? options = null, CancellationToken cancellationToken = default)
     {

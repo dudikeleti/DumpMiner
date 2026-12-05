@@ -19,6 +19,7 @@ supersedes it and links back.
 | [0010](0010-labelled-dump-corpus.md) | A generated, labelled dump corpus is the basis for testing and accuracy | Accepted |
 | [0011](0011-verify-dac-by-build-identity.md) | Verify the DAC by runtime build identity, not by version | Accepted |
 | [0012](0012-analysis-report-contract.md) | The analysis report is a versioned JSON contract | Proposed |
+| [0013](0013-download-dacs-into-a-verified-cache.md) | Download DACs from symbol servers into a verified cache | Proposed |
 
 ## Format
 

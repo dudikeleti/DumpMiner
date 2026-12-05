@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="DumpMiner.Core.Tests" />
+    <InternalsVisibleTo Include="DumpMiner.Corpus.Tests" />
   </ItemGroup>
 
 </Project>

@@ -38,7 +38,9 @@ the JSON directly and follow the rules above.
   recursion or a corrupt stack; `frameCountIsLowerBound` is then `true`.
 - Methods are named `Namespace.Type.Method`, without a signature.
 - The same dump analysed by the same build on the same machine gives the same
-  report, except for `timing`.
+  report, except for `timing`, and for where the DAC and missing module images came
+  from (`dac.source`, `dacNotes`, `symbolNotes`), which depends on what the symbol
+  cache held.
 - Paths in `dump` are absolute paths on the machine that ran the analysis, which
   can include a user name. Review a report before you share it.
 - A process can contain more than one .NET runtime. The rules analyse the first

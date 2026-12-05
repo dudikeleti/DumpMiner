@@ -114,3 +114,38 @@ jobs:
           Test-Output schemas/dump-info.schema.json (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
           Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
           Test-Output schemas/error-report.schema.json (Join-Path $out error.json)
+
+      - name: Open a dump on a machine without its runtime
+        shell: pwsh
+        env:
+          CORPUS: ${{ runner.temp }}/corpus
+          CACHE: ${{ runner.temp }}/symbols
+        run: |
+          # The .NET 10 corpus dumps were taken on this machine; hide every .NET 10 runtime so the DAC must come from the symbol server.
+          $runtimes = dotnet --list-runtimes | Select-String '^Microsoft\.NETCore\.App (10\.\S+) \[(.+)\]$'
+          if (-not $runtimes) { throw 'No .NET 10 runtime found.' }
+          # Move them out of shared/Microsoft.NETCore.App, which DumpMiner scans whatever the folder names.
+          foreach ($match in $runtimes.Matches) {
+            $dir = Join-Path $match.Groups[2].Value $match.Groups[1].Value
+            $hidden = Join-Path (Split-Path (Split-Path $match.Groups[2].Value)) "hidden-runtime-$($match.Groups[1].Value)"
+            if ($IsLinux) { sudo mv $dir $hidden } else { Move-Item $dir $hidden }
+          }
+          $cli = 'src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll'
+          $dump = Join-Path $env:CORPUS 'deadlock.net10.0/dump.dmp'
+
+          function Info([string[]] $options, [int] $expectedExit) {
+            $json = dotnet $cli info $dump --json --symbol-cache $env:CACHE @options
+            if ($LASTEXITCODE -ne $expectedExit) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE, expected $expectedExit." }
+            $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
+            Write-Host "info $($options -join ' '): source=$($runtime.dac.source) verification=$($runtime.dac.verification) threads=$($runtime.threads) error=$($runtime.errorCode)"
+            return $runtime
+          }
+
+          $downloaded = Info @() 0
+          if ($downloaded.dac.source -ne 'symbol-server' -or $downloaded.threads -lt 1) { $downloaded | ConvertTo-Json -Depth 5 | Out-Host; throw 'The DAC was not downloaded.' }
+          $cached = Info @('--offline') 0
+          if ($cached.dac.source -ne 'symbol-cache') { throw 'The DAC was not taken from the cache.' }
+          Remove-Item $env:CACHE -Recurse -Force
+          $missing = Info @('--offline') 1
+          if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
+          exit 0

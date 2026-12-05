@@ -77,6 +77,8 @@ To generate the labelled dump corpus used by the tests, see
 [DM0001](docs/rules/DM0001.md), which proves the pipeline from dump to report.
 The [command-line documentation](docs/cli.md) lists every command, exit code and
 output format.
+`info` opens each .NET runtime in a dump with a matching DAC, from this machine or
+downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access.md).
 
 ## Contributing
 

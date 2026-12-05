@@ -1,0 +1,380 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Net;
+using DumpMiner.Symbols;
+using DumpMiner.Tests.TestSupport;
+
+namespace DumpMiner.Tests.Symbols;
+
+public sealed class SymbolStoreTests : IDisposable
+{
+    private static readonly Uri Primary = new("https://symbols.example/primary/");
+    private static readonly Uri Secondary = new("https://symbols.example/secondary/");
+    private static readonly SymbolKey Key = SymbolKey.ForElf("libmscordaccore.so", [0xAB, 0xCD], ofRuntime: true);
+    private static readonly byte[] Good = "good"u8.ToArray();
+
+    private readonly string _cache = Directory.CreateTempSubdirectory("dumpminer-symbols-").FullName;
+    private readonly FakeSymbolServer _server = new();
+
+    public void Dispose()
+    {
+        _server.Dispose();
+        Directory.Delete(_cache, recursive: true);
+    }
+
+    [Fact]
+    public void Miss_downloads_into_the_ssqp_cache_layout_and_the_next_fetch_is_a_cache_hit()
+    {
+        _server.Serve(Url(Primary), Good);
+        using var store = Store(Primary);
+
+        var first = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+        var second = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, first.Status);
+        Assert.Equal(Path.Combine(_cache, "libmscordaccore.so", "elf-buildid-coreclr-abcd", "libmscordaccore.so"), first.Path);
+        Assert.Equal(Good, File.ReadAllBytes(first.Path!));
+        Assert.Equal(SymbolFetchStatus.Cached, second.Status);
+        Assert.Equal(first.Path, second.Path);
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void Servers_are_queried_in_order_until_one_has_the_file()
+    {
+        _server.Serve(Url(Secondary), Good);
+        using var store = Store(Primary, Secondary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, result.Status);
+        Assert.Equal([Url(Primary), Url(Secondary)], _server.Requests);
+        Assert.Contains(result.Notes, n => n.Contains("does not have", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void File_on_no_server_is_not_found()
+    {
+        using var store = Store(Primary, Secondary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.NotFound, result.Status);
+        Assert.Null(result.Path);
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void Download_that_fails_the_check_is_rejected_and_not_cached()
+    {
+        _server.Serve(Url(Primary), "wrong build"u8.ToArray());
+        using var store = Store(Primary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.StartsWith("Rejected", StringComparison.Ordinal) && n.Contains("not the expected file", StringComparison.Ordinal));
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void Cached_file_that_fails_the_check_is_replaced_by_a_fresh_download()
+    {
+        using var store = Store(Primary);
+        string cached = store.CachePath(Key);
+        Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+        File.WriteAllBytes(cached, "corrupt"u8.ToArray());
+        _server.Serve(Url(Primary), Good);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, result.Status);
+        Assert.Equal(Good, File.ReadAllBytes(cached));
+        Assert.Contains(result.Notes, n => n.StartsWith("Ignored the cached", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Offline_store_uses_the_cache_without_any_request()
+    {
+        using (var online = Store(Primary))
+        {
+            _server.Serve(Url(Primary), Good);
+            online.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+        }
+
+        _server.Requests.Clear();
+        using var offline = Store(offline: true, Primary);
+
+        var result = offline.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Cached, result.Status);
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public void Offline_miss_says_where_to_put_the_file_and_makes_no_request()
+    {
+        using var store = Store(offline: true, Primary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.NotCachedOffline, result.Status);
+        Assert.Empty(_server.Requests);
+        string note = Assert.Single(result.Notes);
+        Assert.Contains(store.CachePath(Key), note, StringComparison.Ordinal);
+        Assert.Contains(Url(Primary).AbsoluteUri, note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Store_without_servers_behaves_like_an_offline_store()
+    {
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [] }, _server);
+
+        Assert.Equal(SymbolFetchStatus.NotCachedOffline, store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Status);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public void Server_error_is_a_failure_not_a_miss(HttpStatusCode status)
+    {
+        _server.Answer(Url(Primary), status);
+        using var store = Store(Primary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Unreachable_server_is_a_failure_and_the_next_server_is_still_tried()
+    {
+        _server.Fail(Url(Primary), new HttpRequestException("connection refused"));
+        _server.Serve(Url(Secondary), Good);
+        using var store = Store(Primary, Secondary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains("connection refused", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Download_over_the_size_limit_is_dropped_without_leaving_a_partial_file()
+    {
+        _server.Serve(Url(Primary), new byte[100]);
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], MaxFileBytes = 10 }, _server);
+
+        var result = store.Fetch(Key, _ => null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void Request_path_escapes_the_file_name()
+    {
+        var key = SymbolKey.ForPE("My App#1.dll", 1, 2);
+        using var store = Store(Primary);
+
+        store.Fetch(key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal("/primary/my%20app%231.dll/000000012/my%20app%231.dll", Assert.Single(_server.Requests).AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("http://symbols.example/")]
+    [InlineData("ftp://symbols.example/")]
+    public void Plain_http_is_refused_except_on_this_machine(string server)
+    {
+        Assert.Throws<ArgumentException>(() => new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [new Uri(server)] }, _server));
+        using var local = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [new Uri("http://127.0.0.1:5000/")] }, _server);
+    }
+
+    [Theory]
+    [InlineData("https://user:secret@symbols.example/")]
+    [InlineData("http://user:secret@symbols.example/")]
+    [InlineData("ftp://user:secret@symbols.example/")]
+    public void A_server_uri_with_credentials_is_refused_without_repeating_them(string server)
+    {
+        string? problem = SymbolStoreOptions.ValidateServer(new Uri(server));
+
+        Assert.NotNull(problem);
+        Assert.DoesNotContain("secret", problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Fetching_from_the_cache_only_never_asks_a_server()
+    {
+        _server.Serve(Url(Primary), Good);
+        using var store = Store(Primary);
+
+        var result = store.FetchCached(Key, AcceptGood, "the test says so.");
+
+        Assert.Equal(SymbolFetchStatus.NotCachedOffline, result.Status);
+        Assert.Contains(result.Notes, n => n.EndsWith("because the test says so.", StringComparison.Ordinal));
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public void A_download_into_a_folder_every_user_can_write_to_is_refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permissions only.");
+            return;
+        }
+
+        _server.Serve(Url(Primary), Good);
+        using var store = Store(Primary);
+        string directory = Path.GetDirectoryName(store.CachePath(Key))!;
+        Directory.CreateDirectory(directory);
+        File.SetUnixFileMode(directory, File.GetUnixFileMode(directory) | UnixFileMode.OtherWrite);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains("every user can write", StringComparison.Ordinal));
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void Cache_directories_are_private_to_the_user_on_unix()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permissions only.");
+            return;
+        }
+
+        _server.Serve(Url(Primary), Good);
+        using var store = Store(Primary);
+
+        string path = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Path!;
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(Path.GetDirectoryName(path)!));
+    }
+
+    [Fact]
+    public void A_download_that_stalls_is_abandoned_at_the_deadline()
+    {
+        using var stalled = new StalledStream();
+        _server.Respond(Url(Primary), () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stalled) });
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], DownloadTimeout = TimeSpan.FromMilliseconds(200) }, _server);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains("no complete answer within", StringComparison.Ordinal));
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void A_cached_file_that_every_user_can_replace_is_not_trusted()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permissions only.");
+            return;
+        }
+
+        _server.Serve(Url(Primary), Good);
+        using var store = Store(Primary);
+        string path = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken).Path!;
+        string directory = Path.GetDirectoryName(path)!;
+        File.SetUnixFileMode(directory, File.GetUnixFileMode(directory) | UnixFileMode.OtherWrite);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains("every user can write", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Cancelling_a_stalled_download_cancels_the_fetch()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var stalled = new StalledStream(onRead: cancel.Cancel);
+        _server.Respond(Url(Primary), () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stalled) });
+        using var store = Store(Primary);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => store.Fetch(Key, AcceptGood, cancel.Token));
+        Assert.Empty(CacheFiles());
+    }
+
+    [Fact]
+    public void A_cache_root_that_every_user_can_write_to_is_not_trusted_however_it_is_spelled()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permissions only.");
+            return;
+        }
+
+        _server.Serve(Url(Primary), Good);
+        using (var first = Store(Primary))
+        {
+            first.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+        }
+
+        File.SetUnixFileMode(_cache, File.GetUnixFileMode(_cache) | UnixFileMode.OtherWrite);
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache + Path.DirectorySeparatorChar, Offline = true });
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.Contains($"every user can write to {_cache},", StringComparison.Ordinal));
+    }
+
+    private static string? AcceptGood(string path) => File.ReadAllBytes(path).AsSpan().SequenceEqual(Good) ? null : "not the expected file.";
+
+    private static Uri Url(Uri server) => new(server, Key.RelativePath);
+
+    private SymbolStore Store(params Uri[] servers) => Store(offline: false, servers);
+
+    private SymbolStore Store(bool offline, params Uri[] servers) =>
+        new(new SymbolStoreOptions { CacheDirectory = _cache, Servers = servers, Offline = offline }, _server);
+
+    private string[] CacheFiles() => Directory.GetFiles(_cache, "*", SearchOption.AllDirectories);
+
+    /// <summary>A response body that never delivers a byte until it is disposed.</summary>
+    private sealed class StalledStream(Action? onRead = null) : Stream
+    {
+        private readonly ManualResetEventSlim _disposed = new();
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            onRead?.Invoke();
+            _disposed.Wait();
+            throw new ObjectDisposedException(nameof(StalledStream));
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            _disposed.Set();
+            base.Dispose(disposing);
+        }
+    }
+}

@@ -242,7 +242,7 @@ public sealed class AnalysisRunnerTests
     public void Without_a_runtime_nothing_is_analysed()
     {
         var runner = new AnalysisRunner([FakeRule.RulingOut("DM0001")]);
-        var failedDump = Dump with { Runtimes = [new RuntimeSummary(RuntimeKind.Core, null, "libcoreclr.so", null, [], null, null, null, "No DAC was found.")] };
+        var failedDump = Dump with { Runtimes = [new RuntimeSummary(RuntimeKind.Core, null, "libcoreclr.so", null, [], null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound)] };
 
         var report = Completed(runner.Execute(failedDump, state: null, new AnalysisOptions(), TimeProvider.System.GetTimestamp(), 0, TestContext.Current.CancellationToken));
 
@@ -259,8 +259,8 @@ public sealed class AnalysisRunnerTests
         {
             Runtimes =
             [
-                new RuntimeSummary(RuntimeKind.Core, "11.0.0", "libcoreclr.so", null, [], 3, 0, false, null),
-                new RuntimeSummary(RuntimeKind.Core, null, "other/libcoreclr.so", null, [], null, null, null, "No DAC was found."),
+                new RuntimeSummary(RuntimeKind.Core, "11.0.0", "libcoreclr.so", null, [], 3, 0, false, null, null),
+                new RuntimeSummary(RuntimeKind.Core, null, "other/libcoreclr.so", null, [], null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound),
             ],
         };
         var runner = new AnalysisRunner([FakeRule.RulingOut("DM0001")]);

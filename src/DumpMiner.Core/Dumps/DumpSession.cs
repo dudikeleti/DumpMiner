@@ -1,7 +1,10 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
+using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.Utilities;
 
 namespace DumpMiner.Dumps;
 
@@ -9,11 +12,13 @@ namespace DumpMiner.Dumps;
 public sealed class DumpSession : IDisposable
 {
     private readonly List<IDisposable> _owned;
+    private readonly SymbolStoreFileLocator _files;
 
-    private DumpSession(DumpSummary summary, ClrRuntime? runtime, List<IDisposable> owned)
+    private DumpSession(DumpSummary summary, ClrRuntime? runtime, SymbolStoreFileLocator files, List<IDisposable> owned)
     {
         Summary = summary;
         Runtime = runtime;
+        _files = files;
         _owned = owned;
     }
 
@@ -23,10 +28,22 @@ public sealed class DumpSession : IDisposable
     /// <summary>The first runtime that could be opened; <see langword="null"/> when none could.</summary>
     public ClrRuntime? Runtime { get; }
 
+    /// <summary>
+    /// What was fetched or refused for module images the dump lacks so far, including lookups made while the runtime
+    /// is read after opening; <see cref="DumpSummary.SymbolNotes"/> has those made while opening.
+    /// </summary>
+    public IReadOnlyList<string> SymbolNotes => _files.Notes;
+
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read, or it is damaged.</exception>
+    /// <exception cref="ArgumentException"><see cref="DumpOpenOptions.Symbols"/> names a symbol server that cannot be used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <param name="dumpPath">Path of the dump.</param>
+    /// <param name="options">How to find the DAC; defaults to <see cref="DumpOpenOptions"/>.</param>
+    /// <param name="cancellationToken">
+    /// Cancels downloads, both while the dump is opened and later, when the runtime reader fetches module images.
+    /// </param>
     public static DumpSession Open(string dumpPath, DumpOpenOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(dumpPath);
@@ -37,21 +54,25 @@ public sealed class DumpSession : IDisposable
             throw new FileNotFoundException("The dump file does not exist.", fullPath);
         }
 
-        // Disposed in reverse order, so the runtime goes before the data target it reads from.
+        // Disposed in reverse order: the runtime, then the data target it reads from, then the store the target fetches files from.
         List<IDisposable> owned = [];
         try
         {
-            var target = DataTarget.LoadDump(fullPath, CreateTargetOptions(options));
+            var symbols = new SymbolStore(options.Symbols);
+            owned.Add(symbols);
+            var files = new SymbolStoreFileLocator(symbols, cancellationToken);
+            var target = DataTarget.LoadDump(fullPath, CreateTargetOptions(options, files));
             owned.Add(target);
-            DumpOS os = ToDumpOS(target.DataReader.TargetPlatform);
-            var locator = options.DacLocator ?? DacLocator.CreateDefault();
+            files.AllowServerLookupsUnder(target.ClrVersions.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>());
+            DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
+            var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
             foreach (ClrInfo clr in target.ClrVersions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(clr, os, options, locator, cancellationToken);
+                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, cancellationToken);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
                 {
@@ -64,7 +85,8 @@ public sealed class DumpSession : IDisposable
                 }
             }
 
-            return new DumpSession(new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes), kept, owned);
+            var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes) { SymbolNotes = files.Notes };
+            return new DumpSession(dump, kept, files, owned);
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)
         {
@@ -81,20 +103,43 @@ public sealed class DumpSession : IDisposable
     /// <inheritdoc/>
     public void Dispose() => DisposeAll(_owned);
 
-    private static DataTargetOptions CreateTargetOptions(DumpOpenOptions options) => new() { VerifyDacOnWindows = options.VerifyDacSignature };
+    /// <summary>
+    /// Searches the runtime module's pages that the dump holds for its <see cref="RuntimeBuildStamp"/>. Heap dumps
+    /// keep writable data, so the stamp is found when the runtime stores it there (.NET 11 on Linux does).
+    /// </summary>
+    internal static string? ReadRuntimeStamp(IDataReader reader, ModuleInfo module)
+    {
+        const int PageSize = 4096;
+        const long MaxScannedBytes = 64L * 1024 * 1024;
+        Span<byte> buffer = stackalloc byte[PageSize + 256];
+        ulong end = module.ImageBase + (ulong)Math.Clamp(module.ImageSize, 0, MaxScannedBytes);
+        for (ulong page = module.ImageBase; page < end; page += PageSize)
+        {
+            int read = reader.Read(page, buffer);
+            if (read > 0 && RuntimeBuildStamp.TryFind(buffer[..read]) is { } stamp)
+            {
+                return stamp;
+            }
+        }
 
-    private static (RuntimeSummary Summary, ClrRuntime? Runtime) OpenRuntime(ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, CancellationToken cancellationToken)
+        return null;
+    }
+
+    private static DataTargetOptions CreateTargetOptions(DumpOpenOptions options, IFileLocator files) =>
+        new() { VerifyDacOnWindows = options.VerifyDacSignature, FileLocator = files };
+
+    private static (RuntimeSummary Summary, ClrRuntime? Runtime) OpenRuntime(
+        DataTarget target, ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, CancellationToken cancellationToken)
     {
         RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
         string? version = clr.Version is { Major: > 0 } v ? v.ToString() : null;
         string modulePath = clr.ModuleInfo.FileName;
 
-        DacCandidate? dac;
-        IReadOnlyList<string> notes;
+        DacLookup lookup;
         if (options.DacPath is not null)
         {
-            dac = new DacCandidate(Path.GetFullPath(options.DacPath), DacSource.UserSpecified, Verified: false);
-            notes = ["Using the DAC given by the user."];
+            var dac = new DacCandidate(Path.GetFullPath(options.DacPath), DacSource.UserSpecified, DacVerification.None);
+            lookup = DacLookup.Found(dac, ["Using the DAC given by the user."]);
         }
         else
         {
@@ -102,20 +147,43 @@ public sealed class DumpSession : IDisposable
                 clr.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexString(clr.BuildId.AsSpan()),
                 clr.IndexTimeStamp,
                 clr.IndexFileSize);
-            var lookup = locator.Locate(new DacRequest(os, kind, modulePath, identity));
-            dac = lookup.Dac;
-            notes = lookup.Notes;
+            lookup = locator.Locate(
+                new DacRequest(os, kind, modulePath, identity)
+                {
+                    Architecture = target.DataReader.Architecture,
+                    SymbolIndexes = DacIndexes.From(clr.DebuggingLibraries, os, locator.HostOS, locator.HostArchitecture),
+                    ReadRuntimeStamp = () => ReadRuntimeStamp(target.DataReader, clr.ModuleInfo),
+                },
+                cancellationToken);
+        }
+
+        (RuntimeSummary, ClrRuntime?) Failed(RuntimeOpenError error, string message) =>
+            (new RuntimeSummary(kind, version, modulePath, lookup.Dac, lookup.Notes, null, null, null, message, error), null);
+
+        if (lookup.Dac is not { } found)
+        {
+            var error = lookup.Error ?? throw new UnreachableException("A lookup without a DAC always has an error.");
+            return Failed(error, error switch
+            {
+                RuntimeOpenError.CrossPlatform => $"The dump was taken on {os}; analyse it on {os}.",
+                RuntimeOpenError.CrossArchitecture => $"The dumped process is {target.DataReader.Architecture}; analyse it with DumpMiner running as {target.DataReader.Architecture}.",
+                RuntimeOpenError.DacUnavailableOffline => "The DAC for this runtime build is not on this machine or in the symbol cache.",
+                RuntimeOpenError.DacFetchFailed => "The DAC for this runtime build could not be downloaded, or its cached copy could not be used.",
+                _ => "No DAC for this runtime build was found on this machine or on the symbol servers.",
+            });
         }
 
         ClrRuntime? runtime = null;
         try
         {
-            // A located DAC has already been verified by build identity. ClrMD's own version check is skipped
-            // because it compares against the runtime version, which ClrMD 4.2 reads as 0.0 from Linux dumps.
-            runtime = dac?.Path is { } dacPath
-                ? clr.CreateRuntime(dacPath, ignoreMismatch: true)
-                : clr.CreateRuntime();
-            dac ??= new DacCandidate(null, DacSource.ClrMD, Verified: false);
+            if (options.VerifyDacSignature && OperatingSystem.IsWindows() && !HasValidDacSignature(found.Path))
+            {
+                return Failed(RuntimeOpenError.DacSignatureRejected, $"The DAC {found.Path} failed the signature check that ClrMD requires.");
+            }
+
+            // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
+            // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
+            runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
 
             ulong heapBytes = 0;
             foreach (var segment in runtime.Heap.Segments)
@@ -124,20 +192,27 @@ public sealed class DumpSession : IDisposable
                 heapBytes += segment.Length;
             }
 
-            var summary = new RuntimeSummary(kind, version, modulePath, dac, notes, runtime.Threads.Length, heapBytes, runtime.Heap.IsServer, Error: null);
+            var summary = new RuntimeSummary(kind, version, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, runtime.Heap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);
         }
-        catch (Exception ex) when (ex is ClrDiagnosticsException or FileNotFoundException or InvalidDataException or InvalidOperationException)
+        catch (Exception ex) when (ex is ClrDiagnosticsException or IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
-            return (new RuntimeSummary(kind, version, modulePath, dac, notes, null, null, null, ex.Message), null);
+            return Failed(RuntimeOpenError.DacLoadFailed, ex.Message);
         }
         finally
         {
             // Still set only when the runtime is not handed to the caller.
             runtime?.Dispose();
         }
+    }
+
+    private static bool HasValidDacSignature(string dacPath)
+    {
+        bool valid = AuthenticodeUtil.VerifyDacDll(dacPath, out IDisposable? fileLock);
+        fileLock?.Dispose();
+        return valid;
     }
 
     private static void DisposeAll(List<IDisposable> owned)
@@ -149,9 +224,4 @@ public sealed class DumpSession : IDisposable
 
         owned.Clear();
     }
-
-    private static DumpOS ToDumpOS(System.Runtime.InteropServices.OSPlatform platform) =>
-        platform == System.Runtime.InteropServices.OSPlatform.Windows ? DumpOS.Windows
-        : platform == System.Runtime.InteropServices.OSPlatform.OSX ? DumpOS.MacOS
-        : DumpOS.Linux;
 }

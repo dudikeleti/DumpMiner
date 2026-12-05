@@ -96,11 +96,8 @@
                 ],
                 "properties": {
                   "path": {
-                    "description": "Full path of the DAC library, or null when ClrMD chose it.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
                   },
                   "source": {
                     "description": "Where it was found.",
@@ -118,20 +115,41 @@
                         "description": "A runtime installed on this machine is the same build as the dumped runtime."
                       },
                       {
-                        "const": "clrmd",
-                        "description": "ClrMD's own lookup, which can download the DAC from a symbol server."
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
                       }
                     ]
                   },
-                  "verified": {
-                    "description": "true when the runtime library next to the DAC has the same build identity as the dumped runtime.",
-                    "type": "boolean"
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ]
                   }
                 },
                 "required": [
                   "path",
                   "source",
-                  "verified"
+                  "verification"
                 ]
               },
               "dacNotes": {
@@ -168,6 +186,42 @@
                   "string",
                   "null"
                 ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -179,8 +233,16 @@
               "threads",
               "managedHeapBytes",
               "isServerGC",
-              "error"
+              "error",
+              "errorCode"
             ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
@@ -188,7 +250,8 @@
         "path",
         "os",
         "architecture",
-        "runtimes"
+        "runtimes",
+        "symbolNotes"
       ]
     },
     "status": {
