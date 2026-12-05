@@ -56,8 +56,9 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 /// </param>
 /// <param name="ManagedHeapWalkable">
 /// Whether a heap walk sees every object and every reference, or <see langword="null"/> when the runtime could not be
-/// opened. It is true when every byte the dump lacks is inside the contents of an object that holds no references, such
-/// as the never-written part of a large byte array, which macOS dumps leave out.
+/// opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is
+/// inside the contents of an object that holds no references, such as the never-written part of a large byte array,
+/// which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.
 /// </param>
 /// <param name="IsServerGC">Whether the process used server GC, or <see langword="null"/>.</param>
 /// <param name="Error">Why the runtime could not be opened, or <see langword="null"/> on success.</param>

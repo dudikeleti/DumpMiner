@@ -84,6 +84,17 @@ public sealed class HeapCoverageTests
         Assert.False(HeapCoverage.InsideContents((0x2000, 0x3000), _ => null, pointerSize: 8));
     }
 
+    [Fact]
+    public void A_heap_caught_in_a_garbage_collection_is_not_walkable_even_with_every_byte()
+    {
+        var array = new HeapObject(0x1000, 0x4000, ReferenceFree: true);
+
+        Assert.True(HeapCoverage.Walkable(canWalkHeap: true, [], _ => null, pointerSize: 8));
+        Assert.True(HeapCoverage.Walkable(canWalkHeap: true, [(0x2000, 0x3000)], _ => array, pointerSize: 8));
+        Assert.False(HeapCoverage.Walkable(canWalkHeap: false, [], _ => null, pointerSize: 8));
+        Assert.False(HeapCoverage.Walkable(canWalkHeap: false, [(0x2000, 0x3000)], _ => array, pointerSize: 8));
+    }
+
     private static ReadMemory Pages(params ulong[] readable)
     {
         var pages = readable.ToHashSet();

@@ -66,7 +66,10 @@ type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
 only a coverage of 1 means the dump holds every object byte.
 `managedHeapWalkable` says whether a heap walk still sees every object and
 reference: macOS leaves pages a process never wrote out of its dumps, such as
-the unused part of a large byte array, which costs coverage but no object.
+the unused part of a large byte array, which costs coverage but no object. A
+dump written in the middle of a garbage collection is never walkable, even when
+it holds every byte, because the collector can leave objects in a state a walk
+cannot step over.
 
 ### `rules`
 

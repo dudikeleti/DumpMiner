@@ -18,7 +18,10 @@ internal readonly record struct HeapObject(ulong Address, ulong Size, bool Refer
 
 /// <summary>What a dump holds of the managed heap.</summary>
 /// <param name="Coverage">Share of the heap's object bytes in the dump; 1 only when it holds them all.</param>
-/// <param name="Walkable">Whether every missing byte is inside the contents of an object that holds no references.</param>
+/// <param name="Walkable">
+/// Whether the heap was consistent when the dump was written and every missing byte is inside the contents of an object
+/// that holds no references.
+/// </param>
 internal readonly record struct HeapCoverageResult(double Coverage, bool Walkable);
 
 /// <summary>
@@ -50,8 +53,15 @@ internal static class HeapCoverage
         ulong total = Length(objects);
         return new HeapCoverageResult(
             Ratio(total - Length(missing), total),
-            missing.All(range => InsideContents(range, objectBefore, (ulong)reader.PointerSize)));
+            Walkable(heap.CanWalkHeap, missing, objectBefore, (ulong)reader.PointerSize));
     }
+
+    /// <summary>
+    /// Whether a heap walk sees every object and reference. A dump written in the middle of a garbage collection can hold
+    /// every byte and still have objects the walk cannot step over, so it never counts as walkable.
+    /// </summary>
+    internal static bool Walkable(bool canWalkHeap, IEnumerable<(ulong Start, ulong End)> missing, ObjectBefore objectBefore, ulong pointerSize) =>
+        canWalkHeap && missing.All(range => InsideContents(range, objectBefore, pointerSize));
 
     /// <summary>A share that is 1 only when nothing is missing, however large the heap.</summary>
     internal static double Ratio(ulong held, ulong total) =>
