@@ -19,6 +19,9 @@
   <ItemGroup Label="Corpus generator">
     <!-- The version ClrMD 4.2 depends on, so the product and the generator use the same one. -->
     <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.661903" />
+    <!-- For the generator's .NET Framework build: reference assemblies, so it builds on any OS, and System.Text.Json, which .NET has built in. -->
+    <PackageVersion Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" />
+    <PackageVersion Include="System.Text.Json" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup Label="Tests">

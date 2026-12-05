@@ -4,7 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
-using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Corpus.Scenarios;
@@ -50,7 +50,7 @@ internal static class Generator
         var selected = frameworks.Length == 0 ? available.Keys.Order(StringComparer.Ordinal).ToList() : [.. frameworks];
         foreach (string framework in selected.Where(f => !available.ContainsKey(f)))
         {
-            error.WriteLine($"Framework {framework} is not built. Available: {string.Join(", ", available.Keys)}.");
+            error.WriteLine($"Framework {framework} is not built or cannot run here. Available: {string.Join(", ", available.Keys)}.");
             return 2;
         }
 
@@ -58,9 +58,21 @@ internal static class Generator
         int failures = 0;
         foreach (string framework in selected)
         {
+            var host = available[framework];
+            var hosted = host.NetFramework ? HostedScenarios(host, timeout) : null;
             foreach (var scenario in scenarios)
             {
                 string caseId = $"{scenario.Name}.{framework}";
+                if (hosted?.Contains(scenario.Name) == false)
+                {
+                    if (scenarioNames.Length > 0)
+                    {
+                        log.WriteLine($"skip  {caseId,-36} not built for {framework}");
+                    }
+
+                    continue;
+                }
+
                 var directory = new DirectoryInfo(Path.Combine(output.FullName, caseId));
                 if (directory.Exists)
                 {
@@ -71,7 +83,7 @@ internal static class Generator
                 var stopwatch = Stopwatch.StartNew();
                 try
                 {
-                    var labels = Generate(scenario, framework, available[framework], directory, heapGigabytes, timeout);
+                    var labels = Generate(scenario, framework, host, directory, heapGigabytes, timeout);
                     labels["case"] = caseId;
                     File.WriteAllText(Path.Combine(directory.FullName, LabelsFileName), labels.ToJsonString(Indented) + Environment.NewLine);
                     long size = new FileInfo(Path.Combine(directory.FullName, DumpFileName)).Length;
@@ -91,19 +103,13 @@ internal static class Generator
     private static JsonObject Generate(
         Scenario scenario,
         string framework,
-        string assemblyPath,
+        HostBuild host,
         DirectoryInfo directory,
         double heapGigabytes,
         TimeSpan timeout)
     {
         string dumpPath = Path.Combine(directory.FullName, DumpFileName);
-        var start = new ProcessStartInfo(DotnetHost())
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        start.ArgumentList.Add(assemblyPath);
+        var start = host.StartInfo();
         start.ArgumentList.Add("scenario");
         start.ArgumentList.Add(scenario.Name);
         start.Environment[LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture);
@@ -133,12 +139,16 @@ internal static class Generator
                     throw new CorpusException($"The process exited with code {process.ExitCode} but wrote no dump. {stderr.Result}");
                 }
             }
+            else if (host.NetFramework)
+            {
+                WindowsDump.WriteFull(process, dumpPath);
+            }
             else
             {
                 TakeDump(message["pid"]!.GetValue<int>(), dumpPath, timeout);
             }
 
-            return Labels(scenario, framework, message, dumpPath);
+            return Labels(scenario, framework, message, dumpPath, host.NetFramework ? "full" : "heap");
         }
         finally
         {
@@ -200,7 +210,7 @@ internal static class Generator
         }
     }
 
-    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath)
+    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath, string dumpType)
     {
         var facts = message["facts"]?.DeepClone().AsObject() ?? [];
         return new()
@@ -220,9 +230,9 @@ internal static class Generator
             {
                 ["file"] = Path.GetFileName(dumpPath),
                 ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
-                ["type"] = "heap",
+                ["type"] = dumpType,
                 ["os"] = OSName(),
-                ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+                ["architecture"] = message["architecture"]?.GetValue<string>(),
             },
             ["runtime"] = new JsonObject
             {
@@ -237,17 +247,77 @@ internal static class Generator
         };
     }
 
-    /// <summary>Maps each target framework this tool was built for to its DumpMiner.Corpus.dll.</summary>
-    private static Dictionary<string, string> AvailableFrameworks()
+    /// <summary>Maps each target framework this tool was built for, and can run here, to its build.</summary>
+    private static Dictionary<string, HostBuild> AvailableFrameworks()
     {
         // Multi-targeted output sits in sibling folders: bin/<configuration>/<framework>/DumpMiner.Corpus.dll
         string self = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         string parent = Path.GetDirectoryName(self)!;
-        string assemblyName = Path.GetFileName(typeof(Generator).Assembly.Location);
-        return Directory.EnumerateDirectories(parent)
-            .Select(d => (Framework: Path.GetFileName(d), Assembly: Path.Combine(d, assemblyName)))
-            .Where(x => x.Framework.StartsWith("net", StringComparison.Ordinal) && File.Exists(x.Assembly))
-            .ToDictionary(x => x.Framework, x => x.Assembly, StringComparer.Ordinal);
+        string assemblyName = Path.GetFileNameWithoutExtension(typeof(Generator).Assembly.Location);
+        var builds = new Dictionary<string, HostBuild>(StringComparer.Ordinal);
+        foreach (string directory in Directory.EnumerateDirectories(parent, "net*"))
+        {
+            string dll = Path.Combine(directory, assemblyName + ".dll");
+            string exe = Path.Combine(directory, assemblyName + ".exe");
+            if (File.Exists(dll))
+            {
+                builds[Path.GetFileName(directory)] = new HostBuild(dll, NetFramework: false);
+            }
+            else if (File.Exists(exe) && OperatingSystem.IsWindows())
+            {
+                // A .NET Framework build is an .exe with no .dll beside it.
+                builds[Path.GetFileName(directory)] = new HostBuild(exe, NetFramework: true);
+            }
+        }
+
+        return builds;
+    }
+
+    /// <summary>Names of the scenarios a build hosts, from its <c>list</c> command.</summary>
+    private static HashSet<string> HostedScenarios(HostBuild host, TimeSpan timeout)
+    {
+        var start = host.StartInfo();
+        start.ArgumentList.Add("list");
+        using var process = Process.Start(start) ?? throw new CorpusException($"Could not start {host.AssemblyPath}.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(timeout))
+        {
+            process.Kill();
+            throw new CorpusException($"{host.AssemblyPath} did not list its scenarios within {timeout.TotalSeconds:F0} s.");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new CorpusException($"{host.AssemblyPath} could not list its scenarios: {errors.Result}");
+        }
+
+        return [.. output.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(line => line.Split(' ')[0])];
+    }
+
+    private static string OSName() =>
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+}
+
+/// <summary>One build of this tool: a .NET assembly that runs under the dotnet host, or a .NET Framework executable.</summary>
+/// <param name="AssemblyPath">The .NET assembly or the .NET Framework executable.</param>
+/// <param name="NetFramework">Whether this is the .NET Framework build, which is only used on Windows.</param>
+internal sealed record HostBuild(string AssemblyPath, [property: SupportedOSPlatformGuard("windows")] bool NetFramework)
+{
+    public ProcessStartInfo StartInfo()
+    {
+        var start = new ProcessStartInfo(NetFramework ? AssemblyPath : DotnetHost())
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (!NetFramework)
+        {
+            start.ArgumentList.Add(AssemblyPath);
+        }
+
+        return start;
     }
 
     private static string DotnetHost()
@@ -265,9 +335,6 @@ internal static class Generator
 
         return OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
     }
-
-    private static string OSName() =>
-        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
 }
 
 /// <summary>A corpus case could not be generated.</summary>

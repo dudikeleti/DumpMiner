@@ -43,7 +43,10 @@ sync over async, `subscribed-widgets` is not a leak. A rule that fires on them i
 it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
-and .NET 11), so every problem is captured on each supported runtime.
+and .NET 11), so every problem is captured on each supported runtime. On Windows,
+`deadlock` and `deadlock-three-way` also run on .NET Framework 4.8 (`net48`):
+that build hosts only the scenarios whose code compiles there, and `generate`
+asks it which ones with its `list` command.
 
 ## Generating
 
@@ -56,7 +59,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux.
+`list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux,
+and on Windows two .NET Framework full dumps of about 110 MB each as well.
 
 ### Large dumps
 
@@ -76,7 +80,9 @@ Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
 `createdump` as its own child, so no debugging privileges over another process
 are needed. Crash dumps are written by the runtime itself
-(`DOTNET_DbgEnableMiniDump`, heap dump).
+(`DOTNET_DbgEnableMiniDump`, heap dump). .NET Framework has no such channel, so
+its dumps are written with `MiniDumpWriteDump` from dbghelp as full-memory
+dumps, the kind `procdump -ma` writes.
 
 ## Output
 
@@ -97,8 +103,8 @@ artifacts/corpus/
 | `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
-| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`), `os`, `architecture` |
-| `runtime` | `targetFramework` and the exact runtime `version` |
+| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process |
+| `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
 
