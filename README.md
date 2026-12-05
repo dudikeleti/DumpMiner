@@ -73,9 +73,9 @@ dotnet run --project src/DumpMiner.Cli -- analyze path/to/dump
 To generate the labelled dump corpus used by the tests, see
 [corpus/README.md](corpus/README.md).
 
-`analyze` writes a report in Markdown, JSON or SARIF. So far it runs one rule,
-[DM0001](docs/rules/DM0001.md), which proves the pipeline from dump to report.
-The [command-line documentation](docs/cli.md) lists every command, exit code and
+`analyze` writes a report in Markdown, JSON or SARIF. The
+[rule index](docs/rules/README.md) lists the checks it runs. The
+[command-line documentation](docs/cli.md) lists every command, exit code and
 output format.
 `info` opens each .NET runtime in a dump with a matching DAC, from this machine or
 downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access.md).

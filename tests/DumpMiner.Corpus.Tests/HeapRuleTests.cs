@@ -1,0 +1,156 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Rules;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>Checks the heap index and the rules that read the heap against the labels and facts of every corpus dump.</summary>
+public sealed class HeapRuleTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Heap_rules_report_only_labelled_problems(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103"];
+
+        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        Assert.Equal(heapRules, report.Rules.Select(r => r.RuleId).Order());
+        var problems = report.Rules.Select(r => r.Problem).ToHashSet();
+        var expected = corpusCase.Expected.Where(f => problems.Contains(f.Problem)).ToList();
+        var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => problems.Contains(f.Problem)).ToList();
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.Problem == finding.Problem && label.IsCoveredBy(finding)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, finding => label.Problem == finding.Problem && label.IsCoveredBy(finding)));
+        Assert.All(report.Rules, run => Assert.Equal(report.Findings.Any(f => f.RuleId == run.RuleId) ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
+        AssertHeapMeasurements(corpusCase.Facts, report);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_finalizer_backlog_is_linked_to_the_blocked_finalizer_that_explains_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!corpusCase.Facts.ContainsKey("minimumQueued"))
+        {
+            return;
+        }
+
+        var report = new AnalysisRunner([new BlockedFinalizerStub(), new FinalizerBacklogRule()]).Analyze(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+
+        Finding blocked = Assert.Single(report.Findings, f => f.RuleId == BlockedFinalizerStub.Id);
+        Finding backlog = Assert.Single(report.Findings, f => f.RuleId == "DM0103");
+        Assert.Equal(FindingRole.Mechanism, backlog.Role);
+        CausalLink link = Assert.Single(report.Links);
+        Assert.Equal((blocked.Id, backlog.Id, CausalRelation.Causes), (link.From, link.To, link.Relation));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_heap_index_scans_every_thread_stack(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, heap.UnscannedStacks);
+        Assert.Contains(heap.Roots, static r => r.Kind == RootKind.Stack);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_static_root_alone_retains_what_the_scenario_built(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        JsonObject facts = corpusCase.Facts;
+        long built = facts switch
+        {
+            _ when facts["leakedCount"] is { } count => count.GetValue<long>() * facts["bytesPerInstanceAtLeast"]!.GetValue<long>(),
+            _ when (facts["capacity"] ?? facts["minimumCount"]) is { } count => count.GetValue<long>() * facts["arrayBytes"]!.GetValue<long>(),
+            _ => 0,
+        };
+        if (built == 0)
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+
+        string name = (facts["root"] ?? facts["retainedBy"])!.GetValue<string>();
+        HeapRoot root = Assert.Single(heap.Roots, r => r.Kind == RootKind.StaticField && r.Name == name);
+        Assert.True(heap.HasSingleReferrer(root.Object), $"{name} looks shared");
+        Assert.InRange(heap.RetainedBytes(root.Object), built, heap.LiveBytes);
+    }
+
+    // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
+    // numbers are checked against what each scenario built.
+    private static void AssertHeapMeasurements(JsonObject facts, AnalysisReport report)
+    {
+        double Counter(Finding finding, string name) =>
+            finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == name).Value;
+        Finding Single(string ruleId, string subject) =>
+            Assert.Single(report.Findings, f => f.RuleId == ruleId && f.Subjects.Any(s => s.Id == subject));
+        long Fact(string name) => facts[name]!.GetValue<long>();
+        bool Has(params string[] names) => names.All(facts.ContainsKey);
+
+        if (Has("leakedType", "leakedCount", "bytesPerInstanceAtLeast"))
+        {
+            Finding leak = Single("DM0100", facts["leakedType"]!.GetValue<string>());
+            Assert.Equal(Fact("leakedCount"), Counter(leak, "subscribers-referenced-only-by-event"));
+            Assert.True(Counter(leak, "retained-bytes") >= Fact("leakedCount") * Fact("bytesPerInstanceAtLeast"));
+        }
+
+        if (Has("retainedBy", "minimumCount", "arrayBytes"))
+        {
+            Finding growth = Single("DM0101", facts["retainedBy"]!.GetValue<string>());
+            Assert.True(Counter(growth, "collection-items") >= Fact("minimumCount"));
+            Assert.True(Counter(growth, "retained-bytes") >= Fact("minimumCount") * Fact("arrayBytes"));
+            Assert.DoesNotContain(report.Findings, f => f.RuleId == "DM0102");
+        }
+
+        if (Has("retainedBy", "entryCount"))
+        {
+            Assert.Equal(Fact("entryCount"), Counter(Single("DM0101", facts["retainedBy"]!.GetValue<string>()), "collection-items"));
+        }
+
+        if (Has("retainedBy", "capacity", "arrayBytes"))
+        {
+            Finding retention = Single("DM0102", facts["retainedBy"]!.GetValue<string>());
+            Assert.True(Counter(retention, "retained-bytes") >= Fact("capacity") * Fact("arrayBytes"));
+        }
+
+        if (Has("minimumQueued"))
+        {
+            Assert.True(Counter(Assert.Single(report.Findings, f => f.RuleId == "DM0103"), "finalization-queue-length") >= Fact("minimumQueued"));
+        }
+    }
+
+    private sealed class BlockedFinalizerStub : IRule
+    {
+        public const string Id = "DM0005";
+
+        public RuleDescriptor Descriptor { get; } = new()
+        {
+            Id = Id,
+            Title = "Blocked finalizer (test stub)",
+            Problem = "blocked-finalizer",
+            Cost = RuleCost.Stacks,
+            HeapAccess = HeapAccess.None,
+            Description = "Always reports a blocked finalizer thread.",
+            MessageFormat = CompositeFormat.Parse("The finalizer thread is blocked."),
+        };
+
+        public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken) =>
+            new Detected([context.CreateFinding(FindingRole.Cause, Severity.High, Confidence.High, [], [], [])]);
+    }
+}

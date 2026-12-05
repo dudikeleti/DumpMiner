@@ -51,6 +51,13 @@ public sealed class RuleContext
     /// <summary>The exception a live thread is throwing; the same instance for every rule, so it has one evidence ID.</summary>
     internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);
 
+    /// <summary>
+    /// The live objects of the managed heap, found on first use by following references from the GC roots, and
+    /// shared by all rules. Building it reads the whole live heap, so only rules of cost <see cref="RuleCost.Heap"/>
+    /// should use it.
+    /// </summary>
+    internal HeapGraph Heap => _state.Heap;
+
     /// <summary>Findings of the rules that already completed, for causal links.</summary>
     public IReadOnlyList<Finding> PriorFindings => _state.Findings;
 

@@ -1,0 +1,675 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// The live objects of the managed heap, found once per analysis and shared by every heap rule. Objects are followed
+/// from static fields, strong GC handles and the finalization queue, then from every register and stack word of a
+/// thread that holds the address of an object. For each live object it records whether more than one reference
+/// points to it, which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
+/// </summary>
+internal sealed class HeapGraph
+{
+    /// <summary>Collections and multicast delegates with fewer items are not recorded.</summary>
+    internal const int MinContainerItems = 16;
+
+    internal const string UnknownType = "(unknown type)";
+
+    private const int CancellationInterval = 4096;
+    private const int MaxPathSearch = 1_000_000;
+    private const ulong MaxStackBytes = 64 * 1024 * 1024;
+    private const int PageSize = 4096;
+    private static readonly int ContextSize = Math.Max(Unsafe.SizeOf<AMD64Context>(), Math.Max(Unsafe.SizeOf<Arm64Context>(), Unsafe.SizeOf<X86Context>()));
+
+    // References are followed this many at a time, so a huge array never floods the work stack.
+    private const int ArrayChunk = 4096;
+
+    // Retained keeps the size of every subtree at least this large, so the sizes inside a walked subtree are free.
+    private const long MinCachedSubtree = 1024 * 1024;
+    private const int MaxCachedSubtrees = 1_000_000;
+
+    private const int Unvisited = -1;
+    private const int Done = int.MaxValue;
+
+    private readonly ClrHeap _heap;
+    private readonly IDataReader _reader;
+    private readonly int _pointerSize;
+    private readonly ObjectMarks _marks;
+    private readonly ulong[] _staticSlots;
+    private readonly ulong[] _chunk = new ulong[ArrayChunk];
+    private readonly List<HeapRoot> _roots = [];
+    private readonly List<HeapDelegate> _delegates = [];
+    private readonly List<HeapCollection> _collections = [];
+    private readonly HashSet<ulong> _staticStorage = [];
+    private readonly Dictionary<ulong, Shape> _shapes = [];
+    private readonly Dictionary<ulong, HeapRetention> _retained = [];
+    private readonly Dictionary<ulong, long> _subtreeBytes = [];
+    private readonly CancellationToken _cancellationToken;
+    private ClrType? _lastType;
+    private Shape _lastShape;
+    private long _steps;
+
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken)
+    {
+        _heap = runtime.Heap;
+        _reader = runtime.DataTarget.DataReader;
+        _pointerSize = _reader.PointerSize;
+        _cancellationToken = cancellationToken;
+        _marks = new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
+
+        List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, cancellationToken)];
+        _staticSlots = [.. statics.Select(static s => s.Slot).Order()];
+        Stack<MarkFrame> pending = new();
+        foreach (HeapRoot root in statics.Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
+        {
+            Mark(root, pending);
+        }
+
+        AddStackRoots(runtime, pending);
+    }
+
+    /// <summary>Bytes of the live objects.</summary>
+    public long LiveBytes { get; private set; }
+
+    /// <summary>
+    /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
+    /// they hold is missed, and an object they share can look owned by its other referrer.
+    /// </summary>
+    internal int UnscannedStacks { get; private set; }
+
+    /// <summary>
+    /// The roots objects were first reached from, in order: static fields, strong GC handles, the finalization queue,
+    /// then thread stacks. Each live object belongs to the first root that reached it.
+    /// </summary>
+    internal IReadOnlyList<HeapRoot> Roots => _roots;
+
+    /// <summary>Live multicast delegates with at least <see cref="MinContainerItems"/> targets.</summary>
+    internal IReadOnlyList<HeapDelegate> MulticastDelegates => _delegates;
+
+    /// <summary>Live recognized collections with at least <see cref="MinContainerItems"/> items.</summary>
+    internal IReadOnlyList<HeapCollection> Collections => _collections;
+
+    /// <summary>
+    /// True when exactly one reference to the object exists: from one field or array element of a live object, from
+    /// one static field, GC handle or stack word, or from the finalization queue.
+    /// </summary>
+    internal bool HasSingleReferrer(ulong address) => _marks.IsSingle(address);
+
+    /// <summary>An array, a multicast delegate or a recognized collection: an object that holds many others.</summary>
+    internal bool IsContainer(ClrType type) => type.IsArray || ShapeOf(type) is { Delegate: not null } or { Collection: not null };
+
+    /// <summary>An array in which the runtime stores static fields; its references are the static fields themselves.</summary>
+    internal bool IsStaticStorage(ulong address) => _staticStorage.Contains(address);
+
+    internal ClrObject GetObject(ulong address) => _heap.GetObject(address);
+
+    /// <summary>
+    /// What the object keeps alive by itself: the object, and every object reachable from it through objects that
+    /// have a single referrer. Freeing the object frees at least this much; memory it shares with another owner is
+    /// not counted.
+    /// </summary>
+    internal HeapRetention Retained(ulong address)
+    {
+        if (_retained.TryGetValue(address, out HeapRetention known))
+        {
+            return known;
+        }
+
+        // Post-order walk, so each subtree's size is known when its root is left and the large ones can be kept.
+        Dictionary<ClrType, long> bytesByType = [];
+        List<OwnedFrame> stack = [new(address, Parent: -1)];
+        long total = 0;
+        while (stack.Count > 0)
+        {
+            ThrowIfCancellationDue();
+            int index = stack.Count - 1;
+            OwnedFrame frame = stack[index];
+            if (frame.Next == Done)
+            {
+                stack.RemoveAt(index);
+                if (frame.Bytes >= MinCachedSubtree && _subtreeBytes.Count < MaxCachedSubtrees)
+                {
+                    _subtreeBytes[frame.Address] = frame.Bytes;
+                }
+
+                if (frame.Parent < 0)
+                {
+                    total = frame.Bytes;
+                }
+                else
+                {
+                    CollectionsMarshal.AsSpan(stack)[frame.Parent].Bytes += frame.Bytes;
+                }
+
+                continue;
+            }
+
+            if (frame.Next == Unvisited)
+            {
+                ClrObject obj = _heap.GetObject(frame.Address);
+                if (obj.Type is not { IsFree: false } type)
+                {
+                    stack[index] = frame with { Next = Done };
+                    continue;
+                }
+
+                long size = (long)obj.Size;
+                CollectionsMarshal.GetValueRefOrAddDefault(bytesByType, type, out _) += size;
+                frame.Bytes = size;
+                if (!type.ContainsPointers)
+                {
+                    stack[index] = frame with { Next = Done };
+                    continue;
+                }
+
+                frame.Next = 0;
+                frame.References = ReferencesOf(obj, type);
+            }
+
+            ReadOnlySpan<ulong> children = NextReferences(frame.Address, ref frame.Next, frame.References, out _);
+            stack[index] = frame;
+            foreach (ulong child in children)
+            {
+                if (child != 0 && child != address && child != frame.Address && _marks.IsSingle(child))
+                {
+                    stack.Add(new(child, index));
+                }
+            }
+        }
+
+        var retention = new HeapRetention(total, bytesByType.Count == 0 ? null : bytesByType.MaxBy(static t => t.Value).Key);
+        _retained.Add(address, retention);
+        return retention;
+    }
+
+    /// <summary>The bytes <see cref="Retained"/> counts, free for any large part of a subtree already walked.</summary>
+    internal long RetainedBytes(ulong address) => _subtreeBytes.TryGetValue(address, out long bytes) ? bytes : Retained(address).Bytes;
+
+    /// <summary>
+    /// A shortest chain of references from <paramref name="from"/> to <paramref name="to"/>, both included; null when
+    /// none is found among the first million objects searched.
+    /// </summary>
+    internal IReadOnlyList<ulong>? FindPath(ulong from, ulong to)
+    {
+        Dictionary<ulong, ulong> referrers = new() { [from] = 0 };
+        Queue<ulong> pending = new([from]);
+        while (from != to && pending.TryDequeue(out ulong current))
+        {
+            ClrObject obj = _heap.GetObject(current);
+            if (obj.Type is not { ContainsPointers: true })
+            {
+                continue;
+            }
+
+            foreach (ulong child in obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true))
+            {
+                ThrowIfCancellationDue();
+                if (referrers.Count >= MaxPathSearch)
+                {
+                    return null;
+                }
+
+                if (_marks.IsReached(child) && referrers.TryAdd(child, current))
+                {
+                    if (child == to)
+                    {
+                        pending.Clear();
+                        break;
+                    }
+
+                    pending.Enqueue(child);
+                }
+            }
+        }
+
+        if (!referrers.ContainsKey(to))
+        {
+            return null;
+        }
+
+        List<ulong> path = [];
+        for (ulong step = to; step != 0; step = referrers[step])
+        {
+            path.Add(step);
+        }
+
+        path.Reverse();
+        return path;
+    }
+
+    /// <summary>The field of a non-array object that references <paramref name="target"/>; null when there is none.</summary>
+    internal ClrInstanceField? FieldTo(ulong referrer, ulong target)
+    {
+        ClrObject obj = _heap.GetObject(referrer);
+        if (obj.Type is not { IsArray: false, ContainsPointers: true })
+        {
+            return null;
+        }
+
+        foreach (ClrReference reference in obj.EnumerateReferencesWithFields(carefully: true, considerDependantHandles: false))
+        {
+            if (reference.Object.Address == target)
+            {
+                return reference.Field;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The field of <paramref name="referrer"/> that references <paramref name="target"/>, as a field subject ID
+    /// (<c>Namespace.Type.Field</c>); null for an array element or when it cannot be found.
+    /// </summary>
+    internal string? FieldId(ulong referrer, ulong target) =>
+        FieldTo(referrer, target) is { ContainingType.Name: { } type } field ? $"{type}.{FieldName(field.Name)}" : null;
+
+    /// <summary>Describes a chain of references from a root, naming the field behind each step.</summary>
+    internal ObjectPathEvidence DescribePath(HeapRoot root, IReadOnlyList<ulong> path, string title)
+    {
+        List<PathStep> steps = new(path.Count);
+        for (int i = 0; i < path.Count; i++)
+        {
+            steps.Add(new PathStep
+            {
+                Address = Hex.Address(path[i]),
+                Type = _heap.GetObjectType(path[i])?.Name ?? UnknownType,
+                Field = i == 0 ? null : FieldTo(path[i - 1], path[i]) is { } field ? FieldName(field.Name) : null,
+            });
+        }
+
+        var pathRoot = new PathRoot { Kind = root.Kind, Name = root.Name };
+        return new ObjectPathEvidence { Title = title, Root = pathRoot, Steps = steps, Signature = ClrMapping.PathSignature(pathRoot, steps) };
+    }
+
+    /// <summary>A compiler-generated backing field <c>&lt;Name&gt;k__BackingField</c> is named after its property.</summary>
+    internal static string FieldName(string? name) => name switch
+    {
+        null => "?",
+        ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
+        _ => name,
+    };
+
+    private static IEnumerable<(HeapRoot Root, ulong Slot)> StaticRoots(ClrRuntime runtime, CancellationToken cancellationToken)
+    {
+        foreach (ClrAppDomain domain in runtime.AppDomains)
+        {
+            foreach (ClrModule module in runtime.EnumerateModules())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (ClrType type in module.EnumerateTypesWithStaticFields())
+                {
+                    foreach (ClrStaticField field in type.StaticFields)
+                    {
+                        if (field.IsObjectReference && field.IsInitialized(domain) && field.ReadObject(domain) is { IsValid: true } value)
+                        {
+                            yield return (new HeapRoot(RootKind.StaticField, $"{type.Name}.{FieldName(field.Name)}", value.Address), field.GetAddress(domain));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<HeapRoot> HandleRoots(ClrRuntime runtime) =>
+        runtime.EnumerateHandles()
+            .Where(static h => h.IsStrong && h.Object.IsValid)
+            .Select(static h => new HeapRoot(RootKind.Handle, $"{HandleName(h.HandleKind)} to {h.Object.Type?.Name ?? UnknownType}", h.Object.Address));
+
+    private static IEnumerable<HeapRoot> FinalizerRoots(ClrHeap heap) =>
+        heap.EnumerateFinalizerRoots()
+            .Where(static r => r.Object.IsValid)
+            .Select(static r => new HeapRoot(RootKind.FinalizerQueue, "finalization queue", r.Object.Address));
+
+    private static string HandleName(ClrHandleKind kind) => kind switch
+    {
+        ClrHandleKind.Pinned => "pinned handle",
+        ClrHandleKind.AsyncPinned => "async pinned handle",
+        ClrHandleKind.RefCounted => "ref-counted handle",
+        ClrHandleKind.SizedRef => "sized-ref handle",
+        _ => "strong handle",
+    };
+
+    private void Mark(HeapRoot root, Stack<MarkFrame> pending)
+    {
+        if (_marks.AddReference(root.Object) != Reach.First)
+        {
+            return;
+        }
+
+        _roots.Add(root);
+
+        // A stack word can be stale, so the objects it leads to are checked before they are followed.
+        bool checkChildren = root.Kind == RootKind.Stack;
+        pending.Push(new MarkFrame(root.Object, Referrer: 0, Unvisited));
+        while (pending.TryPop(out MarkFrame frame))
+        {
+            ThrowIfCancellationDue();
+            ulong address = frame.Address;
+            if (frame.Next == Unvisited)
+            {
+                ClrObject obj = _heap.GetObject(address);
+                if (obj.Type is not { IsFree: false } type)
+                {
+                    continue;
+                }
+
+                LiveBytes += (long)obj.Size;
+                Record(obj, type, root, frame.Referrer);
+                if (!type.ContainsPointers)
+                {
+                    continue;
+                }
+
+                frame = frame with { Next = 0, References = ReferencesOf(obj, type) };
+                if (frame.References is null && HoldsStaticSlot(obj))
+                {
+                    _staticStorage.Add(address);
+                }
+            }
+
+            int next = frame.Next;
+            ReadOnlySpan<ulong> children = NextReferences(address, ref next, frame.References, out ulong firstSlot);
+            if (next != Done)
+            {
+                pending.Push(frame with { Next = next });
+            }
+
+            // The runtime stores static fields in arrays held by handles. A reference from such a slot is the static
+            // field itself, which its own root counts and follows, so it is skipped here.
+            bool storage = frame.References is null && _staticStorage.Contains(address);
+            for (int i = 0; i < children.Length; i++)
+            {
+                ulong child = children[i];
+                if (child == 0 || (storage && Array.BinarySearch(_staticSlots, firstSlot + ((ulong)i * (ulong)_pointerSize)) >= 0))
+                {
+                    continue;
+                }
+
+                // A multicast delegate refers to itself; a reference to itself does not make an object shared.
+                if (child != address && (!checkChildren || IsObject(child)) && _marks.AddReference(child) == Reach.First)
+                {
+                    pending.Push(new MarkFrame(child, address, Unvisited));
+                }
+            }
+        }
+    }
+
+    // Null for an array of references, whose elements ReadElements reads directly.
+    private IEnumerator<ulong>? ReferencesOf(ClrObject obj, ClrType type) =>
+        ShapeOf(type).ReferenceArray ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
+
+    private bool IsObject(ulong address) => _heap.GetObjectType(address) is { IsFree: false };
+
+    /// <summary>
+    /// The next references of an object, at most a chunk: the elements of an array of references from element
+    /// <paramref name="next"/>, or else the next ones <paramref name="references"/> yields. Moves
+    /// <paramref name="next"/> on, to <see cref="Done"/> after the last. The span is a shared buffer, valid until the
+    /// next call.
+    /// </summary>
+    private ReadOnlySpan<ulong> NextReferences(ulong address, ref int next, IEnumerator<ulong>? references, out ulong firstSlot)
+    {
+        if (references is null)
+        {
+            return ReadElements(_heap.GetObject(address), ref next, out firstSlot);
+        }
+
+        firstSlot = 0;
+        int count = 0;
+        while (count < ArrayChunk && references.MoveNext())
+        {
+            _chunk[count++] = references.Current;
+        }
+
+        if (count < ArrayChunk)
+        {
+            references.Dispose();
+            next = Done;
+        }
+
+        return _chunk.AsSpan(0, count);
+    }
+
+    /// <summary>
+    /// Reads the next elements of a single-dimension array of references, from element <paramref name="next"/>, and
+    /// moves <paramref name="next"/> past them (to <see cref="Done"/> after the last one).
+    /// </summary>
+    private ReadOnlySpan<ulong> ReadElements(ClrObject array, ref int next, out ulong firstSlot)
+    {
+        // A corrupted length must not send the reads past the end of the array's segment.
+        ulong data = array.Address + (ulong)(2 * _pointerSize);
+        ulong segmentEnd = _heap.GetSegmentByAddress(array.Address)?.ObjectRange.End ?? data;
+        ulong fits = segmentEnd > data ? (segmentEnd - data) / (ulong)_pointerSize : 0;
+        int length = (int)Math.Min((ulong)Math.Max(array.AsArray().Length, 0), fits);
+        int count = Math.Max(0, Math.Min(ArrayChunk, length - next));
+        firstSlot = data + ((ulong)next * (ulong)_pointerSize);
+
+        Span<ulong> values = _chunk.AsSpan(0, count);
+        Span<byte> bytes = MemoryMarshal.AsBytes(values)[..(count * _pointerSize)];
+        int read = _reader.Read(firstSlot, bytes) / _pointerSize;
+
+        // A read can stop early at the end of a memory region, so the next one starts where this one stopped. The
+        // elements after a part the dump lacks are not followed.
+        next = read == 0 || next + read >= length ? Done : next + read;
+        if (_pointerSize == sizeof(uint))
+        {
+            // Widen in place from the end, so no 4-byte value is overwritten before it is read.
+            ReadOnlySpan<uint> narrow = MemoryMarshal.Cast<byte, uint>(bytes);
+            for (int i = read - 1; i >= 0; i--)
+            {
+                values[i] = narrow[i];
+            }
+        }
+
+        return values[..read];
+    }
+
+    /// <summary>
+    /// Counts references from the registers and stack of every thread, and follows the objects only they reference.
+    /// Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for words that hold the
+    /// address of an object, from the thread's stack pointer up to its stack base, or, where the dump does not record
+    /// the base, up to the first page the dump lacks. A stale word can only make an object look shared or live, never
+    /// owned by one referrer.
+    /// </summary>
+    private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
+        byte[] context = new byte[ContextSize];
+        try
+        {
+            foreach (ClrThread thread in runtime.Threads)
+            {
+                if (!thread.IsAlive || thread.OSThreadId == 0)
+                {
+                    continue;
+                }
+
+                if (ReadRegisters(thread.OSThreadId, context) is not var (stackPointer, registers))
+                {
+                    UnscannedStacks++;
+                    continue;
+                }
+
+                string rootName = $"stack of thread {thread.ManagedThreadId}";
+                foreach (ulong register in registers)
+                {
+                    AddStackWord(register, rootName, pending);
+                }
+
+                ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
+                bool knownBase = thread.StackBase > address && thread.StackBase - address <= MaxStackBytes;
+                ulong end = knownBase ? thread.StackBase : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
+                ulong scanned = 0;
+                while (address < end)
+                {
+                    ThrowIfCancellationDue();
+                    int wanted = (int)Math.Min((ulong)buffer.Length, end - address);
+                    int read = _reader.Read(address, buffer.AsSpan(0, wanted)) / _pointerSize * _pointerSize;
+                    if (read == 0)
+                    {
+                        if (!knownBase)
+                        {
+                            break;
+                        }
+
+                        address = (address & ~(ulong)(PageSize - 1)) + PageSize;
+                        continue;
+                    }
+
+                    for (int offset = 0; offset < read; offset += _pointerSize)
+                    {
+                        ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
+                        AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending);
+                    }
+
+                    address += (ulong)read;
+                    scanned += (ulong)read;
+                }
+
+                if (scanned == 0)
+                {
+                    UnscannedStacks++;
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void AddStackWord(ulong word, string rootName, Stack<MarkFrame> pending)
+    {
+        if (_marks.IsReached(word))
+        {
+            _marks.AddReferrer(word);
+        }
+        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _))
+        {
+            Mark(new HeapRoot(RootKind.Stack, rootName, word), pending);
+        }
+    }
+
+    /// <summary>
+    /// The stack pointer and integer registers of a thread; null when the dump holds no context for the thread, or
+    /// for an architecture other than x64, Arm64 and x86.
+    /// </summary>
+    private (ulong StackPointer, ulong[] Registers)? ReadRegisters(uint osThreadId, Span<byte> context)
+    {
+        switch (_reader.Architecture)
+        {
+            case Architecture.X64 when GetContext<AMD64Context>(osThreadId, AMD64Context.Context | AMD64Context.ContextControl | AMD64Context.ContextInteger, context):
+                AMD64Context x64 = MemoryMarshal.Read<AMD64Context>(context);
+                return (x64.Rsp, [x64.Rax, x64.Rbx, x64.Rcx, x64.Rdx, x64.Rsi, x64.Rdi, x64.Rbp, x64.R8, x64.R9, x64.R10, x64.R11, x64.R12, x64.R13, x64.R14, x64.R15]);
+            case Architecture.Arm64 when GetContext<Arm64Context>(osThreadId, Arm64Context.Context | Arm64Context.ContextControl | Arm64Context.ContextInteger, context):
+                Arm64Context arm64 = MemoryMarshal.Read<Arm64Context>(context);
+                return (arm64.Sp,
+                [
+                    arm64.X0, arm64.X1, arm64.X2, arm64.X3, arm64.X4, arm64.X5, arm64.X6, arm64.X7, arm64.X8, arm64.X9, arm64.X10,
+                    arm64.X11, arm64.X12, arm64.X13, arm64.X14, arm64.X15, arm64.X16, arm64.X17, arm64.X18, arm64.X19, arm64.X20,
+                    arm64.X21, arm64.X22, arm64.X23, arm64.X24, arm64.X25, arm64.X26, arm64.X27, arm64.X28, arm64.Fp, arm64.Lr,
+                ]);
+            case Architecture.X86 when GetContext<X86Context>(osThreadId, X86Context.Context | X86Context.ContextControl | X86Context.ContextInteger, context):
+                X86Context x86 = MemoryMarshal.Read<X86Context>(context);
+                return (x86.Esp, [x86.Eax, x86.Ebx, x86.Ecx, x86.Edx, x86.Esi, x86.Edi, x86.Ebp]);
+            default:
+                return null;
+        }
+    }
+
+    private bool GetContext<T>(uint osThreadId, uint flags, Span<byte> context)
+        where T : unmanaged => _reader.GetThreadContext(osThreadId, flags, context[..Unsafe.SizeOf<T>()]);
+
+    private void Record(ClrObject obj, ClrType type, HeapRoot root, ulong referrer)
+    {
+        Shape shape = ShapeOf(type);
+        if (shape.Delegate is { } layout)
+        {
+            long invocations = ClrDelegates.InvocationCount(obj, layout);
+            if (invocations >= MinContainerItems)
+            {
+                _delegates.Add(new HeapDelegate(obj.Address, layout, invocations, root, referrer));
+            }
+        }
+        else if (shape.Collection is { } collection && ClrCollections.ReadHistory(obj, collection) is { Count: >= MinContainerItems } history)
+        {
+            _collections.Add(new HeapCollection(obj.Address, collection, history, root, referrer));
+        }
+    }
+
+    private Shape ShapeOf(ClrType type)
+    {
+        if (ReferenceEquals(type, _lastType))
+        {
+            return _lastShape;
+        }
+
+        if (!_shapes.TryGetValue(type.MethodTable, out Shape shape))
+        {
+            bool referenceArray = type is { IsArray: true, ElementType: ClrElementType.SZArray, ComponentType.IsObjectReference: true };
+            shape = new Shape(ClrDelegates.Layout(type), ClrCollections.Layout(type), referenceArray);
+            _shapes.Add(type.MethodTable, shape);
+        }
+
+        _lastType = type;
+        _lastShape = shape;
+        return shape;
+    }
+
+    private bool HoldsStaticSlot(ClrObject array)
+    {
+        int index = Array.BinarySearch(_staticSlots, array.Address);
+        int next = index >= 0 ? index : ~index;
+        return next < _staticSlots.Length && _staticSlots[next] < array.Address + array.Size;
+    }
+
+    private void ThrowIfCancellationDue()
+    {
+        if (++_steps % CancellationInterval == 0)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private readonly record struct Shape(DelegateLayout? Delegate, CollectionLayout? Collection, bool ReferenceArray);
+
+    // Next is Unvisited before the object is counted, Done after its last reference, and otherwise the next element
+    // of an array of references, or 0 while References has more to yield. OwnedFrame uses the same encoding.
+    private readonly record struct MarkFrame(ulong Address, ulong Referrer, int Next, IEnumerator<ulong>? References = null);
+
+    private record struct OwnedFrame(ulong Address, int Parent)
+    {
+        public int Next = Unvisited;
+
+        public IEnumerator<ulong>? References;
+
+        public long Bytes;
+    }
+}
+
+/// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static field.</summary>
+internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object);
+
+/// <summary>
+/// A multicast delegate with many targets, such as the backing field of a busy event. <c>Root</c> and
+/// <c>Referrer</c> are where it was first reached from; <c>Referrer</c> is 0 when the root references it.
+/// </summary>
+internal readonly record struct HeapDelegate(ulong Address, DelegateLayout Layout, long Invocations, HeapRoot Root, ulong Referrer);
+
+/// <summary>
+/// A recognized collection with many items. <c>Root</c> and <c>Referrer</c> are where it was first reached from;
+/// <c>Referrer</c> is 0 when the root references it.
+/// </summary>
+internal readonly record struct HeapCollection(ulong Address, CollectionLayout Layout, CollectionHistory History, HeapRoot Root, ulong Referrer);
+
+/// <summary>What an object keeps alive by itself.</summary>
+/// <param name="Bytes">Size of the object and of everything only it keeps alive.</param>
+/// <param name="DominantType">The type with the most bytes among them.</param>
+internal readonly record struct HeapRetention(long Bytes, ClrType? DominantType);

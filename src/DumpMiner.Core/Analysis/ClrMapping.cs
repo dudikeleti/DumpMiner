@@ -60,6 +60,26 @@ internal static class ClrMapping
         };
     }
 
+    /// <summary>
+    /// Hash of a root and of the types and fields on a reference chain, without addresses or thread IDs, so the same
+    /// ownership has the same signature in another dump.
+    /// </summary>
+    public static string PathSignature(PathRoot root, IReadOnlyList<PathStep> steps)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendLine(hash, root.Kind.ToString());
+        AppendLine(hash, root.Kind == RootKind.Stack ? string.Empty : root.Name);
+        foreach (PathStep step in steps)
+        {
+            AppendLine(hash, step.Type);
+            AppendLine(hash, step.Field ?? string.Empty);
+        }
+
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        hash.GetHashAndReset(digest);
+        return Convert.ToHexStringLower(digest[..8]);
+    }
+
     /// <summary>Maps the frames of a stack; <paramref name="signature"/>, when given, receives every frame name read.</summary>
     public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature)
     {

@@ -1,7 +1,7 @@
 # Analysis rules
 
 Each rule checks for one kind of problem and has a stable ID: a published ID
-always means the same check. Rules that only read thread stacks run before rules
+always means the same check. Cheap rules (cost `stacks`) run before the rules
 that walk the heap, so a first verdict is available early.
 
 | ID | Rule | Problem | Cost | Heap access |
@@ -13,6 +13,10 @@ that walk the heap, so a first verdict is available early.
 | [DM0005](DM0005.md) | Blocked finalizer | `blocked-finalizer` | stacks | objects |
 | [DM0006](DM0006.md) | Sync over async | `sync-over-async` | stacks | none |
 | [DM0007](DM0007.md) | Thread-pool starvation | `thread-pool-starvation` | stacks | objects |
+| [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
+| [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
+| [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
+| [DM0103](DM0103.md) | Finalization queue backlog | `finalizer-backlog` | stacks | objects |
 
 `dumpminer rules --json` lists the rules of the installed version.
 

@@ -17,5 +17,9 @@ internal static class BuiltInRules
         new BlockedFinalizerRule(),
         new SyncOverAsyncRule(),
         new ThreadPoolStarvationRule(),
+        new EventSubscriberLeakRule(),
+        new AppendOnlyCollectionRule(),
+        new LargeRetentionRule(),
+        new FinalizerBacklogRule(),
     ];
 }
