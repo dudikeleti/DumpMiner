@@ -48,6 +48,30 @@
             {
               "const": "internal-error",
               "description": "DumpMiner failed unexpectedly. This is a bug; the message says where."
+            },
+            {
+              "const": "report-unreadable",
+              "description": "The file given as a report is not an analysis report of this version."
+            },
+            {
+              "const": "ai-not-configured",
+              "description": "The model to use is not set, or its API key is missing."
+            },
+            {
+              "const": "ai-unavailable",
+              "description": "The model's endpoint could not be reached, or the model did not answer in time."
+            },
+            {
+              "const": "ai-model-not-found",
+              "description": "The endpoint does not have the requested model."
+            },
+            {
+              "const": "ai-request-failed",
+              "description": "The endpoint refused or failed the request, for example because the API key was rejected."
+            },
+            {
+              "const": "ai-answer-unusable",
+              "description": "The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for."
             }
           ]
         },

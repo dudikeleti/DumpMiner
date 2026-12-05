@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
-using System.Reflection;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
 
@@ -247,7 +246,7 @@ public sealed class AnalysisRunner
         AnalysisTiming timing) => new()
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
-            Tool = Tool,
+            Tool = ToolInfo.Current,
             Dump = dump,
             Status = status,
             Verdict = verdict,
@@ -259,10 +258,4 @@ public sealed class AnalysisRunner
         };
 
     private double Elapsed(long started) => Math.Round(_time.GetElapsedTime(started).TotalMilliseconds, 3);
-
-    private static readonly ToolInfo Tool = new()
-    {
-        Name = "DumpMiner",
-        Version = typeof(AnalysisRunner).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
-    };
 }

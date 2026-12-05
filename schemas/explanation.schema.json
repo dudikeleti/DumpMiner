@@ -1,0 +1,1782 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/explanation.schema.json",
+  "title": "DumpMiner explanation",
+  "description": "A language model's explanation of an analysis report, checked against the report's evidence. Published as a JSON Schema (schemas/explanation.schema.json); see docs/ai.md.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the explanation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "status": {
+      "description": "Whether the model answered.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "The model answered and every statement was checked."
+        },
+        {
+          "const": "failed",
+          "description": "There is no usable answer: the model could not be reached, failed, or its answer was cut off or malformed."
+        },
+        {
+          "const": "not-sent",
+          "description": "A dry run: the content was prepared but not sent."
+        }
+      ]
+    },
+    "model": {
+      "description": "The model that was asked, or would be asked in a dry run.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "The API used to reach the model.",
+          "oneOf": [
+            {
+              "const": "ollama",
+              "description": "Ollama's own API, usually a model on this machine."
+            },
+            {
+              "const": "openai",
+              "description": "The OpenAI chat API, or any service compatible with it, such as OpenRouter or a local server."
+            }
+          ]
+        },
+        "name": {
+          "description": "The model's name, as the provider knows it.",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "The endpoint, without credentials or query.",
+          "type": "string"
+        },
+        "isLocal": {
+          "description": "True when the endpoint is on this machine, so nothing left it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "endpoint",
+        "isLocal"
+      ]
+    },
+    "request": {
+      "description": "What the model was asked.",
+      "type": "object",
+      "properties": {
+        "question": {
+          "description": "The user's question; null to explain the verdict and the findings.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "findingIds": {
+          "description": "Findings the explanation focuses on; empty for all of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "includeExceptionMessages": {
+          "description": "Whether exception messages were sent. They are text from the process's memory and can contain personal data or secrets, so they are withheld unless the user asks for them.",
+          "type": "boolean"
+        },
+        "includePaths": {
+          "description": "Whether file paths in the report's text were sent as they are. They can contain user and machine names, so anything that looks like an absolute path is replaced with <path> unless the user asks for them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "question",
+        "findingIds",
+        "includeExceptionMessages",
+        "includePaths"
+      ]
+    },
+    "sent": {
+      "description": "Exactly what was sent to the model, so a person can audit what left DumpMiner.",
+      "type": "object",
+      "properties": {
+        "messages": {
+          "description": "The messages, in order.",
+          "type": "array",
+          "items": {
+            "description": "One message sent to a model.",
+            "type": "object",
+            "properties": {
+              "role": {
+                "description": "Who the message is from, in the model's terms.",
+                "oneOf": [
+                  {
+                    "const": "system",
+                    "description": "Instructions to the model."
+                  },
+                  {
+                    "const": "user",
+                    "description": "The request and the report content."
+                  }
+                ]
+              },
+              "text": {
+                "description": "The message text.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "role",
+              "text"
+            ]
+          }
+        },
+        "characters": {
+          "description": "Total characters in the messages.",
+          "type": "integer"
+        },
+        "withheldExceptionMessages": {
+          "description": "Exception messages, including those of failed rules, found in the report but not sent.",
+          "type": "integer"
+        },
+        "omittedFrames": {
+          "description": "Stack frames left out because only the innermost frames of each stack are sent.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "messages",
+        "characters",
+        "withheldExceptionMessages",
+        "omittedFrames"
+      ]
+    },
+    "statements": {
+      "description": "The model's statements in the order it wrote them, each accepted or rejected by the evidence check.",
+      "type": "array",
+      "items": {
+        "description": "One statement of a model, and whether the evidence supports it.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "What kind of statement the model says it is.",
+            "oneOf": [
+              {
+                "const": "fact",
+                "description": "Something the cited items show."
+              },
+              {
+                "const": "inference",
+                "description": "A conclusion the model draws from the cited items."
+              },
+              {
+                "const": "suggestion",
+                "description": "What to check or change next. General advice, so the code names in it are not checked."
+              }
+            ]
+          },
+          "text": {
+            "description": "The statement as the model wrote it.",
+            "type": "string"
+          },
+          "citations": {
+            "description": "IDs of the findings, evidence or rules the model cites for it.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "description": "Whether the statement passed the evidence check.",
+            "oneOf": [
+              {
+                "const": "accepted",
+                "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name, appears in what it cites."
+              },
+              {
+                "const": "rejected",
+                "description": "The check failed; show the statement as rejected, never as a fact."
+              }
+            ]
+          },
+          "rejection": {
+            "description": "Why the statement was rejected; null when it was accepted.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "code": {
+                "description": "What failed, for programs to act on.",
+                "oneOf": [
+                  {
+                    "const": "no-citation",
+                    "description": "The statement cites nothing."
+                  },
+                  {
+                    "const": "unknown-citation",
+                    "description": "The statement cites or names an ID that was not sent to the model."
+                  },
+                  {
+                    "const": "ungrounded-address",
+                    "description": "The statement names an address that is not in the items it cites."
+                  },
+                  {
+                    "const": "ungrounded-thread",
+                    "description": "The statement names a thread that is not in the items it cites."
+                  },
+                  {
+                    "const": "ungrounded-name",
+                    "description": "The statement names a type, method or module that is not in the items it cites."
+                  },
+                  {
+                    "const": "ungrounded-link",
+                    "description": "The statement contains a web or file link that is not in the items it cites."
+                  }
+                ]
+              },
+              "message": {
+                "description": "What failed, as a sentence.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "citations",
+          "status",
+          "rejection"
+        ]
+      }
+    },
+    "error": {
+      "description": "Why there is no answer; null unless the status is failed.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "code": {
+          "description": "What went wrong, for programs to act on.",
+          "oneOf": [
+            {
+              "const": "invalid-arguments",
+              "description": "The command line is not valid: an unknown option, a missing argument or a malformed value."
+            },
+            {
+              "const": "dump-not-found",
+              "description": "The dump file does not exist."
+            },
+            {
+              "const": "dump-unreadable",
+              "description": "The dump file could not be read: it is not a dump, or it is damaged or inaccessible."
+            },
+            {
+              "const": "dac-not-found",
+              "description": "The DAC file given on the command line does not exist."
+            },
+            {
+              "const": "unknown-rule",
+              "description": "A rule ID given on the command line is not a rule of this version."
+            },
+            {
+              "const": "output-not-writable",
+              "description": "The output file or folder could not be written, the output file is the dump or the DAC, or the folder to extract modules into is not empty."
+            },
+            {
+              "const": "cancelled",
+              "description": "The command was cancelled before it had a result."
+            },
+            {
+              "const": "internal-error",
+              "description": "DumpMiner failed unexpectedly. This is a bug; the message says where."
+            },
+            {
+              "const": "report-unreadable",
+              "description": "The file given as a report is not an analysis report of this version."
+            },
+            {
+              "const": "ai-not-configured",
+              "description": "The model to use is not set, or its API key is missing."
+            },
+            {
+              "const": "ai-unavailable",
+              "description": "The model's endpoint could not be reached, or the model did not answer in time."
+            },
+            {
+              "const": "ai-model-not-found",
+              "description": "The endpoint does not have the requested model."
+            },
+            {
+              "const": "ai-request-failed",
+              "description": "The endpoint refused or failed the request, for example because the API key was rejected."
+            },
+            {
+              "const": "ai-answer-unusable",
+              "description": "The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for."
+            }
+          ]
+        },
+        "message": {
+          "description": "What went wrong, as a sentence.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "What to do about it; null when there is no advice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "hint"
+      ]
+    },
+    "usage": {
+      "description": "Tokens the model reported; null when it reported none or was not asked.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "inputTokens": {
+          "description": "Tokens read; null when not reported.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outputTokens": {
+          "description": "Tokens written; null when not reported.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "inputTokens",
+        "outputTokens"
+      ]
+    },
+    "timing": {
+      "description": "How long it took. Not deterministic: ignore it when comparing explanations.",
+      "type": "object",
+      "properties": {
+        "modelMs": {
+          "description": "Time waiting for the model; null when it was not asked.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "totalMs": {
+          "description": "Time for the whole command.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "modelMs",
+        "totalMs"
+      ]
+    },
+    "report": {
+      "description": "The analysis report that was explained; the statements cite its finding, evidence and rule IDs.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "description": "Version of the report format, \"MAJOR.MINOR\". Before 1.0 a minor version may make breaking changes; from 1.0 on, minor versions only add properties and enum values.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool that wrote the report.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Tool name, DumpMiner.",
+              "type": "string"
+            },
+            "version": {
+              "description": "Tool version, including the source revision when known.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ]
+        },
+        "dump": {
+          "description": "The dump that was analysed.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "Full path of the dump.",
+              "type": "string"
+            },
+            "os": {
+              "description": "Operating system the dump was taken on.",
+              "oneOf": [
+                {
+                  "const": "windows",
+                  "description": "Windows."
+                },
+                {
+                  "const": "linux",
+                  "description": "Linux."
+                },
+                {
+                  "const": "macos",
+                  "description": "macOS."
+                }
+              ]
+            },
+            "architecture": {
+              "description": "Processor architecture of the dumped process.",
+              "type": "string"
+            },
+            "runtimes": {
+              "description": "CLR instances found in the dump; empty for a process without .NET.",
+              "type": "array",
+              "items": {
+                "description": "Summary of one CLR instance in a dump.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "description": "Kind of runtime.",
+                    "oneOf": [
+                      {
+                        "const": "core",
+                        "description": ".NET (Core), .NET 5 and later."
+                      },
+                      {
+                        "const": "framework",
+                        "description": ".NET Framework."
+                      }
+                    ]
+                  },
+                  "version": {
+                    "description": "Runtime version, or null when the dump does not reveal it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "runtimeModulePath": {
+                    "description": "Path of the runtime library as recorded in the dump.",
+                    "type": "string"
+                  },
+                  "dac": {
+                    "description": "The DAC used, or null when none could be loaded.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "path": {
+                        "description": "Full path of the DAC library.",
+                        "type": "string"
+                      },
+                      "source": {
+                        "description": "Where it was found.",
+                        "oneOf": [
+                          {
+                            "const": "user-specified",
+                            "description": "Path given by the user."
+                          },
+                          {
+                            "const": "runtime-directory",
+                            "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                          },
+                          {
+                            "const": "installed-runtime",
+                            "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                          },
+                          {
+                            "const": "symbol-cache",
+                            "description": "The symbol cache, from an earlier download or copied there by the user."
+                          },
+                          {
+                            "const": "symbol-server",
+                            "description": "Downloaded from a symbol server during this lookup."
+                          }
+                        ]
+                      },
+                      "verification": {
+                        "description": "How it was matched to the dumped runtime.",
+                        "oneOf": [
+                          {
+                            "const": "none",
+                            "description": "Not verified: the user chose the DAC."
+                          },
+                          {
+                            "const": "build-identity",
+                            "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                          },
+                          {
+                            "const": "same-version-and-commit",
+                            "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                          },
+                          {
+                            "const": "symbol-server-index",
+                            "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "source",
+                      "verification"
+                    ]
+                  },
+                  "dacNotes": {
+                    "description": "How the DAC was searched for.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "threads": {
+                    "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "managedHeapBytes": {
+                    "description": "Total size of the managed heap segments, or null.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "managedHeapCoverage": {
+                    "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "managedHeapWalkable": {
+                    "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "isServerGC": {
+                    "description": "Whether the process used server GC, or null.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "error": {
+                    "description": "Why the runtime could not be opened, or null on success.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "errorCode": {
+                    "description": "The kind of error, for programs; null on success.",
+                    "oneOf": [
+                      {
+                        "const": "cross-platform",
+                        "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                      },
+                      {
+                        "const": "cross-architecture",
+                        "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                      },
+                      {
+                        "const": "dac-not-found",
+                        "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                      },
+                      {
+                        "const": "dac-unavailable-offline",
+                        "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                      },
+                      {
+                        "const": "dac-fetch-failed",
+                        "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                      },
+                      {
+                        "const": "dac-signature-rejected",
+                        "description": "The DAC failed the Windows signature check."
+                      },
+                      {
+                        "const": "dac-load-failed",
+                        "description": "A DAC was found but the runtime could not be opened with it."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "version",
+                  "runtimeModulePath",
+                  "dac",
+                  "dacNotes",
+                  "threads",
+                  "managedHeapBytes",
+                  "managedHeapCoverage",
+                  "managedHeapWalkable",
+                  "isServerGC",
+                  "error",
+                  "errorCode"
+                ]
+              }
+            },
+            "symbolNotes": {
+              "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "path",
+            "os",
+            "architecture",
+            "runtimes",
+            "symbolNotes"
+          ]
+        },
+        "status": {
+          "description": "Whether every selected rule ran to a conclusion.",
+          "oneOf": [
+            {
+              "const": "complete",
+              "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+            },
+            {
+              "const": "partial",
+              "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+            },
+            {
+              "const": "failed",
+              "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+            }
+          ]
+        },
+        "verdict": {
+          "description": "One-sentence conclusion built from the findings by fixed templates, never by a model.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "description": "How firm the conclusion is.",
+              "oneOf": [
+                {
+                  "const": "diagnosed",
+                  "description": "A cause was found with high confidence."
+                },
+                {
+                  "const": "inconclusive",
+                  "description": "Findings exist, but none is a cause with high confidence, and the verdict names the best candidate; or there is no finding, but some rules could not rule their problem out because the dump lacks heap data, and the verdict says what is missing."
+                },
+                {
+                  "const": "no-findings",
+                  "description": "No rule found its problem, and none was inconclusive. This does not mean the process was healthy, only that the problems the rules look for were ruled out or not checked; the text says which."
+                },
+                {
+                  "const": "not-analyzed",
+                  "description": "The dump could not be analysed; the text says why."
+                }
+              ]
+            },
+            "text": {
+              "description": "The conclusion as one or two sentences.",
+              "type": "string"
+            },
+            "findingIds": {
+              "description": "The findings the verdict is built from, most important first.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "findingIds"
+          ]
+        },
+        "findings": {
+          "description": "Problems and facts the rules found, in the order the rules ran.",
+          "type": "array",
+          "items": {
+            "description": "Something a rule found in the dump.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Identifier within the report: F1, F2, ...",
+                "type": "string"
+              },
+              "ruleId": {
+                "description": "Stable ID of the rule that found it, such as DM0001.",
+                "type": "string"
+              },
+              "problem": {
+                "description": "The kind of problem, in kebab case, such as deadlock. Each rule detects one kind. New kinds are added without a schema change, so treat an unknown value as an opaque name.",
+                "type": "string"
+              },
+              "role": {
+                "description": "The part this finding plays in the story of the failure.",
+                "oneOf": [
+                  {
+                    "const": "cause",
+                    "description": "The root cause."
+                  },
+                  {
+                    "const": "mechanism",
+                    "description": "How the cause turned into the failure, such as thread-pool starvation behind a deadlock."
+                  },
+                  {
+                    "const": "symptom",
+                    "description": "What was observed, such as requests that time out."
+                  },
+                  {
+                    "const": "contributing",
+                    "description": "Made the failure worse or more likely, but did not cause it."
+                  },
+                  {
+                    "const": "separate",
+                    "description": "A real problem that is unrelated to the main failure."
+                  },
+                  {
+                    "const": "info",
+                    "description": "A fact worth knowing that is not a problem."
+                  }
+                ]
+              },
+              "severity": {
+                "description": "How much harm the problem does, independent of how sure the rule is.",
+                "oneOf": [
+                  {
+                    "const": "info",
+                    "description": "Not a problem."
+                  },
+                  {
+                    "const": "low",
+                    "description": "Minor or local impact."
+                  },
+                  {
+                    "const": "medium",
+                    "description": "Degrades the process, such as slow requests or growing memory."
+                  },
+                  {
+                    "const": "high",
+                    "description": "Breaks a significant part of the process, such as a stuck request pipeline."
+                  },
+                  {
+                    "const": "critical",
+                    "description": "The process crashed, hangs, or will run out of a resource."
+                  }
+                ]
+              },
+              "confidence": {
+                "description": "How strongly the evidence supports the finding.",
+                "oneOf": [
+                  {
+                    "const": "low",
+                    "description": "A heuristic match; other explanations are as likely."
+                  },
+                  {
+                    "const": "medium",
+                    "description": "Strong indicators, but at least one alternative explanation is not excluded."
+                  },
+                  {
+                    "const": "high",
+                    "description": "The evidence proves the finding, such as a cycle in the lock wait-for graph."
+                  }
+                ]
+              },
+              "message": {
+                "description": "The finding as a sentence, rendered from the rule's template.",
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "description": "The rendered sentence.",
+                    "type": "string"
+                  },
+                  "arguments": {
+                    "description": "The values inserted into the rule's message template, in template order.",
+                    "type": "array",
+                    "items": {
+                      "description": "A value inserted into a message template.",
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "description": "The inserted text.",
+                          "type": "string"
+                        },
+                        "evidenceId": {
+                          "description": "Evidence that shows this value, so a viewer can open it from the sentence; null when there is none.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "evidenceId"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "text",
+                  "arguments"
+                ]
+              },
+              "subjects": {
+                "description": "The threads, types, methods and objects the finding is about, in machine-readable form.",
+                "type": "array",
+                "items": {
+                  "description": "A machine-readable reference to something a finding is about.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "description": "What kind of thing the subject is.",
+                      "oneOf": [
+                        {
+                          "const": "thread",
+                          "description": "A managed thread."
+                        },
+                        {
+                          "const": "type",
+                          "description": "A type."
+                        },
+                        {
+                          "const": "method",
+                          "description": "A method."
+                        },
+                        {
+                          "const": "object",
+                          "description": "A heap object."
+                        },
+                        {
+                          "const": "field",
+                          "description": "A field, usually a static field that keeps objects alive."
+                        },
+                        {
+                          "const": "module",
+                          "description": "A loaded module."
+                        }
+                      ]
+                    },
+                    "id": {
+                      "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ]
+                }
+              },
+              "evidenceIds": {
+                "description": "Evidence that supports the finding.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "ruleId",
+              "problem",
+              "role",
+              "severity",
+              "confidence",
+              "message",
+              "subjects",
+              "evidenceIds"
+            ]
+          }
+        },
+        "links": {
+          "description": "Cause-and-effect links between findings.",
+          "type": "array",
+          "items": {
+            "description": "A cause-and-effect link between two findings.",
+            "type": "object",
+            "properties": {
+              "from": {
+                "description": "ID of the finding the link starts at.",
+                "type": "string"
+              },
+              "to": {
+                "description": "ID of the finding the link points to.",
+                "type": "string"
+              },
+              "relation": {
+                "description": "How the first finding affects the second.",
+                "oneOf": [
+                  {
+                    "const": "causes",
+                    "description": "The first finding causes the second."
+                  },
+                  {
+                    "const": "contributes-to",
+                    "description": "The first finding makes the second worse or more likely."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "relation"
+            ]
+          }
+        },
+        "evidence": {
+          "description": "Evidence cited by findings, rule results and message arguments, keyed by evidence ID (E1, E2, ...).",
+          "type": "object",
+          "additionalProperties": {
+            "description": "Data from the dump that supports a finding, in a form a viewer can render. New kinds may be added; a consumer that does not know a kind should show its title.",
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "anyOf": [
+              {
+                "description": "Threads whose stacks are identical, with that stack. A single thread's stack is a group of one.",
+                "properties": {
+                  "kind": {
+                    "const": "thread-group"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "stackSignature": {
+                    "description": "Hash of the stack's frame names, without addresses, so the same stack has the same signature in another dump of the same code.",
+                    "type": "string"
+                  },
+                  "threads": {
+                    "description": "The threads in the group.",
+                    "type": "array",
+                    "items": {
+                      "description": "A reference to a managed thread.",
+                      "type": "object",
+                      "properties": {
+                        "managedThreadId": {
+                          "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                          "type": "integer"
+                        },
+                        "osThreadId": {
+                          "description": "The operating system thread ID; 0 when the thread has none.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "managedThreadId",
+                        "osThreadId"
+                      ]
+                    }
+                  },
+                  "frames": {
+                    "description": "The shared stack, innermost frame first; at most the innermost 256 frames.",
+                    "type": "array",
+                    "items": {
+                      "description": "One frame of a stack.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "description": "What kind of frame it is.",
+                          "oneOf": [
+                            {
+                              "const": "managed",
+                              "description": "A managed method."
+                            },
+                            {
+                              "const": "runtime",
+                              "description": "A transition frame of the runtime, such as a call into native code."
+                            }
+                          ]
+                        },
+                        "name": {
+                          "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
+                          "type": "string"
+                        },
+                        "module": {
+                          "description": "File name of the module that contains the method; null for runtime frames.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "instructionPointer": {
+                          "description": "Address of the next instruction to run in the frame.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name",
+                        "module",
+                        "instructionPointer"
+                      ]
+                    }
+                  },
+                  "frameCount": {
+                    "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                    "type": "integer"
+                  },
+                  "frameCountIsLowerBound": {
+                    "description": "True when reading stopped at 4096 frames, as in runaway recursion or a corrupt stack: the stack is deeper than FrameCount, and StackSignature covers only the frames read.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "stackSignature",
+                  "threads",
+                  "frames",
+                  "frameCount",
+                  "frameCountIsLowerBound"
+                ]
+              },
+              {
+                "description": "A managed exception and the thread it was thrown on.",
+                "properties": {
+                  "kind": {
+                    "const": "exception"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "thread": {
+                    "description": "The thread the exception was thrown on; null when it is not known.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "managedThreadId": {
+                        "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                        "type": "integer"
+                      },
+                      "osThreadId": {
+                        "description": "The operating system thread ID; 0 when the thread has none.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "managedThreadId",
+                      "osThreadId"
+                    ]
+                  },
+                  "exception": {
+                    "description": "The exception.",
+                    "type": "object",
+                    "properties": {
+                      "address": {
+                        "description": "Address of the exception object.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "Full name of the exception type.",
+                        "type": "string"
+                      },
+                      "message": {
+                        "description": "The exception message; null when the dump does not contain it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "hResult": {
+                        "description": "The exception's HRESULT.",
+                        "type": "integer"
+                      },
+                      "frames": {
+                        "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+                        "type": "array",
+                        "items": {
+                          "description": "One frame of a stack.",
+                          "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/0/properties/frames/items"
+                        }
+                      },
+                      "frameCount": {
+                        "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                        "type": "integer"
+                      },
+                      "frameCountIsLowerBound": {
+                        "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+                        "type": "boolean"
+                      },
+                      "innerException": {
+                        "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "address": {
+                            "description": "Address of the exception object.",
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "Full name of the exception type.",
+                            "type": "string"
+                          },
+                          "message": {
+                            "description": "The exception message; null when the dump does not contain it.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "hResult": {
+                            "description": "The exception's HRESULT.",
+                            "type": "integer"
+                          },
+                          "frames": {
+                            "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+                            "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/frames"
+                          },
+                          "frameCount": {
+                            "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+                            "type": "integer"
+                          },
+                          "frameCountIsLowerBound": {
+                            "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+                            "type": "boolean"
+                          },
+                          "innerException": {
+                            "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+                            "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/innerException"
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "type",
+                          "message",
+                          "hResult",
+                          "frames",
+                          "frameCount",
+                          "frameCountIsLowerBound",
+                          "innerException"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "type",
+                      "message",
+                      "hResult",
+                      "frames",
+                      "frameCount",
+                      "frameCountIsLowerBound",
+                      "innerException"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "thread",
+                  "exception"
+                ]
+              },
+              {
+                "description": "Locks, who owns them and who waits for them.",
+                "properties": {
+                  "kind": {
+                    "const": "lock-table"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "locks": {
+                    "description": "The locks.",
+                    "type": "array",
+                    "items": {
+                      "description": "One lock in a lock table.",
+                      "type": "object",
+                      "properties": {
+                        "lockObject": {
+                          "description": "The object that is locked, or the lock object itself.",
+                          "type": "object",
+                          "properties": {
+                            "address": {
+                              "description": "The object's address.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "Full name of the object's type.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "address",
+                            "type"
+                          ]
+                        },
+                        "kind": {
+                          "description": "How the lock is implemented.",
+                          "oneOf": [
+                            {
+                              "const": "sync-block",
+                              "description": "A monitor (lock statement) inflated to a sync block, as on .NET 10 and earlier."
+                            },
+                            {
+                              "const": "threading-lock",
+                              "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
+                            }
+                          ]
+                        },
+                        "owner": {
+                          "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "managedThreadId": {
+                              "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                              "type": "integer"
+                            },
+                            "osThreadId": {
+                              "description": "The operating system thread ID; 0 when the thread has none.",
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "managedThreadId",
+                            "osThreadId"
+                          ]
+                        },
+                        "waiters": {
+                          "description": "Threads waiting to acquire the lock.",
+                          "type": "array",
+                          "items": {
+                            "description": "A reference to a managed thread.",
+                            "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/0/properties/threads/items"
+                          }
+                        }
+                      },
+                      "required": [
+                        "lockObject",
+                        "kind",
+                        "owner",
+                        "waiters"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "locks"
+                ]
+              },
+              {
+                "description": "A chain of references from a GC root to an object, which shows why the object is alive.",
+                "properties": {
+                  "kind": {
+                    "const": "object-path"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "root": {
+                    "description": "The root the chain starts at.",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "description": "What kind of root it is.",
+                        "oneOf": [
+                          {
+                            "const": "stack",
+                            "description": "A local variable or argument on a thread's stack."
+                          },
+                          {
+                            "const": "static-field",
+                            "description": "A static field."
+                          },
+                          {
+                            "const": "handle",
+                            "description": "A GC handle, such as a strong or pinned handle."
+                          },
+                          {
+                            "const": "finalizer-queue",
+                            "description": "The finalization queue."
+                          },
+                          {
+                            "const": "other",
+                            "description": "Any other root."
+                          }
+                        ]
+                      },
+                      "name": {
+                        "description": "The root in words, such as a static field name or \"local in thread 4\".",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name"
+                    ]
+                  },
+                  "steps": {
+                    "description": "The objects on the chain, from the root to the target.",
+                    "type": "array",
+                    "items": {
+                      "description": "One object on a reference chain.",
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "description": "The object's address.",
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "Full name of the object's type.",
+                          "type": "string"
+                        },
+                        "field": {
+                          "description": "The field of the previous object (or of the root) that references this object; null when not known.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "type",
+                        "field"
+                      ]
+                    }
+                  },
+                  "signature": {
+                    "description": "Hash of the root and of the types and fields on the chain, without addresses. It is the same for the same ownership in another dump, which makes it the key for comparing dumps.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "root",
+                  "steps",
+                  "signature"
+                ]
+              },
+              {
+                "description": "A single measured value, such as the length of the finalization queue.",
+                "properties": {
+                  "kind": {
+                    "const": "counter"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Machine-readable name of the counter, in kebab case.",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "The value.",
+                    "type": "number"
+                  },
+                  "unit": {
+                    "description": "The unit of Value.",
+                    "oneOf": [
+                      {
+                        "const": "count",
+                        "description": "A number of items."
+                      },
+                      {
+                        "const": "bytes",
+                        "description": "Bytes."
+                      },
+                      {
+                        "const": "milliseconds",
+                        "description": "Milliseconds."
+                      },
+                      {
+                        "const": "percent",
+                        "description": "A percentage from 0 to 100."
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "name",
+                  "value",
+                  "unit"
+                ]
+              },
+              {
+                "description": "The state of the garbage-collected heap.",
+                "properties": {
+                  "kind": {
+                    "const": "gc-state"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "isServerGC": {
+                    "description": "Whether the process used server GC.",
+                    "type": "boolean"
+                  },
+                  "heapCount": {
+                    "description": "Number of GC heaps: one for workstation GC, usually one per core for server GC.",
+                    "type": "integer"
+                  },
+                  "generations": {
+                    "description": "Size of each generation, summed over all heaps.",
+                    "type": "array",
+                    "items": {
+                      "description": "The size of one generation of the GC heap.",
+                      "type": "object",
+                      "properties": {
+                        "generation": {
+                          "description": "The generation.",
+                          "oneOf": [
+                            {
+                              "const": "gen0",
+                              "description": "Generation 0."
+                            },
+                            {
+                              "const": "gen1",
+                              "description": "Generation 1."
+                            },
+                            {
+                              "const": "gen2",
+                              "description": "Generation 2."
+                            },
+                            {
+                              "const": "loh",
+                              "description": "The large object heap."
+                            },
+                            {
+                              "const": "poh",
+                              "description": "The pinned object heap."
+                            },
+                            {
+                              "const": "frozen",
+                              "description": "Frozen segments, such as string literals that are never collected."
+                            }
+                          ]
+                        },
+                        "sizeBytes": {
+                          "description": "Bytes occupied by objects in the generation.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "generation",
+                        "sizeBytes"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "isServerGC",
+                  "heapCount",
+                  "generations"
+                ]
+              },
+              {
+                "description": "The crash the dump file says it was written for.",
+                "properties": {
+                  "kind": {
+                    "const": "crash"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "osThreadId": {
+                    "description": "OS ID of the thread the dump was written for.",
+                    "type": "integer"
+                  },
+                  "signal": {
+                    "description": "The signal that ended the process, from an ELF core; null for a minidump.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "exceptionCode": {
+                    "description": "The code of the minidump's exception record, in hex, such as \"0xe0434352\"; null for an ELF core.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "osThreadId",
+                  "signal",
+                  "exceptionCode"
+                ]
+              }
+            ]
+          }
+        },
+        "rules": {
+          "description": "One entry per selected rule, including rules that ruled their problem out.",
+          "type": "array",
+          "items": {
+            "description": "What one rule concluded about a dump.",
+            "type": "object",
+            "properties": {
+              "ruleId": {
+                "description": "Stable rule ID, such as DM0001.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Short name of the rule.",
+                "type": "string"
+              },
+              "problem": {
+                "description": "The kind of problem the rule detects, in kebab case.",
+                "type": "string"
+              },
+              "cost": {
+                "description": "How much of the dump the rule has to read.",
+                "oneOf": [
+                  {
+                    "const": "stacks",
+                    "description": "Reads runtime state and thread stacks; seconds even on large dumps."
+                  },
+                  {
+                    "const": "heap",
+                    "description": "Walks the managed heap; grows with the number of objects."
+                  }
+                ]
+              },
+              "helpUri": {
+                "description": "Documentation of the rule: what it detects, its evidence, and how to fix the problem.",
+                "type": "string",
+                "format": "uri"
+              },
+              "outcome": {
+                "description": "What the rule concluded.",
+                "oneOf": [
+                  {
+                    "const": "found",
+                    "description": "The rule found its problem and reported findings."
+                  },
+                  {
+                    "const": "ruled-out",
+                    "description": "The rule looked for its problem and showed that it is not present."
+                  },
+                  {
+                    "const": "not-applicable",
+                    "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+                  },
+                  {
+                    "const": "inconclusive",
+                    "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+                  },
+                  {
+                    "const": "failed",
+                    "description": "The rule threw an error; its problem is neither confirmed nor ruled out."
+                  },
+                  {
+                    "const": "skipped",
+                    "description": "The rule was not run: its cost is above the limit the caller set, or no runtime could be opened."
+                  },
+                  {
+                    "const": "cancelled",
+                    "description": "The analysis was cancelled before the rule finished."
+                  }
+                ]
+              },
+              "message": {
+                "description": "Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped or was cancelled; null when the rule found its problem.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reasonCode": {
+                "description": "Why the rule was skipped or could not decide, for programs; null for the other outcomes.",
+                "oneOf": [
+                  {
+                    "const": "cost-limit",
+                    "description": "The rule's cost is above the limit the caller set."
+                  },
+                  {
+                    "const": "no-runtime",
+                    "description": "No .NET runtime in the dump could be opened."
+                  },
+                  {
+                    "const": "heap-not-in-dump",
+                    "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+                  },
+                  {
+                    "const": "heap-contents-partial",
+                    "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written, which macOS dumps leave out."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "findingIds": {
+                "description": "Findings the rule reported.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidenceIds": {
+                "description": "Evidence for the outcome, such as what a rule examined before it ruled its problem out.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "subjects": {
+                "description": "What the rule examined, when it ruled its problem out.",
+                "type": "array",
+                "items": {
+                  "description": "A machine-readable reference to something a finding is about.",
+                  "$ref": "#/properties/report/properties/findings/items/properties/subjects/items"
+                }
+              }
+            },
+            "required": [
+              "ruleId",
+              "title",
+              "problem",
+              "cost",
+              "helpUri",
+              "outcome",
+              "message",
+              "reasonCode",
+              "findingIds",
+              "evidenceIds",
+              "subjects"
+            ]
+          }
+        },
+        "timing": {
+          "description": "How long the analysis took. Not deterministic: ignore it when comparing reports.",
+          "type": "object",
+          "properties": {
+            "openMs": {
+              "description": "Time to open the dump and its runtime.",
+              "type": "number"
+            },
+            "firstFindingMs": {
+              "description": "Time until the first finding was reported; null when there is none.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "firstVerdictMs": {
+              "description": "Time until the first verdict, at the end of the first stage of rules that ran; null when no stage completed.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "totalMs": {
+              "description": "Time for the whole analysis.",
+              "type": "number"
+            },
+            "ruleMs": {
+              "description": "Time each rule took, keyed by rule ID; rules that did not run are not listed.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "openMs",
+            "firstFindingMs",
+            "firstVerdictMs",
+            "totalMs",
+            "ruleMs"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "tool",
+        "dump",
+        "status",
+        "verdict",
+        "findings",
+        "links",
+        "evidence",
+        "rules",
+        "timing"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "status",
+    "model",
+    "request",
+    "sent",
+    "statements",
+    "error",
+    "usage",
+    "timing",
+    "report"
+  ]
+}

@@ -32,8 +32,11 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Modules.ModuleReport"/>.</summary>
     public static PublishedSchema ModuleReport { get; } = new("module-report", "DumpMiner module report", typeof(Modules.ModuleReport));
 
+    /// <summary>The schema of <see cref="Analysis.Explanation"/>.</summary>
+    public static PublishedSchema Explanation { get; } = new("explanation", "DumpMiner explanation", typeof(Explanation));
+
     /// <summary>All published schemas.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation];
 
     /// <summary>Short name, such as <c>analysis-report</c>; the file is <c>schemas/{Name}.schema.json</c>.</summary>
     public string Name { get; }

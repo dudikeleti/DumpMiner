@@ -10,18 +10,28 @@ distributed and are not listed.
 | Microsoft.Diagnostics.NETCore.Client | 0.2.661903 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
 | System.CommandLine | 3.0.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
 | Microsoft.Bcl.AsyncInterfaces | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
-| System.Memory.Data | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
+| System.Memory.Data | 10.0.10 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
 | System.Security.Cryptography.ProtectedData | 4.5.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/corefx |
 | Azure.Core | 1.53.0 | MIT | Microsoft Corporation | https://github.com/Azure/azure-sdk-for-net |
 | Azure.Identity | 1.21.0 | MIT | Microsoft Corporation | https://github.com/Azure/azure-sdk-for-net |
-| System.ClientModel | 1.10.0 | MIT | Microsoft Corporation | https://github.com/Azure/azure-sdk-for-net |
+| System.ClientModel | 1.16.0 | MIT | Microsoft Corporation | https://github.com/Azure/azure-sdk-for-net |
 | Microsoft.Identity.Client | 4.83.1 | MIT | Microsoft Corporation | https://github.com/AzureAD/microsoft-authentication-library-for-dotnet |
 | Microsoft.Identity.Client.Extensions.Msal | 4.83.1 | MIT | Microsoft Corporation | https://github.com/AzureAD/microsoft-authentication-library-for-dotnet |
 | Microsoft.IdentityModel.Abstractions | 8.14.0 | MIT | Microsoft Corporation | https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet |
 | Microsoft.Security.AntiSSRF | 1.0.0 | MIT | Microsoft Corporation | https://github.com/microsoft/AntiSSRF |
+| Microsoft.Extensions.AI | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| Microsoft.Extensions.AI.Abstractions | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| Microsoft.Extensions.AI.OpenAI | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
+| System.Numerics.Tensors | 11.0.0 | MIT | Microsoft Corporation | https://github.com/dotnet/dotnet |
+| OpenAI | 2.15.0 | MIT | OpenAI | https://github.com/openai/openai-dotnet |
+| OllamaSharp | 5.5.2 | MIT | Andreas Wäscher | https://github.com/awaescher/OllamaSharp |
 
 The Azure and identity packages are dependencies of ClrMD, which uses them to
 authenticate to private symbol servers.
+
+Microsoft.Extensions.AI, OpenAI and OllamaSharp are used by `dumpminer explain`
+to talk to a language model; System.Numerics.Tensors is a dependency of
+Microsoft.Extensions.AI.
 
 When a dependency changes, this file must be updated in the same pull request.
 

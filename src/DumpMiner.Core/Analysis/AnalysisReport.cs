@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
 using DumpMiner.Serialization;
@@ -58,6 +59,13 @@ public sealed record ToolInfo
 
     /// <summary>Tool version, including the source revision when known.</summary>
     public required string Version { get; init; }
+
+    /// <summary>This build of DumpMiner.</summary>
+    public static ToolInfo Current { get; } = new()
+    {
+        Name = "DumpMiner",
+        Version = typeof(ToolInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
+    };
 }
 
 /// <summary>Whether an analysis covered everything that was asked of it.</summary>

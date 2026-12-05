@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -20,7 +21,7 @@ namespace DumpMiner.Cli;
 /// output and diagnostics to standard error. With JSON output, an error is also written to standard output as an
 /// <see cref="ErrorReport"/>, so a program always gets JSON.
 /// </summary>
-internal sealed class CliApp
+internal sealed partial class CliApp
 {
     /// <summary>Exit code when the command ran and its result is complete.</summary>
     public const int Success = 0;
@@ -51,18 +52,24 @@ internal sealed class CliApp
     private readonly TextWriter _output;
     private readonly TextWriter _error;
     private readonly CancellationToken _cancellationToken;
+    private readonly Func<string, string?> _environment;
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
 
-    private CliApp(TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    private CliApp(TextWriter output, TextWriter error, Func<string, string?> environment, CancellationToken cancellationToken)
     {
         _output = output;
         _error = error;
+        _environment = environment;
         _cancellationToken = cancellationToken;
     }
 
     /// <summary>Runs the command line; <paramref name="cancellationToken"/> stops an analysis, which still writes its report.</summary>
     public static int Run(string[] args, TextWriter output, TextWriter error, CancellationToken cancellationToken = default) =>
-        new CliApp(output, error, cancellationToken).Run(args);
+        Run(args, output, error, Environment.GetEnvironmentVariable, cancellationToken);
+
+    /// <summary>Runs the command line with the environment variables that <paramref name="environment"/> reads.</summary>
+    public static int Run(string[] args, TextWriter output, TextWriter error, Func<string, string?> environment, CancellationToken cancellationToken) =>
+        new CliApp(output, error, environment, cancellationToken).Run(args);
 
     private int Run(string[] args)
     {
@@ -181,10 +188,12 @@ internal sealed class CliApp
             };
         }
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, info, modules, rules, schema };
+        ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema };
         ParseResult parsed = root.Parse(args);
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption)
-            || parsed.GetResult(formatOption) is { Implicit: false } format && !format.Errors.Any() && parsed.GetValue(formatOption) is JsonFormat or Sarif;
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json)
+            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format);
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
@@ -209,6 +218,9 @@ internal sealed class CliApp
     }
 
     private static bool Given(ParseResult parsed, Option<bool> option) => parsed.GetResult(option) is { Implicit: false } && parsed.GetValue(option);
+
+    private static bool GivenMachineFormat(ParseResult parsed, Option<string> format) =>
+        parsed.GetResult(format) is { Implicit: false } result && !result.Errors.Any() && parsed.GetValue(format) is JsonFormat or Sarif;
 
     private int Info(FileInfo dump, DumpOpenOptions options, bool json)
     {
@@ -264,7 +276,38 @@ internal sealed class CliApp
             RuleIds = ruleIds.Length == 0 ? null : ruleIds.ToHashSet(StringComparer.Ordinal),
             MaxCost = maxCost,
         };
-        AnalysisReport? report = null;
+        if (!TryAnalyze(dump, analysis, json, out AnalysisReport? report, out int notAnalyzed))
+        {
+            return notAnalyzed;
+        }
+
+        string text = format switch
+        {
+            JsonFormat => JsonSerializer.Serialize(report, Json.AnalysisReport),
+            Sarif => ToSarif(report),
+            _ => ToMarkdown(report, MarkdownReportWriter.Write),
+        };
+        if (output is null)
+        {
+            _output.WriteLine(text);
+        }
+        else
+        {
+            if (WriteFile(output, text) is { } failure)
+            {
+                return Fail(ErrorCode.OutputNotWritable, $"Cannot write {output.FullName}: {failure}", null, json);
+            }
+
+            _error.WriteLine($"{report.Verdict.Text} Report written to {output.FullName}.");
+        }
+
+        return report.Status == AnalysisStatus.Complete ? Success : Incomplete;
+    }
+
+    private bool TryAnalyze(FileInfo dump, AnalysisOptions analysis, bool json, [NotNullWhen(true)] out AnalysisReport? report, out int exitCode)
+    {
+        report = null;
+        exitCode = Success;
         try
         {
             foreach (AnalysisUpdate update in _runner.Run(dump.FullName, analysis, _cancellationToken))
@@ -282,35 +325,11 @@ internal sealed class CliApp
         }
         catch (Exception ex) when (IsOpenFailure(ex))
         {
-            return OpenFailed(dump, ex, json);
+            exitCode = OpenFailed(dump, ex, json);
+            return false;
         }
 
-        if (report is null)
-        {
-            throw new InvalidOperationException("The analysis ended without a report.");
-        }
-
-        string text = format switch
-        {
-            JsonFormat => JsonSerializer.Serialize(report, Json.AnalysisReport),
-            Sarif => ToSarif(report),
-            _ => ToMarkdown(report),
-        };
-        if (output is null)
-        {
-            _output.WriteLine(text);
-        }
-        else
-        {
-            if (WriteFile(output, text) is { } failure)
-            {
-                return Fail(ErrorCode.OutputNotWritable, $"Cannot write {output.FullName}: {failure}", null, json);
-            }
-
-            _error.WriteLine($"{report.Verdict.Text} Report written to {output.FullName}.");
-        }
-
-        return report.Status == AnalysisStatus.Complete ? Success : Incomplete;
+        return report is null ? throw new InvalidOperationException("The analysis ended without a report.") : true;
     }
 
     private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool json)
@@ -421,10 +440,10 @@ internal sealed class CliApp
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
-    private static string ToMarkdown(AnalysisReport report)
+    private static string ToMarkdown<T>(T document, Action<T, TextWriter> write)
     {
         using var writer = new StringWriter(CultureInfo.InvariantCulture);
-        MarkdownReportWriter.Write(report, writer);
+        write(document, writer);
         return writer.ToString().TrimEnd();
     }
 

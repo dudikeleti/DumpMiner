@@ -1,0 +1,228 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Reflection;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using DumpMiner.AI;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Tests.Analysis;
+
+namespace DumpMiner.Tests.AI;
+
+public sealed class GroundingContextTests
+{
+    private static readonly ExplanationRequest All = new() { FindingIds = [], IncludeExceptionMessages = false, IncludePaths = false };
+
+    [Fact]
+    public void Paths_never_leave_even_inside_free_text()
+    {
+        string json = GroundingContext.Build(ReportWithPaths(), All).Json;
+
+        Assert.DoesNotContain("Jane", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("jane", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("shop.dmp", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("Program Files", json, StringComparison.Ordinal);
+        Assert.DoesNotContain(@"\\build", json, StringComparison.Ordinal);
+        Assert.Contains("Could not load <path>", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Paths_in_text_are_sent_only_when_asked_for()
+    {
+        string json = GroundingContext.Build(ReportWithPaths(), All with { IncludePaths = true }).Json;
+
+        Assert.Contains("/home/jane/.dotnet/dac.so", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("<path>", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("shop.dmp", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("Program Files", json, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(@"Cannot open C:\Users\Jane Doe\x.dmp", "Cannot open <path>")]
+    [InlineData(@"Cannot open \\server\share\x.dmp", "Cannot open <path>")]
+    [InlineData("Cannot open /home/jane/x.dmp: denied", "Cannot open <path> denied")]
+    [InlineData("See https://example.com/a/b for help", "See https://example.com/a/b for help")]
+    [InlineData("read and/or write", "read and/or write")]
+    [InlineData("Shop.Orders+<Run>d__1.MoveNext", "Shop.Orders+<Run>d__1.MoveNext")]
+    [InlineData("Loaded file:///home/jdoe/app/Shop.dll", "Loaded <path>")]
+    [InlineData("Share //server/share/jdoe/x.dmp", "Share <path>")]
+    [InlineData("path:/home/jdoe/x.so", "path:<path>")]
+    [InlineData("Load ~jdoe/app/x.dll now", "Load <path> now")]
+    [InlineData(@"x_C:\Users\jdoe\a", "x_<path>")]
+    [InlineData("Cannot open /home/Jane Doe/app/x.so", "Cannot open <path>")]
+    [InlineData("// not a path", "// not a path")]
+    public void Absolute_paths_are_replaced(string text, string expected) =>
+        Assert.Equal(expected, GroundingContext.WithoutPaths(text));
+
+    [Fact]
+    public void Exception_messages_are_withheld_unless_asked_for()
+    {
+        AnalysisReport report = SampleReport.Create();
+
+        GroundingContext withheld = GroundingContext.Build(report, All);
+        GroundingContext included = GroundingContext.Build(report, All with { IncludeExceptionMessages = true });
+
+        Assert.DoesNotContain("Cache is full.", withheld.Json, StringComparison.Ordinal);
+        Assert.Contains("\"messageWithheld\":true", withheld.Json, StringComparison.Ordinal);
+        Assert.Equal(2, withheld.WithheldExceptionMessages);
+        Assert.Contains("Cache is full.", included.Json, StringComparison.Ordinal);
+        Assert.Equal(0, included.WithheldExceptionMessages);
+    }
+
+    [Fact]
+    public void Only_the_innermost_frames_of_a_stack_are_sent()
+    {
+        Frame[] frames = [.. Enumerable.Range(0, 20).Select(i => new Frame { Kind = FrameKind.Managed, Name = $"Shop.Deep.Level{i}", Module = "Shop.dll", InstructionPointer = "0x1" })];
+        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport report = sample with
+        {
+            Evidence = new Dictionary<string, Evidence>(sample.Evidence) { ["E1"] = ((ThreadGroupEvidence)sample.Evidence["E1"]) with { Frames = frames, FrameCount = 20 } },
+        };
+
+        GroundingContext context = GroundingContext.Build(report, All);
+
+        JsonArray sent = JsonNode.Parse(context.Json)!["evidence"]!["E1"]!["frames"]!.AsArray();
+        Assert.Equal(GroundingContext.FramesPerStack, sent.Count);
+        Assert.Equal("Shop.Deep.Level0 (Shop.dll)", sent[0]!.GetValue<string>());
+        Assert.Equal(20 - GroundingContext.FramesPerStack, context.OmittedFrames);
+        Assert.DoesNotContain("instructionPointer", context.Json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Message_of_a_failed_rule_is_withheld_unless_asked_for()
+    {
+        AnalysisReport report = SampleReport.Create();
+
+        GroundingContext withheld = GroundingContext.Build(report, All);
+        GroundingContext included = GroundingContext.Build(report, All with { IncludeExceptionMessages = true });
+
+        Assert.DoesNotContain("the stack could not be read", withheld.Json, StringComparison.Ordinal);
+        Assert.Contains("InvalidOperationException: (message withheld)", withheld.Json, StringComparison.Ordinal);
+        Assert.Equal(2, withheld.WithheldExceptionMessages);
+        Assert.Contains("the stack could not be read", included.Json, StringComparison.Ordinal);
+        Assert.Equal(0, included.WithheldExceptionMessages);
+    }
+
+    // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
+    [Fact]
+    public void Only_reviewed_properties_are_sent()
+    {
+        string[] reviewed =
+        [
+            "address", "architecture", "confidence", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
+            "field", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
+            "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
+            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "os", "osThreadId", "outcome",
+            "owner", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
+            "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "type", "unit", "value", "verdict",
+            "version", "waiters",
+        ];
+        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E7"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
+            },
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9009", FindingIds = [], EvidenceIds = ["E7"] }],
+        };
+        Assert.Equal(
+            typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
+            report.Evidence.Values.Select(e => e.GetType()).Distinct().OrderBy(t => t.Name));
+        var sent = new SortedSet<string>(StringComparer.Ordinal);
+
+        foreach (bool include in (bool[])[false, true])
+        {
+            Collect(JsonNode.Parse(GroundingContext.Build(report, All with { IncludeExceptionMessages = include }).Json), sent);
+        }
+
+        Assert.Equal(reviewed.Order(StringComparer.Ordinal), sent);
+
+        static void Collect(JsonNode? node, SortedSet<string> names, bool keysAreIds = false)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var (key, child) in obj)
+                    {
+                        if (!keysAreIds)
+                        {
+                            names.Add(key);
+                        }
+
+                        Collect(child, names, keysAreIds: key == "evidence" && !keysAreIds);
+                    }
+
+                    break;
+                case JsonArray array:
+                    foreach (JsonNode? child in array)
+                    {
+                        Collect(child, names);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    [Fact]
+    public void Every_evidence_kind_has_an_explicit_projection()
+    {
+        Type[] kinds = [.. typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType)];
+
+        Assert.Equal(kinds.OrderBy(t => t.Name), GroundingContext.ProjectedEvidenceTypes.OrderBy(t => t.Name));
+    }
+
+    [Fact]
+    public void Findings_evidence_and_rules_are_citable()
+    {
+        GroundingContext context = GroundingContext.Build(SampleReport.Create(), All);
+
+        Assert.All(["F1", "F2", "E1", "E2", "E3", "E4", "E5", "E6", "DM9001", "DM9007"], id => Assert.True(context.Contains(id), id));
+        Assert.False(context.Contains("E7"));
+        Assert.False(context.Contains("F3"));
+    }
+
+    [Fact]
+    public void Focus_sends_only_the_chosen_findings_and_their_evidence()
+    {
+        GroundingContext context = GroundingContext.Build(SampleReport.Create(), All with { FindingIds = ["F1"] });
+
+        Assert.True(context.Contains("F1"));
+        Assert.True(context.Contains("E2"));
+        Assert.False(context.Contains("F2"));
+        Assert.False(context.Contains("E4"));
+        Assert.False(context.Contains("DM9002"));
+        Assert.True(context.Contains("DM9003"));
+    }
+
+    [Fact]
+    public void Focus_on_an_unknown_finding_is_refused() =>
+        Assert.Throws<ArgumentException>(() => GroundingContext.Build(SampleReport.Create(), All with { FindingIds = ["F9"] }));
+
+    [Fact]
+    public void Facts_of_a_finding_include_its_evidence()
+    {
+        GroundingContext context = GroundingContext.Build(SampleReport.Create(), All);
+
+        GroundingFacts facts = context.FactsOf(["F1"]);
+
+        Assert.True(facts.HasThread(5));
+        Assert.True(facts.HasThread(1235));
+        Assert.True(facts.HasAddress("0x7f2000"));
+        Assert.True(facts.HasName("Monitor.Enter"));
+        Assert.False(facts.HasAddress("0x7f5000"));
+    }
+
+    // The dump summary's own paths are never sent; the runtime error is free text that mentions paths.
+    private static AnalysisReport ReportWithPaths() => SampleReport.Create() with
+    {
+        Dump = new DumpSummary(
+            @"C:\Users\Jane Doe\dumps\shop.dmp",
+            DumpOS.Windows,
+            "X64",
+            [new RuntimeSummary(RuntimeKind.Core, "10.0.1", @"C:\Program Files\dotnet\shared\coreclr.dll", new DacCandidate(@"\\build\share\mscordaccore.dll", DacSource.UserSpecified, DacVerification.None), ["note"], null, null, null, null, null, @"Could not load C:\Users\Jane Doe\AppData\dac.dll and /home/jane/.dotnet/dac.so", null)]),
+    };
+}

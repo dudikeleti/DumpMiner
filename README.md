@@ -81,6 +81,9 @@ output format.
 downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access.md).
 `modules` lists the modules in a dump and writes them back as files; see
 [Extracting modules](docs/modules.md).
+`explain` has a language model, local by default, explain the report in plain
+words; every statement must cite the report's evidence, and DumpMiner shows the
+ones it does not support as rejected ([details](docs/ai.md)).
 
 ## Contributing
 

@@ -63,4 +63,22 @@ public enum ErrorCode
 
     /// <summary>DumpMiner failed unexpectedly. This is a bug; the message says where.</summary>
     InternalError,
+
+    /// <summary>The file given as a report is not an analysis report of this version.</summary>
+    ReportUnreadable,
+
+    /// <summary>The model to use is not set, or its API key is missing.</summary>
+    AINotConfigured,
+
+    /// <summary>The model's endpoint could not be reached, or the model did not answer in time.</summary>
+    AIUnavailable,
+
+    /// <summary>The endpoint does not have the requested model.</summary>
+    AIModelNotFound,
+
+    /// <summary>The endpoint refused or failed the request, for example because the API key was rejected.</summary>
+    AIRequestFailed,
+
+    /// <summary>The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for.</summary>
+    AIAnswerUnusable,
 }
