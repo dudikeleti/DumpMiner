@@ -24,6 +24,6 @@ public sealed class BuiltInRulesTests
     {
         var catalog = RuleCatalog.Create(AnalysisRunner.CreateDefault().Rules);
 
-        Assert.Equal(HeapAccess.Objects, Assert.Single(catalog.Rules, r => r.Id == "DM0001").HeapAccess);
+        Assert.Equal(HeapAccess.None, Assert.Single(catalog.Rules, r => r.Id == "DM0001").HeapAccess);
     }
 }

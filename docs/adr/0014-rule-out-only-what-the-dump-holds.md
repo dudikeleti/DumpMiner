@@ -19,14 +19,18 @@ never written, such as the unused end of a large byte array, so a full macOS hea
 dump of a corpus scenario held 98.5% of the heap's object bytes. Every object and
 every reference were still readable.
 
+A thread's in-flight exception is not at risk: the runtime writes it even into
+mini and triage dumps. On Linux mini and triage dumps of every corpus scenario,
+on .NET 10 and 11, the exception rule gave the same result as on the full dump.
+
 ## Decision
 
 - When a runtime opens, DumpMiner measures what the dump holds of its heap: the
   share of object bytes (`managedHeapCoverage`) and whether a heap walk sees
   every object and reference (`managedHeapWalkable`).
 - Every rule declares what it must read before it can rule its problem out:
-  nothing beyond thread stacks, the objects and references, or also the contents
-  of strings and arrays of values. Objects and references need a walkable heap;
+  nothing beyond thread stacks and in-flight exceptions, the objects and
+  references, or also the contents of strings and arrays of values. Objects and references need a walkable heap;
   contents need the whole heap.
 - When the dump lacks it, the runner reports a rule that found nothing as
   `inconclusive`, with a machine-readable reason, and never as `ruled-out`. The
@@ -40,8 +44,9 @@ every reference were still readable.
 
 - A report never claims a problem is absent because the data to see it was
   missing.
-- Mini and triage dumps give `partial` reports and exit code 1, even when the
-  stack rules found nothing.
+- Mini and triage dumps give `partial` reports and exit code 1 when a rule that
+  reads the heap finds nothing. Rules that read only stacks and in-flight
+  exceptions still rule their problems out there.
 - Measuring costs time when the runtime opens: about a millisecond for a 4.4 GB
   heap where the dump lists the memory it holds, and a read of every heap page
   where it does not.

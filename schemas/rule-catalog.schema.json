@@ -47,7 +47,7 @@
             "oneOf": [
               {
                 "const": "none",
-                "description": "Nothing beyond runtime state and thread stacks."
+                "description": "Nothing beyond runtime state, thread stacks and the exception each thread is throwing, which the runtime writes even into mini and triage dumps."
               },
               {
                 "const": "objects",

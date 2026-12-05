@@ -12,7 +12,10 @@ namespace DumpMiner.Analysis;
 [JsonConverter(typeof(KebabCaseEnumConverter<HeapAccess>))]
 public enum HeapAccess
 {
-    /// <summary>Nothing beyond runtime state and thread stacks.</summary>
+    /// <summary>
+    /// Nothing beyond runtime state, thread stacks and the exception each thread is throwing, which the runtime writes
+    /// even into mini and triage dumps.
+    /// </summary>
     None,
 
     /// <summary>
