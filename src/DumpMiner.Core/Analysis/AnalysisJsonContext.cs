@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Serialization;
-using DumpMiner.Dumps;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>Serializes reports and dump summaries in the published JSON format.</summary>
+/// <summary>Serializes DumpMiner's JSON documents in their published format.</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
@@ -14,5 +13,7 @@ namespace DumpMiner.Analysis;
     RespectRequiredConstructorParameters = true,
     AllowOutOfOrderMetadataProperties = true)]
 [JsonSerializable(typeof(AnalysisReport))]
-[JsonSerializable(typeof(DumpSummary))]
+[JsonSerializable(typeof(DumpInfo))]
+[JsonSerializable(typeof(RuleCatalog))]
+[JsonSerializable(typeof(ErrorReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext;

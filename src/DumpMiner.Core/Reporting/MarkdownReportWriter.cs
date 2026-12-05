@@ -1,0 +1,223 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+
+namespace DumpMiner.Reporting;
+
+/// <summary>Writes a report as Markdown, for people: the verdict, each finding with its evidence, and every rule's outcome.</summary>
+public static class MarkdownReportWriter
+{
+    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    /// <summary>Writes <paramref name="report"/> to <paramref name="writer"/>.</summary>
+    public static void Write(AnalysisReport report, TextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        writer.WriteLine($"# DumpMiner analysis of {Escape(Path.GetFileName(report.Dump.Path))}");
+        writer.WriteLine();
+        writer.WriteLine(Escape(report.Verdict.Text));
+        writer.WriteLine();
+        writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
+        foreach (RuntimeSummary runtime in report.Dump.Runtimes)
+        {
+            string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";
+            string state = runtime.Error is null ? "opened" : $"not opened: {Escape(runtime.Error)}";
+            writer.WriteLine($"- Runtime: {name} {runtime.Version ?? "(version unknown)"}, {state}");
+        }
+
+        writer.WriteLine($"- Status: {Words(report.Status)}");
+        WriteFindings(report, writer);
+        WriteRules(report, writer);
+        writer.WriteLine();
+        writer.WriteLine(string.Create(Invariant, $"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}. Analysed in {report.Timing.TotalMs:0} ms."));
+    }
+
+    private static void WriteFindings(AnalysisReport report, TextWriter writer)
+    {
+        if (report.Findings.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<string, string> shownUnder = new(StringComparer.Ordinal);
+        Dictionary<string, RuleRun> rules = report.Rules.ToDictionary(r => r.RuleId, StringComparer.Ordinal);
+        writer.WriteLine();
+        writer.WriteLine("## Findings");
+        foreach (Finding finding in report.Findings)
+        {
+            string title = rules.TryGetValue(finding.RuleId, out RuleRun? rule) ? $"[{Escape(rule.Title)}]({rule.HelpUri})" : finding.RuleId;
+            writer.WriteLine();
+            writer.WriteLine($"### {finding.Id}. {Escape(finding.Message.Text)}");
+            writer.WriteLine();
+            writer.WriteLine($"{finding.RuleId} {title}: {Words(finding.Role)}, {Words(finding.Severity)} severity, {Words(finding.Confidence)} confidence.");
+            foreach (CausalLink link in report.Links.Where(l => l.From == finding.Id))
+            {
+                writer.WriteLine($"It {(link.Relation == CausalRelation.Causes ? "causes" : "contributes to")} {link.To}.");
+            }
+
+            foreach (string id in finding.EvidenceIds)
+            {
+                writer.WriteLine();
+                if (shownUnder.TryGetValue(id, out string? first))
+                {
+                    writer.WriteLine($"**{id}.** {Escape(report.Evidence[id].Title)}: shown under {first}.");
+                    continue;
+                }
+
+                shownUnder.Add(id, finding.Id);
+                WriteEvidence(id, report.Evidence[id], writer);
+            }
+        }
+    }
+
+    private static void WriteEvidence(string id, Evidence evidence, TextWriter writer)
+    {
+        writer.WriteLine($"**{id}.** {Escape(evidence.Title)}");
+        switch (evidence)
+        {
+            case ThreadGroupEvidence group:
+                writer.WriteLine();
+                writer.WriteLine($"Threads: {string.Join(", ", group.Threads.Select(Thread))}.");
+                WriteStack(group.Frames, group.FrameCount, group.FrameCountIsLowerBound, header: null, writer);
+                break;
+            case ExceptionEvidence exception:
+                if (exception.Thread is { } thread)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine($"Thrown on thread {Thread(thread)}.");
+                }
+
+                for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)
+                {
+                    string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
+                    WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, detail == exception.Exception ? header : $"Inner: {header}", writer);
+                }
+
+                break;
+            case LockTableEvidence table:
+                writer.WriteLine();
+                writer.WriteLine("| Lock | Kind | Owner | Waiters |");
+                writer.WriteLine("|---|---|---|---|");
+                foreach (LockEntry entry in table.Locks)
+                {
+                    string waiters = entry.Waiters.Count == 0 ? "none" : string.Join(", ", entry.Waiters.Select(Thread));
+                    writer.WriteLine($"| {Escape(entry.LockObject.Type)} at {entry.LockObject.Address} | {Words(entry.Kind)} | {(entry.Owner is { } owner ? Thread(owner) : "none")} | {waiters} |");
+                }
+
+                break;
+            case ObjectPathEvidence path:
+                writer.WriteLine();
+                writer.WriteLine($"Root: {Words(path.Root.Kind)}, {Escape(path.Root.Name)}.");
+                WriteCode([.. path.Steps.Select(s => s.Field is null ? $"{s.Type} at {s.Address}" : $".{s.Field} -> {s.Type} at {s.Address}")], writer);
+                break;
+            case CounterEvidence counter:
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"{counter.Name}: {counter.Value:#,0.###} {Words(counter.Unit)}"));
+                break;
+            case GcStateEvidence gc:
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"{(gc.IsServerGC ? "Server" : "Workstation")} GC, {gc.HeapCount} heaps."));
+                writer.WriteLine();
+                writer.WriteLine("| Generation | Bytes |");
+                writer.WriteLine("|---|---:|");
+                foreach (GenerationSize generation in gc.Generations)
+                {
+                    writer.WriteLine(string.Create(Invariant, $"| {Words(generation.Generation)} | {generation.SizeBytes:N0} |"));
+                }
+
+                break;
+        }
+    }
+
+    private static void WriteStack(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound, string? header, TextWriter writer)
+    {
+        List<string> lines = header is null ? [] : [header];
+        lines.AddRange(frames.Select(f => f.Kind == FrameKind.Managed ? $"   at {f.Name} ({f.Module ?? "?"})" : $"   [{f.Name}]"));
+        if (frameCount > frames.Count || lowerBound)
+        {
+            lines.Add(string.Create(Invariant, $"   ... {(lowerBound ? "at least " : "")}{frameCount - frames.Count} more frames"));
+        }
+
+        WriteCode(lines, writer);
+    }
+
+    private static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
+    {
+        // A fence must be longer than any run of backticks inside the block, which dump text could contain.
+        string fence = new('`', Math.Max(3, LongestBacktickRun(lines) + 1));
+        writer.WriteLine();
+        writer.WriteLine($"{fence}text");
+        foreach (string line in lines)
+        {
+            writer.WriteLine(line);
+        }
+
+        writer.WriteLine(fence);
+    }
+
+    private static int LongestBacktickRun(IReadOnlyList<string> lines)
+    {
+        int longest = 0;
+        foreach (string line in lines)
+        {
+            int run = 0;
+            foreach (char c in line)
+            {
+                run = c == '`' ? run + 1 : 0;
+                longest = Math.Max(longest, run);
+            }
+        }
+
+        return longest;
+    }
+
+    private static void WriteRules(AnalysisReport report, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("## Rules");
+        writer.WriteLine();
+        if (report.Rules.Count == 0)
+        {
+            writer.WriteLine("No rules were run.");
+            return;
+        }
+
+        writer.WriteLine("| Rule | Problem | Outcome | Detail |");
+        writer.WriteLine("|---|---|---|---|");
+        foreach (RuleRun run in report.Rules)
+        {
+            string detail = run.Outcome == RuleOutcome.Found ? string.Join(", ", run.FindingIds) : Escape(run.Message ?? "");
+            writer.WriteLine($"| [{run.RuleId}]({run.HelpUri}) {Escape(run.Title)} | {run.Problem} | {Words(run.Outcome)} | {detail} |");
+        }
+    }
+
+    private static string Words<T>(T value)
+        where T : struct, Enum => JsonNamingPolicy.KebabCaseLower.ConvertName(value.ToString()).Replace('-', ' ');
+
+    private static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
+
+    // Dump text is data: escape every character Markdown could read as formatting.
+    private static string Escape(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (c is '\\' or '`' or '*' or '_' or '[' or ']' or '<' or '>' or '|' or '#')
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(c is '\r' or '\n' ? ' ' : c);
+        }
+
+        return builder.ToString();
+    }
+
+}

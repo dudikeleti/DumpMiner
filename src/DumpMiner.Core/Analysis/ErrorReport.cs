@@ -1,0 +1,66 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>Why a command could not run, written instead of its JSON output.</summary>
+public sealed record ErrorReport
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The error.</summary>
+    public required ErrorDetail Error { get; init; }
+
+    /// <summary>Creates an error report of the current version.</summary>
+    public static ErrorReport Create(ErrorCode code, string message, string? hint = null) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Error = new ErrorDetail { Code = code, Message = message, Hint = hint },
+    };
+}
+
+/// <summary>An error, for programs and for people.</summary>
+public sealed record ErrorDetail
+{
+    /// <summary>What went wrong, for programs to act on.</summary>
+    public required ErrorCode Code { get; init; }
+
+    /// <summary>What went wrong, as a sentence.</summary>
+    public required string Message { get; init; }
+
+    /// <summary>What to do about it; null when there is no advice.</summary>
+    public string? Hint { get; init; }
+}
+
+/// <summary>Kinds of error. New codes may be added; treat an unknown code as a generic failure.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ErrorCode>))]
+public enum ErrorCode
+{
+    /// <summary>The command line is not valid: an unknown option, a missing argument or a malformed value.</summary>
+    InvalidArguments,
+
+    /// <summary>The dump file does not exist.</summary>
+    DumpNotFound,
+
+    /// <summary>The dump file could not be read: it is not a dump, or it is damaged or inaccessible.</summary>
+    DumpUnreadable,
+
+    /// <summary>The DAC file given on the command line does not exist.</summary>
+    DacNotFound,
+
+    /// <summary>A rule ID given on the command line is not a rule of this version.</summary>
+    UnknownRule,
+
+    /// <summary>The output file could not be written, or it is the dump or the DAC.</summary>
+    OutputNotWritable,
+
+    /// <summary>The command was cancelled before it had a result.</summary>
+    Cancelled,
+
+    /// <summary>DumpMiner failed unexpectedly. This is a bug; the message says where.</summary>
+    InternalError,
+}

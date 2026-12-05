@@ -5,8 +5,8 @@ tested.
 
 | Phase | Scope | Status |
 |---|---|---|
-| P0 | Repository foundations, CI on Linux, Windows and macOS, labelled dump corpus generator | In progress |
-| P1 | Analysis engine, command-line tool, first rules, AI integration interface | Planned |
+| P0 | Repository foundations, CI on Linux, Windows and macOS, labelled dump corpus generator | Done |
+| P1 | Analysis engine, command-line tool, first rules, AI integration interface | In progress |
 | P2 | MCP server, retained-size (dominator) analysis, dump comparison; result format frozen | Planned |
 | P3 | Investigation agent | Planned |
 | P4 | Desktop app (built alongside P3 once the result format is frozen) | Planned |

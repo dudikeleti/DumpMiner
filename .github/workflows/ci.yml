@@ -49,6 +49,9 @@ jobs:
 
       - name: Test
         run: dotnet test --no-build --configuration Release
+        env:
+          # A test writes a report and its SARIF form that use every part of the contract, validated below.
+          DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output/analysis
 
       - name: Generate dump corpus
         run: >-
@@ -59,3 +62,55 @@ jobs:
         run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+
+      - name: Test the command-line tool on the corpus
+        run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+
+      - name: Run the command-line tool on the corpus
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP output
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info) | Out-Null
+          function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
+            $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
+            if ($LASTEXITCODE -ne $expected) { throw "dumpminer $arguments exited with $LASTEXITCODE, expected $expected" }
+            # The runner fails the step on a non-zero LASTEXITCODE, which is expected here for an error case.
+            $global:LASTEXITCODE = 0
+            if ($file) { $text | Set-Content -Path $file }
+          }
+          foreach ($dump in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp) {
+            $name = $dump.Directory.Name
+            foreach ($format in 'json', 'sarif') {
+              Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
+            }
+            Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
+          }
+          Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error.json) @('analyze', 'missing.dmp', '--json')
+
+      - name: Validate the output against its schemas
+        shell: pwsh
+        env:
+          SARIF_SCHEMA_URL: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
+          SARIF_SCHEMA_SHA256: c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e
+        run: |
+          # A virtual environment, because the runners' system Python refuses package installs.
+          $venv = Join-Path $env:RUNNER_TEMP venv
+          & ($IsWindows ? 'python' : 'python3') -m venv $venv
+          $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
+          & $python -m pip install --disable-pip-version-check --quiet jsonschema==4.26.0
+          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+          function Test-Output([string] $schema, [string[]] $documents, [string[]] $options = @()) {
+            & $python .github/scripts/validate-json.py $schema @documents @options
+            if ($LASTEXITCODE -ne 0) { throw "Validation against $schema failed" }
+          }
+          $out = Join-Path $env:RUNNER_TEMP output
+          $sarifSchema = Join-Path $env:RUNNER_TEMP sarif-schema-2.1.0.json
+          Invoke-WebRequest $env:SARIF_SCHEMA_URL -OutFile $sarifSchema
+          Test-Output schemas/analysis-report.schema.json (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
+          Test-Output $sarifSchema (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName @('--schema-sha256', $env:SARIF_SCHEMA_SHA256)
+          Test-Output schemas/dump-info.schema.json (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
+          Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
+          Test-Output schemas/error-report.schema.json (Join-Path $out error.json)
