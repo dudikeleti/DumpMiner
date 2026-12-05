@@ -40,7 +40,7 @@ public sealed class ThreadRuleTests
                 }
             });
             RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
-                : run.RuleId == "DM0007" && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
+                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
                 : RuleOutcome.RuledOut;
             Assert.Equal(outcome, run.Outcome);
         });

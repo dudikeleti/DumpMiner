@@ -37,10 +37,21 @@ public sealed class CorpusCase
 
     public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
 
-    /// <summary>Whether the scenario ran on .NET Framework, whose thread pool queues the analysis does not read.</summary>
-    public bool IsNetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>().StartsWith("net4", StringComparison.Ordinal);
-
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
+
+    public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
+
+    /// <summary>Whether the case ran on .NET Framework, whose target framework monikers have no dot (net48, unlike net10.0).</summary>
+    public bool IsNetFramework => !TargetFramework.Contains('.', StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether to run ClrMD's own DAC signature check, which rejects the genuine DAC of some .NET Framework 4.8 builds.
+    /// Without it, the DAC still has to match the dumped runtime's build identity.
+    /// </summary>
+    public bool VerifyDacSignature => !IsNetFramework;
+
+    /// <summary>How DumpMiner should open this case's dump.</summary>
+    public DumpOpenOptions OpenOptions => new() { VerifyDacSignature = VerifyDacSignature };
 
     public string DumpPath => Path.Combine(Directory, Labels["dump"]!["file"]!.GetValue<string>());
 
@@ -80,13 +91,14 @@ public sealed class CorpusCase
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
     public OpenDump Open()
     {
-        var target = DataTarget.LoadDump(DumpPath);
+        var target = DataTarget.LoadDump(DumpPath, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature });
         try
         {
             ClrInfo clr = Assert.Single(target.ClrVersions);
             var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
             var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
-            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, RuntimeKind.Core, clr.ModuleInfo.FileName, identity));
+            var kind = IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
+            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
             ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
             return new OpenDump(target, runtime, RuntimeMajorVersion);
         }
