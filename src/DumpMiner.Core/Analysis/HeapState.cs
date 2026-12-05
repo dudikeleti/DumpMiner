@@ -1,0 +1,86 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>What a rule must read from the managed heap before it can rule its problem out.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<HeapAccess>))]
+public enum HeapAccess
+{
+    /// <summary>
+    /// Nothing beyond runtime state, thread stacks and the exception each thread is throwing, which the runtime writes
+    /// even into mini and triage dumps.
+    /// </summary>
+    None,
+
+    /// <summary>
+    /// Which objects exist, their types and sizes, the references between them, and the fields of objects that hold
+    /// references. Counts and sizes built from these are exact when the heap is walkable.
+    /// </summary>
+    Objects,
+
+    /// <summary>Also the text of strings or the elements of arrays of values, which only a dump of the whole heap holds.</summary>
+    Contents,
+}
+
+/// <summary>How much of the managed heap a dump holds, which decides what a rule that reads the heap can conclude.</summary>
+/// <param name="Coverage">Share of the heap's object bytes in the dump, from 0 to 1; null when unknown.</param>
+/// <param name="Walkable">Whether a heap walk sees every object and every reference; null when unknown.</param>
+public sealed record HeapState(double? Coverage, bool? Walkable)
+{
+    /// <summary>The heap state of <paramref name="runtime"/>.</summary>
+    public static HeapState Of(RuntimeSummary runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        return new(runtime.ManagedHeapCoverage, runtime.ManagedHeapWalkable);
+    }
+
+    /// <summary>The heap state of the runtime the rules analyse: the first one in the dump that opened.</summary>
+    internal static HeapState Of(DumpSummary dump) =>
+        dump.Runtimes.FirstOrDefault(r => r.Error is null) is { } runtime ? Of(runtime) : new(null, null);
+
+    /// <summary>Whether the dump holds what a rule that needs <paramref name="access"/> reads. An unknown state holds nothing.</summary>
+    public bool Holds(HeapAccess access) => access switch
+    {
+        HeapAccess.None => true,
+        HeapAccess.Objects => Walkable == true,
+        HeapAccess.Contents => Walkable == true && Coverage == 1,
+        _ => throw new ArgumentOutOfRangeException(nameof(access), access, null),
+    };
+
+    /// <summary>Why a rule that needs <paramref name="access"/> cannot rule its problem out; null when the dump holds what it reads.</summary>
+    internal OutcomeReason? Shortfall(HeapAccess access) =>
+        Holds(access) ? null : Walkable == true ? OutcomeReason.HeapContentsPartial : OutcomeReason.HeapNotInDump;
+
+    /// <summary>What is missing, as a clause that fits after "because".</summary>
+    internal string Explain(OutcomeReason shortfall) => shortfall switch
+    {
+        OutcomeReason.HeapNotInDump when Coverage == 1 => "the dump was written during a garbage collection, so a heap walk can miss objects",
+        OutcomeReason.HeapNotInDump => "the dump does not hold the whole managed heap, so a heap walk can miss objects",
+        OutcomeReason.HeapContentsPartial => "the dump lacks the contents of some objects, such as parts of large arrays that were never written",
+        _ => throw new ArgumentOutOfRangeException(nameof(shortfall), shortfall, null),
+    };
+
+    /// <summary>How to get a dump that can decide, as a sentence; null when capturing again would not help.</summary>
+    internal string? Remedy(OutcomeReason shortfall) => shortfall switch
+    {
+        OutcomeReason.HeapNotInDump when Coverage == 1 => "To check them, capture the dump again.",
+        OutcomeReason.HeapNotInDump => "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+        _ => null,
+    };
+
+    /// <summary>How much of the heap is in the dump, for people. A share below 1 is rounded down, so it never reads as 100%.</summary>
+    public override string ToString() => (Coverage, Walkable) switch
+    {
+        (1, true) => "all of it in the dump",
+        (1, false) => "all of it in the dump, written during a garbage collection, so a heap walk can miss objects",
+        ({ } share, true) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, with every object and reference"),
+        ({ } share, _) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, so a heap walk can miss objects"),
+        _ => "not measured",
+    };
+}

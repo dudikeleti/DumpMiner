@@ -53,7 +53,7 @@ the JSON directly and follow the rules above.
 | `schemaVersion` | The version of this format. |
 | `tool` | Name and version of the tool that wrote the report. |
 | `dump` | The dump's operating system, architecture and .NET runtimes, as `dumpminer info --json` shows them. |
-| `status` | `complete`; `partial` when a rule failed or was cancelled, or a runtime in the dump could not be opened; `failed` when nothing could be analysed. |
+| `status` | `complete`; `partial` when a rule failed, was cancelled or was inconclusive, or a runtime in the dump could not be opened; `failed` when nothing could be analysed. |
 | `verdict` | The conclusion in one or two sentences, and the findings it rests on. |
 | `findings` | What the rules found, in the order the rules ran. |
 | `links` | Cause-and-effect links between findings. |
@@ -121,14 +121,48 @@ the caller did not select, such as with `--rule`, are left out.
 |---|---|
 | `found` | The rule found its problem; `findingIds` lists the findings. |
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
-| `not-applicable` | The rule cannot run on this dump, for example because the dump has no heap. |
+| `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. |
+| `inconclusive` | The rule found nothing, but the dump does not hold all the heap data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
 | `failed` | The rule threw an error. Its problem is neither confirmed nor ruled out. |
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
 | `cancelled` | The analysis stopped before the rule finished. |
 
+`reasonCode` gives the cause of `skipped` and `inconclusive` for programs, and
+is `null` for the other outcomes:
+
+| `reasonCode` | Meaning |
+|---|---|
+| `cost-limit` | The rule's cost is above the limit the caller set. |
+| `no-runtime` | No .NET runtime in the dump could be opened. |
+| `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
+| `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
+
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
 records when.
+
+### When the dump lacks part of the heap
+
+A dump can open without error and still lack the heap: a mini or triage dump, or
+a dump written without the heap, holds the threads but few or no objects. A rule
+that finds nothing in such a dump has not shown that its problem is absent. Each
+runtime in `dump.runtimes` records what the dump holds:
+
+- `managedHeapCoverage`: the share of the heap's object bytes that the dump
+  holds, from 0 to 1. It is 1 only when the dump holds them all.
+- `managedHeapWalkable`: whether a heap walk sees every object and every
+  reference. A dump written during a garbage collection is not walkable, even
+  when it holds the whole heap.
+
+Each rule declares what it must read before it can rule its problem out (its
+`heapAccess` in the rule catalog): `none` (runtime state, thread stacks and the
+exception each thread is throwing), `objects` (which objects exist, their
+types, sizes and references; needs a walkable heap) or `contents` (also string
+text and the elements of arrays of values; needs coverage 1). When the dump does
+not hold it, a rule that finds nothing is `inconclusive`, never `ruled-out`. A
+rule still reports what it finds, because what is in the dump is real; a rule
+whose findings rest on counts or sizes reports `inconclusive` instead, because
+totals over part of the heap would mislead.
 
 ## Verdict
 
@@ -137,8 +171,8 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `kind` | When |
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. |
-| `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate. |
-| `no-findings` | No rule found its problem. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate. Or there are no findings, but some rules were `inconclusive`, and the text says what the dump lacks and, when it helps, how to capture a dump that has it. |
+| `no-findings` | No rule found its problem, and none was inconclusive. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 ## Other JSON documents
@@ -159,6 +193,16 @@ version. In .NET, `PublishedSchema` opens them.
 
 ### 0.2
 
+- `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
+  of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
+  the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.
+- `verdict.kind` is `inconclusive`, with no findings, when some rules could not
+  decide; `status` is then `partial`.
+- The rule catalog gives each rule's `heapAccess`.
+- Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
+  `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from
+  (`source`) and how it was checked (`verification`). See
+  [dump access](dump-access.md).
 - Evidence kind `crash`.
 
 ### 0.1

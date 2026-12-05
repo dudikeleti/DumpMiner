@@ -3,8 +3,11 @@
 
 namespace DumpMiner.Analysis;
 
-/// <summary>What a rule concluded: it found its problem, ruled it out, or cannot run on this dump.</summary>
-public union RuleResult(Detected, RuledOut, NotApplicable);
+/// <summary>
+/// What a rule concluded: it found its problem, ruled it out, the problem cannot occur in this dump, or the dump lacks
+/// the data to decide.
+/// </summary>
+public union RuleResult(Detected, RuledOut, NotApplicable, Inconclusive);
 
 /// <summary>The rule found its problem.</summary>
 /// <param name="Findings">The findings, created with <see cref="RuleContext.CreateFinding"/>; at least one.</param>
@@ -25,6 +28,25 @@ public sealed record RuledOut(string Reason)
     public IReadOnlyList<Subject> Subjects { get; init; } = [];
 }
 
-/// <summary>The rule cannot run on this dump.</summary>
-/// <param name="Reason">Why, as a sentence, such as "The dump has no heap."</param>
+/// <summary>The problem cannot occur in this dump.</summary>
+/// <param name="Reason">Why, as a sentence.</param>
 public sealed record NotApplicable(string Reason);
+
+/// <summary>
+/// The dump lacks the data the rule needs to decide. Only <see cref="RuleContext.HeapShortfall"/> creates it, so what it
+/// says is missing always matches the dump.
+/// </summary>
+public sealed record Inconclusive
+{
+    internal Inconclusive(OutcomeReason code, string reason)
+    {
+        Code = code;
+        Reason = reason;
+    }
+
+    /// <summary>What is missing.</summary>
+    public OutcomeReason Code { get; }
+
+    /// <summary>Why the rule cannot decide, as a sentence.</summary>
+    public string Reason { get; }
+}

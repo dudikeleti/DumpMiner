@@ -39,6 +39,9 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
+    /// <summary>How much of the managed heap the dump holds.</summary>
+    public HeapState HeapState => _state.HeapState;
+
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;
 
@@ -121,6 +124,16 @@ public sealed class RuleContext
         _created.Add(finding);
         return finding;
     }
+
+    /// <summary>
+    /// Returns the result for a rule that cannot decide because the dump lacks what <paramref name="access"/> reads, or
+    /// null when the dump holds it. A rule whose findings rest on counts or sizes returns it before it computes them,
+    /// because totals over part of the heap would mislead.
+    /// </summary>
+    public Inconclusive? HeapShortfall(HeapAccess access) =>
+        HeapState.Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+
+    private static string Sentence(string clause) => string.Concat(char.ToUpperInvariant(clause[0]).ToString(), clause.AsSpan(1), ".");
 
     internal bool Knows(string evidenceId) => _state.Evidence.ContainsKey(evidenceId) || _addedIds.Contains(evidenceId);
 

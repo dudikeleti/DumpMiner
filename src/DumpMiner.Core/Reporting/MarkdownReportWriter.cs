@@ -28,7 +28,9 @@ public static class MarkdownReportWriter
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
             string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";
-            string state = runtime.Error is null ? "opened" : $"not opened: {Escape(runtime.Error)}";
+            string state = runtime.Error is null
+                ? string.Create(Invariant, $"opened; managed heap {runtime.ManagedHeapBytes:N0} bytes, {HeapState.Of(runtime)}")
+                : $"not opened: {Escape(runtime.Error)}";
             writer.WriteLine($"- Runtime: {name} {runtime.Version ?? "(version unknown)"}, {state}");
         }
 

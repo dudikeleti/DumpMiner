@@ -17,6 +17,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
         Title = "Thread-pool starvation",
         Problem = "thread-pool-starvation",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.Objects,
         Description =
             "Reports a thread pool in which at least half of the threads are blocked and none is idle, while work "
             + "items wait in its queues. The pool adds threads slowly when it starves, so queued work, which may "

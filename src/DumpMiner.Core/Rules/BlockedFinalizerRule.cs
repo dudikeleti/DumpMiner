@@ -16,6 +16,7 @@ internal sealed class BlockedFinalizerRule : IRule
         Title = "Blocked finalizer",
         Problem = "blocked-finalizer",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.Objects,
         Description =
             "Reports a finalizer thread that is blocked in a finalizer, waiting for a lock, an event, a task or another "
             + "thread. The runtime runs all finalizers on that one thread, so while it waits no other finalizer runs, "

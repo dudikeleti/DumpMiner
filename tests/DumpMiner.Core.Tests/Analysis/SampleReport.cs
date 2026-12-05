@@ -111,10 +111,11 @@ internal static class SampleReport
             Run("DM9001", "deadlock", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F1"]),
             Run("DM9002", "memory-growth", RuleCost.Heap, RuleOutcome.Found, findingIds: ["F2"]),
             Run("DM9003", "blocked-finalizer", RuleCost.Stacks, RuleOutcome.RuledOut, "The finalizer thread is idle.", evidenceIds: ["E1"], subjects: [Subject.Thread(2)]),
-            Run("DM9004", "large-object-cache", RuleCost.Heap, RuleOutcome.NotApplicable, "The dump has no heap."),
+            Run("DM9004", "large-object-cache", RuleCost.Heap, RuleOutcome.NotApplicable, "The process has no cache type."),
             Run("DM9005", "sync-over-async", RuleCost.Stacks, RuleOutcome.Failed, "InvalidOperationException: the stack could not be read."),
-            Run("DM9006", "event-handler-leak", RuleCost.Heap, RuleOutcome.Skipped, "Excluded by the cost limit."),
+            Run("DM9006", "event-handler-leak", RuleCost.Heap, RuleOutcome.Skipped, "Excluded by the cost limit.", reason: OutcomeReason.CostLimit),
             Run("DM9007", "lock-contention", RuleCost.Heap, RuleOutcome.Cancelled, "The analysis was cancelled."),
+            Run("DM9008", "duplicate-strings", RuleCost.Heap, RuleOutcome.Inconclusive, "The dump lacks the contents of some objects.", reason: OutcomeReason.HeapContentsPartial),
         ],
         Timing = new AnalysisTiming { OpenMs = 120.5, FirstFindingMs = 130.25, FirstVerdictMs = 131, TotalMs = 480.125, RuleMs = new Dictionary<string, double> { ["DM9001"] = 9.5, ["DM9002"] = 210.25, ["DM9003"] = 0.5, ["DM9004"] = 0.125, ["DM9005"] = 3 } },
     };
@@ -127,7 +128,8 @@ internal static class SampleReport
         string? message = null,
         string[]? findingIds = null,
         string[]? evidenceIds = null,
-        Subject[]? subjects = null) => new()
+        Subject[]? subjects = null,
+        OutcomeReason? reason = null) => new()
         {
             RuleId = id,
             Title = $"Rule {id}",
@@ -136,6 +138,7 @@ internal static class SampleReport
             HelpUri = new Uri($"https://example.com/rules/{id}"),
             Outcome = outcome,
             Message = message,
+            ReasonCode = reason,
             FindingIds = findingIds ?? [],
             EvidenceIds = evidenceIds ?? [],
             Subjects = subjects ?? [],

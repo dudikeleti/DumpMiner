@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using DumpMiner.Modules;
 
@@ -18,4 +19,9 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(RuleCatalog))]
 [JsonSerializable(typeof(ErrorReport))]
 [JsonSerializable(typeof(ModuleReport))]
-public sealed partial class AnalysisJsonContext : JsonSerializerContext;
+public sealed partial class AnalysisJsonContext : JsonSerializerContext
+{
+    /// <summary>The spelling of <paramref name="value"/> in DumpMiner's JSON documents.</summary>
+    internal static string Wire<T>(T value)
+        where T : struct, Enum => JsonSerializer.SerializeToElement(value, typeof(T), Default).GetString()!;
+}

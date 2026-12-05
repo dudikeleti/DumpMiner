@@ -29,6 +29,12 @@ public sealed partial record RuleDescriptor
     /// <summary>What the rule reads; cheaper rules run first.</summary>
     public required RuleCost Cost { get; init; }
 
+    /// <summary>
+    /// What the rule must read from the heap before it can rule its problem out. When the dump does not hold it, the
+    /// runner reports the rule as <see cref="RuleOutcome.Inconclusive"/> instead of ruled out.
+    /// </summary>
+    public required HeapAccess HeapAccess { get; init; }
+
     /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
     public required string Description { get; init; }
 

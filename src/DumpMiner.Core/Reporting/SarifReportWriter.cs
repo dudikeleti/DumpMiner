@@ -10,8 +10,9 @@ namespace DumpMiner.Reporting;
 
 /// <summary>
 /// Writes a report as SARIF 2.1.0, for tools that collect static-analysis results. Findings are <c>fail</c>
-/// results; ruled-out and not-applicable rules are <c>pass</c> and <c>notApplicable</c> results; failed,
-/// skipped and cancelled rules are tool notifications. Role, confidence and subjects are result properties.
+/// results; ruled-out, not-applicable and inconclusive rules are <c>pass</c>, <c>notApplicable</c> and <c>open</c>
+/// results; failed, skipped and cancelled rules are tool notifications. Role, confidence, subjects and the reason
+/// code of a rule that was skipped or inconclusive are properties.
 /// </summary>
 public static class SarifReportWriter
 {
@@ -57,9 +58,9 @@ public static class SarifReportWriter
 
         json.WriteStartObject("properties");
         json.WriteString("reportSchemaVersion", report.SchemaVersion);
-        json.WriteString("status", Wire(report.Status));
+        json.WriteString("status", AnalysisJsonContext.Wire(report.Status));
         json.WriteStartObject("verdict");
-        json.WriteString("kind", Wire(report.Verdict.Kind));
+        json.WriteString("kind", AnalysisJsonContext.Wire(report.Verdict.Kind));
         json.WriteString("text", report.Verdict.Text);
         WriteStrings(json, "findingIds", report.Verdict.FindingIds);
         json.WriteEndObject();
@@ -96,7 +97,7 @@ public static class SarifReportWriter
             json.WriteString("helpUri", run.HelpUri.AbsoluteUri);
             json.WriteStartObject("properties");
             json.WriteString("problem", run.Problem);
-            json.WriteString("cost", Wire(run.Cost));
+            json.WriteString("cost", AnalysisJsonContext.Wire(run.Cost));
             json.WriteEndObject();
             json.WriteEndObject();
         }
@@ -144,8 +145,9 @@ public static class SarifReportWriter
 
             json.WriteStartObject();
             json.WriteString("level", level);
-            WriteMessage(json, "message", $"{run.RuleId} {Wire(run.Outcome)}: {run.Message}");
+            WriteMessage(json, "message", $"{run.RuleId} {AnalysisJsonContext.Wire(run.Outcome)}: {run.Message}");
             WriteRuleReference(json, "associatedRule", run.RuleId, ruleIndex);
+            WriteReasonCode(json, run);
             json.WriteEndObject();
         }
 
@@ -178,14 +180,14 @@ public static class SarifReportWriter
             json.WriteStartObject("properties");
             json.WriteString("findingId", finding.Id);
             json.WriteString("problem", finding.Problem);
-            json.WriteString("role", Wire(finding.Role));
-            json.WriteString("severity", Wire(finding.Severity));
-            json.WriteString("confidence", Wire(finding.Confidence));
+            json.WriteString("role", AnalysisJsonContext.Wire(finding.Role));
+            json.WriteString("severity", AnalysisJsonContext.Wire(finding.Severity));
+            json.WriteString("confidence", AnalysisJsonContext.Wire(finding.Confidence));
             json.WriteStartArray("subjects");
             foreach (Subject subject in finding.Subjects)
             {
                 json.WriteStartObject();
-                json.WriteString("kind", Wire(subject.Kind));
+                json.WriteString("kind", AnalysisJsonContext.Wire(subject.Kind));
                 json.WriteString("id", subject.Id);
                 json.WriteEndObject();
             }
@@ -202,6 +204,7 @@ public static class SarifReportWriter
             {
                 RuleOutcome.RuledOut => "pass",
                 RuleOutcome.NotApplicable => "notApplicable",
+                RuleOutcome.Inconclusive => "open",
                 _ => null,
             };
             if (kind is null)
@@ -215,10 +218,21 @@ public static class SarifReportWriter
             json.WriteString("kind", kind);
             json.WriteString("level", "none");
             WriteMessage(json, "message", run.Message ?? run.Title);
+            WriteReasonCode(json, run);
             json.WriteEndObject();
         }
 
         json.WriteEndArray();
+    }
+
+    private static void WriteReasonCode(Utf8JsonWriter json, RuleRun run)
+    {
+        if (run.ReasonCode is { } code)
+        {
+            json.WriteStartObject("properties");
+            json.WriteString("reasonCode", AnalysisJsonContext.Wire(code));
+            json.WriteEndObject();
+        }
     }
 
     private static void WriteStacks(Utf8JsonWriter json, Finding finding, IReadOnlyDictionary<string, Evidence> evidence)
@@ -298,8 +312,4 @@ public static class SarifReportWriter
 
         json.WriteEndArray();
     }
-
-    // The report's own spelling of an enum value, so SARIF properties read the same as the JSON report.
-    private static string Wire<T>(T value)
-        where T : struct, Enum => JsonSerializer.SerializeToElement(value, typeof(T), AnalysisJsonContext.Default).GetString()!;
 }

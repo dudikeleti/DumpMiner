@@ -20,9 +20,10 @@ public sealed class SarifReportWriterTests
 
         var results = run["results"]!.AsArray();
         Assert.Equal(
-            [("DM9001", "fail", "error"), ("DM9002", "fail", "warning"), ("DM9003", "pass", "none"), ("DM9004", "notApplicable", "none")],
+            [("DM9001", "fail", "error"), ("DM9002", "fail", "warning"), ("DM9003", "pass", "none"), ("DM9004", "notApplicable", "none"), ("DM9008", "open", "none")],
             results.Select(r => (r!["ruleId"]!.GetValue<string>(), r["kind"]!.GetValue<string>(), r["level"]!.GetValue<string>())));
         Assert.All(results, r => Assert.Equal(r!["ruleId"]!.GetValue<string>(), run["tool"]!["driver"]!["rules"]![r["ruleIndex"]!.GetValue<int>()]!["id"]!.GetValue<string>()));
+        Assert.Equal("heap-contents-partial", results[^1]!["properties"]!["reasonCode"]!.GetValue<string>());
     }
 
     [Fact]
@@ -46,6 +47,7 @@ public sealed class SarifReportWriterTests
         Assert.Equal(
             [("DM9005", "error"), ("DM9006", "note"), ("DM9007", "warning")],
             invocation["toolExecutionNotifications"]!.AsArray().Select(n => (n!["associatedRule"]!["id"]!.GetValue<string>(), n["level"]!.GetValue<string>())));
+        Assert.Equal("cost-limit", invocation["toolExecutionNotifications"]![1]!["properties"]!["reasonCode"]!.GetValue<string>());
     }
 
     [Fact]

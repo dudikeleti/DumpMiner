@@ -71,8 +71,8 @@ public enum AnalysisStatus
     Complete,
 
     /// <summary>
-    /// A rule failed or was cancelled, so its problem is neither confirmed nor ruled out; or a runtime in the dump
-    /// could not be opened, so only another one was analysed.
+    /// A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a
+    /// runtime in the dump could not be opened, so only another one was analysed.
     /// </summary>
     Partial,
 
@@ -100,12 +100,16 @@ public enum VerdictKind
     /// <summary>A cause was found with high confidence.</summary>
     Diagnosed,
 
-    /// <summary>Findings exist, but none is a cause with high confidence; the verdict names the best candidate.</summary>
+    /// <summary>
+    /// Findings exist, but none is a cause with high confidence, and the verdict names the best candidate; or there is
+    /// no finding, but some rules could not rule their problem out because the dump lacks heap data, and the verdict
+    /// says what is missing.
+    /// </summary>
     Inconclusive,
 
     /// <summary>
-    /// No rule found its problem. This does not mean the process was healthy, only that the problems the rules
-    /// look for were ruled out.
+    /// No rule found its problem, and none was inconclusive. This does not mean the process was healthy, only that the
+    /// problems the rules look for were ruled out or not checked; the text says which.
     /// </summary>
     NoFindings,
 

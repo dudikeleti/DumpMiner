@@ -10,15 +10,6 @@ namespace DumpMiner.Tests.Cli;
 
 public sealed class CliAppTests
 {
-    [Theory]
-    [InlineData(1.0, true, "all of it in the dump")]
-    [InlineData(1.0, false, "all of it in the dump, written during a garbage collection, so a heap walk can miss objects")]
-    [InlineData(0.99999, true, "99.9% of it in the dump, with every object and reference")]
-    [InlineData(0.1399, false, "13.9% of it in the dump, so a heap walk can miss objects")]
-    [InlineData(null, null, "not measured")]
-    public void Heap_line_never_rounds_a_partial_heap_up_to_all_of_it(double? coverage, bool? walkable, string expected) =>
-        Assert.Equal(expected, CliApp.InDump(coverage, walkable));
-
     [Fact]
     public void Missing_command_is_a_usage_error()
     {

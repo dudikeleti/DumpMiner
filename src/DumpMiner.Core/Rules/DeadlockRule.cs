@@ -16,6 +16,7 @@ internal sealed class DeadlockRule : IRule
         Title = "Deadlock",
         Problem = "deadlock",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.Objects,
         Description =
             "Reports threads that wait for each other's locks in a cycle, so that none of them can continue. It covers "
             + "Monitor, which the C# lock statement uses, and System.Threading.Lock: owners come from the sync block "
