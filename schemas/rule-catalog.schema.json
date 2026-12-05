@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
       "type": "string",
-      "const": "0.1"
+      "const": "0.2"
     },
     "rules": {
       "description": "The rules, in the order they run.",
