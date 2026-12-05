@@ -17,6 +17,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(ObjectPathEvidence), "object-path")]
 [JsonDerivedType(typeof(CounterEvidence), "counter")]
 [JsonDerivedType(typeof(GcStateEvidence), "gc-state")]
+[JsonDerivedType(typeof(CrashEvidence), "crash")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -259,6 +260,19 @@ public enum GcGeneration
 
     /// <summary>Frozen segments, such as string literals that are never collected.</summary>
     Frozen,
+}
+
+/// <summary>The crash the dump file says it was written for.</summary>
+public sealed record CrashEvidence : Evidence
+{
+    /// <summary>OS ID of the thread the dump was written for.</summary>
+    public required uint OSThreadId { get; init; }
+
+    /// <summary>The signal that ended the process, from an ELF core; null for a minidump.</summary>
+    public int? Signal { get; init; }
+
+    /// <summary>The code of the minidump's exception record, in hex, such as "0xe0434352"; null for an ELF core.</summary>
+    public string? ExceptionCode { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

@@ -8,5 +8,14 @@ namespace DumpMiner.Rules;
 /// <summary>The rules DumpMiner runs by default.</summary>
 internal static class BuiltInRules
 {
-    public static IReadOnlyList<IRule> Create() => [new ExceptionInFlightRule()];
+    public static IReadOnlyList<IRule> Create() =>
+    [
+        new ExceptionInFlightRule(),
+        new UnhandledExceptionRule(),
+        new DeadlockRule(),
+        new LockContentionRule(),
+        new BlockedFinalizerRule(),
+        new SyncOverAsyncRule(),
+        new ThreadPoolStarvationRule(),
+    ];
 }

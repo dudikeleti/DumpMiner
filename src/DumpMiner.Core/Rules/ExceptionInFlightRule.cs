@@ -37,22 +37,15 @@ internal sealed class ExceptionInFlightRule : IRule
             }
 
             checkedThreads++;
-            if (thread.CurrentException is not { } exception)
+            if (context.ExceptionOf(thread) is not { } exception)
             {
                 continue;
             }
 
-            ExceptionDetail detail = ClrMapping.Exception(exception);
-            ThreadRef threadRef = ClrMapping.Thread(thread);
-            string threadId = threadRef.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
-            string exceptionId = context.AddEvidence(new ExceptionEvidence
-            {
-                Title = $"{detail.Type} on thread {threadId}",
-                Thread = threadRef,
-                Exception = detail,
-            });
-            string? stackId = context.Stacks.GroupOf(thread) is { } group ? context.AddEvidence(group) : null;
-            Subject? thrower = detail.Frames.FirstOrDefault(f => f.Kind == FrameKind.Managed) is { } frame ? Subject.Method(frame.Name) : null;
+            ExceptionDetail detail = exception.Exception;
+            string exceptionId = context.AddEvidence(exception);
+            string? stackId = context.AddStackOf(thread);
+            Subject? thrower = RuleSupport.ThrowingFrame(detail) is { } frame ? Subject.Method(frame.Name) : null;
 
             findings.Add(context.CreateFinding(
                 FindingRole.Cause,
@@ -60,13 +53,13 @@ internal sealed class ExceptionInFlightRule : IRule
                 Confidence.Medium,
                 arguments:
                 [
-                    new MessageArgument { Text = threadId, EvidenceId = stackId ?? exceptionId },
+                    new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = stackId ?? exceptionId },
                     new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
                     new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
                 ],
                 subjects: thrower is null
-                    ? [Subject.Thread(threadRef.ManagedThreadId), Subject.Type(detail.Type)]
-                    : [Subject.Thread(threadRef.ManagedThreadId), Subject.Type(detail.Type), thrower],
+                    ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type)]
+                    : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower],
                 evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId]));
         }
 
