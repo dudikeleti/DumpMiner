@@ -29,7 +29,7 @@ public sealed class HeapCoverageTests : IDisposable
 
         // The measure may use the dump's memory regions; reading every page must give the same answer.
         using OpenDump dump = corpusCase.Open();
-        (ulong Start, ulong End)[] objects = [.. dump.Heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.End)).Where(r => r.End > r.Start)];
+        (ulong Start, ulong End)[] objects = HeapCoverage.ObjectRanges(dump.Heap);
         var missing = HeapCoverage.MissingByProbing(dump.Runtime.DataTarget.DataReader.Read, objects, TestContext.Current.CancellationToken);
         ulong total = HeapCoverage.Length(objects);
         string holes = $"{HeapCoverage.Length(missing)} of {total} bytes missing: {string.Join(", ", missing.Select(m => $"{m.Start:x}-{m.End:x} in {dump.Heap.GetObjectType(dump.Heap.FindPreviousObjectOnSegment(m.Start).Address)?.Name}"))}";

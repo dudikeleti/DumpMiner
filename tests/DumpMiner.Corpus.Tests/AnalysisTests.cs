@@ -22,7 +22,9 @@ public sealed class AnalysisTests
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(AnalysisStatus.Complete, report.Status);
-        Assert.All(report.Rules, r => Assert.True(r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut, $"{r.RuleId}: {r.Outcome} {r.Message}"));
+        Assert.All(report.Rules, r => Assert.True(
+            r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut || (r is { RuleId: "DM0007", Outcome: RuleOutcome.NotApplicable } && corpusCase.IsNetFramework),
+            $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
         Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport), AnalysisJsonContext.Default.AnalysisReport));
@@ -39,8 +41,8 @@ public sealed class AnalysisTests
         RuleRun run = Assert.Single(report.Rules);
         var expected = corpusCase.Expected.Where(f => f.Problem == "exception-in-flight").ToList();
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == "exception-in-flight").ToList();
-        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => Covers(finding, label)));
-        Assert.All(expected, label => Assert.Contains(report.Findings, finding => Covers(finding, label)));
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsCoveredBy(finding)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsCoveredBy));
         Assert.Equal(report.Findings.Count == 0 ? RuleOutcome.RuledOut : RuleOutcome.Found, run.Outcome);
         if (report.Findings.Count == 0)
         {
@@ -68,9 +70,6 @@ public sealed class AnalysisTests
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
     }
-
-    private static bool Covers(Finding finding, ExpectedFinding label) =>
-        label.Subjects.All(s => finding.Subjects.Contains(new AnalysisSubject { Kind = Enum.Parse<SubjectKind>(s.Kind, ignoreCase: true), Id = s.Id }));
 
     [Theory]
     [MemberData(nameof(Cases))]

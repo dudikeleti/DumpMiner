@@ -35,7 +35,7 @@ internal static class HeapCoverage
     /// <summary>Measures the heap's object ranges. No objects at all, which no running process has, counts as nothing held.</summary>
     public static HeapCoverageResult Measure(IDataReader reader, ClrHeap heap, CancellationToken cancellationToken)
     {
-        (ulong Start, ulong End)[] objects = [.. heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.End)).Where(r => r.End > r.Start)];
+        (ulong Start, ulong End)[] objects = ObjectRanges(heap);
         if (objects.Length == 0)
         {
             return new HeapCoverageResult(0, Walkable: false);
@@ -62,6 +62,10 @@ internal static class HeapCoverage
     /// </summary>
     internal static bool Walkable(bool canWalkHeap, IEnumerable<(ulong Start, ulong End)> missing, ObjectBefore objectBefore, ulong pointerSize) =>
         canWalkHeap && missing.All(range => InsideContents(range, objectBefore, pointerSize));
+
+    /// <summary>The address ranges of the heap's segments that hold objects.</summary>
+    internal static (ulong Start, ulong End)[] ObjectRanges(ClrHeap heap) =>
+        [.. heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.End)).Where(r => r.End > r.Start)];
 
     /// <summary>A share that is 1 only when nothing is missing, however large the heap.</summary>
     internal static double Ratio(ulong held, ulong total) =>

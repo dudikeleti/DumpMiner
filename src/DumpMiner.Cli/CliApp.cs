@@ -427,7 +427,7 @@ internal sealed class CliApp
     }
 
     /// <summary>Rounds down, so a heap the dump lacks any part of never shows as 100%.</summary>
-    private static string InDump(double? coverage, bool? walkable) => (coverage, walkable) switch
+    internal static string InDump(double? coverage, bool? walkable) => (coverage, walkable) switch
     {
         (1, true) => "all of it in the dump",
         (1, _) => "all of it in the dump, written during a garbage collection, so a heap walk can miss objects",

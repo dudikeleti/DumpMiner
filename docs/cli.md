@@ -101,7 +101,7 @@ program that expects JSON always gets it:
 
 ```json
 {
-  "schemaVersion": "0.1",
+  "schemaVersion": "0.2",
   "error": {
     "code": "unknown-rule",
     "message": "There is no rule DM0999.",
