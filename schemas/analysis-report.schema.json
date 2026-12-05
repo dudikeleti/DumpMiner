@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the report format, \"MAJOR.MINOR\". Before 1.0 a minor version may make breaking changes; from 1.0 on, minor versions only add properties and enum values.",
       "type": "string",
-      "const": "0.1"
+      "const": "0.2"
     },
     "tool": {
       "description": "The tool that wrote the report.",
