@@ -141,7 +141,7 @@ internal sealed class LargeRetentionRule : IRule
         return context.CreateFinding(
             FindingRole.Info,
             Severity.Info,
-            GivenStackGaps(Confidence.High, heap.UnscannedStacks),
+            GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count),
             arguments:
             [
                 new MessageArgument { Text = root.Name, EvidenceId = pathId },

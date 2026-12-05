@@ -6,6 +6,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Analysis;
 
@@ -48,6 +49,7 @@ internal sealed class HeapGraph
     private readonly List<HeapDelegate> _delegates = [];
     private readonly List<HeapCollection> _collections = [];
     private readonly HashSet<ulong> _staticStorage = [];
+    private readonly List<ClrThread> _unscannedThreads = [];
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
@@ -82,7 +84,10 @@ internal sealed class HeapGraph
     /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
     /// they hold is missed, and an object they share can look owned by its other referrer.
     /// </summary>
-    internal int UnscannedStacks { get; private set; }
+    internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
+
+    /// <summary>Threads the runtime still lists as live that had exited when the dump was written.</summary>
+    internal int ExitedThreads { get; private set; }
 
     /// <summary>
     /// The roots objects were first reached from, in order: static fields, strong GC handles, the finalization queue,
@@ -482,6 +487,7 @@ internal sealed class HeapGraph
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         byte[] context = new byte[ContextSize];
+        HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
         try
         {
             foreach (ClrThread thread in runtime.Threads)
@@ -493,7 +499,16 @@ internal sealed class HeapGraph
 
                 if (ReadRegisters(thread.OSThreadId, context) is not var (stackPointer, registers))
                 {
-                    UnscannedStacks++;
+                    // A thread the dump holds no OS thread for had exited, and its stack is gone with it.
+                    if (osThreads?.Contains(thread.OSThreadId) == false)
+                    {
+                        ExitedThreads++;
+                    }
+                    else
+                    {
+                        _unscannedThreads.Add(thread);
+                    }
+
                     continue;
                 }
 
@@ -535,7 +550,7 @@ internal sealed class HeapGraph
 
                 if (scanned == 0)
                 {
-                    UnscannedStacks++;
+                    _unscannedThreads.Add(thread);
                 }
             }
         }

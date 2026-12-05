@@ -62,7 +62,9 @@ public sealed class HeapRuleTests
 
         var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
 
-        Assert.Equal(0, heap.UnscannedStacks);
+        Assert.True(
+            heap.UnscannedThreads.Count == 0,
+            $"Not scanned: {string.Join(", ", heap.UnscannedThreads.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
         Assert.Contains(heap.Roots, static r => r.Kind == RootKind.Stack);
     }
 

@@ -94,7 +94,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(retention.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
             arguments:
             [
                 new MessageArgument { Text = name, EvidenceId = pathId ?? countId },
