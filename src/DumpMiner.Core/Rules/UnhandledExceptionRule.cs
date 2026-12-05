@@ -80,11 +80,30 @@ internal sealed class UnhandledExceptionRule : IRule
     }
 
     /// <summary>
-    /// Whether the thread is stopped where its exception was raised: the runtime's exception frame is innermost. A
-    /// thread running a catch block has the handler's frames above it.
+    /// Whether the thread is stopped where its exception was raised: above the runtime's exception frame there are
+    /// only runtime transitions and the core library's exception dispatch (<c>System.Runtime.EH</c>, .NET 9 and
+    /// later), as on Windows, where dispatch calls into the runtime to write the dump. A thread running a catch block
+    /// has the handler's frames above them.
     /// </summary>
-    private static bool IsAtThrow(ThreadActivity activity) =>
-        activity.Frames is [{ Kind: ClrStackFrameKind.Runtime, FrameName: { } name }, ..] && name.EndsWith("ExceptionFrame", StringComparison.Ordinal);
+    private static bool IsAtThrow(ThreadActivity activity)
+    {
+        foreach (ClrStackFrame frame in activity.Frames)
+        {
+            if (frame.Kind == ClrStackFrameKind.Runtime)
+            {
+                if (frame.FrameName?.EndsWith("ExceptionFrame", StringComparison.Ordinal) == true)
+                {
+                    return true;
+                }
+            }
+            else if (frame.Method is not { Type.Name: "System.Runtime.EH" } method || !ClrMapping.IsCoreLibrary(method))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
 
     private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId)
     {
