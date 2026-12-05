@@ -3,7 +3,9 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Evaluation;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -14,27 +16,31 @@ public sealed class CorpusCase
     public const string EnvironmentVariable = "DUMPMINER_CORPUS";
     public const string NoCorpus = "(no corpus)";
 
-    private CorpusCase(string directory, JsonObject labels)
+    private CorpusCase(string directory, JsonObject labels, CaseLabels parsed)
     {
         Directory = directory;
         Labels = labels;
+        Parsed = parsed;
     }
 
     public string Directory { get; }
 
     public JsonObject Labels { get; }
 
+    /// <summary>The labels as the evaluation reads them.</summary>
+    public CaseLabels Parsed { get; }
+
     public string Id => Labels["case"]!.GetValue<string>();
 
     public string Scenario => Labels["scenario"]!["name"]!.GetValue<string>();
 
-    public string Problem => Labels["scenario"]!["problem"]!.GetValue<string>();
+    public string Problem => Parsed.Scenario.Problem;
 
     public JsonObject Facts => Labels["facts"]!.AsObject();
 
-    public IReadOnlyList<ExpectedFinding> Expected => Findings("expected");
+    public IReadOnlyList<LabelledFinding> Expected => Parsed.Expected;
 
-    public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
+    public IReadOnlyList<LabelledFinding> Tolerated => Parsed.Tolerated;
 
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
@@ -69,8 +75,8 @@ public sealed class CorpusCase
         }
 
         string directory = Path.Combine(root, id);
-        var labels = JsonNode.Parse(File.ReadAllText(Path.Combine(directory, "labels.json")))!.AsObject();
-        return new CorpusCase(directory, labels);
+        string path = Path.Combine(directory, LabelledCorpus.LabelsFileName);
+        return new CorpusCase(directory, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
     }
 
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
@@ -94,18 +100,7 @@ public sealed class CorpusCase
     }
 
     public override string ToString() => Id;
-
-    private IReadOnlyList<ExpectedFinding> Findings(string section) =>
-    [
-        .. Labels[section]!.AsArray().Select(e => new ExpectedFinding(
-            e!["problem"]!.GetValue<string>(),
-            [.. e["subjects"]!.AsArray().Select(s => new Subject(s!["kind"]!.GetValue<string>(), s["id"]!.GetValue<string>()))])),
-    ];
 }
-
-public sealed record Subject(string Kind, string Id);
-
-public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects);
 
 /// <summary>How a lock records its owner.</summary>
 public enum LockMechanism
@@ -153,11 +148,11 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
     /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
     public bool Contains(Subject subject) => subject.Kind switch
     {
-        "thread" => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
-        "type" => Type(subject.Id) is not null || Objects(subject.Id).Any(),
-        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
-        "field" => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
-                   (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
+        SubjectKind.Thread => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
+        SubjectKind.Type => Type(subject.Id) is not null || Objects(subject.Id).Any(),
+        SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
+        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
+                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
         _ => false,
     };
 

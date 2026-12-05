@@ -192,6 +192,12 @@
           "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
         }
       },
+      "dumpminer.evaluation": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.Core": "[2.0.0-dev, )"
+        }
+      },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
         "requested": "[0.2.661903, )",

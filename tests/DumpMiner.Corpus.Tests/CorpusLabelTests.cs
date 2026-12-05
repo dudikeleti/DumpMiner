@@ -21,8 +21,6 @@ public sealed class CorpusLabelTests
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog",
     ];
 
-    private static readonly HashSet<string> SubjectKinds = ["thread", "type", "method", "field", "object", "module"];
-
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -42,7 +40,7 @@ public sealed class CorpusLabelTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Labels_use_known_problems_and_subject_kinds(string id)
+    public void Labels_use_known_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         var expected = corpusCase.Expected;
@@ -59,7 +57,6 @@ public sealed class CorpusLabelTests
         }
 
         Assert.All(all, f => Assert.Contains(f.Problem, KnownProblems));
-        Assert.All(all.SelectMany(f => f.Subjects), s => Assert.Contains(s.Kind, SubjectKinds));
         Assert.All(expected, f => Assert.NotEmpty(f.Subjects));
         Assert.Empty(expected.Select(f => f.Problem).Intersect(tolerated.Select(f => f.Problem)));
     }

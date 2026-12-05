@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>DumpMiner.Evaluation</RootNamespace>
+    <Description>Measures the accuracy of DumpMiner's rules against a labelled dump corpus.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DumpMiner.Evaluation.Tests" />
+  </ItemGroup>
+
+</Project>

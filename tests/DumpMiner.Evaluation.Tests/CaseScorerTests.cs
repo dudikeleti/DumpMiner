@@ -1,0 +1,142 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Evaluation;
+using static DumpMiner.Tests.Evaluation.Build;
+
+namespace DumpMiner.Tests.Evaluation;
+
+public sealed class CaseScorerTests
+{
+    private static readonly CaseLabels Deadlock = Labels(
+        "deadlock.net11.0",
+        [Expect("deadlock", Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"))],
+        [Expect("lock-contention", Subject.Type("Shop.Account"))]);
+
+    [Fact]
+    public void Finding_with_the_problem_and_every_subject_is_a_hit_even_when_it_names_more()
+    {
+        var report = Report(
+            [Rule("DM0010", "deadlock")],
+            [Finding("F1", "DM0010", "deadlock", Subject.Thread(5), Subject.Thread(4), Subject.Type("Shop.Account"), Subject.Method("Shop.Ledger.Transfer"))]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(FindingVerdict.Hit, Assert.Single(result.Findings).Verdict);
+        Assert.Equal(["DM0010"], Assert.Single(result.Expected).FoundBy);
+        Assert.Equal(new Counts { TruePositives = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Right_problem_with_the_wrong_threads_is_a_false_positive_and_a_miss()
+    {
+        var report = Report(
+            [Rule("DM0010", "deadlock")],
+            [Finding("F1", "DM0010", "deadlock", Subject.Thread(4), Subject.Thread(6), Subject.Type("Shop.Account"))]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(FindingVerdict.WrongSubjects, Assert.Single(result.Findings).Verdict);
+        Assert.Equal(["DM0010"], Assert.Single(result.Expected).MissedBy);
+        Assert.Equal(new Counts { FalsePositives = 1, FalseNegatives = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Problem_the_case_does_not_label_is_unexpected()
+    {
+        var report = Report([Rule("DM0020", "memory-growth")], [Finding("F1", "DM0020", "memory-growth", Subject.Field("Shop.Cache.Items"))]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(FindingVerdict.Unexpected, Assert.Single(result.Findings).Verdict);
+        Assert.Equal(new Counts { FalsePositives = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Tolerated_finding_counts_only_with_its_subjects()
+    {
+        var report = Report(
+            [Rule("DM0011", "lock-contention")],
+            [
+                Finding("F1", "DM0011", "lock-contention", Subject.Type("Shop.Account")),
+                Finding("F2", "DM0011", "lock-contention", Subject.Type("Shop.Order")),
+            ]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal([FindingVerdict.Tolerated, FindingVerdict.WrongSubjects], result.Findings.Select(f => f.Verdict));
+        Assert.Equal(new Counts { Tolerated = 1, FalsePositives = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Second_matching_finding_of_the_same_rule_is_a_duplicate_not_a_false_positive()
+    {
+        var subjects = new[] { Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account") };
+        var report = Report(
+            [Rule("DM0010", "deadlock")],
+            [Finding("F1", "DM0010", "deadlock", subjects), Finding("F2", "DM0010", "deadlock", subjects)]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal([FindingVerdict.Hit, FindingVerdict.Duplicate], result.Findings.Select(f => f.Verdict));
+        Assert.Equal(new Counts { TruePositives = 1, Duplicates = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Each_rule_that_finds_an_expected_finding_scores_a_hit()
+    {
+        var subjects = new[] { Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account") };
+        var report = Report(
+            [Rule("DM0010", "deadlock"), Rule("DM0012", "deadlock")],
+            [Finding("F1", "DM0010", "deadlock", subjects), Finding("F2", "DM0012", "deadlock", subjects)]);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.All(result.Findings, f => Assert.Equal(FindingVerdict.Hit, f.Verdict));
+        Assert.Equal(["DM0010", "DM0012"], Assert.Single(result.Expected).FoundBy);
+    }
+
+    [Fact]
+    public void Ruling_out_an_expected_problem_is_a_confident_miss()
+    {
+        var report = Report([Rule("DM0010", "deadlock", RuleOutcome.RuledOut)], []);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(new Counts { FalseNegatives = 1, RuledOutWrongly = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Failed_rule_misses_and_counts_the_failure()
+    {
+        var report = Report([Rule("DM0010", "deadlock", RuleOutcome.Failed)], [], AnalysisStatus.Partial);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(new Counts { FalseNegatives = 1, Failures = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Theory]
+    [InlineData(RuleOutcome.NotApplicable)]
+    [InlineData(RuleOutcome.Skipped)]
+    public void Rule_that_did_not_apply_is_not_scored(RuleOutcome outcome)
+    {
+        var report = Report([Rule("DM0010", "deadlock", outcome)], []);
+
+        var result = CaseScorer.Score(Deadlock, report);
+
+        Assert.Equal(new Counts(), Assert.Single(result.Rules).Counts);
+        Assert.Empty(Assert.Single(result.Expected).MissedBy);
+    }
+
+    [Fact]
+    public void Silent_rule_on_a_case_without_its_problem_scores_nothing()
+    {
+        var idle = Labels("idle.net11.0", []);
+
+        var result = CaseScorer.Score(idle, Report([Rule("DM0010", "deadlock", RuleOutcome.RuledOut)], []));
+
+        Assert.Equal(new Counts(), Assert.Single(result.Rules).Counts);
+    }
+}
