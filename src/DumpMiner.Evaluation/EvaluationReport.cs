@@ -76,6 +76,12 @@ public sealed record RuleAccuracy
     /// <summary>Analysed cases where the rule's run was not scored: it did not apply or was not selected.</summary>
     public required int NotApplicable { get; init; }
 
+    /// <summary>
+    /// Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap. They are
+    /// not scored, and they are also counted in <see cref="NotApplicable"/>.
+    /// </summary>
+    public required int Inconclusive { get; init; }
+
     /// <summary>Accuracy on every case the rule applied to.</summary>
     public required Accuracy Accuracy { get; init; }
 

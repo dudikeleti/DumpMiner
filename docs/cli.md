@@ -119,6 +119,9 @@ would, and its findings are compared with the case's labels:
   (and ruled out wrongly if the rule ruled its problem out). Recall per problem
   and for all rules counts expected labels only, so a problem that is only ever
   tolerated has no recall there.
+- A rule that could not decide because the dump lacks data it reads, such as the
+  heap, is not scored on that case; the report counts such cases per rule as
+  inconclusive.
 
 The report gives precision and recall, with their 95% Wilson intervals, for all
 rules together, for each rule, for each rule on each OS and runtime, and for each

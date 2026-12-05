@@ -109,6 +109,7 @@ public static class Evaluator
                     Problem = g.First().Rule.Problem,
                     Cases = applied.Count,
                     NotApplicable = g.Count() - applied.Count,
+                    Inconclusive = g.Count(x => x.Rule.Outcome == RuleOutcome.Inconclusive),
                     Accuracy = new Accuracy(Counts.Sum(applied.Select(x => x.Rule.Counts))),
                     Slices =
                     [
