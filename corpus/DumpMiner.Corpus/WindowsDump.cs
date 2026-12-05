@@ -15,6 +15,7 @@ internal static class WindowsDump
     [Flags]
     private enum MiniDumpType : uint
     {
+        Normal = 0,
         WithFullMemory = 0x2,
         WithHandleData = 0x4,
         WithUnloadedModules = 0x20,
@@ -24,13 +25,19 @@ internal static class WindowsDump
     }
 
     /// <summary>Writes a full-memory dump, the kind <c>procdump -ma</c> and Task Manager write.</summary>
-    public static void WriteFull(Process process, string path)
-    {
-        const MiniDumpType Full = MiniDumpType.WithFullMemory | MiniDumpType.WithHandleData | MiniDumpType.WithUnloadedModules |
-                                  MiniDumpType.WithFullMemoryInfo | MiniDumpType.WithThreadInfo | MiniDumpType.IgnoreInaccessibleMemory;
+    public static void WriteFull(Process process, string path) => Write(
+        process,
+        path,
+        MiniDumpType.WithFullMemory | MiniDumpType.WithHandleData | MiniDumpType.WithUnloadedModules |
+        MiniDumpType.WithFullMemoryInfo | MiniDumpType.WithThreadInfo | MiniDumpType.IgnoreInaccessibleMemory);
 
+    /// <summary>Writes a minidump with the thread stacks and the module list, but neither the heap nor the module images.</summary>
+    public static void WriteMini(Process process, string path) => Write(process, path, MiniDumpType.Normal);
+
+    private static void Write(Process process, string path, MiniDumpType type)
+    {
         using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-        if (!MiniDumpWriteDump(process.SafeHandle, (uint)process.Id, file.SafeFileHandle, Full, 0, 0, 0))
+        if (!MiniDumpWriteDump(process.SafeHandle, (uint)process.Id, file.SafeFileHandle, type, 0, 0, 0))
         {
             throw new CorpusException($"MiniDumpWriteDump failed: {Marshal.GetLastPInvokeErrorMessage()}");
         }

@@ -14,6 +14,7 @@ public sealed class CorpusCase
 {
     public const string EnvironmentVariable = "DUMPMINER_CORPUS";
     public const string NoCorpus = "(no corpus)";
+    public const string NoVariants = "(no dump variants)";
 
     private CorpusCase(string directory, JsonObject labels)
     {
@@ -55,6 +56,14 @@ public sealed class CorpusCase
 
     public string DumpPath => Path.Combine(Directory, Labels["dump"]!["file"]!.GetValue<string>());
 
+    /// <summary>Other dumps of the same process at the same moment, such as a minidump.</summary>
+    public IReadOnlyList<DumpVariant> Variants =>
+    [
+        .. Labels["dump"]!["variants"]!.AsArray().Select(v => new DumpVariant(
+            Path.Combine(Directory, v!["file"]!.GetValue<string>()),
+            v["type"]!.GetValue<string>())),
+    ];
+
     public static string? CorpusDirectory => Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } path ? path : null;
 
     /// <summary>Case IDs for xUnit theories; a single placeholder when no corpus is configured, so the theory is skipped rather than empty.</summary>
@@ -67,12 +76,50 @@ public sealed class CorpusCase
             return data;
         }
 
-        foreach (string labels in System.IO.Directory.EnumerateFiles(root, "labels.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        foreach (string id in CaseIds(root))
         {
-            data.Add(Path.GetFileName(Path.GetDirectoryName(labels)!));
+            data.Add(id);
         }
 
         return data;
+    }
+
+    /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
+    public static TheoryData<string> VariantIds()
+    {
+        var data = new TheoryData<string>();
+        if (CorpusDirectory is not { } root)
+        {
+            data.Add(NoCorpus);
+            return data;
+        }
+
+        foreach (string id in CaseIds(root))
+        {
+            foreach (var variant in Load(id).Variants)
+            {
+                data.Add($"{id}/{Path.GetFileName(variant.Path)}");
+            }
+        }
+
+        if (data.Count == 0)
+        {
+            data.Add(NoVariants);
+        }
+
+        return data;
+    }
+
+    public static (CorpusCase Case, DumpVariant Variant) LoadVariant(string id)
+    {
+        if (id == NoVariants)
+        {
+            Assert.Skip("No case in the corpus has a dump variant; the .NET Framework cases, generated on Windows, have one.");
+        }
+
+        string[] parts = id.Split('/');
+        var corpusCase = Load(parts[0]);
+        return (corpusCase, Assert.Single(corpusCase.Variants, v => Path.GetFileName(v.Path) == parts[^1]));
     }
 
     public static CorpusCase Load(string id)
@@ -111,6 +158,11 @@ public sealed class CorpusCase
 
     public override string ToString() => Id;
 
+    private static IEnumerable<string> CaseIds(string root) =>
+        System.IO.Directory.EnumerateFiles(root, "labels.json", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .Select(labels => Path.GetFileName(Path.GetDirectoryName(labels)!));
+
     private IReadOnlyList<ExpectedFinding> Findings(string section) =>
     [
         .. Labels[section]!.AsArray().Select(e => new ExpectedFinding(
@@ -120,6 +172,9 @@ public sealed class CorpusCase
 }
 
 public sealed record Subject(string Kind, string Id);
+
+/// <summary>Another dump of a case's process, written right after the main one.</summary>
+public sealed record DumpVariant(string Path, string Type);
 
 public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects)
 {
@@ -150,6 +205,8 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public int RuntimeMajorVersion { get; } = runtimeMajorVersion;
 
     public ClrHeap Heap => Runtime.Heap;
+
+    public int ProcessId => target.DataReader.ProcessId;
 
     public void Dispose()
     {

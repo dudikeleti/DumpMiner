@@ -17,6 +17,7 @@ internal static class Generator
 {
     public const string LabelsFileName = "labels.json";
     public const string DumpFileName = "dump.dmp";
+    public const string MiniDumpFileName = "dump.mini.dmp";
     private const int SchemaVersion = 2;
 
     private static readonly JsonSerializerOptions Indented = new()
@@ -142,13 +143,14 @@ internal static class Generator
             else if (host.NetFramework)
             {
                 WindowsDump.WriteFull(process, dumpPath);
+                WindowsDump.WriteMini(process, Path.Combine(directory.FullName, MiniDumpFileName));
             }
             else
             {
                 TakeDump(message["pid"]!.GetValue<int>(), dumpPath, timeout);
             }
 
-            return Labels(scenario, framework, message, dumpPath, host.NetFramework ? "full" : "heap");
+            return Labels(scenario, framework, message, dumpPath, host.NetFramework);
         }
         finally
         {
@@ -210,7 +212,7 @@ internal static class Generator
         }
     }
 
-    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath, string dumpType)
+    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath, bool netFramework)
     {
         var facts = message["facts"]?.DeepClone().AsObject() ?? [];
         return new()
@@ -230,9 +232,12 @@ internal static class Generator
             {
                 ["file"] = Path.GetFileName(dumpPath),
                 ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
-                ["type"] = dumpType,
+                ["type"] = netFramework ? "full" : "heap",
                 ["os"] = OSName(),
                 ["architecture"] = message["architecture"]?.GetValue<string>(),
+                ["variants"] = netFramework
+                    ? new JsonArray(new JsonObject { ["file"] = MiniDumpFileName, ["type"] = "mini" })
+                    : new JsonArray(),
             },
             ["runtime"] = new JsonObject
             {
