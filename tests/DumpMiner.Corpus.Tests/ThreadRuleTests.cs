@@ -33,7 +33,8 @@ public sealed class ThreadRuleTests
             {
                 if (!findings.Exists(label.IsCoveredBy))
                 {
-                    Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
+                    string threads = run.Problem is "deadlock" or "lock-contention" or "blocked-finalizer" ? DescribeLockWaits(corpusCase) : DescribeThreads(corpusCase);
+                    Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");
                 }
             });
             RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
@@ -55,7 +56,12 @@ public sealed class ThreadRuleTests
 
         AnalysisReport report = Analyze(corpusCase);
 
-        Finding deadlock = Assert.Single(report.Findings, f => f.RuleId == "DM0003");
+        if (report.Findings.SingleOrDefault(f => f.RuleId == "DM0003") is not { } deadlock)
+        {
+            Assert.Fail($"DM0003: {report.Rules.Single(r => r.RuleId == "DM0003").Message}{Environment.NewLine}{DescribeLockWaits(corpusCase)}");
+            return;
+        }
+
         var table = Assert.IsType<LockTableEvidence>(report.Evidence[deadlock.EvidenceIds[0]]);
         var threads = corpusCase.Facts["threads"]!.AsArray().Select(t => t!["managedThreadId"]!.GetValue<int>()).ToList();
         Assert.Equal(threads.Count, table.Locks.Count);
@@ -129,8 +135,42 @@ public sealed class ThreadRuleTests
         return string.Join(Environment.NewLine, dump.Runtime.Threads
             .Where(t => t.IsAlive && (t.CurrentException is not null || t.IsFinalizer || (t.State & PoolThread) != 0))
             .Select(t => $"  thread {t.ManagedThreadId} [{t.State}]{(t.CurrentException is { } e ? $" throwing {e.Type?.Name}" : "")}: "
-                + string.Join(" < ", t.EnumerateStackTrace().Take(10).Select(f => f.Method is { } m ? $"{m.Type.Name}.{m.Name}" : $"[{f.FrameName ?? f.Kind.ToString()}]"))));
+                + string.Join(" < ", t.EnumerateStackTrace().Take(10).Select(Describe))));
     }
+
+    /// <summary>
+    /// The frames and stack roots of the threads blocked in Monitor or System.Threading.Lock, with the owner field of
+    /// each lock, so that a failure on CI shows which lock a thread waits for.
+    /// </summary>
+    private static string DescribeLockWaits(CorpusCase corpusCase)
+    {
+        using OpenDump dump = corpusCase.Open();
+        var lines = new List<string>();
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive))
+        {
+            var frames = thread.EnumerateStackTrace().Take(40).ToList();
+            if (!frames.Exists(f => f.Method?.Type.Name is "System.Threading.Lock" or "System.Threading.Monitor"))
+            {
+                continue;
+            }
+
+            lines.Add($"  thread {thread.ManagedThreadId} (OS {thread.OSThreadId}, {thread.State}):");
+            lines.AddRange(frames.Select((f, i) => $"    #{i} sp={f.StackPointer:x} {Describe(f)}"));
+            foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+            {
+                ClrObject obj = root.Object;
+                string owner = obj.Type?.Name == "System.Threading.Lock" && obj.Type.GetFieldByName("_owningThreadId") is { } field
+                    ? $" _owningThreadId={(field.ElementType == ClrElementType.UInt64 ? field.Read<ulong>(obj.Address, interior: false) : field.Read<uint>(obj.Address, interior: false))} ({field.ElementType})"
+                    : "";
+                lines.Add($"    root sp={root.StackFrame?.StackPointer:x} {root.StackFrame?.Method?.Name} -> {obj.Type?.Name} {obj.Address:x}{owner}");
+            }
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string Describe(ClrStackFrame frame) =>
+        frame.Method is { } method ? $"{method.Type.Name}.{method.Name}" : $"[{frame.FrameName ?? frame.Kind.ToString()}]";
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
