@@ -82,7 +82,11 @@ channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
 are needed. Crash dumps are written by the runtime itself
 (`DOTNET_DbgEnableMiniDump`, heap dump). .NET Framework has no such channel, so
 its dumps are written with `MiniDumpWriteDump` from dbghelp as full-memory
-dumps, the kind `procdump -ma` writes.
+dumps, the kind `procdump -ma` writes. Right after the full dump, the generator
+also writes `dump.mini.dmp`, a minidump of the same process (`MiniDumpNormal`):
+thread stacks and the module list, but no heap and no module images. It tests
+how analysis copes with the least a dump can hold; the labels describe the full
+dump.
 
 ## Output
 
@@ -103,7 +107,7 @@ artifacts/corpus/
 | `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
-| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process |
+| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, and `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`) |
 | `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |

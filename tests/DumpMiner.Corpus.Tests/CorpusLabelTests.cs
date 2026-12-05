@@ -4,6 +4,7 @@
 using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -25,6 +26,8 @@ public sealed class CorpusLabelTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> Variants => CorpusCase.VariantIds();
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void DumpInspector_opens_the_runtime_with_a_verified_dac(string id)
@@ -38,6 +41,34 @@ public sealed class CorpusLabelTests
         Assert.Equal(corpusCase.IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core, runtime.Kind);
         Assert.True(runtime.Dac is { Verification: DacVerification.BuildIdentity }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void Dump_variants_show_the_same_process_and_threads(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        using var dump = corpusCase.Open();
+        using var other = DataTarget.LoadDump(variant.Path);
+
+        Assert.Equal(dump.ProcessId, other.DataReader.ProcessId);
+        var threads = Assert.IsAssignableFrom<IThreadReader>(other.DataReader).EnumerateOSThreadIds().ToHashSet();
+        Assert.All(dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0), t => Assert.Contains(t.OSThreadId, threads));
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void DumpInspector_opens_a_minidump_variant_and_finds_no_heap(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        Assert.Equal("mini", variant.Type);
+
+        var summary = DumpInspector.Summarize(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        var runtime = Assert.Single(summary.Runtimes);
+        Assert.Null(runtime.Error);
+        Assert.True(runtime.Threads > 0);
+        Assert.Equal(0UL, runtime.ManagedHeapBytes);
     }
 
     [Theory]
