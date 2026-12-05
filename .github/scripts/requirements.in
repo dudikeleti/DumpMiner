@@ -1,0 +1,2 @@
+# What validate-json.py needs. CI installs requirements.txt, compiled from this file.
+jsonschema==4.26.0
