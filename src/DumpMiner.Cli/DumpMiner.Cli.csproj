@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>DumpMiner.Cli</RootNamespace>
+    <AssemblyName>dumpminer</AssemblyName>
+    <Description>Command-line tool for analysing .NET memory dumps.</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dumpminer</ToolCommandName>
+    <PackageId>DumpMiner.Cli</PackageId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DumpMiner.Cli.Tests" />
+  </ItemGroup>
+
+</Project>
