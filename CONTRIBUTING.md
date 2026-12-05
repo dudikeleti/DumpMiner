@@ -22,6 +22,25 @@ pull requests or discussions.
 To show a problem, prefer a small program that reproduces it. DumpMiner's own
 test dumps are generated on demand from synthetic programs and are never committed.
 
+## Development setup
+
+Install the .NET 11 SDK; the exact version is pinned in [`global.json`](global.json).
+Then, from the repository root:
+
+```shell
+dotnet build
+dotnet test
+dotnet format --verify-no-changes
+```
+
+The build treats warnings as errors and enforces the code style in
+[`.editorconfig`](.editorconfig). CI runs the same steps on Linux, Windows and
+macOS. NuGet versions are managed centrally in
+[`Directory.Packages.props`](Directory.Packages.props) and locked with
+`packages.lock.json` files: after changing a dependency, run `dotnet restore`,
+commit the updated lock files, and update
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+
 ## Pull requests
 
 - Keep each pull request focused on one change. Split refactoring from behaviour

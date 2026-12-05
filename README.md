@@ -56,6 +56,21 @@ dump as much as for those who do it every week.
 | P4 | Desktop app |
 | P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions |
 
+## Building from source
+
+Requirements: the .NET 11 SDK (the exact version is pinned in
+[`global.json`](global.json)).
+
+```shell
+dotnet build
+dotnet test
+dotnet run --project src/DumpMiner.Cli -- info path/to/dump
+```
+
+`info` is the only command so far. It shows the dump's operating system and
+architecture and the .NET runtimes in it, and checks that a matching DAC is
+available on this machine.
+
 ## Contributing
 
 Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
