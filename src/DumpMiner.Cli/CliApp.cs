@@ -10,6 +10,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Evaluation;
 using DumpMiner.Modules;
 using DumpMiner.Reporting;
 using DumpMiner.Symbols;
@@ -27,12 +28,12 @@ internal sealed partial class CliApp
     public const int Success = 0;
 
     /// <summary>
-    /// Exit code when the result is incomplete: a runtime in the dump could not be opened, a rule failed, a module
-    /// could not be extracted complete, or the command was cancelled.
+    /// Exit code when the result is incomplete: a runtime in a dump could not be opened, a rule failed, a module could
+    /// not be extracted complete, or the command was cancelled.
     /// </summary>
     public const int Incomplete = 1;
 
-    /// <summary>Exit code for invalid arguments, or a dump, DAC or output file that cannot be used.</summary>
+    /// <summary>Exit code for invalid arguments, or a dump, DAC, corpus or output file that cannot be used.</summary>
     public const int UsageError = 2;
 
     /// <summary>Exit code when DumpMiner failed unexpectedly, which is a bug.</summary>
@@ -41,11 +42,13 @@ internal sealed partial class CliApp
     private const string Markdown = "markdown";
     private const string JsonFormat = "json";
     private const string Sarif = "sarif";
+    private const string RulesHint = "Run dumpminer rules to list the rules.";
 
-    private static readonly AnalysisJsonContext Json = new(new JsonSerializerOptions(AnalysisJsonContext.Default.Options)
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    });
+    private static readonly AnalysisJsonContext Json = new(Relaxed(AnalysisJsonContext.Default.Options));
+
+    private static readonly EvaluationJsonContext EvaluationJson = new(Relaxed(EvaluationJsonContext.Default.Options));
+
+    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema];
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
@@ -139,8 +142,43 @@ internal sealed partial class CliApp
             parse.GetRequiredValue(dumpArgument),
             parse.GetValue(analyzeJsonOption) ? JsonFormat : parse.GetRequiredValue(formatOption),
             parse.GetValue(outputOption),
-            [.. (parse.GetValue(ruleOption) ?? []).Select(id => id.ToUpperInvariant())],
-            parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap,
+            RuleIds(parse),
+            MaxCost(parse),
+            OpenOptions(parse)));
+
+        var corpusArgument = new Argument<DirectoryInfo>("corpus") { Description = "Folder of a labelled dump corpus, such as the corpus generator writes." };
+        var evalFormatOption = new Option<string>("--format")
+        {
+            Description = "Report format: markdown for people, json for programs (schema: dumpminer schema evaluation-report).",
+            DefaultValueFactory = _ => Markdown,
+        };
+        evalFormatOption.AcceptOnlyFromAmong(Markdown, JsonFormat);
+        var evalJsonOption = new Option<bool>("--json") { Description = "Same as --format json." };
+        var markdownOutputOption = new Option<FileInfo?>("--markdown-output")
+        {
+            Description = "Also write the report as Markdown to this file, for example for a CI job summary.",
+        };
+        var eval = new Command("eval", "Measure the precision and recall of the rules on a labelled dump corpus, per rule, OS and runtime.")
+        {
+            corpusArgument,
+            evalFormatOption,
+            evalJsonOption,
+            outputOption,
+            markdownOutputOption,
+            ruleOption,
+            maxCostOption,
+            noVerifyOption,
+            symbolServerOption,
+            symbolCacheOption,
+            offlineOption,
+        };
+        eval.SetAction(parse => Eval(
+            parse.GetRequiredValue(corpusArgument),
+            parse.GetValue(evalJsonOption) ? JsonFormat : parse.GetRequiredValue(evalFormatOption),
+            parse.GetValue(outputOption),
+            parse.GetValue(markdownOutputOption),
+            RuleIds(parse),
+            MaxCost(parse),
             OpenOptions(parse)));
 
         var extractOption = new Option<DirectoryInfo?>("--extract") { Description = "Write the modules as files into this new or empty folder." };
@@ -173,7 +211,7 @@ internal sealed partial class CliApp
             Description = "Which schema to write.",
             DefaultValueFactory = _ => PublishedSchema.AnalysisReport.Name,
         };
-        schemaArgument.AcceptOnlyFromAmong([.. PublishedSchema.All.Select(s => s.Name)]);
+        schemaArgument.AcceptOnlyFromAmong([.. Schemas.Select(s => s.Name)]);
         var schema = new Command("schema", "Write the JSON Schema of one of DumpMiner's JSON outputs.") { schemaArgument };
         schema.SetAction(parse => Schema(parse.GetRequiredValue(schemaArgument)));
 
@@ -190,14 +228,18 @@ internal sealed partial class CliApp
 
         ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema, eval };
         ParseResult parsed = root.Parse(args);
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json)
-            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format);
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption)
+            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption);
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
         }
+
+        string[] RuleIds(ParseResult parse) => [.. (parse.GetValue(ruleOption) ?? []).Select(id => id.ToUpperInvariant())];
+
+        RuleCost MaxCost(ParseResult parse) => parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap;
 
         try
         {
@@ -221,6 +263,8 @@ internal sealed partial class CliApp
 
     private static bool GivenMachineFormat(ParseResult parsed, Option<string> format) =>
         parsed.GetResult(format) is { Implicit: false } result && !result.Errors.Any() && parsed.GetValue(format) is JsonFormat or Sarif;
+
+    private static JsonSerializerOptions Relaxed(JsonSerializerOptions options) => new(options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private int Info(FileInfo dump, DumpOpenOptions options, bool json)
     {
@@ -254,10 +298,9 @@ internal sealed partial class CliApp
     private int Analyze(FileInfo dump, string format, FileInfo? output, string[] ruleIds, RuleCost maxCost, DumpOpenOptions options)
     {
         bool json = format is JsonFormat or Sarif;
-        HashSet<string> known = [.. _runner.Rules.Select(r => r.Id)];
-        if (ruleIds.FirstOrDefault(id => !known.Contains(id)) is { } unknown)
+        if (CheckRules(ruleIds, json) is { } unknown)
         {
-            return Fail(ErrorCode.UnknownRule, $"There is no rule {unknown}.", "Run dumpminer rules to list the rules.", json);
+            return unknown;
         }
 
         if (CheckInputs(dump, options, json) is { } failed)
@@ -270,13 +313,7 @@ internal sealed partial class CliApp
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the analysis.", "Choose another --output file.", json);
         }
 
-        var analysis = new AnalysisOptions
-        {
-            Dump = options,
-            RuleIds = ruleIds.Length == 0 ? null : ruleIds.ToHashSet(StringComparer.Ordinal),
-            MaxCost = maxCost,
-        };
-        if (!TryAnalyze(dump, analysis, json, out AnalysisReport? report, out int notAnalyzed))
+        if (!TryAnalyze(dump, Options(options, ruleIds, maxCost), json, out AnalysisReport? report, out int notAnalyzed))
         {
             return notAnalyzed;
         }
@@ -293,9 +330,9 @@ internal sealed partial class CliApp
         }
         else
         {
-            if (WriteFile(output, text) is { } failure)
+            if (Save(output, text, json) is { } notWritten)
             {
-                return Fail(ErrorCode.OutputNotWritable, $"Cannot write {output.FullName}: {failure}", null, json);
+                return notWritten;
             }
 
             _error.WriteLine($"{report.Verdict.Text} Report written to {output.FullName}.");
@@ -306,30 +343,37 @@ internal sealed partial class CliApp
 
     private bool TryAnalyze(FileInfo dump, AnalysisOptions analysis, bool json, [NotNullWhen(true)] out AnalysisReport? report, out int exitCode)
     {
-        report = null;
         exitCode = Success;
         try
         {
-            foreach (AnalysisUpdate update in _runner.Run(dump.FullName, analysis, _cancellationToken))
-            {
-                switch (update.Value)
-                {
-                    case RuleCompleted { Error: { } error } completed:
-                        _error.WriteLine($"Rule {completed.Run.RuleId} failed: {error}");
-                        break;
-                    case AnalysisCompleted completed:
-                        report = completed.Report;
-                        break;
-                }
-            }
+            report = RunAnalysis(dump.FullName, analysis, string.Empty, _cancellationToken);
+            return true;
         }
         catch (Exception ex) when (IsOpenFailure(ex))
         {
+            report = null;
             exitCode = OpenFailed(dump, ex, json);
             return false;
         }
+    }
 
-        return report is null ? throw new InvalidOperationException("The analysis ended without a report.") : true;
+    private AnalysisReport RunAnalysis(string dump, AnalysisOptions options, string context, CancellationToken cancellationToken)
+    {
+        AnalysisReport? report = null;
+        foreach (AnalysisUpdate update in _runner.Run(dump, options, cancellationToken))
+        {
+            switch (update.Value)
+            {
+                case RuleCompleted { Error: { } error } completed:
+                    _error.WriteLine($"{context}Rule {completed.Run.RuleId} failed: {error}");
+                    break;
+                case AnalysisCompleted completed:
+                    report = completed.Report;
+                    break;
+            }
+        }
+
+        return report ?? throw new InvalidOperationException("The analysis ended without a report.");
     }
 
     private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool json)
@@ -407,6 +451,92 @@ internal sealed partial class CliApp
         }
     }
 
+    private int Eval(DirectoryInfo corpus, string format, FileInfo? output, FileInfo? markdownOutput, string[] ruleIds, RuleCost maxCost, DumpOpenOptions options)
+    {
+        bool json = format == JsonFormat;
+        if (CheckRules(ruleIds, json) is { } unknown)
+        {
+            return unknown;
+        }
+
+        if (!corpus.Exists)
+        {
+            return Fail(ErrorCode.CorpusNotFound, $"Corpus not found: {corpus.FullName}", null, json);
+        }
+
+        IReadOnlyList<CorpusCase> cases;
+        try
+        {
+            cases = LabelledCorpus.Read(corpus.FullName);
+        }
+        catch (Exception ex) when (ex is CorpusFormatException or IOException or UnauthorizedAccessException)
+        {
+            return Fail(ErrorCode.CorpusInvalid, ex.Message, null, json);
+        }
+
+        if (cases.Count == 0)
+        {
+            return Fail(ErrorCode.CorpusInvalid, $"There is no {LabelledCorpus.LabelsFileName} below {corpus.FullName}.", "Generate a corpus as corpus/README.md describes.", json);
+        }
+
+        if (output is not null && markdownOutput is not null && string.Equals(output.FullName, markdownOutput.FullName, PathComparison))
+        {
+            return Fail(ErrorCode.InvalidArguments, $"--output and --markdown-output are the same file: {output.FullName}", null, json);
+        }
+
+        // A case folder holds only inputs: the dumps and their labels.
+        FileInfo?[] outputs = [output, markdownOutput];
+        foreach (FileInfo file in outputs.OfType<FileInfo>())
+        {
+            if (cases.FirstOrDefault(c => string.Equals(file.DirectoryName, c.Directory, PathComparison)) is { } inside)
+            {
+                return Fail(ErrorCode.OutputNotWritable, $"Refusing to write {file.FullName}: it is in the folder of the corpus case {inside.Labels.Case}.", "Choose an output file outside the case folders.", json);
+            }
+        }
+
+        AnalysisOptions analysis = Options(options, ruleIds, maxCost);
+        int analysed = 0;
+        EvaluationReport report;
+        try
+        {
+            report = Evaluator.Evaluate(
+                cases,
+                (corpusCase, cancellationToken) =>
+                {
+                    _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{cases.Count}] {corpusCase.Labels.Case}"));
+                    return RunAnalysis(corpusCase.DumpPath, analysis, $"{corpusCase.Labels.Case}: ", cancellationToken);
+                },
+                ToolInfo.Current,
+                _cancellationToken);
+        }
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        {
+            return Fail(ErrorCode.Cancelled, "Cancelled before every case was analysed.", null, json, Incomplete);
+        }
+
+        // The Markdown file first: if it fails, standard output gets only the error.
+        if (markdownOutput is not null && Save(markdownOutput, ToMarkdown(report, MarkdownReport.Write), json) is { } markdownFailed)
+        {
+            return markdownFailed;
+        }
+
+        string text = json ? JsonSerializer.Serialize(report, EvaluationJson.EvaluationReport) : ToMarkdown(report, MarkdownReport.Write);
+        if (output is null)
+        {
+            _output.WriteLine(text);
+        }
+        else if (Save(output, text, json) is { } failed)
+        {
+            return failed;
+        }
+
+        _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed."));
+        return report.Cases.All(c => c.Status == AnalysisStatus.Complete) ? Success : Incomplete;
+    }
+
+    private int? Save(FileInfo file, string text, bool json) =>
+        WriteFile(file, text) is { } failure ? Fail(ErrorCode.OutputNotWritable, $"Cannot write {file.FullName}: {failure}", null, json) : null;
+
     // Written beside the target and moved over it, so a link at the output path is replaced, never the file it
     // points to, which could be the dump itself.
     private static string? WriteFile(FileInfo output, string text)
@@ -466,10 +596,29 @@ internal sealed partial class CliApp
 
     private int Schema(string name)
     {
-        using var reader = new StreamReader(PublishedSchema.All.Single(s => s.Name == name).Open());
+        using var reader = new StreamReader(Schemas.Single(s => s.Name == name).Open());
         _output.Write(reader.ReadToEnd());
         return Success;
     }
+
+    private int? CheckRules(string[] ruleIds, bool json)
+    {
+        HashSet<string> known = [.. _runner.Rules.Select(r => r.Id)];
+        string[] unknown = [.. ruleIds.Where(id => !known.Contains(id)).Distinct(StringComparer.Ordinal)];
+        return unknown switch
+        {
+            [] => null,
+            [var id] => Fail(ErrorCode.UnknownRule, $"There is no rule {id}.", RulesHint, json),
+            _ => Fail(ErrorCode.UnknownRule, $"There are no rules {string.Join(", ", unknown)}.", RulesHint, json),
+        };
+    }
+
+    private static AnalysisOptions Options(DumpOpenOptions dump, string[] ruleIds, RuleCost maxCost) => new()
+    {
+        Dump = dump,
+        RuleIds = ruleIds.Length == 0 ? null : ruleIds.ToHashSet(StringComparer.Ordinal),
+        MaxCost = maxCost,
+    };
 
     private int? CheckInputs(FileInfo dump, DumpOpenOptions options, bool json) =>
         !dump.Exists ? Fail(ErrorCode.DumpNotFound, $"Dump not found: {dump.FullName}", null, json)

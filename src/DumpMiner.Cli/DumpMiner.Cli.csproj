@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../DumpMiner.AI/DumpMiner.AI.csproj" />
     <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+    <ProjectReference Include="../DumpMiner.Evaluation/DumpMiner.Evaluation.csproj" />
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
 

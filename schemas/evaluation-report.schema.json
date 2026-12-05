@@ -1,0 +1,804 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/evaluation-report.schema.json",
+  "title": "DumpMiner evaluation report",
+  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/evaluation-report.schema.json).",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the report format, \"MAJOR.MINOR\", versioned like the analysis report.",
+      "type": "string",
+      "const": "0.1"
+    },
+    "tool": {
+      "description": "The tool that ran the evaluation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "corpus": {
+      "description": "What the corpus contained and how much of it could be analysed.",
+      "type": "object",
+      "properties": {
+        "cases": {
+          "description": "Cases in the corpus.",
+          "type": "integer"
+        },
+        "analyzed": {
+          "description": "Cases that were analysed and scored.",
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Cases that could not be analysed; their errors are in Cases.",
+          "type": "integer"
+        },
+        "operatingSystems": {
+          "description": "Operating systems the dumps were taken on.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targetFrameworks": {
+          "description": "Target frameworks the scenarios ran on.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "cases",
+        "analyzed",
+        "failed",
+        "operatingSystems",
+        "targetFrameworks"
+      ]
+    },
+    "overall": {
+      "description": "Accuracy of all rules together: an expected finding counts as found when any rule found it.",
+      "type": "object",
+      "properties": {
+        "counts": {
+          "description": "The underlying counts.",
+          "type": "object",
+          "properties": {
+            "truePositives": {
+              "description": "Expected findings that were found.",
+              "type": "integer"
+            },
+            "falsePositives": {
+              "description": "Findings that are wrong: an unexpected problem, or the right problem with the wrong subjects.",
+              "type": "integer"
+            },
+            "falseNegatives": {
+              "description": "Expected findings that were not found.",
+              "type": "integer"
+            },
+            "tolerated": {
+              "description": "Tolerated findings that were reported: correct, but not required.",
+              "type": "integer"
+            },
+            "duplicates": {
+              "description": "Findings that repeat an expected finding already matched; counted neither right nor wrong.",
+              "type": "integer"
+            },
+            "ruledOutWrongly": {
+              "description": "False negatives where the rule reported its problem as ruled out: confident wrong answers.",
+              "type": "integer"
+            },
+            "failures": {
+              "description": "Cases where the rule failed or was cancelled.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "truePositives",
+            "falsePositives",
+            "falseNegatives",
+            "tolerated",
+            "duplicates",
+            "ruledOutWrongly",
+            "failures"
+          ]
+        },
+        "precision": {
+          "description": "Share of findings that are correct, counting tolerated findings as correct and leaving duplicates out.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "recall": {
+          "description": "Share of expected findings that were found.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        }
+      },
+      "required": [
+        "counts",
+        "precision",
+        "recall"
+      ]
+    },
+    "rules": {
+      "description": "Accuracy of each rule, ordered by rule ID.",
+      "type": "array",
+      "items": {
+        "description": "The accuracy of one rule.",
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "description": "Rule ID.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "The rule's problem category.",
+            "type": "string"
+          },
+          "cases": {
+            "description": "Analysed cases the rule applied to.",
+            "type": "integer"
+          },
+          "notApplicable": {
+            "description": "Analysed cases where the rule's run was not scored: it did not apply or was not selected.",
+            "type": "integer"
+          },
+          "accuracy": {
+            "description": "Accuracy on every case the rule applied to.",
+            "type": "object",
+            "properties": {
+              "counts": {
+                "description": "The underlying counts.",
+                "$ref": "#/properties/overall/properties/counts"
+              },
+              "precision": {
+                "description": "Share of findings that are correct, counting tolerated findings as correct and leaving duplicates out.",
+                "$ref": "#/properties/overall/properties/precision"
+              },
+              "recall": {
+                "description": "Share of expected findings that were found.",
+                "$ref": "#/properties/overall/properties/recall"
+              }
+            },
+            "required": [
+              "counts",
+              "precision",
+              "recall"
+            ]
+          },
+          "slices": {
+            "description": "Accuracy for each operating system and target framework, ordered by both.",
+            "type": "array",
+            "items": {
+              "description": "The accuracy of a rule on the cases of one operating system and target framework.",
+              "type": "object",
+              "properties": {
+                "os": {
+                  "description": "Operating system.",
+                  "type": "string"
+                },
+                "targetFramework": {
+                  "description": "Target framework.",
+                  "type": "string"
+                },
+                "cases": {
+                  "description": "Cases in the slice that the rule applied to.",
+                  "type": "integer"
+                },
+                "accuracy": {
+                  "description": "Accuracy on those cases.",
+                  "type": "object",
+                  "properties": {
+                    "counts": {
+                      "description": "The underlying counts.",
+                      "$ref": "#/properties/overall/properties/counts"
+                    },
+                    "precision": {
+                      "description": "Share of findings that are correct, counting tolerated findings as correct and leaving duplicates out.",
+                      "$ref": "#/properties/overall/properties/precision"
+                    },
+                    "recall": {
+                      "description": "Share of expected findings that were found.",
+                      "$ref": "#/properties/overall/properties/recall"
+                    }
+                  },
+                  "required": [
+                    "counts",
+                    "precision",
+                    "recall"
+                  ]
+                }
+              },
+              "required": [
+                "os",
+                "targetFramework",
+                "cases",
+                "accuracy"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ruleId",
+          "problem",
+          "cases",
+          "notApplicable",
+          "accuracy",
+          "slices"
+        ]
+      }
+    },
+    "problems": {
+      "description": "Accuracy for each problem category, ordered by name.",
+      "type": "array",
+      "items": {
+        "description": "How well one problem category is detected by all rules together.",
+        "type": "object",
+        "properties": {
+          "problem": {
+            "description": "Problem category.",
+            "type": "string"
+          },
+          "rules": {
+            "description": "Rules that detect this problem; empty when no rule covers it.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "accuracy": {
+            "description": "True positives are expected findings found by any rule, false negatives those no rule found; false positives and tolerated findings are counted per finding.",
+            "type": "object",
+            "properties": {
+              "counts": {
+                "description": "The underlying counts.",
+                "$ref": "#/properties/overall/properties/counts"
+              },
+              "precision": {
+                "description": "Share of findings that are correct, counting tolerated findings as correct and leaving duplicates out.",
+                "$ref": "#/properties/overall/properties/precision"
+              },
+              "recall": {
+                "description": "Share of expected findings that were found.",
+                "$ref": "#/properties/overall/properties/recall"
+              }
+            },
+            "required": [
+              "counts",
+              "precision",
+              "recall"
+            ]
+          }
+        },
+        "required": [
+          "problem",
+          "rules",
+          "accuracy"
+        ]
+      }
+    },
+    "cases": {
+      "description": "Every case with each finding's verdict, ordered by case ID.",
+      "type": "array",
+      "items": {
+        "description": "How one corpus case scored: every finding with its verdict, and every expected finding with who found it.",
+        "type": "object",
+        "properties": {
+          "case": {
+            "description": "Case ID.",
+            "type": "string"
+          },
+          "scenario": {
+            "description": "Scenario name.",
+            "type": "string"
+          },
+          "os": {
+            "description": "Operating system the dump was taken on.",
+            "type": "string"
+          },
+          "targetFramework": {
+            "description": "Target framework of the scenario.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Whether the analysis covered everything: a partial analysis is scored, with the rules that failed counted as failures; a failed one is not.",
+            "oneOf": [
+              {
+                "const": "complete",
+                "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+              },
+              {
+                "const": "partial",
+                "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+              },
+              {
+                "const": "failed",
+                "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+              }
+            ]
+          },
+          "error": {
+            "description": "Why the case could not be analysed; null when it was. A failed case is left out of every count.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings": {
+            "description": "Every finding of the analysis, in report order, with how it scored.",
+            "type": "array",
+            "items": {
+              "description": "A finding of the analysis and its verdict against the labels.",
+              "type": "object",
+              "properties": {
+                "findingId": {
+                  "description": "Finding ID within the analysis report, such as F1.",
+                  "type": "string"
+                },
+                "ruleId": {
+                  "description": "Rule that reported the finding.",
+                  "type": "string"
+                },
+                "problem": {
+                  "description": "Problem category of the finding.",
+                  "type": "string"
+                },
+                "subjects": {
+                  "description": "Subjects the finding names.",
+                  "type": "array",
+                  "items": {
+                    "description": "A machine-readable reference to something a finding is about.",
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "description": "What kind of thing the subject is.",
+                        "oneOf": [
+                          {
+                            "const": "thread",
+                            "description": "A managed thread."
+                          },
+                          {
+                            "const": "type",
+                            "description": "A type."
+                          },
+                          {
+                            "const": "method",
+                            "description": "A method."
+                          },
+                          {
+                            "const": "object",
+                            "description": "A heap object."
+                          },
+                          {
+                            "const": "field",
+                            "description": "A field, usually a static field that keeps objects alive."
+                          },
+                          {
+                            "const": "module",
+                            "description": "A loaded module."
+                          }
+                        ]
+                      },
+                      "id": {
+                        "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id"
+                    ]
+                  }
+                },
+                "verdict": {
+                  "description": "How the finding compares with the labels.",
+                  "oneOf": [
+                    {
+                      "const": "hit",
+                      "description": "Matches an expected finding: a true positive."
+                    },
+                    {
+                      "const": "duplicate",
+                      "description": "Matches an expected finding the same rule already matched; neither right nor wrong."
+                    },
+                    {
+                      "const": "tolerated",
+                      "description": "Matches a tolerated finding: correct, but not required."
+                    },
+                    {
+                      "const": "wrong-subjects",
+                      "description": "Has an expected or tolerated problem but does not name every labelled subject: a false positive."
+                    },
+                    {
+                      "const": "unexpected",
+                      "description": "Has a problem the case neither expects nor tolerates: a false positive."
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "findingId",
+                "ruleId",
+                "problem",
+                "subjects",
+                "verdict"
+              ]
+            }
+          },
+          "expected": {
+            "description": "Every expected finding of the labels, with the rules that found and missed it.",
+            "type": "array",
+            "items": {
+              "description": "An expected finding and the rules that found or missed it.",
+              "type": "object",
+              "properties": {
+                "problem": {
+                  "description": "Problem category.",
+                  "type": "string"
+                },
+                "subjects": {
+                  "description": "Subjects a matching finding must name.",
+                  "type": "array",
+                  "items": {
+                    "description": "A machine-readable reference to something a finding is about.",
+                    "$ref": "#/properties/cases/items/properties/findings/items/properties/subjects/items"
+                  }
+                },
+                "foundBy": {
+                  "description": "Rules whose findings matched it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "missedBy": {
+                  "description": "Rules for this problem that ran and did not match it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "problem",
+                "subjects",
+                "foundBy",
+                "missedBy"
+              ]
+            }
+          },
+          "rules": {
+            "description": "What each rule concluded on this case and how that scored.",
+            "type": "array",
+            "items": {
+              "description": "What one rule concluded on one case, and its counts there.",
+              "type": "object",
+              "properties": {
+                "ruleId": {
+                  "description": "Rule ID.",
+                  "type": "string"
+                },
+                "problem": {
+                  "description": "The rule's problem category.",
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "The rule's outcome in the analysis report.",
+                  "oneOf": [
+                    {
+                      "const": "found",
+                      "description": "The rule found its problem and reported findings."
+                    },
+                    {
+                      "const": "ruled-out",
+                      "description": "The rule looked for its problem and showed that it is not present."
+                    },
+                    {
+                      "const": "not-applicable",
+                      "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+                    },
+                    {
+                      "const": "inconclusive",
+                      "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+                    },
+                    {
+                      "const": "failed",
+                      "description": "The rule threw an error; its problem is neither confirmed nor ruled out."
+                    },
+                    {
+                      "const": "skipped",
+                      "description": "The rule was not run: its cost is above the limit the caller set, or no runtime could be opened."
+                    },
+                    {
+                      "const": "cancelled",
+                      "description": "The analysis was cancelled before the rule finished."
+                    }
+                  ]
+                },
+                "counts": {
+                  "description": "The rule's counts on this case; all zero when the rule did not apply.",
+                  "type": "object",
+                  "properties": {
+                    "truePositives": {
+                      "description": "Expected findings that were found.",
+                      "type": "integer"
+                    },
+                    "falsePositives": {
+                      "description": "Findings that are wrong: an unexpected problem, or the right problem with the wrong subjects.",
+                      "type": "integer"
+                    },
+                    "falseNegatives": {
+                      "description": "Expected findings that were not found.",
+                      "type": "integer"
+                    },
+                    "tolerated": {
+                      "description": "Tolerated findings that were reported: correct, but not required.",
+                      "type": "integer"
+                    },
+                    "duplicates": {
+                      "description": "Findings that repeat an expected finding already matched; counted neither right nor wrong.",
+                      "type": "integer"
+                    },
+                    "ruledOutWrongly": {
+                      "description": "False negatives where the rule reported its problem as ruled out: confident wrong answers.",
+                      "type": "integer"
+                    },
+                    "failures": {
+                      "description": "Cases where the rule failed or was cancelled.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "truePositives",
+                    "falsePositives",
+                    "falseNegatives",
+                    "tolerated",
+                    "duplicates",
+                    "ruledOutWrongly",
+                    "failures"
+                  ]
+                }
+              },
+              "required": [
+                "ruleId",
+                "problem",
+                "outcome",
+                "counts"
+              ]
+            }
+          }
+        },
+        "required": [
+          "case",
+          "scenario",
+          "os",
+          "targetFramework",
+          "status",
+          "error",
+          "findings",
+          "expected",
+          "rules"
+        ]
+      }
+    },
+    "timing": {
+      "description": "How long the analyses took. Not deterministic: ignore it when comparing reports.",
+      "type": "object",
+      "properties": {
+        "firstVerdictMs": {
+          "description": "Median and maximum time to the first verdict over analysed cases; null when no case has one.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        },
+        "totalMs": {
+          "description": "Median and maximum time of a whole analysis over analysed cases; null when no case was analysed.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        },
+        "cases": {
+          "description": "The timing of each analysed case, ordered by case ID.",
+          "type": "array",
+          "items": {
+            "description": "The timing of one analysis, as its report gave it.",
+            "type": "object",
+            "properties": {
+              "case": {
+                "description": "Case ID.",
+                "type": "string"
+              },
+              "dumpBytes": {
+                "description": "Size of the dump file.",
+                "type": "integer"
+              },
+              "timing": {
+                "description": "The analysis report's timing.",
+                "type": "object",
+                "properties": {
+                  "openMs": {
+                    "description": "Time to open the dump and its runtime.",
+                    "type": "number"
+                  },
+                  "firstFindingMs": {
+                    "description": "Time until the first finding was reported; null when there is none.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "firstVerdictMs": {
+                    "description": "Time until the first verdict, at the end of the first stage of rules that ran; null when no stage completed.",
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "totalMs": {
+                    "description": "Time for the whole analysis.",
+                    "type": "number"
+                  },
+                  "ruleMs": {
+                    "description": "Time each rule took, keyed by rule ID; rules that did not run are not listed.",
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "required": [
+                  "openMs",
+                  "firstFindingMs",
+                  "firstVerdictMs",
+                  "totalMs",
+                  "ruleMs"
+                ]
+              }
+            },
+            "required": [
+              "case",
+              "dumpBytes",
+              "timing"
+            ]
+          }
+        }
+      },
+      "required": [
+        "firstVerdictMs",
+        "totalMs",
+        "cases"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "corpus",
+    "overall",
+    "rules",
+    "problems",
+    "cases",
+    "timing"
+  ]
+}
