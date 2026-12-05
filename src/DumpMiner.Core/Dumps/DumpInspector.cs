@@ -1,8 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using Microsoft.Diagnostics.Runtime;
-
 namespace DumpMiner.Dumps;
 
 /// <summary>Options for opening a dump.</summary>
@@ -54,80 +52,11 @@ public static class DumpInspector
 {
     /// <summary>Reads the dump at <paramref name="dumpPath"/> and summarizes it.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
-    /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read.</exception>
-    public static DumpSummary Summarize(string dumpPath, DumpOpenOptions? options = null)
+    /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read, or it is damaged.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static DumpSummary Summarize(string dumpPath, DumpOpenOptions? options = null, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(dumpPath);
-        options ??= new DumpOpenOptions();
-        string fullPath = System.IO.Path.GetFullPath(dumpPath);
-        if (!File.Exists(fullPath))
-        {
-            throw new FileNotFoundException("The dump file does not exist.", fullPath);
-        }
-
-        var targetOptions = new DataTargetOptions { VerifyDacOnWindows = options.VerifyDacSignature };
-        using var target = DataTarget.LoadDump(fullPath, targetOptions);
-        DumpOS os = ToDumpOS(target.DataReader.TargetPlatform);
-        var locator = options.DacLocator ?? DacLocator.CreateDefault();
-
-        var runtimes = new List<RuntimeSummary>();
-        foreach (ClrInfo clr in target.ClrVersions)
-        {
-            runtimes.Add(SummarizeRuntime(clr, os, options, locator));
-        }
-
-        return new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes);
+        using var session = DumpSession.Open(dumpPath, options, cancellationToken);
+        return session.Summary;
     }
-
-    private static RuntimeSummary SummarizeRuntime(ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator)
-    {
-        RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
-        string? version = clr.Version is { Major: > 0 } v ? v.ToString() : null;
-        string modulePath = clr.ModuleInfo.FileName;
-
-        DacCandidate? dac;
-        IReadOnlyList<string> notes;
-        if (options.DacPath is not null)
-        {
-            dac = new DacCandidate(System.IO.Path.GetFullPath(options.DacPath), DacSource.UserSpecified, Verified: false);
-            notes = ["Using the DAC given by the user."];
-        }
-        else
-        {
-            var identity = new ModuleIdentity(
-                clr.BuildId.IsDefaultOrEmpty ? null : Convert.ToHexString(clr.BuildId.AsSpan()),
-                clr.IndexTimeStamp,
-                clr.IndexFileSize);
-            var lookup = locator.Locate(new DacRequest(os, kind, modulePath, identity));
-            dac = lookup.Dac;
-            notes = lookup.Notes;
-        }
-
-        try
-        {
-            // A located DAC has already been verified by build identity. ClrMD's own version check is skipped
-            // because it compares against the runtime version, which ClrMD 4.2 reads as 0.0 from Linux dumps.
-            using ClrRuntime runtime = dac?.Path is { } dacPath
-                ? clr.CreateRuntime(dacPath, ignoreMismatch: true)
-                : clr.CreateRuntime();
-            dac ??= new DacCandidate(null, DacSource.ClrMD, Verified: false);
-
-            ulong heapBytes = 0;
-            foreach (var segment in runtime.Heap.Segments)
-            {
-                heapBytes += segment.Length;
-            }
-
-            return new RuntimeSummary(kind, version, modulePath, dac, notes, runtime.Threads.Length, heapBytes, runtime.Heap.IsServer, Error: null);
-        }
-        catch (Exception ex) when (ex is ClrDiagnosticsException or FileNotFoundException or InvalidDataException or InvalidOperationException)
-        {
-            return new RuntimeSummary(kind, version, modulePath, dac, notes, null, null, null, ex.Message);
-        }
-    }
-
-    private static DumpOS ToDumpOS(System.Runtime.InteropServices.OSPlatform platform) =>
-        platform == System.Runtime.InteropServices.OSPlatform.Windows ? DumpOS.Windows
-        : platform == System.Runtime.InteropServices.OSPlatform.OSX ? DumpOS.MacOS
-        : DumpOS.Linux;
 }

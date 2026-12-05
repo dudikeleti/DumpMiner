@@ -1,0 +1,127 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// What a rule can read and how it reports: the open runtime, shared indexes such as <see cref="Stacks"/>, and
+/// factories for findings and evidence IDs. One context per rule; nothing it records reaches the report unless the
+/// rule completes.
+/// </summary>
+public sealed class RuleContext
+{
+    private readonly AnalysisState _state;
+    private readonly Dictionary<Evidence, string> _evidenceIds = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(string Id, Evidence Evidence)> _added = [];
+    private readonly HashSet<string> _addedIds = new(StringComparer.Ordinal);
+    private readonly List<Finding> _created = [];
+
+    internal RuleContext(AnalysisState state, RuleDescriptor rule)
+    {
+        _state = state;
+        Rule = rule;
+    }
+
+    /// <summary>The rule being evaluated.</summary>
+    public RuleDescriptor Rule { get; }
+
+    /// <summary>The dump being analysed.</summary>
+    public DumpSummary Dump => _state.Dump;
+
+    /// <summary>The open .NET runtime.</summary>
+    public ClrRuntime Runtime => _state.Runtime;
+
+    /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
+    public ThreadStacks Stacks => _state.Stacks;
+
+    /// <summary>Findings of the rules that already completed, for causal links.</summary>
+    public IReadOnlyList<Finding> PriorFindings => _state.Findings;
+
+    /// <summary>Evidence this rule added, in the order of its IDs.</summary>
+    internal IReadOnlyList<(string Id, Evidence Evidence)> AddedEvidence => _added;
+
+    /// <summary>Findings this rule created, in the order of their IDs.</summary>
+    internal IReadOnlyList<Finding> CreatedFindings => _created;
+
+    /// <summary>
+    /// Registers evidence and returns its ID. Adding the same instance again, from this or an earlier rule,
+    /// returns the same ID. IDs continue the report's sequence and become final when the rule completes.
+    /// </summary>
+    public string AddEvidence(Evidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (_state.EvidenceIds.TryGetValue(evidence, out string? id) || _evidenceIds.TryGetValue(evidence, out id))
+        {
+            return id;
+        }
+
+        id = string.Create(CultureInfo.InvariantCulture, $"E{_state.Evidence.Count + _added.Count + 1}");
+        _evidenceIds.Add(evidence, id);
+        _added.Add((id, evidence));
+        _addedIds.Add(id);
+        return id;
+    }
+
+    /// <summary>
+    /// Creates a finding of this rule, with its sentence rendered from <see cref="RuleDescriptor.MessageFormat"/>.
+    /// The rule must return every finding it creates, in the order it created them.
+    /// </summary>
+    /// <param name="role">The part the finding plays in the failure.</param>
+    /// <param name="severity">How much harm the problem does.</param>
+    /// <param name="confidence">How strongly the evidence supports the finding.</param>
+    /// <param name="arguments">Values for the template's placeholders, in order, each with the evidence that shows it.</param>
+    /// <param name="subjects">What the finding is about.</param>
+    /// <param name="evidenceIds">Evidence returned by <see cref="AddEvidence"/>.</param>
+    public Finding CreateFinding(
+        FindingRole role,
+        Severity severity,
+        Confidence confidence,
+        IReadOnlyList<MessageArgument> arguments,
+        IReadOnlyList<Subject> subjects,
+        IReadOnlyList<string> evidenceIds)
+    {
+        ThrowIfNullOrHasNull(arguments);
+        ThrowIfNullOrHasNull(subjects);
+        ThrowIfNullOrHasNull(evidenceIds);
+        if (arguments.Count != Rule.MessageFormat.MinimumArgumentCount)
+        {
+            throw new ArgumentException($"The message template of {Rule.Id} takes {Rule.MessageFormat.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
+        }
+
+        var finding = new Finding
+        {
+            Id = string.Create(CultureInfo.InvariantCulture, $"F{_state.Findings.Count + _created.Count + 1}"),
+            RuleId = Rule.Id,
+            Problem = Rule.Problem,
+            Role = role,
+            Severity = severity,
+            Confidence = confidence,
+            Message = new FindingMessage
+            {
+                Text = string.Format(CultureInfo.InvariantCulture, Rule.MessageFormat, [.. arguments.Select(a => (object?)a.Text)]),
+                Arguments = arguments,
+            },
+            Subjects = subjects,
+            EvidenceIds = evidenceIds,
+        };
+        _created.Add(finding);
+        return finding;
+    }
+
+    internal bool Knows(string evidenceId) => _state.Evidence.ContainsKey(evidenceId) || _addedIds.Contains(evidenceId);
+
+    private static void ThrowIfNullOrHasNull<T>(IReadOnlyList<T> items, [CallerArgumentExpression(nameof(items))] string? name = null)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(items, name);
+        if (items.Any(static item => item is null))
+        {
+            throw new ArgumentException("The list contains null.", name);
+        }
+    }
+}

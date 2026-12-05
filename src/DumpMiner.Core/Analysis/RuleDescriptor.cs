@@ -1,0 +1,46 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>What a rule detects and how its findings read.</summary>
+public sealed partial record RuleDescriptor
+{
+    /// <summary>Stable ID, <c>DM</c> followed by four digits. A published ID always means the same check.</summary>
+    public required string Id
+    {
+        get;
+        init => field = RuleId().IsMatch(value) ? value : throw new ArgumentException($"'{value}' is not a rule ID such as DM0001.", nameof(value));
+    }
+
+    /// <summary>Short name, such as "Exception in flight".</summary>
+    public required string Title { get; init; }
+
+    /// <summary>The one kind of problem the rule detects, in kebab case.</summary>
+    public required string Problem
+    {
+        get;
+        init => field = KebabCase().IsMatch(value) ? value : throw new ArgumentException($"'{value}' is not a kebab-case problem name.", nameof(value));
+    }
+
+    /// <summary>What the rule reads; cheaper rules run first.</summary>
+    public required RuleCost Cost { get; init; }
+
+    /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
+    public required string Description { get; init; }
+
+    /// <summary>Template of the finding sentence, with one placeholder per message argument.</summary>
+    public required CompositeFormat MessageFormat { get; init; }
+
+    /// <summary>Documentation page of the rule.</summary>
+    public Uri HelpUri => new($"https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/{Id}.md");
+
+    [GeneratedRegex("^DM[0-9]{4}$")]
+    private static partial Regex RuleId();
+
+    [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
+    private static partial Regex KebabCase();
+}
