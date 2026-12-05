@@ -5,17 +5,46 @@ using System.Text.Json.Nodes;
 
 namespace DumpMiner.Corpus.Scenarios;
 
-/// <summary>Two threads take the same two locks in opposite order.</summary>
-internal sealed class DeadlockScenario : Scenario
+/// <summary>Threads take the same locks in different orders, so each holds the lock the next one needs.</summary>
+internal sealed class DeadlockScenario(string name, string title, string description, int threads, bool threadingLock) : Scenario
 {
-    public override string Name => "deadlock";
+    private static readonly string[] AccountNames = ["checking", "savings", "brokerage"];
 
-    public override string Title => "Lock-order deadlock between two threads";
+    private readonly int _threads = threads;
+    private readonly bool _threadingLock = threadingLock;
 
-    public override string Description =>
+    public static DeadlockScenario TwoThreads { get; } = new(
+        "deadlock",
+        "Lock-order deadlock between two threads",
         "Thread Transfer-1 locks the checking account and then waits for the savings account. " +
         "Thread Transfer-2 locks the savings account and then waits for the checking account. " +
-        "Each holds the lock the other needs, so both wait forever.";
+        "Each holds the lock the other needs, so both wait forever.",
+        threads: 2,
+        threadingLock: false);
+
+    public static DeadlockScenario ThreeThreads { get; } = new(
+        "deadlock-three-way",
+        "Lock-order deadlock in a cycle of three threads",
+        "Transfer-1 holds checking and waits for savings, Transfer-2 holds savings and waits for brokerage, and " +
+        "Transfer-3 holds brokerage and waits for checking. No two threads wait for each other; the cycle only " +
+        "closes through all three.",
+        threads: 3,
+        threadingLock: false);
+
+    public static DeadlockScenario ThreadingLock { get; } = new(
+        "threading-lock-deadlock",
+        "Lock-order deadlock on System.Threading.Lock",
+        "The two transfers of the deadlock case, but each account is guarded by its own System.Threading.Lock " +
+        "instead of lock (account). Such a lock records its owner in the Lock object rather than in a sync block, " +
+        "on every runtime.",
+        threads: 2,
+        threadingLock: true);
+
+    public override string Name { get; } = name;
+
+    public override string Title { get; } = title;
+
+    public override string Description { get; } = description;
 
     public override string Problem => "deadlock";
 
@@ -31,38 +60,51 @@ internal sealed class DeadlockScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        var checking = new Banking.Account("checking");
-        var savings = new Banking.Account("savings");
-
-        var bothHoldFirstLock = new Barrier(2);
-        int id1 = 0, id2 = 0;
-        var t1 = ScenarioContext.StartThread("Transfer-1", () =>
+        var accounts = AccountNames[.._threads].Select(name => new Banking.Account(name)).ToArray();
+        var allHoldFirstLock = new Barrier(_threads);
+        var ids = new int[_threads];
+        var threads = new Thread[_threads];
+        for (int i = 0; i < _threads; i++)
         {
-            id1 = Environment.CurrentManagedThreadId;
-            Banking.Ledger.Transfer(checking, savings, bothHoldFirstLock);
-        });
-        var t2 = ScenarioContext.StartThread("Transfer-2", () =>
-        {
-            id2 = Environment.CurrentManagedThreadId;
-            Banking.Ledger.Transfer(savings, checking, bothHoldFirstLock);
-        });
+            int self = i;
+            var (from, to) = (accounts[i], accounts[(i + 1) % _threads]);
+            threads[i] = ScenarioContext.StartThread($"Transfer-{i + 1}", () =>
+            {
+                ids[self] = Environment.CurrentManagedThreadId;
+                if (_threadingLock)
+                {
+                    Banking.Ledger.TransferGuarded(from, to, allHoldFirstLock);
+                }
+                else
+                {
+                    Banking.Ledger.Transfer(from, to, allHoldFirstLock);
+                }
+            });
+        }
 
         ScenarioContext.WaitUntil(
-            () => bothHoldFirstLock.CurrentPhaseNumber == 1 &&
-                  (t1.ThreadState & ThreadState.WaitSleepJoin) != 0 &&
-                  (t2.ThreadState & ThreadState.WaitSleepJoin) != 0,
-            "both transfer threads are blocked");
+            () => allHoldFirstLock.CurrentPhaseNumber == 1 && threads.All(t => (t.ThreadState & ThreadState.WaitSleepJoin) != 0),
+            "every transfer thread is blocked");
 
-        // Let both threads go from spinning to blocking on the contended locks.
+        // Let the threads go from spinning to blocking on the contended locks.
         Thread.Sleep(500);
 
         return new JsonObject
         {
-            ["lockType"] = typeof(Banking.Account).FullName,
-            ["blockingMethod"] = "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+            ["lockType"] = _threadingLock ? typeof(Lock).FullName : typeof(Banking.Account).FullName,
+            ["blockingMethod"] = _threadingLock
+                ? "DumpMiner.Corpus.Scenarios.Banking.Ledger.TransferGuarded"
+                : "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
             ["threads"] = new JsonArray(
-                new JsonObject { ["name"] = "Transfer-1", ["managedThreadId"] = id1, ["holds"] = "checking", ["waitsFor"] = "savings" },
-                new JsonObject { ["name"] = "Transfer-2", ["managedThreadId"] = id2, ["holds"] = "savings", ["waitsFor"] = "checking" }),
+            [
+                .. threads.Select((t, i) => (JsonNode)new JsonObject
+                {
+                    ["name"] = t.Name,
+                    ["managedThreadId"] = ids[i],
+                    ["holds"] = accounts[i].Name,
+                    ["waitsFor"] = accounts[(i + 1) % _threads].Name,
+                }),
+            ]),
         };
     }
 }

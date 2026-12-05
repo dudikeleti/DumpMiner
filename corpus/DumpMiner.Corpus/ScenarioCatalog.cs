@@ -12,14 +12,20 @@ internal static class ScenarioCatalog
     [
         new IdleScenario(),
         new UnhandledExceptionScenario(),
-        new DeadlockScenario(),
-        new SyncOverAsyncScenario(),
+        new AsyncVoidCrashScenario(),
+        DeadlockScenario.TwoThreads,
+        DeadlockScenario.ThreeThreads,
+        DeadlockScenario.ThreadingLock,
+        SyncOverAsyncScenario.GetResult,
+        SyncOverAsyncScenario.Result,
         new EventHandlerLeakScenario(),
         new BlockedFinalizerScenario(),
         new LargeObjectCacheScenario(),
         new BusyLockScenario(),
         new BoundedCacheScenario(),
         new SlowFinalizerScenario(),
+        new HandledExceptionScenario(),
+        new AwaitingRequestsScenario(),
     ];
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);

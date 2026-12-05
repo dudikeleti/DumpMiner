@@ -94,14 +94,43 @@ public sealed class CorpusLabelTests
             case "unhandled-exception":
                 {
                     var thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
-                    ClrException exception = Assert.IsType<ClrException>(thread.CurrentException);
-                    Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.Name);
-                    string thrower = facts["throwingMethod"]!.GetValue<string>();
-                    Assert.Contains(exception.StackTrace, f => f.Method is { } m && $"{m.Type.Name}.{m.Name}" == thrower);
+                    AssertException(thread.CurrentException, facts);
                     break;
                 }
 
-            case "deadlock":
+            case "async-void-crash":
+                {
+                    ClrThread thread = Assert.Single(dump.Runtime.Threads, t => t.CurrentException is not null);
+                    AssertException(thread.CurrentException, facts);
+
+                    // The crashing thread only runs the thread pool's rethrow; the thrower is in the exception's stack trace alone.
+                    Assert.DoesNotContain(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    break;
+                }
+
+            case "handled-exception":
+                {
+                    // Caught and done: the exception is only in the job's log, and nothing is in flight on the thread.
+                    var importer = facts["importer"]!;
+                    var importerThread = dump.Thread(importer["managedThreadId"]!.GetValue<int>());
+                    Assert.Null(importerThread.CurrentException);
+                    Assert.Contains(importer["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(importerThread));
+                    ClrObject rejected = dump.StaticObject(importer["rejectedBy"]!.GetValue<string>());
+                    Assert.Equal(importer["rejected"]!.GetValue<int>(), rejected.ReadField<int>("_size"));
+                    ClrException logged = AssertException(rejected.ReadObjectField("_items").AsArray().GetObjectValue(0).AsException(), facts);
+                    Assert.Contains(importer["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(logged.StackTrace));
+
+                    // Caught and still in the handler: in flight, but handled.
+                    var retrier = facts["retrier"]!;
+                    var retrierThread = dump.Thread(retrier["managedThreadId"]!.GetValue<int>());
+                    AssertException(retrierThread.CurrentException, facts);
+                    Assert.Contains(retrier["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(retrierThread));
+
+                    Assert.Single(dump.Runtime.Threads, t => t.CurrentException is not null);
+                    break;
+                }
+
+            case "deadlock" or "deadlock-three-way" or "threading-lock-deadlock":
                 {
                     string lockType = facts["lockType"]!.GetValue<string>();
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
@@ -110,7 +139,7 @@ public sealed class CorpusLabelTests
 
                     for (int i = 0; i < threads.Count; i++)
                     {
-                        AssertWaitsFor(dump, corpusCase, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
+                        AssertWaitsFor(dump, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
                     }
 
                     break;
@@ -131,17 +160,26 @@ public sealed class CorpusLabelTests
                     {
                         var thread = dump.Thread(waiter!["managedThreadId"]!.GetValue<int>());
                         Assert.Contains(waitingMethod, OpenDump.Frames(thread));
-                        AssertWaitsFor(dump, corpusCase, thread, ownerThread.ManagedThreadId, lockType);
+                        AssertWaitsFor(dump, thread, ownerThread.ManagedThreadId, lockType);
                     }
 
                     break;
                 }
 
-            case "sync-over-async":
+            case "sync-over-async" or "sync-over-async-result":
                 {
                     string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
                     int blocked = dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(blockingMethod));
                     Assert.True(blocked >= facts["minimumBlockedThreads"]!.GetValue<int>(), $"only {blocked} threads are blocked in {blockingMethod}");
+                    break;
+                }
+
+            case "awaiting-requests":
+                {
+                    string awaitingMethod = facts["awaitingMethod"]!.GetValue<string>();
+                    string client = awaitingMethod[..awaitingMethod.LastIndexOf('.')];
+                    Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(client, StringComparison.Ordinal)));
+                    Assert.Equal(facts["pendingRequests"]!.GetValue<int>(), dump.AsyncStateMachines(awaitingMethod).Count());
                     break;
                 }
 
@@ -197,17 +235,27 @@ public sealed class CorpusLabelTests
         }
     }
 
+    /// <summary>Asserts that an exception has the labelled type and that its stack trace contains the labelled thrower.</summary>
+    private static ClrException AssertException(ClrException? exception, JsonObject facts)
+    {
+        Assert.NotNull(exception);
+        Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.Name);
+        Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(exception.StackTrace));
+        return exception;
+    }
+
     /// <summary>
     /// Asserts that <paramref name="thread"/> waits for a lock of <paramref name="lockType"/> that only <paramref name="ownerId"/>
-    /// owns. <c>lock</c> on an ordinary object records its owner in a sync block up to .NET 10 and in a
-    /// <c>System.Threading.Lock</c> from .NET 11; on Windows, ClrMD also reports the .NET 11 object's sync block as held,
-    /// so one lock can appear through both.
+    /// owns. A <c>System.Threading.Lock</c> records its owner in itself. <c>lock</c> on any other object records it in a sync
+    /// block up to .NET 10 and in a <c>System.Threading.Lock</c> from .NET 11; on Windows, ClrMD also reports the .NET 11
+    /// object's sync block as held, so one lock can appear through both.
     /// </summary>
-    private static void AssertWaitsFor(OpenDump dump, CorpusCase corpusCase, ClrThread thread, int ownerId, string lockType)
+    private static void AssertWaitsFor(OpenDump dump, ClrThread thread, int ownerId, string lockType)
     {
         var waits = dump.LockWaits(thread);
         Assert.Equal([ownerId], waits.Select(w => w.OwnerManagedThreadId).Distinct());
-        Assert.Contains(waits, w => w.Mechanism == (corpusCase.RuntimeMajorVersion >= 11 ? LockMechanism.Lock : LockMechanism.SyncBlock));
+        var mechanism = lockType == typeof(Lock).FullName || dump.RuntimeMajorVersion >= 11 ? LockMechanism.Lock : LockMechanism.SyncBlock;
+        Assert.Contains(waits, w => w.Mechanism == mechanism);
         Assert.All(
             waits.Where(w => w.Mechanism == LockMechanism.SyncBlock),
             w => Assert.Equal(lockType, dump.Heap.GetObject(w.LockAddress).Type?.Name));
