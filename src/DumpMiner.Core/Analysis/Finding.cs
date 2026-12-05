@@ -1,0 +1,215 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>Something a rule found in the dump.</summary>
+public sealed record Finding
+{
+    /// <summary>Identifier within the report: <c>F1</c>, <c>F2</c>, ...</summary>
+    public required string Id { get; init; }
+
+    /// <summary>Stable ID of the rule that found it, such as <c>DM0001</c>.</summary>
+    public required string RuleId { get; init; }
+
+    /// <summary>
+    /// The kind of problem, in kebab case, such as <c>deadlock</c>. Each rule detects one kind. New kinds are
+    /// added without a schema change, so treat an unknown value as an opaque name.
+    /// </summary>
+    public required string Problem { get; init; }
+
+    /// <summary>The part this finding plays in the story of the failure.</summary>
+    public required FindingRole Role { get; init; }
+
+    /// <summary>How much harm the problem does, independent of how sure the rule is.</summary>
+    public required Severity Severity { get; init; }
+
+    /// <summary>How strongly the evidence supports the finding.</summary>
+    public required Confidence Confidence { get; init; }
+
+    /// <summary>The finding as a sentence, rendered from the rule's template.</summary>
+    public required FindingMessage Message { get; init; }
+
+    /// <summary>The threads, types, methods and objects the finding is about, in machine-readable form.</summary>
+    public required IReadOnlyList<Subject> Subjects { get; init; }
+
+    /// <summary>Evidence that supports the finding.</summary>
+    public required IReadOnlyList<string> EvidenceIds { get; init; }
+}
+
+/// <summary>The part a finding plays in the story of a failure.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FindingRole>))]
+public enum FindingRole
+{
+    /// <summary>The root cause.</summary>
+    Cause,
+
+    /// <summary>How the cause turned into the failure, such as thread-pool starvation behind a deadlock.</summary>
+    Mechanism,
+
+    /// <summary>What was observed, such as requests that time out.</summary>
+    Symptom,
+
+    /// <summary>Made the failure worse or more likely, but did not cause it.</summary>
+    Contributing,
+
+    /// <summary>A real problem that is unrelated to the main failure.</summary>
+    Separate,
+
+    /// <summary>A fact worth knowing that is not a problem.</summary>
+    Info,
+}
+
+/// <summary>How much harm a problem does.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<Severity>))]
+public enum Severity
+{
+    /// <summary>Not a problem.</summary>
+    Info,
+
+    /// <summary>Minor or local impact.</summary>
+    Low,
+
+    /// <summary>Degrades the process, such as slow requests or growing memory.</summary>
+    Medium,
+
+    /// <summary>Breaks a significant part of the process, such as a stuck request pipeline.</summary>
+    High,
+
+    /// <summary>The process crashed, hangs, or will run out of a resource.</summary>
+    Critical,
+}
+
+/// <summary>How strongly the evidence supports a finding.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<Confidence>))]
+public enum Confidence
+{
+    /// <summary>A heuristic match; other explanations are as likely.</summary>
+    Low,
+
+    /// <summary>Strong indicators, but at least one alternative explanation is not excluded.</summary>
+    Medium,
+
+    /// <summary>The evidence proves the finding, such as a cycle in the lock wait-for graph.</summary>
+    High,
+}
+
+/// <summary>A finding's sentence, with the nouns in it linked to evidence.</summary>
+public sealed record FindingMessage
+{
+    /// <summary>The rendered sentence.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>The values inserted into the rule's message template, in template order.</summary>
+    public required IReadOnlyList<MessageArgument> Arguments { get; init; }
+}
+
+/// <summary>A value inserted into a message template.</summary>
+public sealed record MessageArgument
+{
+    /// <summary>The inserted text.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>Evidence that shows this value, so a viewer can open it from the sentence; null when there is none.</summary>
+    public string? EvidenceId { get; init; }
+}
+
+/// <summary>A machine-readable reference to something a finding is about.</summary>
+public sealed partial record Subject
+{
+    /// <summary>What kind of thing the subject is.</summary>
+    public required SubjectKind Kind { get; init; }
+
+    /// <summary>
+    /// The subject's identity: managed thread ID for a thread, full type name for a type,
+    /// <c>Namespace.Type.Method</c> for a method, address for an object, <c>Namespace.Type.Field</c> for a field,
+    /// file name for a module. An async method or iterator is named as written, such as
+    /// <c>Shop.Notifier.OnShipped</c>, not by the <c>Shop.Notifier+&lt;OnShipped&gt;d__0.MoveNext</c> that stacks show.
+    /// </summary>
+    public required string Id { get; init; }
+
+    /// <summary>Creates a thread subject.</summary>
+    public static Subject Thread(int managedThreadId) =>
+        new() { Kind = SubjectKind.Thread, Id = managedThreadId.ToString(CultureInfo.InvariantCulture) };
+
+    /// <summary>Creates a type subject.</summary>
+    public static Subject Type(string fullName) => Create(SubjectKind.Type, fullName);
+
+    /// <summary>
+    /// Creates a method subject from <c>Namespace.Type.Method</c>. The <c>MoveNext</c> of a compiler-generated
+    /// async or iterator state machine becomes the method it was generated from.
+    /// </summary>
+    public static Subject Method(string fullName) => Create(SubjectKind.Method, fullName) with { Id = StateMachineMoveNext().Replace(fullName, "$1.$2") };
+
+    /// <summary>Creates a heap object subject.</summary>
+    public static Subject HeapObject(ulong address) => new() { Kind = SubjectKind.HeapObject, Id = Hex.Address(address) };
+
+    /// <summary>Creates a field subject from <c>Namespace.Type.Field</c>.</summary>
+    public static Subject Field(string fullName) => Create(SubjectKind.Field, fullName);
+
+    /// <summary>Creates a module subject.</summary>
+    public static Subject Module(string fileName) => Create(SubjectKind.Module, fileName);
+
+    private static Subject Create(SubjectKind kind, string id, [CallerArgumentExpression(nameof(id))] string? name = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(id, name);
+        return new() { Kind = kind, Id = id };
+    }
+
+    [GeneratedRegex(@"^(.+)\+<([^<>]+)>d__\d+\.MoveNext$")]
+    private static partial Regex StateMachineMoveNext();
+}
+
+/// <summary>Kinds of subject. New kinds may be added; treat an unknown kind as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<SubjectKind>))]
+public enum SubjectKind
+{
+    /// <summary>A managed thread.</summary>
+    Thread,
+
+    /// <summary>A type.</summary>
+    Type,
+
+    /// <summary>A method.</summary>
+    Method,
+
+    /// <summary>A heap object.</summary>
+    [JsonStringEnumMemberName("object")]
+    HeapObject,
+
+    /// <summary>A field, usually a static field that keeps objects alive.</summary>
+    Field,
+
+    /// <summary>A loaded module.</summary>
+    Module,
+}
+
+/// <summary>A cause-and-effect link between two findings.</summary>
+public sealed record CausalLink
+{
+    /// <summary>ID of the finding the link starts at.</summary>
+    public required string From { get; init; }
+
+    /// <summary>ID of the finding the link points to.</summary>
+    public required string To { get; init; }
+
+    /// <summary>How the first finding affects the second.</summary>
+    public required CausalRelation Relation { get; init; }
+}
+
+/// <summary>How one finding affects another.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CausalRelation>))]
+public enum CausalRelation
+{
+    /// <summary>The first finding causes the second.</summary>
+    Causes,
+
+    /// <summary>The first finding makes the second worse or more likely.</summary>
+    ContributesTo,
+}
