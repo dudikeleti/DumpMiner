@@ -15,5 +15,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/DumpMiner.Cli.Tests/DumpMiner.Cli.Tests.csproj" />
     <Project Path="tests/DumpMiner.Core.Tests/DumpMiner.Core.Tests.csproj" />
+    <Project Path="tests/DumpMiner.Corpus.Tests/DumpMiner.Corpus.Tests.csproj" />
   </Folder>
 </Solution>

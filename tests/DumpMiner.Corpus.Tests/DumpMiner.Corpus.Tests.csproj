@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Checks every generated corpus case against its labels using real dumps.
+    Generate the corpus first and point DUMPMINER_CORPUS at it (see corpus/README.md);
+    without it, the tests are skipped.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/DumpMiner.Core/DumpMiner.Core.csproj" />
+  </ItemGroup>
+
+</Project>
