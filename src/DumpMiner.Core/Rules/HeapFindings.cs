@@ -53,16 +53,18 @@ internal static class HeapFindings
         unscannedStacks == 0 ? confidence : confidence == Confidence.High ? Confidence.Medium : Confidence.Low;
 
     /// <summary>Evidence that some thread stacks were not scanned; empty when every stack was.</summary>
-    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedStacks == 0 ? [] :
-    [
-        context.AddEvidence(new CounterEvidence
-        {
-            Title = $"{Count(heap.UnscannedStacks)} thread {(heap.UnscannedStacks == 1 ? "stack is" : "stacks are")} not in the dump; the references on them were not counted",
-            Name = "unscanned-thread-stacks",
-            Value = heap.UnscannedStacks,
-            Unit = CounterUnit.Count,
-        }),
-    ];
+    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedThreads.Count is var missing and > 0
+        ?
+        [
+            context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{Count(missing)} thread {(missing == 1 ? "stack is" : "stacks are")} not in the dump; the references on them were not counted",
+                Name = "unscanned-thread-stacks",
+                Value = missing,
+                Unit = CounterUnit.Count,
+            }),
+        ]
+        : [];
 
     public static CounterEvidence RetainedBytes(long bytes, string owner) => new()
     {

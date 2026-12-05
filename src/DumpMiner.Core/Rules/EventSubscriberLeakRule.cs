@@ -116,7 +116,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(subscribers.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
             arguments:
             [
                 new MessageArgument { Text = Count(subscribers.Count), EvidenceId = countId },
