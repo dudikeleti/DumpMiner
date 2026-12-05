@@ -44,6 +44,9 @@ public sealed class ModuleExtractor
     private readonly DataTarget _target;
     private readonly string? _dacPath;
 
+    /// <summary>Modules the CLR knows that have no PE image (Reflection.Emit etc.). Reported, never extracted.</summary>
+    public List<string> DynamicModules { get; } = new();
+
     public ModuleExtractor(DataTarget target, string? dacPath = null) { _target = target; _dacPath = dacPath; }
 
     /// <summary>Union of the OS module list and every CLR's module list, keyed by image base.</summary>
@@ -71,7 +74,11 @@ public sealed class ModuleExtractor
 
                 foreach (var cm in runtime.EnumerateModules())
                 {
-                    if (cm.IsDynamic || cm.ImageBase == 0) continue;
+                    if (cm.IsDynamic || cm.ImageBase == 0)
+                    {
+                        DynamicModules.Add(cm.Name ?? cm.AssemblyName ?? $"dynamic@{cm.Address:x}");
+                        continue;
+                    }
                     var name = cm.Name ?? cm.AssemblyName ?? $"module_{cm.ImageBase:x}";
                     if (byBase.TryGetValue(cm.ImageBase, out var existing))
                         byBase[cm.ImageBase] = existing with { InClrModuleList = true, ClrLayout = cm.Layout, SizeHint = Math.Max(existing.SizeHint, cm.Size), ClrModuleAddress = cm.Address };

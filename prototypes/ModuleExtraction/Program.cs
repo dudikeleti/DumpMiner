@@ -40,6 +40,15 @@ var candidates = extractor.EnumerateCandidates();
 var enumMs = sw.ElapsedMilliseconds;
 Console.WriteLine($"candidates: {candidates.Count} PE modules ({candidates.Count(c => c.InNativeModuleList)} OS list, {candidates.Count(c => c.InClrModuleList)} CLR list, {candidates.Count(c => c.InClrModuleList && !c.InNativeModuleList)} CLR-only) in {enumMs} ms");
 
+var warnings = new List<string>();
+if (extractor.DynamicModules.Count > 0)
+    warnings.Add($"{extractor.DynamicModules.Count} dynamic module(s) (AssemblyBuilder / Reflection.Emit / compiled Regex) have no PE image and are not extractable.");
+if (dt.DataReader.Architecture == System.Runtime.InteropServices.Architecture.X64 &&
+    dt.EnumerateModules().Any(m => m.FileName.Contains("SysWOW64", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(m.FileName).Equals("wow64.dll", StringComparison.OrdinalIgnoreCase)))
+    warnings.Add("64-bit view of a 32-bit (WOW64) process: the dump was taken with a 64-bit tool. The CLR can't be inspected, so CLR-only modules (e.g. Assembly.Load(byte[])) are missing. Retake the dump with a 32-bit tool.");
+if (!dt.ClrVersions.Any()) warnings.Add("No CLR found in this dump.");
+foreach (var w in warnings) Console.WriteLine("[warn] " + w);
+
 var rows = candidates.ToDictionary(c => c.ImageBase, c => new Row { Base = c.ImageBase, Name = c.Name, Path = c.Path, InOsList = c.InNativeModuleList, InClrList = c.InClrModuleList, ClrLayout = c.ClrLayout.ToString(), ClrModuleAddress = c.ClrModuleAddress });
 var timings = new Dictionary<string, object>();
 
@@ -103,7 +112,7 @@ foreach (var row in managedRows)
 }
 
 // ---------- report ----------
-var report = new { dump = new { sizeMB = dumpInfo.Length / (1024 * 1024), clr = dt.ClrVersions.Select(c => $"{c.Flavor} {c.Version}").ToArray(), dt.DataReader.TargetPlatform, dt.DataReader.Architecture }, timings, modules = managedRows.OrderBy(r => r.Base), otherCandidates = rows.Values.Except(managedRows).OrderBy(r => r.Base) };
+var report = new { warnings, dynamicModules = extractor.DynamicModules, dump = new { sizeMB = dumpInfo.Length / (1024 * 1024), clr = dt.ClrVersions.Select(c => $"{c.Flavor} {c.Version}").ToArray(), dt.DataReader.TargetPlatform, dt.DataReader.Architecture }, timings, modules = managedRows.OrderBy(r => r.Base), otherCandidates = rows.Values.Except(managedRows).OrderBy(r => r.Base) };
 File.WriteAllText(Path.Combine(outDir, "report.json"), JsonSerializer.Serialize(report, json));
 var md = Summary(report.dump, managedRows, engines);
 File.WriteAllText(Path.Combine(outDir, "summary.md"), md);
@@ -116,7 +125,7 @@ void RunLegacy()
 {
     var dir = Path.Combine(outDir, "legacy"); Directory.CreateDirectory(dir);
     var resultJson = Path.Combine(outDir, "legacy-child.json");
-    var self = Environment.ProcessPath!;
+    var self = Get("legacy-exe") ?? Environment.ProcessPath!; // x86 modx needs an x64 child: Reader.dll is x64-only
     var psi = new ProcessStartInfo(self) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var a in new[] { "legacy-child", dumpPath, dir, resultJson }) psi.ArgumentList.Add(a);
     sw.Restart();
@@ -206,7 +215,6 @@ string? FindTruth(Row row)
     }
     catch { }
     if (row.Path != null && Path.IsPathRooted(row.Path) && File.Exists(row.Path) && (stamp == null || SameStamp(row.Path, stamp.Value))) return row.Path;
-    if (row.Path != null && Path.IsPathRooted(row.Path) && File.Exists(row.Path)) return row.Path;
     foreach (var d in truthDirs)
     {
         foreach (var hit in Directory.EnumerateFiles(d, row.Name, SearchOption.AllDirectories))
@@ -219,6 +227,7 @@ string Summary(object dump, List<Row> mrows, HashSet<string> engs)
 {
     var sb = new StringBuilder();
     sb.AppendLine($"# Module extraction benchmark\n\n```\n{JsonSerializer.Serialize(dump, json)}\n```\n");
+    foreach (var w in warnings) sb.AppendLine($"> warning: {w}\n");
     sb.AppendLine($"Managed modules in dump (union of OS list, CLR list, header check): **{mrows.Count}** (CLR-only, i.e. absent from OS module list: {mrows.Count(r => r.InClrList && !r.InOsList)})\n");
     sb.AppendLine("| engine | produced | PE valid | metadata valid | all IL bodies readable | truth available | metadata identical | IL identical | read-only sections identical | file identical | decompiled types ok/failed | time |");
     sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
