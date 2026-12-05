@@ -21,7 +21,7 @@ namespace DumpMiner.Symbols;
 internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToken cancellationToken) : IFileLocator
 {
     private const string NotRuntimeFile =
-        "it is not in a .NET installation recorded in the dump, and only those files are requested, so that the names of the application's own files stay on this machine.";
+        "it is not in a runtime version folder of a .NET installation recorded in the dump, and only those files are requested, so that the names of the application's own files stay on this machine.";
 
     private readonly Lock _notesLock = new();
     private readonly List<string> _notes = [];
