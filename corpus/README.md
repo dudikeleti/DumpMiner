@@ -21,6 +21,14 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
+| `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
+| `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
+| `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+
+Traps look like a problem to a careless rule but are not one: `busy-lock` is not
+a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
+blocked finalizer. A rule that fires on them is wrong, and the evaluation counts
+it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
 and .NET 11), so every problem is captured on each supported runtime.
@@ -36,7 +44,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 14 heap dumps, about 1.5 GB.
+`list` prints the scenarios. A full run writes 20 heap dumps, about 2.3 GB.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
@@ -60,7 +68,7 @@ artifacts/corpus/
 | Field | Meaning |
 |---|---|
 | `case` | `<scenario>.<target framework>` |
-| `scenario` | `name`, `title`, `description`, and `problem` (`none` for control cases) |
+| `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
 | `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`), `os`, `architecture` |
@@ -102,7 +110,9 @@ Problem categories:
 
 The labels are only useful if they are true. `tests/DumpMiner.Corpus.Tests`
 opens every generated dump with ClrMD and checks each fact directly, for example
-that the two deadlocked threads really wait for each other's locks. It also checks that every labelled subject exists in the dump
+that the two deadlocked threads really wait for each other's locks, that the
+owner of the busy lock waits for no lock, and that the slow finalizer has
+finalized objects. It also checks that every labelled subject exists in the dump
 and that every problem is one of the categories above. CI generates the corpus
 and runs these checks on Linux, Windows and macOS.
 

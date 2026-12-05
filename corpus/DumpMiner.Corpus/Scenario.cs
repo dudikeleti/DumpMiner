@@ -28,7 +28,7 @@ internal abstract class Scenario
     public abstract string Description { get; }
 
     /// <summary>
-    /// Problem category: <c>none</c> for control cases, otherwise a short kebab-case name
+    /// Problem category: <c>none</c> for control and trap cases, otherwise a short kebab-case name
     /// such as <c>deadlock</c> or <c>unhandled-exception</c>.
     /// </summary>
     public abstract string Problem { get; }
