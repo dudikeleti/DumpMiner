@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -87,7 +88,7 @@ public sealed class CorpusCase
             var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
             var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, RuntimeKind.Core, clr.ModuleInfo.FileName, identity));
             ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
-            return new OpenDump(target, runtime);
+            return new OpenDump(target, runtime, RuntimeMajorVersion);
         }
         catch
         {
@@ -128,11 +129,13 @@ public enum LockMechanism
 /// <summary>A thread waits for a lock that another thread owns.</summary>
 public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddress, LockMechanism Mechanism);
 
-public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposable
+public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion) : IDisposable
 {
     private Dictionary<ulong, int>? _monitorOwners;
 
     public ClrRuntime Runtime { get; } = runtime;
+
+    public int RuntimeMajorVersion { get; } = runtimeMajorVersion;
 
     public ClrHeap Heap => Runtime.Heap;
 
@@ -145,12 +148,32 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
     /// <summary>Returns the managed thread with the given <see cref="Environment.CurrentManagedThreadId"/>.</summary>
     public ClrThread Thread(int managedThreadId) => Assert.Single(Runtime.Threads, t => t.ManagedThreadId == managedThreadId);
 
-    /// <summary>Returns the full method names on a thread's stack, innermost first.</summary>
-    public static IReadOnlyList<string> Frames(ClrThread thread) =>
-        [.. thread.EnumerateStackTrace().Select(f => f.Method is { } m ? $"{m.Type.Name}.{m.Name}" : string.Empty).Where(n => n.Length > 0)];
+    /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods on a thread's stack, innermost first.</summary>
+    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(thread.EnumerateStackTrace());
+
+    /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods in a stack trace, innermost first.</summary>
+    public static IReadOnlyList<string> Frames(IEnumerable<ClrStackFrame> frames) =>
+        [.. frames.Select(f => f.Method is { } m ? SourceName(m) : null).OfType<string>()];
+
+    /// <summary>
+    /// <c>Namespace.Type.Method</c> as the method is written in source: the <c>MoveNext</c> of a compiler-generated
+    /// async or iterator state machine is named after the method that declares it.
+    /// </summary>
+    public static string SourceName(ClrMethod method) =>
+        method.Name == "MoveNext" && StateMachine().Match(method.Type.Name ?? string.Empty) is { Success: true } match
+            ? $"{match.Groups["type"].Value}.{match.Groups["method"].Value}"
+            : $"{method.Type.Name}.{method.Name}";
 
     public IEnumerable<ClrObject> Objects(string typeName) =>
         Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
+
+    /// <summary>The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>.</summary>
+    public IEnumerable<ClrObject> AsyncStateMachines(string methodId)
+    {
+        var (type, method) = SplitMember(methodId);
+        string stateMachine = $"{type}+<{method}>d__";
+        return Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name?.Contains(stateMachine, StringComparison.Ordinal) == true);
+    }
 
     public ClrType? Type(string fullName) =>
         Runtime.EnumerateModules().Select(m => m.GetTypeByName(fullName)).FirstOrDefault(t => t is not null);
@@ -182,14 +205,29 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
             {
                 waits.Add(new LockWait(owner, obj.Address, LockMechanism.SyncBlock));
             }
-            else if (obj.Type?.Name == "System.Threading.Lock" &&
-                     obj.ReadField<int>("_owningThreadId") is var lockOwner && lockOwner != 0 && lockOwner != thread.ManagedThreadId)
+            else if (obj.Type?.Name == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
             {
                 waits.Add(new LockWait(lockOwner, obj.Address, LockMechanism.Lock));
             }
         }
 
         return waits;
+    }
+
+    /// <summary>
+    /// The managed thread ID of the thread that owns a <c>System.Threading.Lock</c>, or null when it is free. .NET 10
+    /// records the owner's OS thread ID, .NET 11 its managed thread ID.
+    /// </summary>
+    private int? LockOwner(ClrObject lockObject)
+    {
+        if (RuntimeMajorVersion >= 11)
+        {
+            int id = lockObject.ReadField<int>("_owningThreadId");
+            return id == 0 ? null : id;
+        }
+
+        uint osId = lockObject.ReadField<uint>("_owningThreadId");
+        return osId == 0 ? null : Runtime.Threads.SingleOrDefault(t => t.OSThreadId == osId)?.ManagedThreadId;
     }
 
     private Dictionary<ulong, int> MonitorOwners()
@@ -212,4 +250,7 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
         int dot = id.LastIndexOf('.');
         return (id[..dot], id[(dot + 1)..]);
     }
+
+    [GeneratedRegex(@"^(?<type>.+)\+<(?<method>[^>]+)>d__\d+$")]
+    private static partial Regex StateMachine();
 }

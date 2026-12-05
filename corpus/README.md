@@ -16,18 +16,25 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 |---|---|---|
 | `idle` | none (control case: any finding is a false positive) | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
+| `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
+| `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
+| `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
+| `sync-over-async-result` | the same, but through `Task.Result` | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+| `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
+| `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
-blocked finalizer. A rule that fires on them is wrong, and the evaluation counts
+blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
+sync over async. A rule that fires on them is wrong, and the evaluation counts
 it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
@@ -44,7 +51,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 20 heap dumps, about 2.3 GB.
+`list` prints the scenarios. A full run writes 32 heap dumps, about 3.4 GB on Linux.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
@@ -87,7 +94,7 @@ Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
 |---|---|
 | `thread` | managed thread ID, as a string |
 | `type` | full type name, for example `System.Byte[]` |
-| `method` | `Namespace.Type.Method`, without a signature |
+| `method` | `Namespace.Type.Method`, without a signature; an async method or iterator by its own name, not its compiler-generated `MoveNext` |
 | `field` | `Namespace.Type.Field` |
 
 Problem categories:
@@ -126,7 +133,8 @@ Without `DUMPMINER_CORPUS` the checks are reported as skipped.
 
 1. Add a class deriving from `Scenario` under `DumpMiner.Corpus/Scenarios/`, and
    put the types that appear in the dump in their own namespace so they are easy
-   to recognise.
+   to recognise. A variant of an existing scenario is another instance of the
+   same class, as in `DeadlockScenario`.
 2. Return the facts that are only known at run time from `Arrange`, and build
    the `Expected` and `Tolerated` findings from them.
 3. Register it in `ScenarioCatalog`.
