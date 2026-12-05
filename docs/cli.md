@@ -60,6 +60,17 @@ opened, `errorCode` says why; the codes are listed in
 `dump` property of the analysis report
 ([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
 
+`managedHeapCoverage` is the share of the managed heap's objects that the dump
+holds, from 0 to 1. A dump written without the heap (for example a crash dump of
+type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
+only a coverage of 1 means the dump holds every object byte.
+`managedHeapWalkable` says whether a heap walk still sees every object and
+reference: macOS leaves pages a process never wrote out of its dumps, such as
+the unused part of a large byte array, which costs coverage but no object. A
+dump written in the middle of a garbage collection is never walkable, even when
+it holds every byte, because the collector can leave objects in a state a walk
+cannot step over.
+
 ### `modules <dump>`
 
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
@@ -100,7 +111,7 @@ program that expects JSON always gets it:
 
 ```json
 {
-  "schemaVersion": "0.1",
+  "schemaVersion": "0.2",
   "error": {
     "code": "unknown-rule",
     "message": "There is no rule DM0999.",

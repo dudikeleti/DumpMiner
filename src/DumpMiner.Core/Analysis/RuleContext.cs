@@ -39,6 +39,15 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
+    /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
+    internal LockTable Locks => _state.Locks;
+
+    /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
+    internal CrashRecord Crash => _state.Crash;
+
+    /// <summary>The exception a live thread is throwing; the same instance for every rule, so it has one evidence ID.</summary>
+    internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);
+
     /// <summary>Findings of the rules that already completed, for causal links.</summary>
     public IReadOnlyList<Finding> PriorFindings => _state.Findings;
 

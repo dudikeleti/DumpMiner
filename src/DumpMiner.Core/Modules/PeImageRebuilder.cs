@@ -3,11 +3,9 @@
 
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
+using DumpMiner.Dumps;
 
 namespace DumpMiner.Modules;
-
-/// <summary>Reads process memory; returns the number of bytes read, which is less than requested where memory is missing.</summary>
-internal delegate int ReadMemory(ulong address, Span<byte> buffer);
 
 /// <summary>How a PE image is laid out in memory.</summary>
 internal enum ImageLayout

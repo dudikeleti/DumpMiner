@@ -36,6 +36,9 @@ public sealed class CorpusCase
 
     public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
 
+    /// <summary>Whether the scenario ran on .NET Framework, whose thread pool queues the analysis does not read.</summary>
+    public bool IsNetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>().StartsWith("net4", StringComparison.Ordinal);
+
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
     public string DumpPath => Path.Combine(Directory, Labels["dump"]!["file"]!.GetValue<string>());
@@ -105,7 +108,12 @@ public sealed class CorpusCase
 
 public sealed record Subject(string Kind, string Id);
 
-public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects);
+public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects)
+{
+    /// <summary>Whether a finding names every subject of this label; it may name more.</summary>
+    public bool IsCoveredBy(DumpMiner.Analysis.Finding finding) =>
+        Subjects.All(s => finding.Subjects.Contains(new DumpMiner.Analysis.Subject { Kind = Enum.Parse<DumpMiner.Analysis.SubjectKind>(s.Kind, ignoreCase: true), Id = s.Id }));
+}
 
 /// <summary>How a lock records its owner.</summary>
 public enum LockMechanism

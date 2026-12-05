@@ -1,0 +1,137 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+using AnalysisSubject = DumpMiner.Analysis.Subject;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>Checks the rules that read thread stacks against the labels and facts of every corpus dump.</summary>
+public sealed class ThreadRuleTests
+{
+    private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007"];
+
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Each_rule_reports_its_expected_labels_and_nothing_unlabelled(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Assert.Equal(ThreadRules.Order(StringComparer.Ordinal), report.Rules.Select(r => r.RuleId));
+        Assert.All(report.Rules, run =>
+        {
+            var findings = report.Findings.Where(f => f.RuleId == run.RuleId).ToList();
+            var expected = corpusCase.Expected.Where(l => l.Problem == run.Problem).ToList();
+            var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(l => l.Problem == run.Problem).ToList();
+            Assert.All(findings, finding => Assert.True(allowed.Exists(label => label.IsCoveredBy(finding)), $"{run.RuleId} reported an unlabelled finding: {finding.Message.Text}"));
+            Assert.All(expected, label =>
+            {
+                if (!findings.Exists(label.IsCoveredBy))
+                {
+                    Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
+                }
+            });
+            RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
+                : run.RuleId == "DM0007" && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
+                : RuleOutcome.RuledOut;
+            Assert.Equal(outcome, run.Outcome);
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Deadlock_evidence_shows_who_holds_and_who_waits(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "deadlock")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Finding deadlock = Assert.Single(report.Findings, f => f.RuleId == "DM0003");
+        var table = Assert.IsType<LockTableEvidence>(report.Evidence[deadlock.EvidenceIds[0]]);
+        var threads = corpusCase.Facts["threads"]!.AsArray().Select(t => t!["managedThreadId"]!.GetValue<int>()).ToList();
+        Assert.Equal(threads.Count, table.Locks.Count);
+        Assert.All(table.Locks, entry =>
+        {
+            Assert.Equal(corpusCase.Facts["lockType"]!.GetValue<string>(), entry.LockObject.Type);
+            Assert.NotNull(entry.Owner);
+            ThreadRef waiter = Assert.Single(entry.Waiters);
+            Assert.NotEqual(entry.Owner.ManagedThreadId, waiter.ManagedThreadId);
+        });
+        Assert.Equal(threads.Order(), table.Locks.Select(l => l.Owner!.ManagedThreadId).Order());
+        Assert.Equal(threads.Order(), table.Locks.Select(l => l.Waiters[0].ManagedThreadId).Order());
+        Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_unhandled_exception_on_linux_is_tied_to_the_signal_that_ended_the_process(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "unhandled-exception" || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "linux")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Finding crash = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
+        Assert.Equal(Confidence.High, crash.Confidence);
+        var signal = Assert.IsType<CrashEvidence>(report.Evidence[crash.EvidenceIds[0]]);
+        Assert.Equal(6, signal.Signal);
+        Assert.Contains(AnalysisSubject.Type(corpusCase.Facts["exceptionType"]!.GetValue<string>()), crash.Subjects);
+        Assert.Contains(AnalysisSubject.Method(corpusCase.Facts["throwingMethod"]!.GetValue<string>()), crash.Subjects);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_is_found_or_ruled_out_on_counts_and_names_sync_over_async_as_its_cause(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "sync-over-async")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        // The labels tolerate starvation: a pool thread can be between work items at the instant of the dump. The
+        // queues must still be read, and a finding must be linked to the blocking that causes it.
+        Finding blocking = Assert.Single(report.Findings, f => f.RuleId == "DM0006");
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
+        if (report.Findings.SingleOrDefault(f => f.RuleId == "DM0007") is not { } starvation)
+        {
+            bool ruledOutOnThreads = run.Outcome == RuleOutcome.RuledOut && run.Message!.Contains("Queued work items: ", StringComparison.Ordinal)
+                && !run.Message.StartsWith("No work item", StringComparison.Ordinal);
+            Assert.True(ruledOutOnThreads, $"DM0007: {run.Outcome}: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
+            return;
+        }
+
+        Assert.Contains(new CausalLink { From = blocking.Id, To = starvation.Id, Relation = CausalRelation.Causes }, report.Links);
+        var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
+        Assert.Equal("queued-work-items", queued.Name);
+        Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+    }
+
+    /// <summary>The state and innermost frames of the threads the rules look at, so that a failure on CI shows what the dump holds.</summary>
+    private static string DescribeThreads(CorpusCase corpusCase)
+    {
+        const ClrThreadState PoolThread = ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread;
+        using OpenDump dump = corpusCase.Open();
+        return string.Join(Environment.NewLine, dump.Runtime.Threads
+            .Where(t => t.IsAlive && (t.CurrentException is not null || t.IsFinalizer || (t.State & PoolThread) != 0))
+            .Select(t => $"  thread {t.ManagedThreadId} [{t.State}]{(t.CurrentException is { } e ? $" throwing {e.Type?.Name}" : "")}: "
+                + string.Join(" < ", t.EnumerateStackTrace().Take(10).Select(f => f.Method is { } m ? $"{m.Type.Name}.{m.Name}" : $"[{f.FrameName ?? f.Kind.ToString()}]"))));
+    }
+
+    private static AnalysisReport Analyze(CorpusCase corpusCase) =>
+        AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
+}

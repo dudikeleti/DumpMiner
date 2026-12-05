@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the report format, \"MAJOR.MINOR\". Before 1.0 a minor version may make breaking changes; from 1.0 on, minor versions only add properties and enum values.",
       "type": "string",
-      "const": "0.1"
+      "const": "0.2"
     },
     "tool": {
       "description": "The tool that wrote the report.",
@@ -173,6 +173,20 @@
                   "null"
                 ]
               },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "isServerGC": {
                 "description": "Whether the process used server GC, or null.",
                 "type": [
@@ -232,6 +246,8 @@
               "dacNotes",
               "threads",
               "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
               "isServerGC",
               "error",
               "errorCode"
@@ -1105,6 +1121,43 @@
               "isServerGC",
               "heapCount",
               "generations"
+            ]
+          },
+          {
+            "description": "The crash the dump file says it was written for.",
+            "properties": {
+              "kind": {
+                "const": "crash"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "osThreadId": {
+                "description": "OS ID of the thread the dump was written for.",
+                "type": "integer"
+              },
+              "signal": {
+                "description": "The signal that ended the process, from an ELF core; null for a minidump.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "exceptionCode": {
+                "description": "The code of the minidump's exception record, in hex, such as \"0xe0434352\"; null for an ELF core.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "osThreadId",
+              "signal",
+              "exceptionCode"
             ]
           }
         ]

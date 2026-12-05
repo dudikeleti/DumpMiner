@@ -87,6 +87,11 @@ jobs:
               Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
+            foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
+              if ($null -ne $runtime.managedHeapCoverage -and $runtime.managedHeapCoverage -lt 1) {
+                Write-Host "$name holds $($runtime.managedHeapCoverage) of the managed heap, walkable: $($runtime.managedHeapWalkable)"
+              }
+            }
             $modules = Join-Path $out modules "$name.json"
             Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
             $sources = (Get-Content $modules -Raw | ConvertFrom-Json).extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
@@ -121,6 +126,25 @@ jobs:
           Test-Output schemas/module-report.schema.json (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
           Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
           Test-Output schemas/error-report.schema.json (Join-Path $out error.json)
+
+      - name: Report a dump that lacks the heap
+        shell: pwsh
+        run: |
+          # A crash dump of type Normal lists every GC segment but holds almost none of the heap.
+          $dump = Join-Path $env:RUNNER_TEMP normal/dump.dmp
+          New-Item -ItemType Directory -Force (Split-Path $dump) | Out-Null
+          $env:DOTNET_DbgEnableMiniDump = '1'
+          $env:DOTNET_DbgMiniDumpType = '1'
+          $env:DOTNET_DbgMiniDumpName = $dump
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario unhandled-exception | Out-Null
+          Remove-Item Env:DOTNET_DbgEnableMiniDump, Env:DOTNET_DbgMiniDumpType, Env:DOTNET_DbgMiniDumpName
+          if (-not (Test-Path $dump)) { throw 'The crashing scenario wrote no dump.' }
+          $json = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll info $dump --json
+          if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
+          $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
+          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
+          if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
+          if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
 
       - name: Open a dump on a machine without its runtime
         shell: pwsh

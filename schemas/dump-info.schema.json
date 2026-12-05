@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
       "type": "string",
-      "const": "0.1"
+      "const": "0.2"
     },
     "dump": {
       "description": "The dump, as the dump property of the analysis report describes it.",
@@ -155,6 +155,20 @@
                   "null"
                 ]
               },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "isServerGC": {
                 "description": "Whether the process used server GC, or null.",
                 "type": [
@@ -214,6 +228,8 @@
               "dacNotes",
               "threads",
               "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
               "isServerGC",
               "error",
               "errorCode"

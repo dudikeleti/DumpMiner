@@ -1,22 +1,64 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
 /// <summary>What completed rules have reported so far in one analysis, and the indexes they share.</summary>
-internal sealed class AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
+internal sealed class AnalysisState
 {
-    // A failure to read the stacks is cached too, so every rule that needs them fails the same way, once.
-    private readonly Lazy<ThreadStacks> _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
+    // A failure to build an index is cached too, so every rule that needs it fails the same way, once.
+    private readonly Lazy<ThreadStacks> _stacks;
+    private readonly Lazy<LockTable> _locks;
+    private readonly Lazy<CrashRecord> _crash;
+    private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
-    public DumpSummary Dump { get; } = dump;
+    public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
+    {
+        Dump = dump;
+        Runtime = runtime;
+        _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
+        _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
+    }
 
-    public ClrRuntime Runtime { get; } = runtime;
+    public DumpSummary Dump { get; }
+
+    public ClrRuntime Runtime { get; }
 
     public ThreadStacks Stacks => _stacks.Value;
+
+    public LockTable Locks => _locks.Value;
+
+    public CrashRecord Crash => _crash.Value;
+
+    /// <summary>The exception a live thread is throwing, as one evidence instance however many rules cite it.</summary>
+    public ExceptionEvidence? ExceptionOf(ClrThread thread)
+    {
+        if (_exceptions.TryGetValue(thread.Address, out ExceptionEvidence? evidence))
+        {
+            return evidence;
+        }
+
+        if (thread.CurrentException is not { } exception)
+        {
+            return null;
+        }
+
+        ExceptionDetail detail = ClrMapping.Exception(exception);
+        ThreadRef threadRef = ClrMapping.Thread(thread);
+        evidence = new ExceptionEvidence
+        {
+            Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
+            Thread = threadRef,
+            Exception = detail,
+        };
+        _exceptions.Add(thread.Address, evidence);
+        return evidence;
+    }
 
     public List<Finding> Findings { get; } = [];
 
