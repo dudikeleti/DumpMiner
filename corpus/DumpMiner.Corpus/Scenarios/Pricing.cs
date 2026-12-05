@@ -29,3 +29,9 @@ internal sealed class PriceWidget
         _buffer[0] = (byte)price;
     }
 }
+
+internal static class Dashboard
+{
+    /// <summary>Widgets on screen. Each is subscribed to price changes on purpose.</summary>
+    public static readonly List<PriceWidget> Open = [];
+}
