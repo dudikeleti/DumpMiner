@@ -7,5 +7,5 @@ using System.Text.Json.Serialization;
 namespace DumpMiner.Serialization;
 
 /// <summary>Writes enum values as kebab-case strings and rejects numbers, as the report contract requires.</summary>
-internal sealed class KebabCaseEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false)
+public sealed class KebabCaseEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false)
     where TEnum : struct, Enum;

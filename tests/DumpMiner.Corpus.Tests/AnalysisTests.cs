@@ -4,7 +4,6 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
-using AnalysisSubject = DumpMiner.Analysis.Subject;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -47,8 +46,8 @@ public sealed class AnalysisTests
         RuleRun run = Assert.Single(report.Rules);
         var expected = corpusCase.Expected.Where(f => f.Problem == "exception-in-flight").ToList();
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == "exception-in-flight").ToList();
-        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsCoveredBy(finding)));
-        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsCoveredBy));
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.Equal(report.Findings.Count == 0 ? RuleOutcome.RuledOut : RuleOutcome.Found, run.Outcome);
         if (report.Findings.Count == 0)
         {
@@ -65,9 +64,9 @@ public sealed class AnalysisTests
         Finding crash = Assert.Single(report.Findings);
         Assert.Equal(
             [
-                AnalysisSubject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
-                AnalysisSubject.Type(facts["exceptionType"]!.GetValue<string>()),
-                AnalysisSubject.Method(facts["throwingMethod"]!.GetValue<string>()),
+                Subject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
+                Subject.Type(facts["exceptionType"]!.GetValue<string>()),
+                Subject.Method(facts["throwingMethod"]!.GetValue<string>()),
             ],
             crash.Subjects);
         var exception = Assert.IsType<ExceptionEvidence>(report.Evidence[crash.EvidenceIds[0]]);

@@ -30,10 +30,10 @@ public sealed class ThreadRuleTests
             var findings = report.Findings.Where(f => f.RuleId == run.RuleId).ToList();
             var expected = corpusCase.Expected.Where(l => l.Problem == run.Problem).ToList();
             var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(l => l.Problem == run.Problem).ToList();
-            Assert.All(findings, finding => Assert.True(allowed.Exists(label => label.IsCoveredBy(finding)), $"{run.RuleId} reported an unlabelled finding: {finding.Message.Text}"));
+            Assert.All(findings, finding => Assert.True(allowed.Exists(label => label.IsMatchedBy(finding)), $"{run.RuleId} reported an unlabelled finding: {finding.Message.Text}"));
             Assert.All(expected, label =>
             {
-                if (!findings.Exists(label.IsCoveredBy))
+                if (!findings.Exists(label.IsMatchedBy))
                 {
                     string threads = run.Problem is "deadlock" or "lock-contention" or "blocked-finalizer" ? DescribeLockWaits(corpusCase) : DescribeThreads(corpusCase);
                     Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");

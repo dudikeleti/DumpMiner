@@ -6,8 +6,8 @@
     without it, the tests are skipped.
   -->
   <ItemGroup>
-    <ProjectReference Include="../../src/DumpMiner.Core/DumpMiner.Core.csproj" />
     <ProjectReference Include="../../src/DumpMiner.AI/DumpMiner.AI.csproj" />
+    <ProjectReference Include="../../src/DumpMiner.Evaluation/DumpMiner.Evaluation.csproj" />
   </ItemGroup>
 
 </Project>
