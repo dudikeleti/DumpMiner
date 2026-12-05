@@ -20,8 +20,17 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.AnalysisReport"/>.</summary>
     public static PublishedSchema AnalysisReport { get; } = new("analysis-report", "DumpMiner analysis report", typeof(AnalysisReport));
 
+    /// <summary>The schema of <see cref="Analysis.RuleCatalog"/>.</summary>
+    public static PublishedSchema RuleCatalog { get; } = new("rule-catalog", "DumpMiner rule catalog", typeof(RuleCatalog));
+
+    /// <summary>The schema of <see cref="Analysis.DumpInfo"/>.</summary>
+    public static PublishedSchema DumpInfo { get; } = new("dump-info", "DumpMiner dump information", typeof(DumpInfo));
+
+    /// <summary>The schema of <see cref="Analysis.ErrorReport"/>.</summary>
+    public static PublishedSchema ErrorReport { get; } = new("error-report", "DumpMiner error report", typeof(ErrorReport));
+
     /// <summary>All published schemas.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport];
 
     /// <summary>Short name, such as <c>analysis-report</c>; the file is <c>schemas/{Name}.schema.json</c>.</summary>
     public string Name { get; }

@@ -138,6 +138,20 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `no-findings` | No rule found its problem. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
+## Other JSON documents
+
+Three smaller documents share the report's `schemaVersion` and conventions:
+
+- the rule catalog, written by `dumpminer rules --json`
+  ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json));
+- the dump information, written by `dumpminer info --json`
+  ([`dump-info.schema.json`](../schemas/dump-info.schema.json));
+- the error report, written instead of JSON output when a command cannot run
+  ([`error-report.schema.json`](../schemas/error-report.schema.json)).
+
+`dumpminer schema <name>` writes any of the four schemas for the installed
+version. In .NET, `PublishedSchema` opens them.
+
 ## Changes
 
 ### 0.1

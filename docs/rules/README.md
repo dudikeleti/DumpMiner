@@ -7,3 +7,5 @@ that walk the heap, so a first verdict is available early.
 | ID | Rule | Problem | Cost |
 |---|---|---|---|
 | [DM0001](DM0001.md) | Exception in flight | `exception-in-flight` | stacks |
+
+`dumpminer rules --json` lists the rules of the installed version.

@@ -1,0 +1,95 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Reporting;
+using DumpMiner.Tests.Analysis;
+
+namespace DumpMiner.Tests.Reporting;
+
+public sealed class SarifReportWriterTests
+{
+    [Fact]
+    public void Findings_are_failures_and_checked_problems_are_passes()
+    {
+        JsonNode run = Write(SampleReport.Create())["runs"]![0]!;
+
+        var results = run["results"]!.AsArray();
+        Assert.Equal(
+            [("DM9001", "fail", "error"), ("DM9002", "fail", "warning"), ("DM9003", "pass", "none"), ("DM9004", "notApplicable", "none")],
+            results.Select(r => (r!["ruleId"]!.GetValue<string>(), r["kind"]!.GetValue<string>(), r["level"]!.GetValue<string>())));
+        Assert.All(results, r => Assert.Equal(r!["ruleId"]!.GetValue<string>(), run["tool"]!["driver"]!["rules"]![r["ruleIndex"]!.GetValue<int>()]!["id"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void Finding_keeps_its_message_arguments_and_contract_properties()
+    {
+        JsonNode result = Write(SampleReport.Create())["runs"]![0]!["results"]![0]!;
+
+        Assert.Equal("default", result["message"]!["id"]!.GetValue<string>());
+        Assert.Equal(["4 and 5", "Shop.Account"], result["message"]!["arguments"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Equal(("F1", "cause", "high"), (result["properties"]!["findingId"]!.GetValue<string>(), result["properties"]!["role"]!.GetValue<string>(), result["properties"]!["confidence"]!.GetValue<string>()));
+        Assert.Equal("object", result["properties"]!["subjects"]![3]!["kind"]!.GetValue<string>());
+        Assert.Equal("Shop.Ledger.Transfer", result["stacks"]![0]!["frames"]![2]!["location"]!["logicalLocations"]![0]!["fullyQualifiedName"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Rules_that_did_not_conclude_are_notifications()
+    {
+        JsonNode invocation = Write(SampleReport.Create())["runs"]![0]!["invocations"]![0]!;
+
+        Assert.False(invocation["executionSuccessful"]!.GetValue<bool>());
+        Assert.Equal(
+            [("DM9005", "error"), ("DM9006", "note"), ("DM9007", "warning")],
+            invocation["toolExecutionNotifications"]!.AsArray().Select(n => (n!["associatedRule"]!["id"]!.GetValue<string>(), n["level"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public void A_runtime_that_could_not_be_opened_is_a_notification()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        RuntimeSummary failed = sample.Dump.Runtimes[0] with { RuntimeModulePath = "/other/libcoreclr.so", Error = "No DAC was found." };
+        AnalysisReport report = sample with { Dump = sample.Dump with { Runtimes = [sample.Dump.Runtimes[0], failed] } };
+
+        JsonNode notification = Write(report)["runs"]![0]!["invocations"]![0]!["toolExecutionNotifications"]![0]!;
+
+        Assert.Equal("The runtime /other/libcoreclr.so could not be opened: No DAC was found.", notification["message"]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Rule_metadata_comes_from_the_descriptors()
+    {
+        RuleDescriptor descriptor = new FakeRule("DM9001", RuleCost.Stacks, (_, _) => new RuledOut("x")).Descriptor;
+
+        JsonNode rule = Write(SampleReport.Create(), [descriptor])["runs"]![0]!["tool"]!["driver"]!["rules"]![0]!;
+
+        Assert.Equal("Deadlock", rule["name"]!.GetValue<string>());
+        Assert.Equal("Problem with {0}.", rule["messageStrings"]!["default"]!["text"]!.GetValue<string>());
+        Assert.Equal("A rule for tests.", rule["fullDescription"]!["text"]!.GetValue<string>());
+    }
+
+    // CI validates these files against the published schema and the SARIF schema; locally the test only writes them.
+    [Fact]
+    public void Sample_outputs_are_written_for_schema_validation()
+    {
+        string? directory = Environment.GetEnvironmentVariable("DUMPMINER_SAMPLE_OUTPUT");
+        Assert.SkipWhen(directory is null, "Set DUMPMINER_SAMPLE_OUTPUT to a directory to write the sample outputs.");
+
+        Directory.CreateDirectory(directory);
+        AnalysisReport report = SampleReport.Create();
+        File.WriteAllText(Path.Combine(directory, "sample.json"), JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport));
+        using FileStream sarif = File.Create(Path.Combine(directory, "sample.sarif"));
+        SarifReportWriter.Write(report, [], sarif);
+    }
+
+    private static JsonNode Write(AnalysisReport report, IEnumerable<RuleDescriptor>? rules = null)
+    {
+        using var stream = new MemoryStream();
+        SarifReportWriter.Write(report, rules ?? [], stream);
+        return JsonNode.Parse(Encoding.UTF8.GetString(stream.ToArray()))!;
+    }
+}
