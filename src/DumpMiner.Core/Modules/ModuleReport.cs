@@ -73,12 +73,12 @@ public enum ModuleFileSource
 /// <param name="Module">The module.</param>
 /// <param name="OutputPath">The file written, or null when nothing could be written.</param>
 /// <param name="Source">Where the bytes came from, or null when nothing was written.</param>
-/// <param name="PagesMissing">Pages of the module the dump lacks. When the source is the dump, they were written as zeros.</param>
+/// <param name="PagesMissing">Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.</param>
 /// <param name="Error">Why nothing was written, or null.</param>
 public sealed record ModuleExtraction(DumpModule Module, string? OutputPath, ModuleFileSource? Source, int PagesMissing, string? Error)
 {
     /// <summary>Whether a file was written and none of it is zeros in place of missing pages.</summary>
-    public bool IsComplete => OutputPath is not null && (Source != ModuleFileSource.Dump || PagesMissing == 0);
+    public bool IsComplete => OutputPath is not null && PagesMissing == 0;
 
     /// <summary>
     /// Whether the module's file is signed but the file written lacks the signature, which a loaded image does not

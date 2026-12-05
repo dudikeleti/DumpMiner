@@ -55,6 +55,12 @@ DumpMiner then looks for the same build (PE timestamp and image size), in order:
 If none has it, the missing pages are written as zeros and counted in
 `pagesMissing`, so later data never shifts. Such a file is incomplete.
 
+Heap dumps that the .NET runtime writes on Windows (`DOTNET_DbgMiniDumpType=2` on
+a crash, or a heap dump requested through its diagnostics port) do not hold the
+modules' headers, so no module can be rebuilt from them and every file comes from
+the list above. Extract the application's own modules from such a dump on the
+machine that wrote it, or take a full dump.
+
 `--offline`, `--symbol-server` and `--symbol-cache` work as for
 [opening dumps](dump-access.md).
 

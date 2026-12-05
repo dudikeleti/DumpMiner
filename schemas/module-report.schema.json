@@ -368,7 +368,7 @@
             ]
           },
           "pagesMissing": {
-            "description": "Pages of the module the dump lacks. When the source is the dump, they were written as zeros.",
+            "description": "Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.",
             "type": "integer"
           },
           "error": {

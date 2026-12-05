@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
@@ -58,7 +59,7 @@ public sealed class ModuleExtractionTests : IDisposable
                 }
             }
 
-            results.Add($"{module.Name}: {extraction.Source}, {extraction.PagesMissing} pages missing in the dump, {comparison} the file on disk");
+            results.Add($"{module.Name}: {extraction.Source}, {comparison} the file on disk");
 
             if (module is { Name: Application, InRuntimeList: true })
             {
@@ -72,13 +73,19 @@ public sealed class ModuleExtractionTests : IDisposable
         JsonNode dump = corpusCase.Labels["dump"]!;
         if (dump["os"]!.GetValue<string>() == "windows" && dump["type"]!.GetValue<string>() == "heap")
         {
-            // A heap dump the runtime writes on Windows lacks pages of the application's image, so they come from its file.
-            Assert.True(application is { Source: ModuleFileSource.LocalFile, PagesMissing: > 0 }, summary);
+            // A heap dump the runtime writes on Windows lacks even the application's PE headers, so its file comes from disk.
+            Assert.True(application.Source == ModuleFileSource.LocalFile && !HeadersInDump(session, application.Module), summary);
         }
         else
         {
             Assert.True(compared.Contains(Application), summary);
         }
+    }
+
+    private static bool HeadersInDump(DumpSession session, DumpModule module)
+    {
+        Span<byte> page = stackalloc byte[0x1000];
+        return session.Target.DataReader.Read(ulong.Parse(module.ImageBase.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture), page) == page.Length;
     }
 
     private static bool SameBuild(string original, string written)

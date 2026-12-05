@@ -149,7 +149,7 @@ public sealed class ModuleExtractor
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file && Copy(directory, module, file.Path, notes) is { } copied)
         {
             notes.Add($"Used {file.Path}, which has the same build.");
-            return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, image?.PagesMissing ?? 0, notes));
+            return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, missing: 0, notes));
         }
 
         if (image is null)
