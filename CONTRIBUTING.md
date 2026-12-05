@@ -72,7 +72,8 @@ Sign off each commit with `git commit -s`, which adds a line like:
 Signed-off-by: Jane Developer <jane@example.com>
 ```
 
-The name and email must match the commit author.
+The name and email must match the commit author. A CI check verifies this on
+every pull request from contributors other than the maintainer.
 
 ## AI-assisted contributions
 
