@@ -63,6 +63,7 @@ public sealed class SymbolKeyTests
     [InlineData("NUL")]
     [InlineData("com1.dll")]
     [InlineData("Aux.txt")]
+    [InlineData("CONIN$.dll")]
     public void File_names_that_could_escape_the_cache_are_refused(string? path)
     {
         Assert.Null(SymbolKey.TryNormalizeFileName(path));

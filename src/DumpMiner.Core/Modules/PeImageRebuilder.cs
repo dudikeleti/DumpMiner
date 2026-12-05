@@ -1,0 +1,380 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Buffers.Binary;
+using System.Reflection.PortableExecutable;
+
+namespace DumpMiner.Modules;
+
+/// <summary>Reads process memory; returns the number of bytes read, which is less than requested where memory is missing.</summary>
+internal delegate int ReadMemory(ulong address, Span<byte> buffer);
+
+/// <summary>How a PE image is laid out in memory.</summary>
+internal enum ImageLayout
+{
+    /// <summary>Mapped by the loader: each section at its virtual address.</summary>
+    Loaded,
+
+    /// <summary>The file's bytes as they are on disk, as for assemblies loaded from a byte array.</summary>
+    Flat,
+}
+
+/// <summary>A PE file rebuilt from process memory.</summary>
+/// <param name="File">The file's bytes; missing pages are zeros.</param>
+/// <param name="Layout">The layout the image had in memory.</param>
+/// <param name="PagesTotal">Pages read.</param>
+/// <param name="PagesMissing">Pages the dump does not hold.</param>
+/// <param name="TimeStamp">The PE header's <c>TimeDateStamp</c>.</param>
+/// <param name="SizeOfImage">The PE header's <c>SizeOfImage</c>.</param>
+/// <param name="SignatureOmitted">
+/// Whether the file is signed but the rebuilt one lacks the signature: the loader never maps it, so only a flat image
+/// holds it.
+/// </param>
+internal sealed record RebuiltImage(byte[] File, ImageLayout Layout, int PagesTotal, int PagesMissing, int TimeStamp, int SizeOfImage, bool SignatureOmitted);
+
+/// <summary>
+/// Rebuilds the on-disk form of a PE file from process memory. Missing pages become zeros and are counted, so later
+/// data never shifts.
+/// </summary>
+internal static class PeImageRebuilder
+{
+    private const int PageSize = 0x1000;
+    private const int MaxImageSize = 1 << 30;
+    private const int MaxHeaderOffset = PageSize - 0x200;
+    private const ushort DosSignature = 0x5A4D; // "MZ"
+    private const uint PESignature = 0x00004550; // "PE\0\0"
+    private const uint MetadataSignature = 0x424A5342; // "BSJB"
+
+    /// <summary>Rebuilds the PE file loaded at <paramref name="imageBase"/>.</summary>
+    /// <param name="read">Reads process memory.</param>
+    /// <param name="imageBase">Address of the image's DOS header.</param>
+    /// <param name="layout">The layout when the runtime knows it; otherwise it is detected.</param>
+    /// <exception cref="InvalidDataException">The headers are missing or are not a PE file's.</exception>
+    public static RebuiltImage Rebuild(ReadMemory read, ulong imageBase, ImageLayout? layout = null)
+    {
+        byte[] firstPage = new byte[PageSize];
+        if (ReadZeroFilled(read, imageBase, firstPage).PagesMissing > 0)
+        {
+            throw new InvalidDataException("The page with the PE headers is not in the dump.");
+        }
+
+        if (BinaryPrimitives.ReadUInt16LittleEndian(firstPage) != DosSignature)
+        {
+            throw new InvalidDataException("There is no MZ signature at the image base.");
+        }
+
+        PEHeaders headers = ParseHeaders(read, imageBase, firstPage);
+        PEHeader pe = headers.PEHeader ?? throw new InvalidDataException("The image has no optional header.");
+        ValidateLayout(headers);
+        ImageLayout used = layout ?? DetectLayout(read, imageBase, headers);
+
+        long fileSize = Math.Max(pe.SizeOfHeaders, headers.SectionHeaders.Select(s => (long)s.PointerToRawData + s.SizeOfRawData).DefaultIfEmpty(0).Max());
+        if (fileSize > MaxImageSize)
+        {
+            throw new InvalidDataException($"The image claims an implausible file size of {fileSize} bytes.");
+        }
+
+        // The certificate table's address is a file offset, past the sections.
+        DirectoryEntry certificates = pe.CertificateTableDirectory;
+        long signedSize = certificates.Size > 0 ? (long)(uint)certificates.RelativeVirtualAddress + certificates.Size : 0;
+
+        byte[] file;
+        int pagesTotal, pagesMissing;
+        if (used == ImageLayout.Flat)
+        {
+            // A flat image holds the signature only when its mapping covers the whole file, and a dump may omit those pages.
+            bool mayHoldSignature = signedSize > fileSize && signedSize <= MaxImageSize;
+            file = new byte[mayHoldSignature ? signedSize : fileSize];
+            (pagesTotal, pagesMissing) = ReadZeroFilled(read, imageBase, file.AsSpan(0, (int)fileSize));
+            if (mayHoldSignature)
+            {
+                if (read(imageBase + (ulong)fileSize, file.AsSpan((int)fileSize)) == signedSize - fileSize)
+                {
+                    fileSize = signedSize;
+                }
+                else
+                {
+                    Array.Resize(ref file, (int)fileSize);
+                }
+            }
+        }
+        else
+        {
+            file = new byte[fileSize];
+            (pagesTotal, pagesMissing) = ReadZeroFilled(read, imageBase, file.AsSpan(0, pe.SizeOfHeaders));
+            foreach (SectionHeader section in headers.SectionHeaders.Where(s => s.SizeOfRawData > 0))
+            {
+                // Only what the section occupies in memory; the rest of its raw data is file padding.
+                int length = section.VirtualSize == 0 ? section.SizeOfRawData : Math.Min(section.SizeOfRawData, section.VirtualSize);
+                var (total, absent) = ReadZeroFilled(read, imageBase + (uint)section.VirtualAddress, file.AsSpan(section.PointerToRawData, length));
+                pagesTotal += total;
+                pagesMissing += absent;
+            }
+
+            RevertRelocations(file, headers, imageBase);
+        }
+
+        return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize);
+    }
+
+    /// <summary>Returns whether <paramref name="imageBase"/> holds DOS and PE headers that <see cref="Rebuild"/> can find.</summary>
+    public static bool HasPEHeader(ReadMemory read, ulong imageBase)
+    {
+        Span<byte> dosHeader = stackalloc byte[0x40];
+        Span<byte> signature = stackalloc byte[4];
+        return read(imageBase, dosHeader) == dosHeader.Length
+            && BinaryPrimitives.ReadUInt16LittleEndian(dosHeader) == DosSignature
+            && BinaryPrimitives.ReadInt32LittleEndian(dosHeader[0x3C..]) is > 0 and <= MaxHeaderOffset and var lfanew
+            && read(imageBase + (uint)lfanew, signature) == signature.Length
+            && BinaryPrimitives.ReadUInt32LittleEndian(signature) == PESignature;
+    }
+
+    /// <summary>
+    /// Parses the headers through a zero-filled view of memory, as a loaded image first and then as a flat file:
+    /// <see cref="PEHeaders"/> finds the CLI header by virtual address in one and by file offset in the other. When
+    /// the dump lacks the page with the CLI header, the headers are parsed without it.
+    /// </summary>
+    private static PEHeaders ParseHeaders(ReadMemory read, ulong imageBase, byte[] firstPage)
+    {
+        int lfanew = BinaryPrimitives.ReadInt32LittleEndian(firstPage.AsSpan(0x3C));
+        if (lfanew is <= 0 or > MaxHeaderOffset)
+        {
+            throw new InvalidDataException("The DOS header points outside the first page.");
+        }
+
+        uint sizeOfImage = BinaryPrimitives.ReadUInt32LittleEndian(firstPage.AsSpan(lfanew + 24 + 56));
+        if (sizeOfImage == 0 || sizeOfImage > MaxImageSize)
+        {
+            throw new InvalidDataException($"The image claims an implausible size of {sizeOfImage} bytes.");
+        }
+
+        BadImageFormatException? failure = null;
+        foreach (bool loaded in (ReadOnlySpan<bool>)[true, false])
+        {
+            try
+            {
+                using var view = new MemoryView(read, imageBase, sizeOfImage, firstPage);
+                return new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
+            }
+            catch (BadImageFormatException ex)
+            {
+                failure ??= ex;
+            }
+        }
+
+        // The magic tells PE32 from PE32+, whose data directories start 16 bytes later.
+        int optionalHeader = lfanew + 24;
+        int cliDirectory = optionalHeader + (BinaryPrimitives.ReadUInt16LittleEndian(firstPage.AsSpan(optionalHeader)) == 0x20B ? 112 : 96) + (14 * 8);
+        if (cliDirectory + 8 <= PageSize && BinaryPrimitives.ReadUInt64LittleEndian(firstPage.AsSpan(cliDirectory)) != 0)
+        {
+            byte[] withoutCli = [.. firstPage];
+            withoutCli.AsSpan(cliDirectory, 8).Clear();
+            try
+            {
+                using var view = new MemoryView(read, imageBase, sizeOfImage, withoutCli);
+                return new PEHeaders(view, (int)sizeOfImage, isLoadedImage: true);
+            }
+            catch (BadImageFormatException)
+            {
+            }
+        }
+
+        throw new InvalidDataException("The image headers are not valid.", failure);
+    }
+
+    /// <summary>
+    /// Rejects header fields that a damaged dump can hold and that would make offsets negative or allocations huge;
+    /// <see cref="PEHeaders"/> does not check them.
+    /// </summary>
+    private static void ValidateLayout(PEHeaders headers)
+    {
+        PEHeader pe = headers.PEHeader!;
+        if (pe.SizeOfHeaders is <= 0 or > MaxImageSize)
+        {
+            throw new InvalidDataException($"The image claims headers of {pe.SizeOfHeaders} bytes.");
+        }
+
+        foreach (SectionHeader section in headers.SectionHeaders)
+        {
+            if (section.VirtualAddress < 0 || section.VirtualSize < 0 || section.PointerToRawData < 0 || section.SizeOfRawData < 0
+                || (long)section.VirtualAddress + Math.Max(section.VirtualSize, section.SizeOfRawData) > MaxImageSize)
+            {
+                throw new InvalidDataException($"Section {section.Name} has a negative or implausible size or position.");
+            }
+        }
+    }
+
+    /// <summary>Finds where the metadata signature is: at its virtual address in a loaded image, at its file offset in a flat one.</summary>
+    private static ImageLayout DetectLayout(ReadMemory read, ulong imageBase, PEHeaders headers)
+    {
+        if (headers.CorHeader is null)
+        {
+            return ImageLayout.Loaded;
+        }
+
+        int rva = headers.CorHeader.MetadataDirectory.RelativeVirtualAddress;
+        int offset = RvaToFileOffset(headers, rva);
+        bool atRva = HasMetadataSignature(read, imageBase + (uint)rva);
+        bool atOffset = offset >= 0 && offset != rva && HasMetadataSignature(read, imageBase + (uint)offset);
+        return atOffset && !atRva ? ImageLayout.Flat : ImageLayout.Loaded;
+    }
+
+    /// <summary>
+    /// Undoes the loader's base relocations so the file matches the one on disk. That needs the preferred base, which
+    /// is lost when the loader rewrote it in the header (Windows does for relocated images); metadata and IL are never
+    /// relocated either way. Only slots that point into the image are reverted: a 64-bit process that loads a 32-bit
+    /// IL-only image leaves the relocation of its entry stub unapplied.
+    /// </summary>
+    private static void RevertRelocations(byte[] file, PEHeaders headers, ulong actualBase)
+    {
+        PEHeader pe = headers.PEHeader!;
+        ulong preferred = pe.ImageBase;
+        DirectoryEntry directory = pe.BaseRelocationTableDirectory;
+        int offset = RvaToFileOffset(headers, directory.RelativeVirtualAddress);
+        if (preferred == actualBase || directory.Size <= 0 || offset < 0)
+        {
+            return;
+        }
+
+        long delta = (long)(actualBase - preferred);
+        ulong low = actualBase;
+        ulong high = actualBase + (uint)pe.SizeOfImage;
+        int end = (int)Math.Min(file.Length, (long)offset + directory.Size);
+        while (offset + 8 <= end)
+        {
+            uint pageRva = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(offset));
+            int blockSize = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(offset + 4));
+            if (blockSize < 8 || blockSize > end - offset)
+            {
+                break;
+            }
+
+            for (int entryOffset = offset + 8; entryOffset + 2 <= Math.Min(offset + blockSize, end); entryOffset += 2)
+            {
+                ushort entry = BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(entryOffset));
+                int target = RvaToFileOffset(headers, (int)pageRva + (entry & 0xFFF));
+                if (target < 0)
+                {
+                    continue;
+                }
+
+                switch (entry >> 12)
+                {
+                    case 10 when target + 8 <= file.Length:
+                        ulong value64 = BinaryPrimitives.ReadUInt64LittleEndian(file.AsSpan(target));
+                        if (value64 >= low && value64 < high)
+                        {
+                            BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(target), (ulong)((long)value64 - delta));
+                        }
+
+                        break;
+                    case 3 when target + 4 <= file.Length:
+                        uint value32 = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(target));
+                        if (value32 >= low && value32 < high)
+                        {
+                            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(target), (uint)((long)value32 - delta));
+                        }
+
+                        break;
+                }
+            }
+
+            offset += blockSize;
+        }
+    }
+
+    private static int RvaToFileOffset(PEHeaders headers, int rva)
+    {
+        foreach (SectionHeader section in headers.SectionHeaders)
+        {
+            if (rva >= section.VirtualAddress && rva < (long)section.VirtualAddress + Math.Max(section.VirtualSize, section.SizeOfRawData))
+            {
+                return rva - section.VirtualAddress < section.SizeOfRawData ? section.PointerToRawData + rva - section.VirtualAddress : -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool HasMetadataSignature(ReadMemory read, ulong address)
+    {
+        Span<byte> signature = stackalloc byte[4];
+        return read(address, signature) == 4 && BinaryPrimitives.ReadUInt32LittleEndian(signature) == MetadataSignature;
+    }
+
+    /// <summary>Fills <paramref name="data"/> page by page; missing pages stay zero.</summary>
+    private static (int PagesTotal, int PagesMissing) ReadZeroFilled(ReadMemory read, ulong address, Span<byte> data)
+    {
+        int pagesTotal = 0, pagesMissing = 0;
+        for (int position = 0; position < data.Length;)
+        {
+            ulong current = address + (ulong)position;
+            int chunk = Math.Min(PageSize - (int)(current % PageSize), data.Length - position);
+            int got = Math.Max(0, read(current, data.Slice(position, chunk)));
+            pagesTotal++;
+            if (got < chunk)
+            {
+                pagesMissing++;
+                data.Slice(position + got, chunk - got).Clear();
+            }
+
+            position += chunk;
+        }
+
+        return (pagesTotal, pagesMissing);
+    }
+
+    /// <summary>A read-only stream over memory in which unreadable bytes read as zero, with the first page given.</summary>
+    private sealed class MemoryView(ReadMemory read, ulong start, long length, byte[] firstPage) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => true;
+
+        public override bool CanWrite => false;
+
+        public override long Length => length;
+
+        public override long Position { get; set; }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int count = (int)Math.Min(buffer.Length, Math.Max(0, length - Position));
+            if (count == 0)
+            {
+                return 0;
+            }
+
+            Span<byte> target = buffer[..count];
+            if (Position < firstPage.Length)
+            {
+                int fromPage = (int)Math.Min(count, firstPage.Length - Position);
+                firstPage.AsSpan((int)Position, fromPage).CopyTo(target);
+                Position += fromPage;
+                return fromPage;
+            }
+
+            int got = Math.Max(0, read(start + (ulong)Position, target));
+            target[got..].Clear();
+            Position += count;
+            return count;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => Position + offset,
+            _ => length + offset,
+        };
+
+        public override void Flush()
+        {
+        }
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

@@ -60,12 +60,22 @@ opened, `errorCode` says why; the codes are listed in
 `dump` property of the analysis report
 ([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
 
+### `modules <dump>`
+
+Lists the PE modules in the dump. `--extract <folder>` writes them as files into
+a new or empty folder, `--name <text>` keeps only modules whose file name
+contains the text (repeat it for several), and `--json` writes the result
+([`module-report.schema.json`](../schemas/module-report.schema.json)). It takes
+the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
+could not be opened or a module could not be extracted complete. See
+[Extracting modules](modules.md).
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
 and message templates ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json)).
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report]`
+### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed. Default: `analysis-report`.
@@ -75,7 +85,7 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, or the analysis was cancelled. The report (status `partial` or `failed`) says which. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a module could not be extracted complete, or the command was cancelled. The output says which. |
 | 2 | The command could not run: invalid arguments, or a dump, DAC or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -106,7 +116,7 @@ program that expects JSON always gets it:
 | `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. |
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
-| `output-not-writable` | The file given with `--output` cannot be written, or it is the dump or the DAC. |
+| `output-not-writable` | The file given with `--output` cannot be written, or it is the dump or the DAC; or the folder given with `--extract` is not empty or cannot be written. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
 

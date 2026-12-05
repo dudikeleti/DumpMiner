@@ -79,6 +79,8 @@ The [command-line documentation](docs/cli.md) lists every command, exit code and
 output format.
 `info` opens each .NET runtime in a dump with a matching DAC, from this machine or
 downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access.md).
+`modules` lists the modules in a dump and writes them back as files; see
+[Extracting modules](docs/modules.md).
 
 ## Contributing
 

@@ -106,13 +106,14 @@ public sealed class CliAppTests
         var (exitCode, output, _) = Run("--help");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.All(["analyze", "info", "rules", "schema"], command => Assert.Contains(command, output, StringComparison.Ordinal));
+        Assert.All(["analyze", "info", "modules", "rules", "schema"], command => Assert.Contains(command, output, StringComparison.Ordinal));
     }
 
     [Theory]
     [InlineData(ErrorCode.DumpNotFound, "analyze", "missing.dmp", "--json")]
     [InlineData(ErrorCode.DumpNotFound, "analyze", "missing.dmp", "--format", "sarif")]
     [InlineData(ErrorCode.DumpNotFound, "info", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "modules", "missing.dmp", "--json")]
     [InlineData(ErrorCode.UnknownRule, "analyze", "--rule", "DM0001", "--rule", "dm0999", "missing.dmp", "--json")]
     [InlineData(ErrorCode.InvalidArguments, "analyze", "missing.dmp", "--json", "--bogus")]
     [InlineData(ErrorCode.InvalidArguments, "rules", "--json", "--bogus")]
@@ -189,6 +190,27 @@ public sealed class CliAppTests
     }
 
     [Fact]
+    public void Modules_are_extracted_only_into_a_new_or_empty_folder()
+    {
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-cli-");
+        string dump = Path.Combine(folder.FullName, "app.dmp");
+        try
+        {
+            File.WriteAllText(dump, "the dump");
+
+            var (exitCode, output, _) = Run("modules", dump, "--extract", folder.FullName, "--json");
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Equal(ErrorCode.OutputNotWritable, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+            Assert.Equal("the dump", File.ReadAllText(dump));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void Unreadable_dump_is_reported_for_analysis()
     {
         string path = Path.GetTempFileName();
@@ -252,6 +274,7 @@ public sealed class CliAppTests
     [InlineData("rule-catalog")]
     [InlineData("dump-info")]
     [InlineData("error-report")]
+    [InlineData("module-report")]
     public void Schema_writes_the_embedded_schema(params string[] name)
     {
         var (exitCode, output, _) = Run(["schema", .. name]);

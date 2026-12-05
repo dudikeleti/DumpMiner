@@ -1,0 +1,85 @@
+# Extracting modules
+
+`dumpminer modules` lists the PE modules of a dump: the assemblies the .NET
+runtime loaded, and on Windows the native DLLs too. With `--extract` it writes
+them back as files, for a decompiler, a symbol lookup or a comparison with what
+was deployed (see the limits below).
+
+```shell
+dumpminer modules crash.dmp                          # list the modules
+dumpminer modules crash.dmp --extract out            # write every module into out/
+dumpminer modules crash.dmp --extract out --name MyApp --json
+```
+
+## Which modules are listed
+
+- On Windows, the operating system's loader list, plus the runtime's list, which
+  also has assemblies loaded from a byte array.
+- On Linux and macOS, the runtime's list. There is no PE loader there, so ClrMD
+  reports every mapped file that is not a native library as a PE module: the
+  runtime's second mapping of each assembly, symbol files, and memory-mapped data
+  files. A mapping is kept only when its PE header is in the dump and the runtime
+  does not list the same file.
+
+Modules the runtime lists without a PE image in memory, such as those generated
+with `System.Reflection.Emit`, cannot be extracted; they are listed by name only,
+under `modulesWithoutImage`.
+
+When a runtime in the dump cannot be opened, the modules only it lists are
+missing. The result is then incomplete and the exit code is 1.
+
+## Where the bytes come from
+
+Each module is rebuilt from the dump's memory: the headers and every section are
+copied to their place in the file. A module loaded from a byte array is copied as
+it is. The file written is what the process ran, even when the file on disk has
+changed since.
+
+A loader that maps a module away from its preferred address rewrites the
+addresses in it (base relocations). DumpMiner undoes that when the header still
+holds the preferred address. The Windows loader writes the new address into the
+header, so the preferred one is lost: a module that Windows relocated keeps its
+relocated addresses and header. Its code and metadata are the original ones; only
+those address slots differ from the file on disk.
+
+A dump often lacks some of a module's pages: heap dumps and minidumps leave out
+pages that the process never changed, because they can be read from the file.
+DumpMiner then looks for the same build (PE timestamp and image size), in order:
+
+1. The file at the path recorded in the dump, on this machine.
+2. The symbol cache.
+3. The symbol servers, only for files directly in a runtime version folder of a
+   .NET installation recorded in the dump. The names of the application's own
+   modules never leave the machine.
+
+If none has it, the missing pages are written as zeros and counted in
+`pagesMissing`, so later data never shifts. Such a file is incomplete.
+
+`--offline`, `--symbol-server` and `--symbol-cache` work as for
+[opening dumps](dump-access.md).
+
+## Signatures
+
+The loader never maps an Authenticode signature into memory, so a module rebuilt
+from a loaded image has none, even when the original file is signed. Its header
+still points to the signature. `signatureOmitted` is `true` for such a file. A
+module loaded from a byte array keeps its signature when the dump holds it.
+
+## Output folder
+
+`--extract` writes only into a new or empty folder: module names come from the
+dump, so files are created, never replaced. A name that is not valid on every
+operating system is made valid. Two modules with the same file name get the
+second one's address in its name. When a runtime maps the same file twice, it is
+written once.
+
+## JSON
+
+`--json` writes the modules, the result of each extraction and the dump summary
+([`module-report.schema.json`](../schemas/module-report.schema.json)). An
+extraction is complete (`isComplete`) when a file was written and none of it is
+zeros in place of missing pages. Its `notes` say where the file came from and
+what was looked for; the dump summary's `symbolNotes` include the lookups made
+while extracting. A module that could not be rebuilt from the dump or found
+elsewhere has an `error`, and the other modules are still extracted. A file that
+cannot be written stops the command with the error `output-not-writable`.

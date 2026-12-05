@@ -6,6 +6,8 @@
 - [Analysis rules](rules/README.md): what each rule detects and when it can be wrong.
 - [Opening dumps](dump-access.md): how DumpMiner finds the DAC for a dump, the
   symbol server and cache options, offline use, and error codes.
+- [Extracting modules](modules.md): listing a dump's modules and writing them
+  back as files, where the bytes come from, and what can be missing.
 - [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.

@@ -39,7 +39,7 @@
             },
             {
               "const": "output-not-writable",
-              "description": "The output file could not be written, or it is the dump or the DAC."
+              "description": "The output file or folder could not be written, the output file is the dump or the DAC, or the folder to extract modules into is not empty."
             },
             {
               "const": "cancelled",

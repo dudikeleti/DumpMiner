@@ -55,7 +55,7 @@ public enum ErrorCode
     /// <summary>A rule ID given on the command line is not a rule of this version.</summary>
     UnknownRule,
 
-    /// <summary>The output file could not be written, or it is the dump or the DAC.</summary>
+    /// <summary>The output file or folder could not be written, the output file is the dump or the DAC, or the folder to extract modules into is not empty.</summary>
     OutputNotWritable,
 
     /// <summary>The command was cancelled before it had a result.</summary>

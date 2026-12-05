@@ -1,0 +1,91 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Modules;
+
+/// <summary>The modules of a dump and the result of extracting them, as <c>dumpminer modules --json</c> writes them.</summary>
+public sealed record ModuleReport
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>
+    /// The dump. Its symbol notes include the lookups made while modules were extracted. A runtime that could not be
+    /// opened means that the modules only it lists are missing.
+    /// </summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>PE modules, by address.</summary>
+    public required IReadOnlyList<DumpModule> Modules { get; init; }
+
+    /// <summary>
+    /// Names of modules the runtime lists without a PE image in memory, such as those generated with
+    /// System.Reflection.Emit. They cannot be extracted.
+    /// </summary>
+    public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>Extraction results; empty when no files were extracted.</summary>
+    public required IReadOnlyList<ModuleExtraction> Extractions { get; init; }
+
+    /// <summary>Creates the document of the current version.</summary>
+    public static ModuleReport Create(DumpSummary dump, IReadOnlyList<DumpModule> modules, IReadOnlyList<string> modulesWithoutImage, IReadOnlyList<ModuleExtraction> extractions) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Dump = dump,
+        Modules = modules,
+        ModulesWithoutImage = modulesWithoutImage,
+        Extractions = extractions,
+    };
+}
+
+/// <summary>A PE module loaded in the dumped process.</summary>
+/// <param name="Name">File name, such as <c>System.Private.CoreLib.dll</c>.</param>
+/// <param name="Path">Path recorded in the dump, or null when the module has none, as for an assembly loaded from bytes.</param>
+/// <param name="ImageBase">Address the module is loaded at, in hexadecimal.</param>
+/// <param name="SizeBytes">Size of the module in memory, in bytes.</param>
+/// <param name="InLoaderList">Whether the operating system's loader lists the module.</param>
+/// <param name="InRuntimeList">Whether a .NET runtime lists the module, which makes it a managed assembly.</param>
+public sealed record DumpModule(string Name, string? Path, string ImageBase, long SizeBytes, bool InLoaderList, bool InRuntimeList);
+
+/// <summary>Where the bytes of an extracted module came from.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ModuleFileSource>))]
+public enum ModuleFileSource
+{
+    /// <summary>Rebuilt from the dump's memory.</summary>
+    Dump,
+
+    /// <summary>The file on this machine at the path recorded in the dump, with the same build.</summary>
+    LocalFile,
+
+    /// <summary>The symbol cache, with the same build.</summary>
+    SymbolCache,
+
+    /// <summary>Downloaded from a symbol server, with the same build.</summary>
+    SymbolServer,
+}
+
+/// <summary>The result of extracting one module.</summary>
+/// <param name="Module">The module.</param>
+/// <param name="OutputPath">The file written, or null when nothing could be written.</param>
+/// <param name="Source">Where the bytes came from, or null when nothing was written.</param>
+/// <param name="PagesMissing">Pages of the module the dump lacks. When the source is the dump, they were written as zeros.</param>
+/// <param name="Error">Why nothing was written, or null.</param>
+public sealed record ModuleExtraction(DumpModule Module, string? OutputPath, ModuleFileSource? Source, int PagesMissing, string? Error)
+{
+    /// <summary>Whether a file was written and none of it is zeros in place of missing pages.</summary>
+    public bool IsComplete => OutputPath is not null && (Source != ModuleFileSource.Dump || PagesMissing == 0);
+
+    /// <summary>
+    /// Whether the module's file is signed but the file written lacks the signature, which a loaded image does not
+    /// hold. Its header still points to the signature.
+    /// </summary>
+    public bool SignatureOmitted { get; init; }
+
+    /// <summary>How the file was found, or why parts of it are missing.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+}

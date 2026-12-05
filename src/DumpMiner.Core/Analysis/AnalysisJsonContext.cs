@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Serialization;
+using DumpMiner.Modules;
 
 namespace DumpMiner.Analysis;
 
@@ -16,4 +17,5 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(DumpInfo))]
 [JsonSerializable(typeof(RuleCatalog))]
 [JsonSerializable(typeof(ErrorReport))]
+[JsonSerializable(typeof(ModuleReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext;
