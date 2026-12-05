@@ -1,0 +1,111 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Rules;
+
+/// <summary>Thresholds and wording shared by the rules that read the managed heap.</summary>
+internal static class HeapFindings
+{
+    public const string MemoryLeak = "memory-leak";
+    public const string MemoryGrowth = "memory-growth";
+
+    /// <summary>Each rule reports at most this many findings, the largest first.</summary>
+    public const int MaxFindings = 5;
+
+    /// <summary>Retained memory below this is never reported, whatever its share of the heap.</summary>
+    public const long MinSignificantBytes = 16 * 1024 * 1024;
+
+    /// <summary>Retained memory below this share of the live heap, in percent, is not reported.</summary>
+    public const int MinSignificantPercent = 10;
+
+    /// <summary>The smallest retained size worth a finding on this heap.</summary>
+    public static long SignificantBytes(long liveBytes) => Math.Max(MinSignificantBytes, liveBytes * MinSignificantPercent / 100);
+
+    /// <summary>How the significant size was chosen, for ruled-out messages.</summary>
+    public static string SignificantBytesReason(long liveBytes) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"the larger of {Bytes(MinSignificantBytes)} and {MinSignificantPercent}% of the {Bytes(liveBytes)} live heap");
+
+    /// <summary>High when the memory is at least half of the live heap.</summary>
+    public static Severity SeverityOf(long bytes, long liveBytes) => bytes * 2 >= liveBytes ? Severity.High : Severity.Medium;
+
+    public static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+    public static string Bytes(long value) => value switch
+    {
+        < 1024 => string.Create(CultureInfo.InvariantCulture, $"{value} bytes"),
+        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{value / 1024.0:0.0} KiB"),
+        < 1024L * 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024):0.0} MiB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024 * 1024):0.0} GiB"),
+    };
+
+    /// <summary>A whole percentage, rounded down, so a part smaller than the whole never reads as 100%.</summary>
+    public static double Percent(long part, long whole) => whole <= 0 ? 0 : Math.Floor(part * 100.0 / whole);
+
+    /// <summary>
+    /// One step lower when the dump lacks some thread stacks: their references are not counted, so an object they
+    /// share can look owned by a single referrer.
+    /// </summary>
+    public static Confidence GivenStackGaps(Confidence confidence, int unscannedStacks) =>
+        unscannedStacks == 0 ? confidence : confidence == Confidence.High ? Confidence.Medium : Confidence.Low;
+
+    /// <summary>Evidence that some thread stacks were not scanned; empty when every stack was.</summary>
+    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedStacks == 0 ? [] :
+    [
+        context.AddEvidence(new CounterEvidence
+        {
+            Title = $"{Count(heap.UnscannedStacks)} thread {(heap.UnscannedStacks == 1 ? "stack is" : "stacks are")} not in the dump; the references on them were not counted",
+            Name = "unscanned-thread-stacks",
+            Value = heap.UnscannedStacks,
+            Unit = CounterUnit.Count,
+        }),
+    ];
+
+    public static CounterEvidence RetainedBytes(long bytes, string owner) => new()
+    {
+        Title = $"At least {Bytes(bytes)} kept alive by {owner}",
+        Name = "retained-bytes",
+        Value = bytes,
+        Unit = CounterUnit.Bytes,
+    };
+
+    /// <summary>
+    /// The chain of references from a root to <paramref name="target"/>, as evidence; null when no chain is found
+    /// within the search limit.
+    /// </summary>
+    public static ObjectPathEvidence? PathFromRoot(HeapGraph heap, HeapRoot root, ulong target, string title) =>
+        heap.FindPath(root.Object, target) is { } path ? heap.DescribePath(root, path, title) : null;
+
+    /// <summary>
+    /// Where a recorded delegate or collection is stored: the field that references it, or the static field when
+    /// it is the root object itself; null when it is an array element or the field is unknown.
+    /// </summary>
+    public static string? HolderField(HeapGraph heap, HeapRoot root, ulong address, ulong referrer) => referrer == 0
+        ? root.Kind == RootKind.StaticField ? root.Name : null
+        : heap.FieldId(referrer, address);
+
+    /// <summary>The field subjects of a holder and of the static field above it, without duplicates.</summary>
+    public static IEnumerable<Subject> FieldSubjects(string? holder, HeapRoot root)
+    {
+        if (holder is not null)
+        {
+            yield return Subject.Field(holder);
+        }
+
+        if (root.Kind == RootKind.StaticField && root.Name != holder)
+        {
+            yield return Subject.Field(root.Name);
+        }
+    }
+
+    /// <summary>A type name without its namespace, for evidence titles.</summary>
+    public static string ShortName(string typeName)
+    {
+        int generic = typeName.IndexOf('<', StringComparison.Ordinal);
+        int dot = typeName.LastIndexOf('.', generic < 0 ? typeName.Length - 1 : generic);
+        return typeName[(dot + 1)..];
+    }
+}

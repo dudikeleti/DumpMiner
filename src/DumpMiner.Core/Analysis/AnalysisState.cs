@@ -14,6 +14,7 @@ internal sealed class AnalysisState
     private readonly Lazy<ThreadStacks> _stacks;
     private readonly Lazy<LockTable> _locks;
     private readonly Lazy<CrashRecord> _crash;
+    private readonly Lazy<HeapGraph> _heap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
@@ -24,6 +25,7 @@ internal sealed class AnalysisState
         _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
+        _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }
@@ -62,6 +64,8 @@ internal sealed class AnalysisState
         _exceptions.Add(thread.Address, evidence);
         return evidence;
     }
+
+    public HeapGraph Heap => _heap.Value;
 
     public List<Finding> Findings { get; } = [];
 
