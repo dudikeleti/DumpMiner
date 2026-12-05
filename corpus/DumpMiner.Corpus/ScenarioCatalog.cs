@@ -19,13 +19,17 @@ internal static class ScenarioCatalog
         SyncOverAsyncScenario.GetResult,
         SyncOverAsyncScenario.Result,
         new EventHandlerLeakScenario(),
+        new SingletonEventLeakScenario(),
         new BlockedFinalizerScenario(),
+        new FinalizerLockWaitScenario(),
         new LargeObjectCacheScenario(),
+        new DictionaryCacheScenario(),
         new BusyLockScenario(),
         new BoundedCacheScenario(),
         new SlowFinalizerScenario(),
         new HandledExceptionScenario(),
         new AwaitingRequestsScenario(),
+        new SubscribedWidgetsScenario(),
     ];
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);

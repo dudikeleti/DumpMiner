@@ -23,18 +23,22 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
+| `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
+| `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
+| `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
+| `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
-sync over async. A rule that fires on them is wrong, and the evaluation counts
+sync over async, `subscribed-widgets` is not a leak. A rule that fires on them is wrong, and the evaluation counts
 it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
@@ -51,7 +55,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 32 heap dumps, about 3.4 GB on Linux.
+`list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
@@ -95,7 +99,7 @@ Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
 | `thread` | managed thread ID, as a string |
 | `type` | full type name, for example `System.Byte[]` |
 | `method` | `Namespace.Type.Method`, without a signature; an async method or iterator by its own name, not its compiler-generated `MoveNext` |
-| `field` | `Namespace.Type.Field` |
+| `field` | `Namespace.Type.Field`; for retained memory, the field that holds the objects (the event, the collection), which can differ from the static root above it |
 
 Problem categories:
 

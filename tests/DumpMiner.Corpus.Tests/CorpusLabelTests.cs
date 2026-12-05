@@ -177,17 +177,46 @@ public sealed class CorpusLabelTests
             case "awaiting-requests":
                 {
                     string awaitingMethod = facts["awaitingMethod"]!.GetValue<string>();
-                    string client = awaitingMethod[..awaitingMethod.LastIndexOf('.')];
+                    var (client, _) = OpenDump.SplitMember(awaitingMethod);
                     Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(client, StringComparison.Ordinal)));
                     Assert.Equal(facts["pendingRequests"]!.GetValue<int>(), dump.AsyncStateMachines(awaitingMethod).Count());
                     break;
                 }
 
             case "event-handler-leak":
-                Assert.Equal(
-                    facts["leakedCount"]!.GetValue<int>(),
-                    dump.Objects(facts["leakedType"]!.GetValue<string>()).Count());
-                break;
+                {
+                    string leakedType = facts["leakedType"]!.GetValue<string>();
+                    int leaked = facts["leakedCount"]!.GetValue<int>();
+                    Assert.Equal(leaked, dump.Objects(leakedType).Count());
+                    Assert.Equal(leaked, OpenDump.InvocationCount(dump.StaticObject(facts["retainedBy"]!.GetValue<string>())));
+                    AssertOnlyDelegatesReference(dump, leakedType);
+                    break;
+                }
+
+            case "singleton-event-leak":
+                {
+                    string leakedType = facts["leakedType"]!.GetValue<string>();
+                    int leaked = facts["leakedCount"]!.GetValue<int>();
+                    Assert.Equal(leaked, dump.Objects(leakedType).Count());
+                    ClrObject singleton = dump.StaticObject(facts["root"]!.GetValue<string>());
+                    var (_, eventField) = OpenDump.SplitMember(facts["retainedBy"]!.GetValue<string>());
+                    Assert.Equal(leaked, OpenDump.InvocationCount(singleton.ReadObjectField(eventField)));
+                    AssertOnlyDelegatesReference(dump, leakedType);
+                    break;
+                }
+
+            case "subscribed-widgets":
+                {
+                    string widgetType = facts["widgetType"]!.GetValue<string>();
+                    int widgets = facts["widgetCount"]!.GetValue<int>();
+                    Assert.Equal(widgets, dump.Objects(widgetType).Count());
+                    Assert.Equal(widgets, OpenDump.InvocationCount(dump.StaticObject(facts["subscribedTo"]!.GetValue<string>())));
+
+                    // Every widget is also on the dashboard, so the event is not the only thing that keeps it alive.
+                    Assert.Equal(widgets, dump.StaticObject(facts["heldBy"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Contains(dump.ReferrerTypes(widgetType), t => !OpenDump.IsDelegate(t));
+                    break;
+                }
 
             case "blocked-finalizer":
                 {
@@ -208,6 +237,30 @@ public sealed class CorpusLabelTests
                     Assert.True(
                         queued <= facts["created"]!.GetValue<int>() - finishedAtLeast,
                         $"{queued} wrappers are still queued, so fewer than {finishedAtLeast} were finalized");
+                    break;
+                }
+
+            case "finalizer-lock-wait":
+                {
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+
+                    var owner = facts["owner"]!;
+                    var ownerThread = dump.Thread(owner["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(owner["method"]!.GetValue<string>(), OpenDump.Frames(ownerThread));
+                    Assert.Empty(dump.LockWaits(ownerThread));
+                    AssertWaitsFor(dump, finalizer, ownerThread.ManagedThreadId, facts["lockType"]!.GetValue<string>());
+
+                    AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
+                    break;
+                }
+
+            case "dictionary-cache":
+                {
+                    int entries = facts["entryCount"]!.GetValue<int>();
+                    ClrObject sessions = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
+                    Assert.Equal(entries, sessions.ReadField<int>("_count") - sessions.ReadField<int>("_freeCount"));
+                    Assert.Equal(entries, dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
                     break;
                 }
 
@@ -260,6 +313,10 @@ public sealed class CorpusLabelTests
             waits.Where(w => w.Mechanism == LockMechanism.SyncBlock),
             w => Assert.Equal(lockType, dump.Heap.GetObject(w.LockAddress).Type?.Name));
     }
+
+    /// <summary>Asserts that only delegates reference the objects of <paramref name="type"/>: an event is all that keeps them alive.</summary>
+    private static void AssertOnlyDelegatesReference(OpenDump dump, string type) =>
+        Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.Name} references a {type}"));
 
     private static int AssertQueuedForFinalization(OpenDump dump, string type, int minimum)
     {
