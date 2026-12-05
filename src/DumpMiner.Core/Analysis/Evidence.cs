@@ -1,0 +1,309 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// Data from the dump that supports a finding, in a form a viewer can render. New kinds may be added; a consumer
+/// that does not know a kind should show its title.
+/// </summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(ThreadGroupEvidence), "thread-group")]
+[JsonDerivedType(typeof(ExceptionEvidence), "exception")]
+[JsonDerivedType(typeof(LockTableEvidence), "lock-table")]
+[JsonDerivedType(typeof(ObjectPathEvidence), "object-path")]
+[JsonDerivedType(typeof(CounterEvidence), "counter")]
+[JsonDerivedType(typeof(GcStateEvidence), "gc-state")]
+public abstract record Evidence
+{
+    /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
+    [JsonPropertyOrder(-1)]
+    public required string Title { get; init; }
+}
+
+/// <summary>Threads whose stacks are identical, with that stack. A single thread's stack is a group of one.</summary>
+public sealed record ThreadGroupEvidence : Evidence
+{
+    /// <summary>
+    /// Hash of the stack's frame names, without addresses, so the same stack has the same signature in another
+    /// dump of the same code.
+    /// </summary>
+    public required string StackSignature { get; init; }
+
+    /// <summary>The threads in the group.</summary>
+    public required IReadOnlyList<ThreadRef> Threads { get; init; }
+
+    /// <summary>The shared stack, innermost frame first; at most the innermost 256 frames.</summary>
+    public required IReadOnlyList<Frame> Frames { get; init; }
+
+    /// <summary>Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.</summary>
+    public required int FrameCount { get; init; }
+
+    /// <summary>
+    /// True when reading stopped at 4096 frames, as in runaway recursion or a corrupt stack: the stack is deeper
+    /// than <see cref="FrameCount"/>, and <see cref="StackSignature"/> covers only the frames read.
+    /// </summary>
+    public required bool FrameCountIsLowerBound { get; init; }
+}
+
+/// <summary>A managed exception and the thread it was thrown on.</summary>
+public sealed record ExceptionEvidence : Evidence
+{
+    /// <summary>The thread the exception was thrown on; null when it is not known.</summary>
+    public ThreadRef? Thread { get; init; }
+
+    /// <summary>The exception.</summary>
+    public required ExceptionDetail Exception { get; init; }
+}
+
+/// <summary>A managed exception object.</summary>
+public sealed record ExceptionDetail
+{
+    /// <summary>Address of the exception object.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Full name of the exception type.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>The exception message; null when the dump does not contain it.</summary>
+    public string? Message { get; init; }
+
+    /// <summary>The exception's HRESULT.</summary>
+    public required int HResult { get; init; }
+
+    /// <summary>The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.</summary>
+    public required IReadOnlyList<Frame> Frames { get; init; }
+
+    /// <summary>Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.</summary>
+    public required int FrameCount { get; init; }
+
+    /// <summary>True when reading stopped at 4096 frames: the stack is deeper than <see cref="FrameCount"/>.</summary>
+    public required bool FrameCountIsLowerBound { get; init; }
+
+    /// <summary>The inner exception; null when there is none. A chain is cut after 8 inner exceptions.</summary>
+    public ExceptionDetail? InnerException { get; init; }
+}
+
+/// <summary>Locks, who owns them and who waits for them.</summary>
+public sealed record LockTableEvidence : Evidence
+{
+    /// <summary>The locks.</summary>
+    public required IReadOnlyList<LockEntry> Locks { get; init; }
+}
+
+/// <summary>One lock in a lock table.</summary>
+public sealed record LockEntry
+{
+    /// <summary>The object that is locked, or the lock object itself.</summary>
+    public required ObjectRef LockObject { get; init; }
+
+    /// <summary>How the lock is implemented.</summary>
+    public required LockKind Kind { get; init; }
+
+    /// <summary>The thread that holds the lock; null when it is free or the owner is unknown.</summary>
+    public ThreadRef? Owner { get; init; }
+
+    /// <summary>Threads waiting to acquire the lock.</summary>
+    public required IReadOnlyList<ThreadRef> Waiters { get; init; }
+}
+
+/// <summary>How a lock is implemented. New kinds may be added; treat an unknown kind as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<LockKind>))]
+public enum LockKind
+{
+    /// <summary>A monitor (<c>lock</c> statement) inflated to a sync block, as on .NET 10 and earlier.</summary>
+    SyncBlock,
+
+    /// <summary>
+    /// A <c>System.Threading.Lock</c>, used directly or, from .NET 11, behind <c>Monitor</c> and the <c>lock</c>
+    /// statement.
+    /// </summary>
+    ThreadingLock,
+}
+
+/// <summary>A chain of references from a GC root to an object, which shows why the object is alive.</summary>
+public sealed record ObjectPathEvidence : Evidence
+{
+    /// <summary>The root the chain starts at.</summary>
+    public required PathRoot Root { get; init; }
+
+    /// <summary>The objects on the chain, from the root to the target.</summary>
+    public required IReadOnlyList<PathStep> Steps { get; init; }
+
+    /// <summary>
+    /// Hash of the root and of the types and fields on the chain, without addresses. It is the same for the same
+    /// ownership in another dump, which makes it the key for comparing dumps.
+    /// </summary>
+    public required string Signature { get; init; }
+}
+
+/// <summary>A GC root.</summary>
+public sealed record PathRoot
+{
+    /// <summary>What kind of root it is.</summary>
+    public required RootKind Kind { get; init; }
+
+    /// <summary>The root in words, such as a static field name or "local in thread 4".</summary>
+    public required string Name { get; init; }
+}
+
+/// <summary>Kinds of GC root. New kinds may be added; treat an unknown kind as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<RootKind>))]
+public enum RootKind
+{
+    /// <summary>A local variable or argument on a thread's stack.</summary>
+    Stack,
+
+    /// <summary>A static field.</summary>
+    StaticField,
+
+    /// <summary>A GC handle, such as a strong or pinned handle.</summary>
+    Handle,
+
+    /// <summary>The finalization queue.</summary>
+    FinalizerQueue,
+
+    /// <summary>Any other root.</summary>
+    Other,
+}
+
+/// <summary>One object on a reference chain.</summary>
+public sealed record PathStep
+{
+    /// <summary>The object's address.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Full name of the object's type.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>The field of the previous object (or of the root) that references this object; null when not known.</summary>
+    public string? Field { get; init; }
+}
+
+/// <summary>A single measured value, such as the length of the finalization queue.</summary>
+public sealed record CounterEvidence : Evidence
+{
+    /// <summary>Machine-readable name of the counter, in kebab case.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The value.</summary>
+    public required double Value { get; init; }
+
+    /// <summary>The unit of <see cref="Value"/>.</summary>
+    public required CounterUnit Unit { get; init; }
+}
+
+/// <summary>Units of a counter.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CounterUnit>))]
+public enum CounterUnit
+{
+    /// <summary>A number of items.</summary>
+    Count,
+
+    /// <summary>Bytes.</summary>
+    Bytes,
+
+    /// <summary>Milliseconds.</summary>
+    Milliseconds,
+
+    /// <summary>A percentage from 0 to 100.</summary>
+    Percent,
+}
+
+/// <summary>The state of the garbage-collected heap.</summary>
+public sealed record GcStateEvidence : Evidence
+{
+    /// <summary>Whether the process used server GC.</summary>
+    public required bool IsServerGC { get; init; }
+
+    /// <summary>Number of GC heaps: one for workstation GC, usually one per core for server GC.</summary>
+    public required int HeapCount { get; init; }
+
+    /// <summary>Size of each generation, summed over all heaps.</summary>
+    public required IReadOnlyList<GenerationSize> Generations { get; init; }
+}
+
+/// <summary>The size of one generation of the GC heap.</summary>
+public sealed record GenerationSize
+{
+    /// <summary>The generation.</summary>
+    public required GcGeneration Generation { get; init; }
+
+    /// <summary>Bytes occupied by objects in the generation.</summary>
+    public required long SizeBytes { get; init; }
+}
+
+/// <summary>Generations and special heaps of the GC.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<GcGeneration>))]
+public enum GcGeneration
+{
+    /// <summary>Generation 0.</summary>
+    Gen0,
+
+    /// <summary>Generation 1.</summary>
+    Gen1,
+
+    /// <summary>Generation 2.</summary>
+    Gen2,
+
+    /// <summary>The large object heap.</summary>
+    [JsonStringEnumMemberName("loh")]
+    LargeObjectHeap,
+
+    /// <summary>The pinned object heap.</summary>
+    [JsonStringEnumMemberName("poh")]
+    PinnedObjectHeap,
+
+    /// <summary>Frozen segments, such as string literals that are never collected.</summary>
+    Frozen,
+}
+
+/// <summary>A reference to a managed thread.</summary>
+public sealed record ThreadRef
+{
+    /// <summary>The managed thread ID (<c>Environment.CurrentManagedThreadId</c>).</summary>
+    public required int ManagedThreadId { get; init; }
+
+    /// <summary>The operating system thread ID; 0 when the thread has none.</summary>
+    public required uint OSThreadId { get; init; }
+}
+
+/// <summary>A reference to a heap object.</summary>
+public sealed record ObjectRef
+{
+    /// <summary>The object's address.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Full name of the object's type.</summary>
+    public required string Type { get; init; }
+}
+
+/// <summary>One frame of a stack.</summary>
+public sealed record Frame
+{
+    /// <summary>What kind of frame it is.</summary>
+    public required FrameKind Kind { get; init; }
+
+    /// <summary><c>Namespace.Type.Method</c> for a managed frame; the runtime's name for a runtime frame.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>File name of the module that contains the method; null for runtime frames.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>Address of the next instruction to run in the frame.</summary>
+    public required string InstructionPointer { get; init; }
+}
+
+/// <summary>Kinds of stack frame.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FrameKind>))]
+public enum FrameKind
+{
+    /// <summary>A managed method.</summary>
+    Managed,
+
+    /// <summary>A transition frame of the runtime, such as a call into native code.</summary>
+    Runtime,
+}
