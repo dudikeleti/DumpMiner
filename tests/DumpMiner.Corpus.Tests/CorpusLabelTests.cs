@@ -266,12 +266,11 @@ public sealed class CorpusLabelTests
                     var run = facts["thread"]!;
                     var thread = dump.Thread(run["managedThreadId"]!.GetValue<int>());
                     Assert.Contains(run["method"]!.GetValue<string>(), OpenDump.Frames(thread));
-                    var stackRoots = thread.EnumerateStackRoots().Select(r => r.Object.Address).ToHashSet();
 
                     // The statements: a list that only grew and keeps most of the heap alive, held only by the stack.
                     string statementType = facts["statementType"]!.GetValue<string>();
                     int statements = facts["statementCount"]!.GetValue<int>();
-                    ClrObject done = AssertOnlyStackHolds(dump, stackRoots, $"System.Collections.Generic.List<{statementType}>");
+                    ClrObject done = AssertOnlyStackHolds(dump, $"System.Collections.Generic.List<{statementType}>");
                     Assert.Equal(statements, done.ReadField<int>("_size"));
                     Assert.Equal(statements, done.ReadField<int>("_version"));
                     var statementObjects = dump.Objects(statementType).ToList();
@@ -284,7 +283,7 @@ public sealed class CorpusLabelTests
                     // The run's progress: held only by the stack, and its event is all that references the page counters.
                     string counterType = facts["counterType"]!.GetValue<string>();
                     int counters = facts["counterCount"]!.GetValue<int>();
-                    ClrObject progress = AssertOnlyStackHolds(dump, stackRoots, facts["progressType"]!.GetValue<string>());
+                    ClrObject progress = AssertOnlyStackHolds(dump, facts["progressType"]!.GetValue<string>());
                     Assert.Equal(counters, OpenDump.InvocationCount(progress.ReadObjectField("Advanced")));
                     Assert.Equal(counters, dump.Objects(counterType).Count());
                     AssertOnlyDelegatesReference(dump, counterType);
@@ -294,7 +293,7 @@ public sealed class CorpusLabelTests
                     int previews = facts["previewCount"]!.GetValue<int>();
                     Assert.Equal(previews, dump.Objects(previewType).Count());
                     Assert.Equal(previews, OpenDump.InvocationCount(dump.StaticObject(facts["subscribedTo"]!.GetValue<string>())));
-                    ClrObject open = AssertOnlyStackHolds(dump, stackRoots, $"System.Collections.Generic.List<{previewType}>");
+                    ClrObject open = AssertOnlyStackHolds(dump, $"System.Collections.Generic.List<{previewType}>");
                     Assert.Equal(previews, open.ReadField<int>("_size"));
                     Assert.Contains(dump.ReferrerTypes(previewType), t => !OpenDump.IsDelegate(t));
                     break;
@@ -414,12 +413,18 @@ public sealed class CorpusLabelTests
     private static void AssertOnlyDelegatesReference(OpenDump dump, string type) =>
         Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.Name} references a {type}"));
 
-    /// <summary>The single object of <paramref name="type"/>, checked to be a root of the stack and referenced by no other object.</summary>
-    private static ClrObject AssertOnlyStackHolds(OpenDump dump, HashSet<ulong> stackRoots, string type)
+    /// <summary>
+    /// The single object of <paramref name="type"/>, checked to have survived a collection although no object and no GC
+    /// handle references it: only a thread's stack can keep it alive. ClrMD's stack roots are not used for this, because
+    /// on Windows they miss some locals of a waiting .NET 10 thread.
+    /// </summary>
+    private static ClrObject AssertOnlyStackHolds(OpenDump dump, string type)
     {
         ClrObject obj = Assert.Single(dump.Objects(type));
-        Assert.Contains(obj.Address, stackRoots);
         Assert.Empty(dump.ReferrerTypes(type));
+        Assert.DoesNotContain(dump.Runtime.EnumerateHandles(), h => h.Object.Address == obj.Address);
+        Generation? generation = dump.Heap.GetSegmentByAddress(obj.Address)?.GetGeneration(obj.Address);
+        Assert.True(generation is Generation.Generation1 or Generation.Generation2, $"the {type} is in {generation}, so no collection kept it");
         return obj;
     }
 
