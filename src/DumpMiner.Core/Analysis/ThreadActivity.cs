@@ -1,0 +1,198 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Frozen;
+using System.Text;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>How a thread is blocked, judged from the core library frames at the top of its stack.</summary>
+internal enum Blocking
+{
+    /// <summary>Not blocked in a call the classifier knows: running, idle inside the runtime, or in native code.</summary>
+    None,
+
+    /// <summary>Sleeping for a fixed time.</summary>
+    Sleep,
+
+    /// <summary>Acquiring a monitor or a <c>System.Threading.Lock</c>.</summary>
+    Lock,
+
+    /// <summary>Waiting for a signal: an event, a semaphore, a wait handle or <c>Monitor.Wait</c>.</summary>
+    Wait,
+
+    /// <summary>Waiting for another thread to end.</summary>
+    Join,
+}
+
+/// <summary>What one thread is doing, read from the innermost frames of its stack.</summary>
+/// <param name="Thread">The thread.</param>
+/// <param name="Blocking">How the blocking call at the top of the stack blocks.</param>
+/// <param name="WaitsForTask">Whether the blocking call waits synchronously for a task, such as <c>Task.Result</c>.</param>
+/// <param name="IsThreadPoolThread">
+/// Whether the thread is a thread-pool worker or I/O completion thread. The pool's gate, wait and I/O poller threads
+/// carry the worker flag too, but never run work items, so they are not counted.
+/// </param>
+/// <param name="Frames">The innermost frames, innermost first.</param>
+/// <param name="CallerIndex">
+/// Index in <paramref name="Frames"/> of the first frame outside the core library above the blocking call, which is
+/// the code that called it; -1 when the stack holds only core library frames, as on an idle thread-pool thread.
+/// </param>
+internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool WaitsForTask, bool IsThreadPoolThread, IReadOnlyList<ClrStackFrame> Frames, int CallerIndex)
+{
+    /// <summary>Most frames kept per thread for classification; the blocking call and its caller are near the top.</summary>
+    public const int MaxClassifiedFrames = 128;
+
+    /// <summary>Whether the thread is blocked, other than sleeping.</summary>
+    public bool IsBlocked => Blocking is Blocking.Lock or Blocking.Wait or Blocking.Join || WaitsForTask;
+
+    /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
+    public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
+
+    /// <summary>Classifies a thread from its innermost frames.</summary>
+    public static ThreadActivity Create(ClrThread thread, IReadOnlyList<ClrStackFrame> frames)
+    {
+        FrameDescription[] described = [.. frames.Select(Describe)];
+        var (blocking, waitsForTask, callerIndex) = Classify(described);
+        bool isThreadPoolThread = (thread.State & (ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread)) != 0 && !IsThreadPoolHelper(described);
+        return new ThreadActivity(thread, blocking, waitsForTask, isThreadPoolThread, frames, callerIndex);
+    }
+
+    /// <summary>Whether a stack belongs to one of the threads the pool runs for itself, which only run core library code.</summary>
+    internal static bool IsThreadPoolHelper(ReadOnlySpan<FrameDescription> frames)
+    {
+        foreach (FrameDescription frame in frames)
+        {
+            if (frame is { Type: "System.Threading.PortableThreadPool+GateThread", Method: "GateThreadStart" }
+                or { Type: "System.Threading.PortableThreadPool+WaitThread", Method: "WaitThreadStart" }
+                or { Type: "System.Threading.PortableThreadPool+IOCompletionPoller", Method: "Poll" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Classifies a stack, innermost frame first. The frames of the core library at the top are the blocking call, and
+    /// the outermost of them that blocks says how, because it is the API the caller used: <c>Monitor.Enter</c> waits
+    /// on a wait handle inside, and <c>Task.Wait</c> on an event. A task frame counts only above a frame that blocks,
+    /// because a faulted task rethrows through the same frames without waiting. Frames without a method, such as
+    /// runtime transition frames, are skipped.
+    /// </summary>
+    internal static (Blocking Blocking, bool WaitsForTask, int CallerIndex) Classify(ReadOnlySpan<FrameDescription> frames)
+    {
+        var blocking = Blocking.None;
+        bool waitsForTask = false;
+        for (int i = 0; i < frames.Length; i++)
+        {
+            FrameDescription frame = frames[i];
+            if (frame.Type is null)
+            {
+                continue;
+            }
+
+            if (!frame.InCoreLibrary)
+            {
+                return (blocking, waitsForTask && blocking != Blocking.None, i);
+            }
+
+            if (IsTaskWait(frame.Type, frame.Method))
+            {
+                waitsForTask = true;
+            }
+            else if (BlockingOf(frame.Type, frame.Method) is var kind and not Blocking.None)
+            {
+                blocking = kind;
+            }
+        }
+
+        return (blocking, waitsForTask && blocking != Blocking.None, -1);
+    }
+
+    private static FrameDescription Describe(ClrStackFrame frame) =>
+        frame.Method is { } method
+            ? new FrameDescription(StripGenericArguments(method.Type.Name ?? "?"), method.Name ?? "?", ClrMapping.IsCoreLibrary(method))
+            : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
+
+    private static bool IsTaskWait(string type, string method) => TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method);
+
+    private static Blocking BlockingOf(string type, string method) => (type, method) switch
+    {
+        ("System.Threading.Monitor", "Wait" or "ObjWait") => Blocking.Wait,
+        ("System.Threading.Monitor" or "System.Threading.Lock", _) when method.StartsWith("Enter", StringComparison.Ordinal)
+            || method.StartsWith("TryEnter", StringComparison.Ordinal) || method.StartsWith("ReliableEnter", StringComparison.Ordinal) => Blocking.Lock,
+        ("System.Threading.ObjectHeader", _) when method.StartsWith("AcquireThinLock", StringComparison.Ordinal)
+            || method.StartsWith("TryAcquireThinLock", StringComparison.Ordinal) => Blocking.Lock,
+        ("System.Threading.Thread", "Sleep" or "SleepInternal") or ("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep") => Blocking.Sleep,
+        ("System.Threading.Thread", "Join" or "JoinInternal") => Blocking.Join,
+        _ when SignalWaits.TryGetValue(type, out var methods) && methods.Contains(method) => Blocking.Wait,
+        _ => Blocking.None,
+    };
+
+    // Reader-writer locks do not record their readers, so their waits are signal waits here, not lock waits.
+    private static readonly FrozenDictionary<string, FrozenSet<string>> SignalWaits = new Dictionary<string, FrozenSet<string>>
+    {
+        ["System.Threading.Condition"] = FrozenSet.Create("Wait"),
+        ["System.Threading.ManualResetEventSlim"] = FrozenSet.Create("Wait"),
+        ["System.Threading.SemaphoreSlim"] = FrozenSet.Create("Wait", "WaitUntilCountOrTimeout"),
+        ["System.Threading.CountdownEvent"] = FrozenSet.Create("Wait"),
+        ["System.Threading.Barrier"] = FrozenSet.Create("SignalAndWait"),
+        ["System.Threading.WaitHandle"] = FrozenSet.Create(
+            "WaitOne", "WaitAny", "WaitAll", "SignalAndWait", "WaitOneNoCheck", "WaitOneCore", "WaitOneNative",
+            "WaitMultiple", "WaitMultipleIgnoringSyncContext", "WaitAnyMultiple"),
+        ["System.Threading.ReaderWriterLockSlim"] = FrozenSet.Create(
+            "EnterReadLock", "EnterWriteLock", "EnterUpgradeableReadLock", "TryEnterReadLock", "TryEnterWriteLock",
+            "TryEnterUpgradeableReadLock", "TryEnterReadLockCore", "TryEnterWriteLockCore", "TryEnterUpgradeableReadLockCore", "WaitOnEvent"),
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string> AwaiterMethods = FrozenSet.Create("GetResult", "HandleNonSuccessAndDebuggerNotification", "ValidateEnd");
+
+    private static readonly FrozenDictionary<string, FrozenSet<string>> TaskWaits = new Dictionary<string, FrozenSet<string>>
+    {
+        ["System.Threading.Tasks.Task"] = FrozenSet.Create(
+            "Wait", "WaitAll", "WaitAny", "InternalWait", "InternalWaitCore", "SpinThenBlockingWait", "WaitAllCore",
+            "WaitAllBlockingCore", "WaitAnyCore", "GetResultCore", "get_Result"),
+        ["System.Runtime.CompilerServices.TaskAwaiter"] = AwaiterMethods,
+        ["System.Runtime.CompilerServices.ConfiguredTaskAwaitable+ConfiguredTaskAwaiter"] = AwaiterMethods,
+        ["System.Runtime.CompilerServices.ValueTaskAwaiter"] = AwaiterMethods,
+        ["System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable+ConfiguredValueTaskAwaiter"] = AwaiterMethods,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Removes generic arguments, so <c>Task&lt;System.Int32&gt;</c> matches <c>Task</c>.</summary>
+    internal static string StripGenericArguments(string typeName)
+    {
+        if (!typeName.Contains('<', StringComparison.Ordinal))
+        {
+            return typeName;
+        }
+
+        var stripped = new StringBuilder(typeName.Length);
+        int depth = 0;
+        foreach (char c in typeName)
+        {
+            if (c == '<')
+            {
+                depth++;
+            }
+            else if (c == '>')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (depth == 0)
+            {
+                stripped.Append(c);
+            }
+        }
+
+        return stripped.ToString();
+    }
+}
+
+/// <summary>A frame as the classifier sees it.</summary>
+/// <param name="Type">Full type name without generic arguments; null for a frame without a method.</param>
+/// <param name="Method">Method name.</param>
+/// <param name="InCoreLibrary">Whether the method is in System.Private.CoreLib or mscorlib.</param>
+internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary);
