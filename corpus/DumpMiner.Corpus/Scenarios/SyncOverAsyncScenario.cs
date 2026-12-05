@@ -23,6 +23,11 @@ internal sealed class SyncOverAsyncScenario : Scenario
 
     public override string Problem => "sync-over-async";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+        [new(Problem, [Subject.Method(facts["blockingMethod"]!.GetValue<string>())])];
+
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [new("thread-pool-starvation", [])];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         var downstream = new TaskCompletionSource<decimal>(TaskCreationOptions.RunContinuationsAsynchronously);

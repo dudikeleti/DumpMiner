@@ -21,6 +21,16 @@ internal sealed class EventHandlerLeakScenario : Scenario
 
     public override string Problem => "memory-leak";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+        [new(Problem, [Subject.Type(facts["leakedType"]!.GetValue<string>()), Subject.Field(facts["retainedBy"]!.GetValue<string>())])];
+
+    // The event's invocation list also grows with every widget, so a growth finding is true too.
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
+    [
+        new("large-retention", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
+        new("memory-growth", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
+    ];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         for (int i = 0; i < Widgets; i++)

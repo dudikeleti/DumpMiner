@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -27,7 +28,13 @@ public sealed class CorpusCase
 
     public string Scenario => Labels["scenario"]!["name"]!.GetValue<string>();
 
+    public string Problem => Labels["scenario"]!["problem"]!.GetValue<string>();
+
     public JsonObject Facts => Labels["facts"]!.AsObject();
+
+    public IReadOnlyList<ExpectedFinding> Expected => Findings("expected");
+
+    public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
 
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
@@ -87,7 +94,18 @@ public sealed class CorpusCase
     }
 
     public override string ToString() => Id;
+
+    private IReadOnlyList<ExpectedFinding> Findings(string section) =>
+    [
+        .. Labels[section]!.AsArray().Select(e => new ExpectedFinding(
+            e!["problem"]!.GetValue<string>(),
+            [.. e["subjects"]!.AsArray().Select(s => new Subject(s!["kind"]!.GetValue<string>(), s["id"]!.GetValue<string>()))])),
+    ];
 }
+
+public sealed record Subject(string Kind, string Id);
+
+public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects);
 
 public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposable
 {
@@ -110,4 +128,24 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
 
     public IEnumerable<ClrObject> Objects(string typeName) =>
         Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
+
+    public ClrType? Type(string fullName) =>
+        Runtime.EnumerateModules().Select(m => m.GetTypeByName(fullName)).FirstOrDefault(t => t is not null);
+
+    /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
+    public bool Contains(Subject subject) => subject.Kind switch
+    {
+        "thread" => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
+        "type" => Type(subject.Id) is not null || Objects(subject.Id).Any(),
+        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
+        "field" => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
+                   (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
+        _ => false,
+    };
+
+    private static (string Type, string Member) SplitMember(string id)
+    {
+        int dot = id.LastIndexOf('.');
+        return (id[..dot], id[(dot + 1)..]);
+    }
 }

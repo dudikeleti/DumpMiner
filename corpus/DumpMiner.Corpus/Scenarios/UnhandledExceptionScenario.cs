@@ -21,6 +21,11 @@ internal sealed class UnhandledExceptionScenario : Scenario
 
     public override DumpTrigger Trigger => DumpTrigger.Crash;
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+        [new(Problem, [.. ThreadAndType(facts), Subject.Method(facts["throwingMethod"]!.GetValue<string>())])];
+
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [new("exception-in-flight", ThreadAndType(facts))];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         using var started = new ManualResetEventSlim();
@@ -47,4 +52,7 @@ internal sealed class UnhandledExceptionScenario : Scenario
         Thread.Sleep(Timeout.Infinite);
         return facts;
     }
+
+    private static Subject[] ThreadAndType(JsonObject facts) =>
+        [Subject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()), Subject.Type(facts["exceptionType"]!.GetValue<string>())];
 }
