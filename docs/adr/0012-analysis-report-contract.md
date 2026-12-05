@@ -1,6 +1,6 @@
 # 0012. The analysis report is a versioned JSON contract
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context

@@ -15,7 +15,7 @@ internal static class Generator
 {
     public const string LabelsFileName = "labels.json";
     public const string DumpFileName = "dump.dmp";
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
 
     private static readonly JsonSerializerOptions Indented = new()
     {
@@ -184,36 +184,42 @@ internal static class Generator
         }
     }
 
-    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath) => new()
+    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath)
     {
-        ["schemaVersion"] = SchemaVersion,
-        ["case"] = null,
-        ["scenario"] = new JsonObject
+        var facts = message["facts"]?.DeepClone().AsObject() ?? [];
+        return new()
         {
-            ["name"] = scenario.Name,
-            ["title"] = scenario.Title,
-            ["description"] = scenario.Description,
-            ["problem"] = scenario.Problem,
-        },
-        ["dump"] = new JsonObject
-        {
-            ["file"] = Path.GetFileName(dumpPath),
-            ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
-            ["type"] = "heap",
-            ["os"] = OSName(),
-            ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-        },
-        ["runtime"] = new JsonObject
-        {
-            ["targetFramework"] = framework,
-            ["version"] = message["runtimeVersion"]?.GetValue<string>(),
-        },
-        ["facts"] = message["facts"]?.DeepClone() ?? new JsonObject(),
-        ["generator"] = new JsonObject
-        {
-            ["version"] = typeof(Generator).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
-        },
-    };
+            ["schemaVersion"] = SchemaVersion,
+            ["case"] = null,
+            ["scenario"] = new JsonObject
+            {
+                ["name"] = scenario.Name,
+                ["title"] = scenario.Title,
+                ["description"] = scenario.Description,
+                ["problem"] = scenario.Problem,
+            },
+            ["expected"] = new JsonArray([.. scenario.Expected(facts).Select(e => e.ToJson())]),
+            ["tolerated"] = new JsonArray([.. scenario.Tolerated(facts).Select(e => e.ToJson())]),
+            ["dump"] = new JsonObject
+            {
+                ["file"] = Path.GetFileName(dumpPath),
+                ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
+                ["type"] = "heap",
+                ["os"] = OSName(),
+                ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+            },
+            ["runtime"] = new JsonObject
+            {
+                ["targetFramework"] = framework,
+                ["version"] = message["runtimeVersion"]?.GetValue<string>(),
+            },
+            ["facts"] = facts,
+            ["generator"] = new JsonObject
+            {
+                ["version"] = typeof(Generator).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            },
+        };
+    }
 
     /// <summary>Maps each target framework this tool was built for to its DumpMiner.Corpus.dll.</summary>
     private static Dictionary<string, string> AvailableFrameworks()

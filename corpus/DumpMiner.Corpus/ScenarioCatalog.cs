@@ -17,6 +17,9 @@ internal static class ScenarioCatalog
         new EventHandlerLeakScenario(),
         new BlockedFinalizerScenario(),
         new LargeObjectCacheScenario(),
+        new BusyLockScenario(),
+        new BoundedCacheScenario(),
+        new SlowFinalizerScenario(),
     ];
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);

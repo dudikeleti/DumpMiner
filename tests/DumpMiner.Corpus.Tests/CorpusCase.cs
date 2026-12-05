@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -27,7 +28,13 @@ public sealed class CorpusCase
 
     public string Scenario => Labels["scenario"]!["name"]!.GetValue<string>();
 
+    public string Problem => Labels["scenario"]!["problem"]!.GetValue<string>();
+
     public JsonObject Facts => Labels["facts"]!.AsObject();
+
+    public IReadOnlyList<ExpectedFinding> Expected => Findings("expected");
+
+    public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
 
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
@@ -87,10 +94,36 @@ public sealed class CorpusCase
     }
 
     public override string ToString() => Id;
+
+    private IReadOnlyList<ExpectedFinding> Findings(string section) =>
+    [
+        .. Labels[section]!.AsArray().Select(e => new ExpectedFinding(
+            e!["problem"]!.GetValue<string>(),
+            [.. e["subjects"]!.AsArray().Select(s => new Subject(s!["kind"]!.GetValue<string>(), s["id"]!.GetValue<string>()))])),
+    ];
 }
+
+public sealed record Subject(string Kind, string Id);
+
+public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects);
+
+/// <summary>How a lock records its owner.</summary>
+public enum LockMechanism
+{
+    /// <summary>A <c>Monitor</c> sync block (.NET 10 and earlier).</summary>
+    SyncBlock,
+
+    /// <summary>A <c>System.Threading.Lock</c>, used directly or behind <c>Monitor</c> on .NET 11.</summary>
+    Lock,
+}
+
+/// <summary>A thread waits for a lock that another thread owns.</summary>
+public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddress, LockMechanism Mechanism);
 
 public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposable
 {
+    private Dictionary<ulong, int>? _monitorOwners;
+
     public ClrRuntime Runtime { get; } = runtime;
 
     public ClrHeap Heap => Runtime.Heap;
@@ -110,4 +143,65 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
 
     public IEnumerable<ClrObject> Objects(string typeName) =>
         Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
+
+    public ClrType? Type(string fullName) =>
+        Runtime.EnumerateModules().Select(m => m.GetTypeByName(fullName)).FirstOrDefault(t => t is not null);
+
+    /// <summary>Reads the object in a static field named <c>Namespace.Type.Field</c>.</summary>
+    public ClrObject StaticObject(string fieldId) => StaticField(fieldId).ReadObject(Runtime.AppDomains.Single());
+
+    /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
+    public bool Contains(Subject subject) => subject.Kind switch
+    {
+        "thread" => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
+        "type" => Type(subject.Id) is not null || Objects(subject.Id).Any(),
+        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
+        "field" => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
+                   (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The locks <paramref name="thread"/> waits for, taken as the locks referenced from its stack that another thread owns.
+    /// </summary>
+    public IReadOnlyList<LockWait> LockWaits(ClrThread thread)
+    {
+        _monitorOwners ??= MonitorOwners();
+        var waits = new List<LockWait>();
+        foreach (ClrObject obj in thread.EnumerateStackRoots().Select(r => r.Object).DistinctBy(o => o.Address))
+        {
+            if (_monitorOwners.TryGetValue(obj.Address, out int owner) && owner != thread.ManagedThreadId)
+            {
+                waits.Add(new LockWait(owner, obj.Address, LockMechanism.SyncBlock));
+            }
+            else if (obj.Type?.Name == "System.Threading.Lock" &&
+                     obj.ReadField<int>("_owningThreadId") is var lockOwner && lockOwner != 0 && lockOwner != thread.ManagedThreadId)
+            {
+                waits.Add(new LockWait(lockOwner, obj.Address, LockMechanism.Lock));
+            }
+        }
+
+        return waits;
+    }
+
+    private Dictionary<ulong, int> MonitorOwners()
+    {
+        var threadIds = Runtime.Threads.ToDictionary(t => t.Address, t => t.ManagedThreadId);
+        return Heap.EnumerateSyncBlocks()
+            .Where(s => s.IsMonitorHeld && threadIds.ContainsKey(s.HoldingThreadAddress))
+            .ToDictionary(s => s.Object, s => threadIds[s.HoldingThreadAddress]);
+    }
+
+    private ClrStaticField StaticField(string fieldId)
+    {
+        var (type, member) = SplitMember(fieldId);
+        ClrType clrType = Type(type) ?? throw new InvalidOperationException($"Type {type} is not in the dump.");
+        return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
+    }
+
+    private static (string Type, string Member) SplitMember(string id)
+    {
+        int dot = id.LastIndexOf('.');
+        return (id[..dot], id[(dot + 1)..]);
+    }
 }

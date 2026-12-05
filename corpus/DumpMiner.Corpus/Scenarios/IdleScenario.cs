@@ -18,6 +18,8 @@ internal sealed class IdleScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         var work = new ManualResetEventSlim();

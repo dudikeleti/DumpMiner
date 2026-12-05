@@ -4,6 +4,7 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using AnalysisSubject = DumpMiner.Analysis.Subject;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -29,37 +30,47 @@ public sealed class AnalysisTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void DM0001_reports_the_labelled_exception_and_nothing_else(string id)
+    public void DM0001_reports_only_labelled_exceptions(string id)
     {
         var corpusCase = CorpusCase.Load(id);
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001" } }, TestContext.Current.CancellationToken);
 
         RuleRun run = Assert.Single(report.Rules);
+        var expected = corpusCase.Expected.Where(f => f.Problem == "exception-in-flight").ToList();
+        var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == "exception-in-flight").ToList();
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => Covers(finding, label)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, finding => Covers(finding, label)));
+        Assert.Equal(report.Findings.Count == 0 ? RuleOutcome.RuledOut : RuleOutcome.Found, run.Outcome);
+        if (report.Findings.Count == 0)
+        {
+            Assert.Equal(VerdictKind.NoFindings, report.Verdict.Kind);
+        }
+
         if (corpusCase.Scenario != "unhandled-exception")
         {
-            Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
-            Assert.Empty(report.Findings);
-            Assert.Equal(VerdictKind.NoFindings, report.Verdict.Kind);
             return;
         }
 
+        // The crash dump is written while the exception unwinds, so it is in flight whatever the labels tolerate.
         var facts = corpusCase.Facts;
-        Finding finding = Assert.Single(report.Findings);
-        Assert.Equal(RuleOutcome.Found, run.Outcome);
+        Finding crash = Assert.Single(report.Findings);
         Assert.Equal(
             [
-                Subject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
-                Subject.Type(facts["exceptionType"]!.GetValue<string>()),
-                Subject.Method(facts["throwingMethod"]!.GetValue<string>()),
+                AnalysisSubject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
+                AnalysisSubject.Type(facts["exceptionType"]!.GetValue<string>()),
+                AnalysisSubject.Method(facts["throwingMethod"]!.GetValue<string>()),
             ],
-            finding.Subjects);
-        var exception = Assert.IsType<ExceptionEvidence>(report.Evidence[finding.EvidenceIds[0]]);
+            crash.Subjects);
+        var exception = Assert.IsType<ExceptionEvidence>(report.Evidence[crash.EvidenceIds[0]]);
         Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Exception.Type);
-        Assert.IsType<ThreadGroupEvidence>(report.Evidence[finding.EvidenceIds[1]]);
+        Assert.IsType<ThreadGroupEvidence>(report.Evidence[crash.EvidenceIds[1]]);
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
-        Assert.Equal([finding.Id], report.Verdict.FindingIds);
+        Assert.Equal([crash.Id], report.Verdict.FindingIds);
     }
+
+    private static bool Covers(Finding finding, ExpectedFinding label) =>
+        label.Subjects.All(s => finding.Subjects.Contains(new AnalysisSubject { Kind = Enum.Parse<SubjectKind>(s.Kind, ignoreCase: true), Id = s.Id }));
 
     [Theory]
     [MemberData(nameof(Cases))]
