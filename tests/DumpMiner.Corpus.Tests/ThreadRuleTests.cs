@@ -93,7 +93,7 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Starvation_names_sync_over_async_as_its_cause(string id)
+    public void Starvation_is_found_or_ruled_out_on_counts_and_names_sync_over_async_as_its_cause(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         if (corpusCase.Problem != "sync-over-async")
@@ -103,10 +103,15 @@ public sealed class ThreadRuleTests
 
         AnalysisReport report = Analyze(corpusCase);
 
+        // The labels tolerate starvation: a pool thread can be between work items at the instant of the dump. The
+        // queues must still be read, and a finding must be linked to the blocking that causes it.
         Finding blocking = Assert.Single(report.Findings, f => f.RuleId == "DM0006");
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
         if (report.Findings.SingleOrDefault(f => f.RuleId == "DM0007") is not { } starvation)
         {
-            Assert.Fail($"DM0007: {report.Rules.Single(r => r.RuleId == "DM0007").Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
+            bool ruledOutOnThreads = run.Outcome == RuleOutcome.RuledOut && run.Message!.Contains("Queued work items: ", StringComparison.Ordinal)
+                && !run.Message.StartsWith("No work item", StringComparison.Ordinal);
+            Assert.True(ruledOutOnThreads, $"DM0007: {run.Outcome}: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
             return;
         }
 
