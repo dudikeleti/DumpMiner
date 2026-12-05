@@ -197,7 +197,8 @@ internal sealed class LockTable
 
     /// <summary>
     /// The owner of a <c>System.Threading.Lock</c>. Its <c>_owningThreadId</c> holds the owner's OS thread ID up to
-    /// .NET 10 (a <c>uint</c>) and its managed thread ID from .NET 11 (an <c>int</c>), so the field type tells them apart.
+    /// .NET 10 (a <c>uint</c>, or a <c>ulong</c> on macOS) and its managed thread ID from .NET 11 (an <c>int</c>), so the
+    /// field type tells them apart. ClrMD reports OS thread IDs as 32-bit values, so a <c>ulong</c> is compared by its low 32 bits.
     /// </summary>
     private ClrThread? LockOwner(ClrObject lockObject) => lockObject.Type?.GetFieldByName("_owningThreadId") switch
     {
@@ -205,6 +206,8 @@ internal sealed class LockTable
             _byManagedId.GetValueOrDefault(id),
         { ElementType: ClrElementType.UInt32 } field when field.Read<uint>(lockObject.Address, interior: false) is var osId and not 0 =>
             _byOSId.GetValueOrDefault(osId),
+        { ElementType: ClrElementType.UInt64 } field when field.Read<ulong>(lockObject.Address, interior: false) is var osId and not 0 =>
+            _byOSId.GetValueOrDefault(unchecked((uint)osId)),
         _ => null,
     };
 
