@@ -36,7 +36,7 @@ public sealed class CorpusLabelTests
         var runtime = Assert.Single(summary.Runtimes);
         Assert.Null(runtime.Error);
         Assert.Equal(RuntimeKind.Core, runtime.Kind);
-        Assert.True(runtime.Dac is { Verified: true }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
+        Assert.True(runtime.Dac is { Verification: DacVerification.BuildIdentity }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
     }
 

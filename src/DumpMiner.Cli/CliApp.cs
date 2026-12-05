@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -9,6 +10,7 @@ using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Reporting;
+using DumpMiner.Symbols;
 
 namespace DumpMiner.Cli;
 
@@ -69,6 +71,16 @@ internal sealed class CliApp
         {
             Description = "Do not check the DAC signature on Windows (for dumps from a trusted source).",
         };
+        var symbolServerOption = new Option<Uri[]>("--symbol-server")
+        {
+            Description = $"Symbol server to download DACs and missing module images from; repeat for several. Default: {SymbolStoreOptions.MicrosoftSymbolServer}",
+            CustomParser = ParseServers,
+        };
+        var symbolCacheOption = new Option<DirectoryInfo?>("--symbol-cache")
+        {
+            Description = $"Directory for downloaded symbol files. Default: {SymbolStoreOptions.DefaultCacheDirectory()}",
+        };
+        var offlineOption = new Option<bool>("--offline") { Description = "Use only this machine and the symbol cache; never access the network." };
         var jsonOption = new Option<bool>("--json") { Description = "Write the result as JSON." };
 
         var info = new Command("info", "Show the operating system, architecture and .NET runtimes found in a dump.")
@@ -76,11 +88,14 @@ internal sealed class CliApp
             dumpArgument,
             dacOption,
             noVerifyOption,
+            symbolServerOption,
+            symbolCacheOption,
+            offlineOption,
             jsonOption,
         };
         info.SetAction(parse => Info(
             parse.GetRequiredValue(dumpArgument),
-            OpenOptions(parse.GetValue(dacOption), parse.GetValue(noVerifyOption)),
+            OpenOptions(parse),
             parse.GetValue(jsonOption)));
 
         var formatOption = new Option<string>("--format")
@@ -108,6 +123,9 @@ internal sealed class CliApp
             maxCostOption,
             dacOption,
             noVerifyOption,
+            symbolServerOption,
+            symbolCacheOption,
+            offlineOption,
         };
         analyze.SetAction(parse => Analyze(
             parse.GetRequiredValue(dumpArgument),
@@ -115,7 +133,7 @@ internal sealed class CliApp
             parse.GetValue(outputOption),
             [.. (parse.GetValue(ruleOption) ?? []).Select(id => id.ToUpperInvariant())],
             parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap,
-            OpenOptions(parse.GetValue(dacOption), parse.GetValue(noVerifyOption))));
+            OpenOptions(parse)));
 
         var rulesJsonOption = new Option<bool>("--json") { Description = "Write the rules as JSON." };
         var rules = new Command("rules", "List the analysis rules of this version.") { rulesJsonOption };
@@ -129,6 +147,17 @@ internal sealed class CliApp
         schemaArgument.AcceptOnlyFromAmong([.. PublishedSchema.All.Select(s => s.Name)]);
         var schema = new Command("schema", "Write the JSON Schema of one of DumpMiner's JSON outputs.") { schemaArgument };
         schema.SetAction(parse => Schema(parse.GetRequiredValue(schemaArgument)));
+
+        DumpOpenOptions OpenOptions(ParseResult parse)
+        {
+            var symbols = new SymbolStoreOptions { CacheDirectory = parse.GetValue(symbolCacheOption)?.FullName, Offline = parse.GetValue(offlineOption) };
+            return new DumpOpenOptions
+            {
+                DacPath = parse.GetValue(dacOption)?.FullName,
+                VerifyDacSignature = !parse.GetValue(noVerifyOption),
+                Symbols = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? symbols with { Servers = servers } : symbols,
+            };
+        }
 
         var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, info, rules, schema };
         ParseResult parsed = root.Parse(args);
@@ -158,8 +187,6 @@ internal sealed class CliApp
     }
 
     private static bool Given(ParseResult parsed, Option<bool> option) => parsed.GetResult(option) is { Implicit: false } && parsed.GetValue(option);
-
-    private static DumpOpenOptions OpenOptions(FileInfo? dac, bool noVerify) => new() { DacPath = dac?.FullName, VerifyDacSignature = !noVerify };
 
     private int Info(FileInfo dump, DumpOpenOptions options, bool json)
     {
@@ -361,6 +388,11 @@ internal sealed class CliApp
         _output.WriteLine(string.Create(c, $"Dump:          {summary.Path}"));
         _output.WriteLine(string.Create(c, $"OS:            {summary.OS}"));
         _output.WriteLine(string.Create(c, $"Architecture:  {summary.Architecture}"));
+        foreach (var (index, note) in summary.SymbolNotes.Index())
+        {
+            _output.WriteLine(string.Create(c, $"{(index == 0 ? "Symbol files:" : string.Empty),-15}{note}"));
+        }
+
         if (summary.Runtimes.Count == 0)
         {
             _output.WriteLine("Runtimes:      none (no .NET runtime found in this dump)");
@@ -376,6 +408,11 @@ internal sealed class CliApp
             if (runtime.Error is not null)
             {
                 _output.WriteLine(string.Create(c, $"Error:         {runtime.Error}"));
+                if (Hint(runtime.ErrorCode) is { } hint)
+                {
+                    _output.WriteLine(string.Create(c, $"Hint:          {hint}"));
+                }
+
                 foreach (string note in runtime.DacNotes)
                 {
                     _output.WriteLine(string.Create(c, $"               {note}"));
@@ -392,8 +429,45 @@ internal sealed class CliApp
     private static string DescribeDac(DacCandidate? dac) => dac switch
     {
         null => "not found",
-        { Source: DacSource.ClrMD } => "located by ClrMD",
-        { Source: DacSource.UserSpecified } => $"{dac.Path} (given by the user, not verified)",
-        _ => $"{dac.Path} (same runtime build, verified)",
+        { Verification: DacVerification.None } => $"{dac.Path} (given by the user, not verified)",
+        { Source: DacSource.RuntimeDirectory or DacSource.InstalledRuntime } => $"{dac.Path} (same runtime build, verified)",
+        { Verification: DacVerification.BuildIdentity } => $"{dac.Path} ({Origin(dac.Source)}, same DAC build, verified)",
+        { Verification: DacVerification.SameVersionAndCommit } => $"{dac.Path} ({Origin(dac.Source)}, same runtime version and commit, verified)",
+        _ => $"{dac.Path} ({Origin(dac.Source)}, matched only by its symbol server key)",
+    };
+
+    private static Uri[] ParseServers(ArgumentResult result)
+    {
+        var servers = new List<Uri>(result.Tokens.Count);
+        foreach (var token in result.Tokens)
+        {
+            if (!Uri.TryCreate(token.Value, UriKind.Absolute, out var server))
+            {
+                result.AddError($"'{token.Value}' is not an absolute URI.");
+            }
+            else if (SymbolStoreOptions.ValidateServer(server) is { } problem)
+            {
+                result.AddError(problem);
+            }
+            else
+            {
+                servers.Add(server);
+            }
+        }
+
+        return [.. servers];
+    }
+
+    private static string Origin(DacSource source) => source == DacSource.SymbolServer ? "downloaded" : "symbol cache";
+
+    private static string? Hint(RuntimeOpenError? error) => error switch
+    {
+        RuntimeOpenError.CrossPlatform => "A DAC only runs on the operating system it was built for; open the dump on a machine, VM or container with that OS.",
+        RuntimeOpenError.CrossArchitecture => "Run a DumpMiner built for the dumped process's architecture, on a machine that can run it.",
+        RuntimeOpenError.DacUnavailableOffline => "Run without --offline, or copy the DAC to the symbol cache path named below.",
+        RuntimeOpenError.DacFetchFailed => "The notes below say which server failed, which file was rejected or which cached copy could not be used. Check the network or proxy, or pass the matching DAC with --dac.",
+        RuntimeOpenError.DacSignatureRejected => "If the DAC comes from a trusted source, run again with --no-verify-dac-signature.",
+        RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
+        _ => null,
     };
 }

@@ -4,6 +4,7 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
+using DumpMiner.Dumps;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -70,6 +71,33 @@ public sealed class CliAppTests
         {
             File.Delete(path);
         }
+    }
+
+    [Theory]
+    [InlineData("info", "symbols.example.com", "not an absolute URI")]
+    [InlineData("info", "http://symbols.example.com/", "HTTPS")]
+    [InlineData("analyze", "http://symbols.example.com/", "HTTPS")]
+    public void Unusable_symbol_server_is_a_usage_error(string command, string server, string reason)
+    {
+        var (exitCode, _, error) = Run(command, "x.dmp", "--symbol-server", server);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Contains(reason, error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Json_names_of_dac_results_and_errors_are_stable()
+    {
+        RuntimeSummary runtime = new(
+            RuntimeKind.Core, null, "/rt/libcoreclr.so", new DacCandidate("/cache/libmscordaccore.so", DacSource.SymbolCache, DacVerification.SameVersionAndCommit),
+            [], null, null, null, "error", RuntimeOpenError.DacUnavailableOffline);
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new DumpSummary("d.dmp", DumpOS.Linux, "X64", [runtime]), AnalysisJsonContext.Default.DumpSummary));
+        var written = json.RootElement.GetProperty("runtimes")[0];
+
+        Assert.Equal("symbol-cache", written.GetProperty("dac").GetProperty("source").GetString());
+        Assert.Equal("same-version-and-commit", written.GetProperty("dac").GetProperty("verification").GetString());
+        Assert.Equal("dac-unavailable-offline", written.GetProperty("errorCode").GetString());
     }
 
     [Fact]

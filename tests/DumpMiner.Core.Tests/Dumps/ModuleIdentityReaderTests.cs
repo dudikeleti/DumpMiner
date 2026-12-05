@@ -1,8 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
+using static DumpMiner.Tests.TestSupport.TestModules;
 
 namespace DumpMiner.Tests.Dumps;
 
@@ -67,83 +68,66 @@ public sealed class ModuleIdentityReaderTests
     }
 
     [Fact]
+    public void Reports_format_architecture_and_completeness()
+    {
+        using var elf = new MemoryStream(ElfLibrary("AB", ElfArm64));
+        using var machO = new MemoryStream(MachO(new byte[16]));
+        using var pe = File.OpenRead(typeof(ModuleIdentityReaderTests).Assembly.Location);
+
+        Assert.Equal(new ModuleFileInfo(ModuleFormat.Elf, Architecture.Arm64, new ModuleIdentity("AB", 0, 0), IsComplete: true), ModuleIdentityReader.TryReadInfo(elf));
+        Assert.Equal(new ModuleFileInfo(ModuleFormat.MachO, Architecture.Arm64, new ModuleIdentity(new string('0', 32), 0, 0), IsComplete: true), ModuleIdentityReader.TryReadInfo(machO));
+        Assert.Equal(ModuleFormat.PE, ModuleIdentityReader.TryReadInfo(pe)?.Format);
+    }
+
+    [Fact]
+    public void Elf_whose_section_headers_lie_past_the_end_is_incomplete()
+    {
+        using var stream = new MemoryStream(Elf(is64Bit: true, [BuildIdNote(BuildId)], sectionHeadersEnd: 1 << 20));
+
+        Assert.False(ModuleIdentityReader.TryReadInfo(stream)?.IsComplete);
+    }
+
+    [Fact]
+    public void Truncated_pe_is_incomplete()
+    {
+        byte[] assembly = File.ReadAllBytes(typeof(ModuleIdentityReaderTests).Assembly.Location);
+        using var stream = new MemoryStream(assembly[..^16]);
+
+        var info = ModuleIdentityReader.TryReadInfo(stream);
+
+        Assert.NotNull(info);
+        Assert.False(info.IsComplete);
+    }
+
+    [Theory]
+    [InlineData("xx@(#)Version 10.0.1 @Commit: abc\0yy", "10.0.1 @Commit: abc")]
+    [InlineData("@(#)Version \u0001bad\0 @(#)Version 11.0.2\0", "11.0.2")]
+    [InlineData("@(#)Version cut off at the end", null)]
+    [InlineData("no stamp", null)]
+    public void Finds_the_runtime_version_stamp(string data, string? expected)
+    {
+        Assert.Equal(expected, RuntimeBuildStamp.TryFind(System.Text.Encoding.ASCII.GetBytes(data)));
+    }
+
+    [Fact]
+    public void Reads_a_runtime_version_stamp_that_spans_two_read_chunks()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, [.. new byte[(1 << 16) - 5], .. "@(#)Version 10.0.1526.53008 @Commit: 8e0f8ed\0"u8]);
+
+            Assert.Equal("10.0.1526.53008 @Commit: 8e0f8ed", RuntimeBuildStamp.TryRead(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Missing_file_has_no_identity()
     {
         Assert.Null(ModuleIdentityReader.TryRead(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
-    }
-
-    private static byte[] Note(uint type, string name, byte[] desc)
-    {
-        byte[] nameBytes = [.. System.Text.Encoding.ASCII.GetBytes(name), 0];
-        int nameSize = (nameBytes.Length + 3) & ~3;
-        int descSize = (desc.Length + 3) & ~3;
-        var note = new byte[12 + nameSize + descSize];
-        BinaryPrimitives.WriteUInt32LittleEndian(note, (uint)nameBytes.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(note.AsSpan(4), (uint)desc.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(note.AsSpan(8), type);
-        nameBytes.CopyTo(note, 12);
-        desc.CopyTo(note, 12 + nameSize);
-        return note;
-    }
-
-    private static byte[] Elf(bool is64Bit, byte[][] notes)
-    {
-        byte[] noteBytes = [.. notes.SelectMany(n => n)];
-        int headerSize = is64Bit ? 64 : 52;
-        int phEntrySize = is64Bit ? 56 : 32;
-        int phOffset = headerSize;
-        int noteOffset = phOffset + phEntrySize;
-        var file = new byte[noteOffset + noteBytes.Length];
-
-        file[0] = 0x7F;
-        file[1] = (byte)'E';
-        file[2] = (byte)'L';
-        file[3] = (byte)'F';
-        file[4] = (byte)(is64Bit ? 2 : 1);
-        file[5] = 1; // little-endian
-        if (is64Bit)
-        {
-            BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(0x20), (ulong)phOffset);
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(0x36), (ushort)phEntrySize);
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(0x38), 1);
-            var ph = file.AsSpan(phOffset);
-            BinaryPrimitives.WriteUInt32LittleEndian(ph, 4); // PT_NOTE
-            BinaryPrimitives.WriteUInt64LittleEndian(ph[8..], (ulong)noteOffset);
-            BinaryPrimitives.WriteUInt64LittleEndian(ph[0x20..], (ulong)noteBytes.Length);
-        }
-        else
-        {
-            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(0x1C), (uint)phOffset);
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(0x2A), (ushort)phEntrySize);
-            BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(0x2C), 1);
-            var ph = file.AsSpan(phOffset);
-            BinaryPrimitives.WriteUInt32LittleEndian(ph, 4); // PT_NOTE
-            BinaryPrimitives.WriteUInt32LittleEndian(ph[4..], (uint)noteOffset);
-            BinaryPrimitives.WriteUInt32LittleEndian(ph[16..], (uint)noteBytes.Length);
-        }
-
-        noteBytes.CopyTo(file, noteOffset);
-        return file;
-    }
-
-    private static byte[] MachO(byte[] uuid)
-    {
-        const int headerSize = 32;
-        const int segmentCommandSize = 72;
-        const int uuidCommandSize = 24;
-        var file = new byte[headerSize + segmentCommandSize + uuidCommandSize];
-        BinaryPrimitives.WriteUInt32LittleEndian(file, 0xFEEDFACF);
-        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(16), 2); // ncmds
-        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(20), segmentCommandSize + uuidCommandSize);
-
-        var segment = file.AsSpan(headerSize);
-        BinaryPrimitives.WriteUInt32LittleEndian(segment, 0x19); // LC_SEGMENT_64
-        BinaryPrimitives.WriteUInt32LittleEndian(segment[4..], segmentCommandSize);
-
-        var uuidCommand = file.AsSpan(headerSize + segmentCommandSize);
-        BinaryPrimitives.WriteUInt32LittleEndian(uuidCommand, 0x1B); // LC_UUID
-        BinaryPrimitives.WriteUInt32LittleEndian(uuidCommand[4..], uuidCommandSize);
-        uuid.CopyTo(uuidCommand[8..]);
-        return file;
     }
 }

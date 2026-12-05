@@ -29,6 +29,7 @@ problems it ruled out.
 | `--max-cost stacks\|heap` | `stacks` runs only the rules that read thread stacks, which is fast on any dump; `heap` (default) also runs the rules that walk the heap. |
 | `--dac <file>` | The DAC library to use instead of searching for one. |
 | `--no-verify-dac-signature` | Do not check the DAC signature on Windows. Use it only for dumps from a trusted source. |
+| `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
 
 The JSON report is described in [The analysis report](analysis-report.md). The
 SARIF report follows SARIF 2.1.0: findings are `fail` results, ruled-out and
@@ -52,8 +53,11 @@ before you attach it to an issue or share it.
 ### `info <dump>`
 
 Shows the dump's operating system and architecture and the .NET runtimes in it,
-and checks that a matching DAC is available on this machine. `--json` writes the
-same data as the `dump` property of the analysis report
+and opens each runtime with a matching DAC, from this machine or a symbol server.
+It takes the same DAC and symbol options as `analyze`. When a runtime cannot be
+opened, `errorCode` says why; the codes are listed in
+[Opening dumps](dump-access.md#errors). `--json` writes the same data as the
+`dump` property of the analysis report
 ([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
 
 ### `rules`
