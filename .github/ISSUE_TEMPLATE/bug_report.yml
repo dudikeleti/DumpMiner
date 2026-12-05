@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach memory dumps, core files or traces, and do not paste data taken from them.**
+        They can contain passwords, tokens and personal data. Describe the problem or share a small program that reproduces it.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, or a small program that produces a dump with the same problem.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DumpMiner version
+      placeholder: e.g. 2.0.0-preview.1 or commit SHA
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host OS and architecture
+      placeholder: e.g. Windows 11 x64, Ubuntu 24.04 arm64
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Dumped process
+      description: Runtime and version, OS and architecture of the process the dump was taken from, and how the dump was taken.
+      placeholder: e.g. .NET 10.0.15 on Linux x64, dotnet-dump collect --type Full
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      description: Remove anything sensitive (machine names, paths, user names, data values) before pasting.
+      render: text

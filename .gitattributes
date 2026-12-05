@@ -1,0 +1,21 @@
+# Text files use LF in the repository and in every checkout, matching .editorconfig,
+# so formatting checks give the same result on Windows, Linux and macOS.
+* text=auto eol=lf
+
+# Shell scripts must keep LF to run on Linux and macOS.
+*.sh text eol=lf
+
+# Windows-only scripts keep CRLF.
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.snk binary
