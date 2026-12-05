@@ -114,6 +114,11 @@ would, and its findings are compared with the case's labels:
 - An expected label that no rule found is a false negative. If the rule for that
   problem reported it as ruled out, it is also counted as ruled out wrongly: a
   confident wrong answer.
+- A tolerated label is still true, so a rule's recall also counts the tolerated
+  labels of its own problem: one the rule did not report is a miss for that rule
+  (and ruled out wrongly if the rule ruled its problem out). Recall per problem
+  and for all rules counts expected labels only, so a problem that is only ever
+  tolerated has no recall there.
 
 The report gives precision and recall, with their 95% Wilson intervals, for all
 rules together, for each rule, for each rule on each OS and runtime, and for each
@@ -137,6 +142,10 @@ one line per case, goes to standard error. The exit code is 0 when every case wa
 analysed completely, whatever the accuracy, and 1 when a case could not be
 analysed or only partly; each case's `status` and `error` say which. The `timing`
 section differs from run to run; ignore it when comparing reports.
+
+The JSON report's `schemaVersion` follows the rules of the
+[analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
+labels of a rule's problem in that rule's recall.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.

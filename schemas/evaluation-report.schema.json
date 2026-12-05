@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the report format, \"MAJOR.MINOR\", versioned like the analysis report.",
       "type": "string",
-      "const": "0.1"
+      "const": "0.2"
     },
     "tool": {
       "description": "The tool that ran the evaluation.",
@@ -95,8 +95,16 @@
               "description": "Findings that repeat an expected finding already matched; counted neither right nor wrong.",
               "type": "integer"
             },
+            "toleratedLabelsFound": {
+              "description": "For a rule: tolerated labels of its own problem that it reported. A tolerated label is true but not required, so a rule's recall counts it; recall per problem and overall counts expected findings only.",
+              "type": "integer"
+            },
+            "toleratedLabelsMissed": {
+              "description": "For a rule: tolerated labels of its own problem that it did not report.",
+              "type": "integer"
+            },
             "ruledOutWrongly": {
-              "description": "False negatives where the rule reported its problem as ruled out: confident wrong answers.",
+              "description": "Misses (and for a rule, missed tolerated labels) where the rule reported its problem as ruled out: confident wrong answers.",
               "type": "integer"
             },
             "failures": {
@@ -110,6 +118,8 @@
             "falseNegatives",
             "tolerated",
             "duplicates",
+            "toleratedLabelsFound",
+            "toleratedLabelsMissed",
             "ruledOutWrongly",
             "failures"
           ]
@@ -160,7 +170,7 @@
           ]
         },
         "recall": {
-          "description": "Share of expected findings that were found.",
+          "description": "Share of labelled findings that were found: the expected ones, and for a rule also the tolerated labels of its problem.",
           "type": [
             "object",
             "null"
@@ -247,7 +257,7 @@
                 "$ref": "#/properties/overall/properties/precision"
               },
               "recall": {
-                "description": "Share of expected findings that were found.",
+                "description": "Share of labelled findings that were found: the expected ones, and for a rule also the tolerated labels of its problem.",
                 "$ref": "#/properties/overall/properties/recall"
               }
             },
@@ -289,7 +299,7 @@
                       "$ref": "#/properties/overall/properties/precision"
                     },
                     "recall": {
-                      "description": "Share of expected findings that were found.",
+                      "description": "Share of labelled findings that were found: the expected ones, and for a rule also the tolerated labels of its problem.",
                       "$ref": "#/properties/overall/properties/recall"
                     }
                   },
@@ -350,7 +360,7 @@
                 "$ref": "#/properties/overall/properties/precision"
               },
               "recall": {
-                "description": "Share of expected findings that were found.",
+                "description": "Share of labelled findings that were found: the expected ones, and for a rule also the tolerated labels of its problem.",
                 "$ref": "#/properties/overall/properties/recall"
               }
             },
@@ -630,8 +640,16 @@
                       "description": "Findings that repeat an expected finding already matched; counted neither right nor wrong.",
                       "type": "integer"
                     },
+                    "toleratedLabelsFound": {
+                      "description": "For a rule: tolerated labels of its own problem that it reported. A tolerated label is true but not required, so a rule's recall counts it; recall per problem and overall counts expected findings only.",
+                      "type": "integer"
+                    },
+                    "toleratedLabelsMissed": {
+                      "description": "For a rule: tolerated labels of its own problem that it did not report.",
+                      "type": "integer"
+                    },
                     "ruledOutWrongly": {
-                      "description": "False negatives where the rule reported its problem as ruled out: confident wrong answers.",
+                      "description": "Misses (and for a rule, missed tolerated labels) where the rule reported its problem as ruled out: confident wrong answers.",
                       "type": "integer"
                     },
                     "failures": {
@@ -645,6 +663,8 @@
                     "falseNegatives",
                     "tolerated",
                     "duplicates",
+                    "toleratedLabelsFound",
+                    "toleratedLabelsMissed",
                     "ruledOutWrongly",
                     "failures"
                   ]

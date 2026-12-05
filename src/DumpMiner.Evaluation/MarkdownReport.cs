@@ -25,8 +25,10 @@ public static class MarkdownReport
             $"{corpus.Analyzed} analyzed, {corpus.Failed} failed."));
         output.WriteLine();
         output.WriteLine(
-            "Precision counts tolerated findings as correct; recall counts expected findings only. Ranges are 95% Wilson " +
-            "intervals: with few cases they are wide, and the range is what the corpus supports, not the percentage.");
+            "Precision counts tolerated findings as correct. A rule's recall counts every label of its problem, because a " +
+            "tolerated label is true but not required; recall per problem and for all rules counts expected findings only. " +
+            "Ranges are 95% Wilson intervals: with few cases they are wide, and the range is what the corpus supports, not " +
+            "the percentage.");
         output.WriteLine();
 
         Table(output, ["", "Precision", "Recall", "TP", "FP", "FN", "Tolerated"], [["All rules", .. Scores(report.Overall)]]);
@@ -42,10 +44,10 @@ public static class MarkdownReport
         {
             Table(
                 output,
-                ["Rule", "Problem", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated", "Ruled out wrongly", "Failures"],
+                ["Rule", "Problem", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated", "Tolerated missed", "Ruled out wrongly", "Failures"],
                 report.Rules.Select(r => (string[])
                 [
-                    r.RuleId, r.Problem, Number(r.Cases), .. Scores(r.Accuracy),
+                    r.RuleId, r.Problem, Number(r.Cases), .. Scores(r.Accuracy), Number(r.Accuracy.Counts.ToleratedLabelsMissed),
                     Number(r.Accuracy.Counts.RuledOutWrongly), Number(r.Accuracy.Counts.Failures),
                 ]));
 

@@ -66,7 +66,17 @@ public sealed class CaseScorerTests
         var result = CaseScorer.Score(Deadlock, report);
 
         Assert.Equal([FindingVerdict.Tolerated, FindingVerdict.WrongSubjects], result.Findings.Select(f => f.Verdict));
-        Assert.Equal(new Counts { Tolerated = 1, FalsePositives = 1 }, Assert.Single(result.Rules).Counts);
+        Assert.Equal(new Counts { Tolerated = 1, FalsePositives = 1, ToleratedLabelsFound = 1 }, Assert.Single(result.Rules).Counts);
+    }
+
+    [Fact]
+    public void Rule_that_misses_a_tolerated_label_of_its_problem_misses_its_problem()
+    {
+        var ruledOut = CaseScorer.Score(Deadlock, Report([Rule("DM0011", "lock-contention", RuleOutcome.RuledOut)], []));
+        var otherProblem = CaseScorer.Score(Deadlock, Report([Rule("DM0010", "deadlock", RuleOutcome.RuledOut)], []));
+
+        Assert.Equal(new Counts { ToleratedLabelsMissed = 1, RuledOutWrongly = 1 }, Assert.Single(ruledOut.Rules).Counts);
+        Assert.Equal(new Counts { FalseNegatives = 1, RuledOutWrongly = 1 }, Assert.Single(otherProblem.Rules).Counts);
     }
 
     [Fact]

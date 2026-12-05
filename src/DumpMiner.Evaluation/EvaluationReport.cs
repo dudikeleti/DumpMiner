@@ -12,7 +12,7 @@ namespace DumpMiner.Evaluation;
 public sealed record EvaluationReport
 {
     /// <summary>Schema version this library writes.</summary>
-    public const string CurrentSchemaVersion = "0.1";
+    public const string CurrentSchemaVersion = "0.2";
 
     /// <summary>The JSON Schema of this report.</summary>
     public static PublishedSchema Schema { get; } = new("evaluation-report", "DumpMiner evaluation report", typeof(EvaluationReport));

@@ -10,8 +10,9 @@ internal static class CaseScorer
 {
     public static CaseResult Score(CaseLabels labels, AnalysisReport report)
     {
-        // (rule, index of the expected finding) pairs: each rule scores each expected finding at most once.
+        // (rule, index of the label) pairs: each rule scores each label at most once.
         var hits = new HashSet<(string RuleId, int Expected)>();
+        var toleratedHits = new HashSet<(string RuleId, int Tolerated)>();
         var findings = new List<ScoredFinding>(report.Findings.Count);
         foreach (var finding in report.Findings)
         {
@@ -21,7 +22,7 @@ internal static class CaseScorer
                 RuleId = finding.RuleId,
                 Problem = finding.Problem,
                 Subjects = finding.Subjects,
-                Verdict = Judge(finding, labels, hits),
+                Verdict = Judge(finding, labels, hits, toleratedHits),
             });
         }
 
@@ -53,7 +54,7 @@ internal static class CaseScorer
                 RuleId = r.RuleId,
                 Problem = r.Problem,
                 Outcome = r.Outcome,
-                Counts = Applies(r.Outcome) ? CountRule(r, labels, findings, hits) : new Counts(),
+                Counts = Applies(r.Outcome) ? CountRule(r, labels, findings, hits, toleratedHits) : new Counts(),
             })],
         };
     }
@@ -78,7 +79,8 @@ internal static class CaseScorer
     public static bool Applies(RuleOutcome outcome) =>
         outcome is RuleOutcome.Found or RuleOutcome.RuledOut or RuleOutcome.Failed or RuleOutcome.Cancelled;
 
-    private static FindingVerdict Judge(Finding finding, CaseLabels labels, HashSet<(string RuleId, int Expected)> hits)
+    private static FindingVerdict Judge(
+        Finding finding, CaseLabels labels, HashSet<(string RuleId, int Expected)> hits, HashSet<(string RuleId, int Tolerated)> toleratedHits)
     {
         bool matchesExpected = false;
         for (int i = 0; i < labels.Expected.Count; i++)
@@ -98,7 +100,17 @@ internal static class CaseScorer
             return FindingVerdict.Duplicate;
         }
 
-        if (labels.Tolerated.Any(t => t.IsMatchedBy(finding)))
+        bool tolerated = false;
+        for (int i = 0; i < labels.Tolerated.Count; i++)
+        {
+            if (labels.Tolerated[i].IsMatchedBy(finding))
+            {
+                tolerated = true;
+                toleratedHits.Add((finding.RuleId, i));
+            }
+        }
+
+        if (tolerated)
         {
             return FindingVerdict.Tolerated;
         }
@@ -108,10 +120,17 @@ internal static class CaseScorer
             : FindingVerdict.Unexpected;
     }
 
-    private static Counts CountRule(RuleRun rule, CaseLabels labels, List<ScoredFinding> findings, HashSet<(string RuleId, int Expected)> hits)
+    private static Counts CountRule(
+        RuleRun rule,
+        CaseLabels labels,
+        List<ScoredFinding> findings,
+        HashSet<(string RuleId, int Expected)> hits,
+        HashSet<(string RuleId, int Tolerated)> toleratedHits)
     {
         int truePositives = hits.Count(h => h.RuleId == rule.RuleId);
         int falseNegatives = labels.Expected.Count(e => e.Problem == rule.Problem) - truePositives;
+        int toleratedFound = toleratedHits.Count(h => h.RuleId == rule.RuleId);
+        int toleratedMissed = labels.Tolerated.Count(t => t.Problem == rule.Problem) - toleratedFound;
         var own = findings.Where(f => f.RuleId == rule.RuleId).ToList();
         return new Counts
         {
@@ -120,7 +139,9 @@ internal static class CaseScorer
             FalsePositives = own.Count(f => f.Verdict is FindingVerdict.WrongSubjects or FindingVerdict.Unexpected),
             Tolerated = own.Count(f => f.Verdict == FindingVerdict.Tolerated),
             Duplicates = own.Count(f => f.Verdict == FindingVerdict.Duplicate),
-            RuledOutWrongly = rule.Outcome == RuleOutcome.RuledOut ? falseNegatives : 0,
+            ToleratedLabelsFound = toleratedFound,
+            ToleratedLabelsMissed = toleratedMissed,
+            RuledOutWrongly = rule.Outcome == RuleOutcome.RuledOut ? falseNegatives + toleratedMissed : 0,
             Failures = rule.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled ? 1 : 0,
         };
     }
