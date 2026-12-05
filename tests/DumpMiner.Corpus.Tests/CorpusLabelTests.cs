@@ -261,6 +261,45 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "batch-in-progress":
+                {
+                    var run = facts["thread"]!;
+                    var thread = dump.Thread(run["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(run["method"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    var stackRoots = thread.EnumerateStackRoots().Select(r => r.Object.Address).ToHashSet();
+
+                    // The statements: a list that only grew and keeps most of the heap alive, held only by the stack.
+                    string statementType = facts["statementType"]!.GetValue<string>();
+                    int statements = facts["statementCount"]!.GetValue<int>();
+                    ClrObject done = AssertOnlyStackHolds(dump, stackRoots, $"System.Collections.Generic.List<{statementType}>");
+                    Assert.Equal(statements, done.ReadField<int>("_size"));
+                    Assert.Equal(statements, done.ReadField<int>("_version"));
+                    var statementObjects = dump.Objects(statementType).ToList();
+                    Assert.Equal(statements, statementObjects.Count);
+                    Assert.All(dump.ReferrerTypes(statementType), t => Assert.Equal($"{statementType}[]", t.Name));
+                    long statementBytes = statementObjects.Sum(s => (long)(s.Size + s.ReadObjectField("_page").Size));
+                    long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
+                    Assert.True(statementBytes * 2 > heapBytes, $"the statements take {statementBytes:N0} of {heapBytes:N0} heap bytes");
+
+                    // The run's progress: held only by the stack, and its event is all that references the page counters.
+                    string counterType = facts["counterType"]!.GetValue<string>();
+                    int counters = facts["counterCount"]!.GetValue<int>();
+                    ClrObject progress = AssertOnlyStackHolds(dump, stackRoots, facts["progressType"]!.GetValue<string>());
+                    Assert.Equal(counters, OpenDump.InvocationCount(progress.ReadObjectField("Advanced")));
+                    Assert.Equal(counters, dump.Objects(counterType).Count());
+                    AssertOnlyDelegatesReference(dump, counterType);
+
+                    // The previews: subscribed to a static event, and also in a list that only the stack holds.
+                    string previewType = facts["previewType"]!.GetValue<string>();
+                    int previews = facts["previewCount"]!.GetValue<int>();
+                    Assert.Equal(previews, dump.Objects(previewType).Count());
+                    Assert.Equal(previews, OpenDump.InvocationCount(dump.StaticObject(facts["subscribedTo"]!.GetValue<string>())));
+                    ClrObject open = AssertOnlyStackHolds(dump, stackRoots, $"System.Collections.Generic.List<{previewType}>");
+                    Assert.Equal(previews, open.ReadField<int>("_size"));
+                    Assert.Contains(dump.ReferrerTypes(previewType), t => !OpenDump.IsDelegate(t));
+                    break;
+                }
+
             case "blocked-finalizer":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
@@ -374,6 +413,15 @@ public sealed class CorpusLabelTests
     /// <summary>Asserts that only delegates reference the objects of <paramref name="type"/>: an event is all that keeps them alive.</summary>
     private static void AssertOnlyDelegatesReference(OpenDump dump, string type) =>
         Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.Name} references a {type}"));
+
+    /// <summary>The single object of <paramref name="type"/>, checked to be a root of the stack and referenced by no other object.</summary>
+    private static ClrObject AssertOnlyStackHolds(OpenDump dump, HashSet<ulong> stackRoots, string type)
+    {
+        ClrObject obj = Assert.Single(dump.Objects(type));
+        Assert.Contains(obj.Address, stackRoots);
+        Assert.Empty(dump.ReferrerTypes(type));
+        return obj;
+    }
 
     private static int AssertQueuedForFinalization(OpenDump dump, string type, int minimum)
     {
