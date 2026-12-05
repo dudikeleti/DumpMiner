@@ -86,6 +86,11 @@ jobs:
               Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
+            foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
+              if ($null -ne $runtime.managedHeapCoverage -and $runtime.managedHeapCoverage -lt 1) {
+                Write-Host "$name holds $($runtime.managedHeapCoverage) of the managed heap, walkable: $($runtime.managedHeapWalkable)"
+              }
+            }
           }
           Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error.json) @('analyze', 'missing.dmp', '--json')
