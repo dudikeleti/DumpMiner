@@ -129,6 +129,7 @@ public sealed class CaseScorerTests
 
     [Theory]
     [InlineData(RuleOutcome.NotApplicable)]
+    [InlineData(RuleOutcome.Inconclusive)]
     [InlineData(RuleOutcome.Skipped)]
     public void Rule_that_did_not_apply_is_not_scored(RuleOutcome outcome)
     {
