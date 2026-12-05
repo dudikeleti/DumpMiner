@@ -53,6 +53,8 @@ insert_final_newline = true
 # Organize usings
 dotnet_separate_import_directive_groups = false
 dotnet_sort_system_directives_first = true
+# Every C# file starts with the license header (IDE0073).
+dotnet_diagnostic.IDE0073.severity = warning
 file_header_template = Copyright (c) Dudi Keleti and DumpMiner contributors.\nSPDX-License-Identifier: Apache-2.0
 
 # this. and Me. preferences
