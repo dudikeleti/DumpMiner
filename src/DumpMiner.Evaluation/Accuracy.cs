@@ -21,7 +21,16 @@ public sealed record Counts
     /// <summary>Findings that repeat an expected finding already matched; counted neither right nor wrong.</summary>
     public int Duplicates { get; init; }
 
-    /// <summary>False negatives where the rule reported its problem as ruled out: confident wrong answers.</summary>
+    /// <summary>
+    /// For a rule: tolerated labels of its own problem that it reported. A tolerated label is true but not required, so
+    /// a rule's recall counts it; recall per problem and overall counts expected findings only.
+    /// </summary>
+    public int ToleratedLabelsFound { get; init; }
+
+    /// <summary>For a rule: tolerated labels of its own problem that it did not report.</summary>
+    public int ToleratedLabelsMissed { get; init; }
+
+    /// <summary>Misses (and for a rule, missed tolerated labels) where the rule reported its problem as ruled out: confident wrong answers.</summary>
     public int RuledOutWrongly { get; init; }
 
     /// <summary>Cases where the rule failed or was cancelled.</summary>
@@ -34,6 +43,8 @@ public sealed record Counts
         FalsePositives = FalsePositives + other.FalsePositives,
         FalseNegatives = FalseNegatives + other.FalseNegatives,
         Tolerated = Tolerated + other.Tolerated,
+        ToleratedLabelsFound = ToleratedLabelsFound + other.ToleratedLabelsFound,
+        ToleratedLabelsMissed = ToleratedLabelsMissed + other.ToleratedLabelsMissed,
         Duplicates = Duplicates + other.Duplicates,
         RuledOutWrongly = RuledOutWrongly + other.RuledOutWrongly,
         Failures = Failures + other.Failures,
@@ -49,8 +60,10 @@ public sealed record Accuracy(Counts Counts)
     /// <summary>Share of findings that are correct, counting tolerated findings as correct and leaving duplicates out.</summary>
     public Ratio Precision => new(Counts.TruePositives + Counts.Tolerated, Counts.TruePositives + Counts.Tolerated + Counts.FalsePositives);
 
-    /// <summary>Share of expected findings that were found.</summary>
-    public Ratio Recall => new(Counts.TruePositives, Counts.TruePositives + Counts.FalseNegatives);
+    /// <summary>Share of labelled findings that were found: the expected ones, and for a rule also the tolerated labels of its problem.</summary>
+    public Ratio Recall => new(
+        Counts.TruePositives + Counts.ToleratedLabelsFound,
+        Counts.TruePositives + Counts.FalseNegatives + Counts.ToleratedLabelsFound + Counts.ToleratedLabelsMissed);
 }
 
 /// <summary>A proportion with its 95% Wilson score interval, which stays honest for small counts.</summary>
