@@ -1,7 +1,8 @@
 # Contributing to DumpMiner
 
 Thank you for helping. This guide explains how to propose a change and what a
-pull request needs before it can be merged.
+pull request needs before it can be merged. Everyone taking part in the project
+is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 
