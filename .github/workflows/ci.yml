@@ -105,6 +105,18 @@ jobs:
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
+      - name: Measure rule accuracy on the corpus
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP output evaluation
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $markdown = Join-Path $out evaluation.md
+          dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- `
+            eval (Join-Path $env:RUNNER_TEMP corpus) --json --output (Join-Path $out evaluation.json) --markdown-output $markdown
+          $exitCode = $LASTEXITCODE
+          if (Test-Path $markdown) { Get-Content $markdown | Add-Content $env:GITHUB_STEP_SUMMARY }
+          if ($exitCode -ne 0) { throw "dumpminer eval exited with $exitCode" }
+
       - name: Validate the output against its schemas
         shell: pwsh
         env:
@@ -131,6 +143,15 @@ jobs:
           Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
           Test-Output schemas/error-report.schema.json (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output schemas/explanation.schema.json (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
+          Test-Output schemas/evaluation-report.schema.json (Join-Path $out evaluation evaluation.json)
+
+      - name: Upload the rule accuracy report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rule-accuracy-${{ matrix.os }}
+          path: ${{ runner.temp }}/output/evaluation
+          if-no-files-found: ignore
 
       - name: Report a dump that lacks the heap
         shell: pwsh

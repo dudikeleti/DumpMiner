@@ -4,6 +4,7 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
+using static DumpMiner.Tests.Cli.CliRunner;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -103,13 +104,5 @@ public sealed class AnalyzeCommandTests
         string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
         return Path.Combine(root, "unhandled-exception.net11.0", "dump.dmp");
-    }
-
-    private static (int ExitCode, string Output, string Error) Run(params string[] args)
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        int exitCode = CliApp.Run(args, output, error, TestContext.Current.CancellationToken);
-        return (exitCode, output.ToString(), error.ToString());
     }
 }
