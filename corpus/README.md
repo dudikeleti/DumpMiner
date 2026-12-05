@@ -34,13 +34,15 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
+| `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
-sync over async, `subscribed-widgets` is not a leak. A rule that fires on them is wrong, and the evaluation counts
-it as a false positive.
+sync over async, `subscribed-widgets` is not a leak, and `batch-in-progress` is
+neither a leak nor memory growth. A rule that fires on them is wrong, and the
+evaluation counts it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
 and .NET 11), so every problem is captured on each supported runtime. On Windows,
@@ -59,8 +61,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux,
-and a minidump of about 8 MB for each of the 36 live cases; on Windows, two .NET
+`list` prints the scenarios. A full run writes 42 heap dumps, about 4.6 GB on Linux,
+and a minidump of about 8 MB for each of the 38 live cases; on Windows, two .NET
 Framework full dumps of about 110 MB each and their minidumps as well.
 
 ### Large dumps

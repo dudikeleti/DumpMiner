@@ -34,6 +34,7 @@ internal static class ScenarioCatalog
         new HandledExceptionScenario(),
         new AwaitingRequestsScenario(),
         new SubscribedWidgetsScenario(),
+        new BatchInProgressScenario(),
         new LargeHeapScenario(),
     ];
 #endif
