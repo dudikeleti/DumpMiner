@@ -1,0 +1,124 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
+using DumpMiner.Serialization;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded.
+/// Published as a JSON Schema (<c>schemas/analysis-report.schema.json</c>); see <c>docs/analysis-report.md</c>.
+/// </summary>
+public sealed record AnalysisReport
+{
+    /// <summary>Schema version this library writes.</summary>
+    public const string CurrentSchemaVersion = "0.1";
+
+    /// <summary>
+    /// Version of the report format, "MAJOR.MINOR". Before 1.0 a minor version may make breaking changes;
+    /// from 1.0 on, minor versions only add properties and enum values.
+    /// </summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The tool that wrote the report.</summary>
+    public required ToolInfo Tool { get; init; }
+
+    /// <summary>The dump that was analysed.</summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>Whether every selected rule ran to a conclusion.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>One-sentence conclusion built from the findings by fixed templates, never by a model.</summary>
+    public required Verdict Verdict { get; init; }
+
+    /// <summary>Problems and facts the rules found, in the order the rules ran.</summary>
+    public required IReadOnlyList<Finding> Findings { get; init; }
+
+    /// <summary>Cause-and-effect links between findings.</summary>
+    public required IReadOnlyList<CausalLink> Links { get; init; }
+
+    /// <summary>Evidence cited by findings, rule results and message arguments, keyed by evidence ID (<c>E1</c>, <c>E2</c>, ...).</summary>
+    public required IReadOnlyDictionary<string, Evidence> Evidence { get; init; }
+
+    /// <summary>One entry per selected rule, including rules that ruled their problem out.</summary>
+    public required IReadOnlyList<RuleRun> Rules { get; init; }
+
+    /// <summary>How long the analysis took. Not deterministic: ignore it when comparing reports.</summary>
+    public required AnalysisTiming Timing { get; init; }
+}
+
+/// <summary>Name and version of the tool that wrote a report.</summary>
+public sealed record ToolInfo
+{
+    /// <summary>Tool name, <c>DumpMiner</c>.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>Tool version, including the source revision when known.</summary>
+    public required string Version { get; init; }
+}
+
+/// <summary>Whether an analysis covered everything that was asked of it.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<AnalysisStatus>))]
+public enum AnalysisStatus
+{
+    /// <summary>Every selected rule found its problem, ruled it out, or does not apply to this dump.</summary>
+    Complete,
+
+    /// <summary>At least one rule failed or was cancelled; its problem is neither confirmed nor ruled out.</summary>
+    Partial,
+
+    /// <summary>No rule could run, for example because no .NET runtime in the dump could be opened.</summary>
+    Failed,
+}
+
+/// <summary>The conclusion of an analysis.</summary>
+public sealed record Verdict
+{
+    /// <summary>How firm the conclusion is.</summary>
+    public required VerdictKind Kind { get; init; }
+
+    /// <summary>The conclusion as one or two sentences.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>The findings the verdict is built from, most important first.</summary>
+    public required IReadOnlyList<string> FindingIds { get; init; }
+}
+
+/// <summary>How firm a verdict is.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<VerdictKind>))]
+public enum VerdictKind
+{
+    /// <summary>A cause was found with high confidence.</summary>
+    Diagnosed,
+
+    /// <summary>Findings exist, but none is a cause with high confidence; the verdict names the best candidate.</summary>
+    Inconclusive,
+
+    /// <summary>
+    /// No rule found its problem. This does not mean the process was healthy, only that the problems the rules
+    /// look for were ruled out.
+    /// </summary>
+    NoFindings,
+
+    /// <summary>The dump could not be analysed; the text says why.</summary>
+    NotAnalyzed,
+}
+
+/// <summary>Durations of an analysis, in milliseconds from its start.</summary>
+public sealed record AnalysisTiming
+{
+    /// <summary>Time to open the dump and its runtime.</summary>
+    public required double OpenMs { get; init; }
+
+    /// <summary>Time until the first finding was reported; null when there is none.</summary>
+    public double? FirstFindingMs { get; init; }
+
+    /// <summary>Time until the first verdict, at the end of the cheapest stage of rules; null when no rule ran.</summary>
+    public double? FirstVerdictMs { get; init; }
+
+    /// <summary>Time for the whole analysis.</summary>
+    public required double TotalMs { get; init; }
+}

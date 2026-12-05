@@ -1,9 +1,13 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Serialization;
+using DumpMiner.Serialization;
+
 namespace DumpMiner.Dumps;
 
 /// <summary>Operating system a dump was taken on.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<DumpOS>))]
 public enum DumpOS
 {
     /// <summary>Windows.</summary>
@@ -13,10 +17,12 @@ public enum DumpOS
     Linux,
 
     /// <summary>macOS.</summary>
+    [JsonStringEnumMemberName("macos")]
     MacOS,
 }
 
 /// <summary>Kind of CLR found in a dump.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<RuntimeKind>))]
 public enum RuntimeKind
 {
     /// <summary>.NET (Core), .NET 5 and later.</summary>
@@ -27,6 +33,7 @@ public enum RuntimeKind
 }
 
 /// <summary>Where a DAC was found.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<DacSource>))]
 public enum DacSource
 {
     /// <summary>Path given by the user.</summary>
@@ -39,6 +46,7 @@ public enum DacSource
     InstalledRuntime,
 
     /// <summary>ClrMD's own lookup, which can download the DAC from a symbol server.</summary>
+    [JsonStringEnumMemberName("clrmd")]
     ClrMD,
 }
 
