@@ -1,0 +1,74 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+
+namespace DumpMiner.Corpus;
+
+/// <summary>How the dump of a scenario is taken.</summary>
+internal enum DumpTrigger
+{
+    /// <summary>The scenario reaches its state and waits; the generator dumps the live process.</summary>
+    Live,
+
+    /// <summary>The scenario crashes; the runtime writes the dump on the unhandled exception.</summary>
+    Crash,
+}
+
+/// <summary>A synthetic program whose problem is known, and the ground truth a dump of it must show.</summary>
+internal abstract class Scenario
+{
+    /// <summary>Stable identifier, used in folder names and labels.</summary>
+    public abstract string Name { get; }
+
+    /// <summary>One-line title.</summary>
+    public abstract string Title { get; }
+
+    /// <summary>What the program does and what an analyst should conclude.</summary>
+    public abstract string Description { get; }
+
+    /// <summary>
+    /// Problem category: <c>none</c> for control cases, otherwise a short kebab-case name
+    /// such as <c>deadlock</c> or <c>unhandled-exception</c>.
+    /// </summary>
+    public abstract string Problem { get; }
+
+    public virtual DumpTrigger Trigger => DumpTrigger.Live;
+
+    /// <summary>
+    /// Builds the scenario's state in this process and returns facts that are only known at run time
+    /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported
+    /// before the crash and this method does not return.
+    /// </summary>
+    public abstract JsonObject Arrange(ScenarioContext context);
+}
+
+/// <summary>Services a scenario can use while it arranges its state.</summary>
+internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
+{
+    /// <summary>Sends facts to the generator before a crash.</summary>
+    public void ReportFacts(JsonObject facts) => reportFacts(facts);
+
+    /// <summary>Starts a named background thread.</summary>
+    public static Thread StartThread(string name, Action body)
+    {
+        var thread = new Thread(() => body()) { Name = name, IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+
+    /// <summary>Waits until <paramref name="condition"/> holds, or throws after 30 seconds.</summary>
+    public static void WaitUntil(Func<bool> condition, string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"Timed out waiting until {what}.");
+            }
+
+            Thread.Sleep(20);
+        }
+    }
+}
