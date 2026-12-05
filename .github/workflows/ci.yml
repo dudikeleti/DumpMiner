@@ -72,7 +72,8 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules) | Out-Null
+          $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
             if ($LASTEXITCODE -ne $expected) { throw "dumpminer $arguments exited with $LASTEXITCODE, expected $expected" }
@@ -86,6 +87,11 @@ jobs:
               Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
+            $modules = Join-Path $out modules "$name.json"
+            Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
+            $sources = (Get-Content $modules -Raw | ConvertFrom-Json).extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
+            Write-Host "modules ${name}: $($sources -join ' ')"
+            if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
           }
           Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error.json) @('analyze', 'missing.dmp', '--json')
@@ -112,6 +118,7 @@ jobs:
           Test-Output schemas/analysis-report.schema.json (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
           Test-Output $sarifSchema (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName @('--schema-sha256', $env:SARIF_SCHEMA_SHA256)
           Test-Output schemas/dump-info.schema.json (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
+          Test-Output schemas/module-report.schema.json (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
           Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
           Test-Output schemas/error-report.schema.json (Join-Path $out error.json)
 

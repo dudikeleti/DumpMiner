@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Reflection.PortableExecutable;
+using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
@@ -11,10 +12,12 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>
 /// The corpus dumps were taken on this machine, so every module's file is here: a module the dump lacks pages of is
 /// taken from it, and one rebuilt from the dump must be that file byte for byte, except for a signature, which is
-/// never loaded into memory. The corpus application wrote its own pages, so the dump holds them.
+/// never loaded into memory.
 /// </summary>
 public sealed class ModuleExtractionTests : IDisposable
 {
+    private const string Application = "DumpMiner.Corpus.dll";
+
     private readonly string _output = Directory.CreateTempSubdirectory("dumpminer-extract-").FullName;
     private readonly string _cache = Directory.CreateTempSubdirectory("dumpminer-cache-").FullName;
 
@@ -35,24 +38,47 @@ public sealed class ModuleExtractionTests : IDisposable
         using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
         Assert.NotNull(session.Runtime);
         var extractor = new ModuleExtractor(session);
-        Assert.Contains(extractor.Modules, m => m is { Name: "DumpMiner.Corpus.dll", InRuntimeList: true });
 
         var compared = new List<string>();
+        var results = new List<string>();
+        ModuleExtraction? application = null;
         foreach (DumpModule module in extractor.Modules)
         {
             ModuleExtraction extraction = extractor.Extract(module, _output);
-
             Assert.True(extraction.IsComplete, $"{module.Name} at {module.ImageBase}: {string.Join(" ", extraction.Notes)}");
-            if (extraction is { Source: ModuleFileSource.Dump, OutputPath: { } written } && module.Path is { } original && SameBuild(original, written))
+
+            string comparison = "not compared with";
+            if (extraction.OutputPath is { } written && module.Path is { } original && SameBuild(original, written))
             {
                 AssertSameFile(original, written, extraction.SignatureOmitted);
-                compared.Add(module.Name);
+                comparison = "equal to";
+                if (extraction.Source == ModuleFileSource.Dump)
+                {
+                    compared.Add(module.Name);
+                }
+            }
+
+            results.Add($"{module.Name}: {extraction.Source}, {extraction.PagesMissing} pages missing in the dump, {comparison} the file on disk");
+
+            if (module is { Name: Application, InRuntimeList: true })
+            {
+                application = extraction;
             }
         }
 
-        TestContext.Current.SendDiagnosticMessage(
-            $"{id}: {extractor.Modules.Count} modules; rebuilt from the dump and equal to the file on disk: {string.Join(", ", compared.Distinct())}");
-        Assert.Contains("DumpMiner.Corpus.dll", compared);
+        string summary = $"{id}: {string.Join("; ", results)}";
+        TestContext.Current.SendDiagnosticMessage(summary);
+        Assert.NotNull(application);
+        JsonNode dump = corpusCase.Labels["dump"]!;
+        if (dump["os"]!.GetValue<string>() == "windows" && dump["type"]!.GetValue<string>() == "heap")
+        {
+            // A heap dump the runtime writes on Windows lacks pages of the application's image, so they come from its file.
+            Assert.True(application is { Source: ModuleFileSource.LocalFile, PagesMissing: > 0 }, summary);
+        }
+        else
+        {
+            Assert.True(compared.Contains(Application), summary);
+        }
     }
 
     private static bool SameBuild(string original, string written)
