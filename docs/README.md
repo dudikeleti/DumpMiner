@@ -8,6 +8,8 @@
   symbol server and cache options, offline use, and error codes.
 - [Extracting modules](modules.md): listing a dump's modules and writing them
   back as files, where the bytes come from, and what can be missing.
+- [Explanations by a language model](ai.md): `dumpminer explain`, the supported
+  model providers, what is sent to a model and how its statements are checked.
 - [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.

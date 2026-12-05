@@ -78,10 +78,10 @@ public sealed class SarifReportWriterTests
     [Fact]
     public void Sample_outputs_are_written_for_schema_validation()
     {
-        string? directory = Environment.GetEnvironmentVariable("DUMPMINER_SAMPLE_OUTPUT");
-        Assert.SkipWhen(directory is null, "Set DUMPMINER_SAMPLE_OUTPUT to a directory to write the sample outputs.");
+        string? root = Environment.GetEnvironmentVariable("DUMPMINER_SAMPLE_OUTPUT");
+        Assert.SkipWhen(root is null, "Set DUMPMINER_SAMPLE_OUTPUT to a directory to write the sample outputs.");
 
-        Directory.CreateDirectory(directory);
+        string directory = Directory.CreateDirectory(Path.Combine(root, "analysis")).FullName;
         AnalysisReport report = SampleReport.Create();
         File.WriteAllText(Path.Combine(directory, "sample.json"), JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport));
         using FileStream sarif = File.Create(Path.Combine(directory, "sample.sarif"));
