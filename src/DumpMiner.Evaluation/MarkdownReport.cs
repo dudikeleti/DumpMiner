@@ -44,11 +44,11 @@ public static class MarkdownReport
         {
             Table(
                 output,
-                ["Rule", "Problem", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated", "Tolerated missed", "Ruled out wrongly", "Failures"],
+                ["Rule", "Problem", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated", "Tolerated missed", "Ruled out wrongly", "Failures", "Inconclusive"],
                 report.Rules.Select(r => (string[])
                 [
                     r.RuleId, r.Problem, Number(r.Cases), .. Scores(r.Accuracy), Number(r.Accuracy.Counts.ToleratedLabelsMissed),
-                    Number(r.Accuracy.Counts.RuledOutWrongly), Number(r.Accuracy.Counts.Failures),
+                    Number(r.Accuracy.Counts.RuledOutWrongly), Number(r.Accuracy.Counts.Failures), Number(r.Inconclusive),
                 ]));
 
             output.WriteLine("### By OS and runtime");

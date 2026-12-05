@@ -244,6 +244,10 @@
             "description": "Analysed cases where the rule's run was not scored: it did not apply or was not selected.",
             "type": "integer"
           },
+          "inconclusive": {
+            "description": "Analysed cases where the rule could not decide because the dump lacks data it reads, such as the heap. They are not scored, and they are also counted in NotApplicable.",
+            "type": "integer"
+          },
           "accuracy": {
             "description": "Accuracy on every case the rule applied to.",
             "type": "object",
@@ -324,6 +328,7 @@
           "problem",
           "cases",
           "notApplicable",
+          "inconclusive",
           "accuracy",
           "slices"
         ]

@@ -65,6 +65,24 @@ public sealed class EvaluatorTests
     }
 
     [Fact]
+    public void Inconclusive_run_is_counted_but_not_scored()
+    {
+        using var corpus = new TempCorpus();
+        var cases = new[] { corpus.Add(Labels("deadlock.net11.0", [Expect("deadlock", Cycle)])) };
+
+        var report = Evaluator.Evaluate(
+            cases,
+            (_, _) => Report([Rule("DM0010", "deadlock", RuleOutcome.Inconclusive)], [], AnalysisStatus.Partial),
+            Tool,
+            TestContext.Current.CancellationToken);
+
+        var rule = Assert.Single(report.Rules);
+        Assert.Equal((0, 1, 1), (rule.Cases, rule.NotApplicable, rule.Inconclusive));
+        Assert.Equal(new Counts(), rule.Accuracy.Counts);
+        Assert.Equal(new Counts { FalseNegatives = 1 }, Assert.Single(report.Problems).Accuracy.Counts);
+    }
+
+    [Fact]
     public void Problem_without_a_rule_is_reported_as_uncovered()
     {
         using var corpus = new TempCorpus();
