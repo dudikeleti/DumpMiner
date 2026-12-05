@@ -13,6 +13,15 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class CorpusLabelTests
 {
+    /// <summary>Problem categories the corpus uses (corpus/README.md). Anything else in a label is a typo.</summary>
+    private static readonly HashSet<string> KnownProblems =
+    [
+        "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
+        "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog",
+    ];
+
+    private static readonly HashSet<string> SubjectKinds = ["thread", "type", "method", "field", "object", "module"];
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -28,6 +37,42 @@ public sealed class CorpusLabelTests
         Assert.Equal(RuntimeKind.Core, runtime.Kind);
         Assert.True(runtime.Dac is { Verified: true }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Labels_use_known_problems_and_subject_kinds(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var expected = corpusCase.Expected;
+        var tolerated = corpusCase.Tolerated;
+        var all = expected.Concat(tolerated).ToList();
+
+        if (corpusCase.Problem == "none")
+        {
+            Assert.Empty(expected);
+        }
+        else
+        {
+            Assert.Contains(expected, f => f.Problem == corpusCase.Problem);
+        }
+
+        Assert.All(all, f => Assert.Contains(f.Problem, KnownProblems));
+        Assert.All(all.SelectMany(f => f.Subjects), s => Assert.Contains(s.Kind, SubjectKinds));
+        Assert.All(expected, f => Assert.NotEmpty(f.Subjects));
+        Assert.Empty(expected.Select(f => f.Problem).Intersect(tolerated.Select(f => f.Problem)));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Labelled_subjects_exist_in_the_dump(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var dump = corpusCase.Open();
+
+        var subjects = corpusCase.Expected.Concat(corpusCase.Tolerated).SelectMany(f => f.Subjects).Distinct();
+
+        Assert.All(subjects, s => Assert.True(dump.Contains(s), $"{s.Kind} {s.Id} is not in the dump"));
     }
 
     [Theory]
