@@ -115,7 +115,7 @@ jobs:
           $venv = Join-Path $env:RUNNER_TEMP venv
           & ($IsWindows ? 'python' : 'python3') -m venv $venv
           $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
-          & $python -m pip install --disable-pip-version-check --quiet jsonschema==4.26.0
+          & $python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary :all: -r .github/scripts/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
           function Test-Output([string] $schema, [string[]] $documents, [string[]] $options = @()) {
             & $python .github/scripts/validate-json.py $schema @documents @options
