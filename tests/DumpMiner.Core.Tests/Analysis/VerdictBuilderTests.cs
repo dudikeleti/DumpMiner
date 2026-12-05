@@ -38,6 +38,35 @@ public sealed class VerdictBuilderTests
         Assert.Equal("Inconclusive. Best lead: Sentence F2. There is 1 other finding.", verdict.Text);
     }
 
+    [Fact]
+    public void A_diagnosis_also_says_which_problems_the_dump_could_not_decide()
+    {
+        var verdict = VerdictBuilder.Build(
+            [Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)],
+            [Run(RuleOutcome.Found), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)],
+            new HeapState(0.13, false));
+
+        Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
+        Assert.Equal(
+            "Sentence F1. 2 of 3 problems could not be ruled out, because the dump does not hold the whole managed heap, so a heap walk can miss "
+            + "objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_best_lead_also_says_which_problems_the_dump_could_not_decide()
+    {
+        var verdict = VerdictBuilder.Build(
+            [Finding("F1", FindingRole.Cause, Confidence.Medium, Severity.High), Finding("F2", FindingRole.Symptom, Confidence.High, Severity.High)],
+            [Run(RuleOutcome.Found), Run(RuleOutcome.Inconclusive, OutcomeReason.HeapContentsPartial)],
+            new HeapState(0.98, true));
+
+        Assert.Equal(
+            "Inconclusive. Best lead: Sentence F1. There is 1 other finding. 1 of 2 problems could not be ruled out, because the dump lacks the "
+            + "contents of some objects, such as parts of large arrays that were never written.",
+            verdict.Text);
+    }
+
     private static Finding Finding(string id, FindingRole role, Confidence confidence, Severity severity) => new()
     {
         Id = id,
@@ -51,7 +80,7 @@ public sealed class VerdictBuilderTests
         EvidenceIds = [],
     };
 
-    private static RuleRun Run(RuleOutcome outcome) => new()
+    private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null) => new()
     {
         RuleId = "DM0001",
         Title = "t",
@@ -59,6 +88,7 @@ public sealed class VerdictBuilderTests
         Cost = RuleCost.Stacks,
         HelpUri = new Uri("https://example.com"),
         Outcome = outcome,
+        ReasonCode = reason,
         FindingIds = [],
         EvidenceIds = [],
         Subjects = [],

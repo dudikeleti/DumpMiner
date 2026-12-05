@@ -413,6 +413,8 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal((AnalysisStatus.Partial, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
         Assert.Equal(RuleOutcome.Inconclusive, report.Rules[1].Outcome);
+        Assert.EndsWith(" 1 of 2 problems could not be ruled out, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
+            + "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
