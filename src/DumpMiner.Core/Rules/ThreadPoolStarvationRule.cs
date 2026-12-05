@@ -36,6 +36,12 @@ internal sealed class ThreadPoolStarvationRule : IRule
             return new RuledOut(RuleSupport.NoThreadPoolThreads);
         }
 
+        // The queues are objects reached from statics: when a heap walk can miss objects, the count can be short.
+        if (context.HeapShortfall(HeapAccess.Objects) is { } shortfall)
+        {
+            return shortfall;
+        }
+
         if (ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
         {
             return new NotApplicable("The dump does not show the thread pool's queues, as with .NET Framework.");

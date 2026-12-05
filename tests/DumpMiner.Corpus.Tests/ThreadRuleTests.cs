@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 using AnalysisSubject = DumpMiner.Analysis.Subject;
 
@@ -125,6 +127,26 @@ public sealed class ThreadRuleTests
         var queued = Assert.IsType<CounterEvidence>(report.Evidence[starvation.EvidenceIds[0]]);
         Assert.Equal("queued-work-items", queued.Name);
         Assert.InRange(queued.Value, 1, corpusCase.Facts["queuedWorkItems"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Starvation_is_inconclusive_when_a_heap_walk_can_miss_objects(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "sync-over-async")
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
+        DumpSummary partial = session.Summary with { Runtimes = [.. session.Summary.Runtimes.Select(r => r with { ManagedHeapWalkable = false })] };
+        var rule = new ThreadPoolStarvationRule();
+
+        RuleResult result = rule.Evaluate(new RuleContext(new AnalysisState(partial, session.Runtime!, cancellationToken), rule.Descriptor), cancellationToken);
+
+        Assert.Equal(OutcomeReason.HeapNotInDump, Assert.IsType<Inconclusive>(result.Value).Code);
     }
 
     /// <summary>The state and innermost frames of the threads the rules look at, so that a failure on CI shows what the dump holds.</summary>
