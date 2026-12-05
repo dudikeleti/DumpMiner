@@ -78,28 +78,41 @@ public sealed class AnalysisTests
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
     }
 
-    // The runtime writes the exception a thread is throwing even into a minidump, so DM0001 needs no heap.
+    // A rule that reads no heap must reach the same result without it. A rule that does must not rule its problem out
+    // on a dump whose heap it cannot walk: on a minidump it either still finds the problem or says it cannot decide.
     [Theory]
     [MemberData(nameof(Variants))]
-    public void DM0001_reports_the_same_on_a_minidump_as_on_the_full_dump(string id)
+    public void Rules_report_the_same_on_a_minidump_unless_they_read_the_heap(string id)
     {
         var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        var runner = AnalysisRunner.CreateDefault();
 
-        var full = RunDM0001(corpusCase.DumpPath, corpusCase.OpenOptions);
-        var mini = RunDM0001(variant.Path, corpusCase.OpenOptions);
+        var full = Results(runner, corpusCase.DumpPath, corpusCase.OpenOptions);
+        var mini = Results(runner, variant.Path, corpusCase.OpenOptions);
 
-        Assert.Equal(full, mini);
-        Assert.NotEqual(RuleOutcome.Failed, full.Outcome);
+        Assert.All(runner.Rules, rule =>
+        {
+            Assert.NotEqual(RuleOutcome.Failed, full[rule.Id].Outcome);
+            if (rule.HeapAccess == HeapAccess.None)
+            {
+                Assert.Equal(full[rule.Id], mini[rule.Id]);
+            }
+            else
+            {
+                Assert.True(
+                    mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump },
+                    $"{rule.Id} on the minidump: {mini[rule.Id]}");
+            }
+        });
     }
 
-    private static (RuleOutcome Outcome, string Findings) RunDM0001(string dump, DumpOpenOptions options)
+    private static Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Results(AnalysisRunner runner, string dump, DumpOpenOptions options)
     {
-        var report = AnalysisRunner.CreateDefault().Analyze(
-            dump,
-            new AnalysisOptions { Dump = options, RuleIds = new HashSet<string> { "DM0001" } },
-            TestContext.Current.CancellationToken);
-        var findings = report.Findings.Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(s => $"{s.Kind}:{s.Id}"))}]");
-        return (Assert.Single(report.Rules).Outcome, string.Join("; ", findings));
+        var report = runner.Analyze(dump, new AnalysisOptions { Dump = options }, TestContext.Current.CancellationToken);
+        return report.Rules.ToDictionary(
+            r => r.RuleId,
+            r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
+                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(s => $"{s.Kind}:{s.Id}"))}]"))));
     }
 
     [Theory]
