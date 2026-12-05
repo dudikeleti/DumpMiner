@@ -5,4 +5,10 @@
     <File Path="Directory.Packages.props" />
     <File Path="global.json" />
   </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/DumpMiner.Core/DumpMiner.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DumpMiner.Core.Tests/DumpMiner.Core.Tests.csproj" />
+  </Folder>
 </Solution>
