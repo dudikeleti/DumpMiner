@@ -28,8 +28,8 @@ public sealed class HeapRuleTests
         var problems = report.Rules.Select(r => r.Problem).ToHashSet();
         var expected = corpusCase.Expected.Where(f => problems.Contains(f.Problem)).ToList();
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => problems.Contains(f.Problem)).ToList();
-        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.Problem == finding.Problem && label.IsCoveredBy(finding)));
-        Assert.All(expected, label => Assert.Contains(report.Findings, finding => label.Problem == finding.Problem && label.IsCoveredBy(finding)));
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.All(report.Rules, run => Assert.Equal(report.Findings.Any(f => f.RuleId == run.RuleId) ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
         AssertHeapMeasurements(corpusCase.Facts, report);
     }
