@@ -1,0 +1,12 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Rules;
+
+/// <summary>The rules DumpMiner runs by default.</summary>
+internal static class BuiltInRules
+{
+    public static IReadOnlyList<IRule> Create() => [new ExceptionInFlightRule()];
+}
