@@ -422,16 +422,17 @@ internal sealed class CliApp
             }
 
             _output.WriteLine(string.Create(c, $"Threads:       {runtime.Threads}"));
-            _output.WriteLine(string.Create(c, $"Managed heap:  {runtime.ManagedHeapBytes:N0} bytes ({(runtime.IsServerGC == true ? "server" : "workstation")} GC), {InDump(runtime.ManagedHeapCoverage)}"));
+            _output.WriteLine(string.Create(c, $"Managed heap:  {runtime.ManagedHeapBytes:N0} bytes ({(runtime.IsServerGC == true ? "server" : "workstation")} GC), {InDump(runtime.ManagedHeapCoverage, runtime.ManagedHeapWalkable)}"));
         }
     }
 
     /// <summary>Rounds down, so a heap the dump lacks any part of never shows as 100%.</summary>
-    private static string InDump(double? coverage) => coverage switch
+    private static string InDump(double? coverage, bool? walkable) => (coverage, walkable) switch
     {
-        1 => "all of it in the dump",
-        { } share => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump"),
-        null => "not measured",
+        (1, _) => "all of it in the dump",
+        ({ } share, true) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, with every object and reference"),
+        ({ } share, _) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, so a heap walk misses objects"),
+        _ => "not measured",
     };
 
     private static string DescribeDac(DacCandidate? dac) => dac switch

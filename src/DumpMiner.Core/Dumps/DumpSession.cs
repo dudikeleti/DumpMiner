@@ -158,7 +158,7 @@ public sealed class DumpSession : IDisposable
         }
 
         (RuntimeSummary, ClrRuntime?) Failed(RuntimeOpenError error, string message) =>
-            (new RuntimeSummary(kind, version, modulePath, lookup.Dac, lookup.Notes, null, null, null, null, message, error), null);
+            (new RuntimeSummary(kind, version, modulePath, lookup.Dac, lookup.Notes, null, null, null, null, null, message, error), null);
 
         if (lookup.Dac is not { } found)
         {
@@ -192,8 +192,8 @@ public sealed class DumpSession : IDisposable
                 heapBytes += segment.Length;
             }
 
-            double coverage = HeapCoverage.Measure(target.DataReader, runtime.Heap, cancellationToken);
-            var summary = new RuntimeSummary(kind, version, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, coverage, runtime.Heap.IsServer, Error: null, ErrorCode: null);
+            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, cancellationToken);
+            var summary = new RuntimeSummary(kind, version, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);

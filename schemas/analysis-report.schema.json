@@ -174,9 +174,16 @@
                 ]
               },
               "managedHeapCoverage": {
-                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects.",
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
                 "type": [
                   "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out.",
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -240,6 +247,7 @@
               "threads",
               "managedHeapBytes",
               "managedHeapCoverage",
+              "managedHeapWalkable",
               "isServerGC",
               "error",
               "errorCode"

@@ -63,7 +63,10 @@ opened, `errorCode` says why; the codes are listed in
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
 type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
-only a coverage of 1 means a heap walk sees every object.
+only a coverage of 1 means the dump holds every object byte.
+`managedHeapWalkable` says whether a heap walk still sees every object and
+reference: macOS leaves pages a process never wrote out of its dumps, such as
+the unused part of a large byte array, which costs coverage but no object.
 
 ### `rules`
 

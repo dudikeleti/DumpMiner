@@ -130,8 +130,9 @@ jobs:
           $json = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll info $dump --json
           if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
           $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
-          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage)"
+          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
           if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
+          if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
 
       - name: Open a dump on a machine without its runtime
         shell: pwsh

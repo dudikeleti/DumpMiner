@@ -21,13 +21,12 @@ public sealed class HeapCoverageTests
         Assert.True(HeapCoverage.Ratio(ulong.MaxValue - 1, ulong.MaxValue) < 1);
 
     [Fact]
-    public void Probing_counts_the_bytes_of_readable_pages_only()
+    public void Probing_returns_the_unreadable_parts_joined()
     {
-        ReadMemory read = Pages(0x10, 0x12);
-        (ulong, ulong)[] objects = [(0x10 * Page + 0x800, 0x13 * Page + 0x10)];
+        ReadMemory read = Pages(0x10, 0x13);
+        (ulong, ulong)[] objects = [(0x10 * Page + 0x800, 0x13 * Page + 0x10), (0x20 * Page, 0x20 * Page + 0x10)];
 
-        // Half of page 0x10, all of page 0x12; page 0x11 and the start of page 0x13 are missing.
-        Assert.Equal(0x800 + Page, HeapCoverage.HeldByProbing(read, objects, CancellationToken.None));
+        Assert.Equal([(0x11 * Page, 0x13 * Page), (0x20 * Page, 0x20 * Page + 0x10)], HeapCoverage.MissingByProbing(read, objects, CancellationToken.None));
     }
 
     [Fact]
@@ -37,7 +36,7 @@ public sealed class HeapCoverageTests
         (ulong, ulong)[] regions = [(0x10 * Page, 0x13 * Page), (0x11 * Page, 0x14 * Page), (0x12 * Page, 0x12 * Page + 0x10)];
         (ulong, ulong)[] objects = [(0x0F * Page, 0x15 * Page)];
 
-        Assert.Equal(4 * Page, HeapCoverage.HeldInRegions(read, regions, objects, CancellationToken.None));
+        Assert.Equal([(0x0F * Page, 0x10 * Page), (0x14 * Page, 0x15 * Page)], HeapCoverage.MissingFromRegions(read, regions, objects, CancellationToken.None));
     }
 
     [Fact]
@@ -48,7 +47,7 @@ public sealed class HeapCoverageTests
         (ulong, ulong)[] regions = [(0x10 * Page, 0x14 * Page)];
         (ulong, ulong)[] objects = [(0x10 * Page, 0x14 * Page)];
 
-        Assert.Equal(2 * Page, HeapCoverage.HeldInRegions(read, regions, objects, CancellationToken.None));
+        Assert.Equal([(0x12 * Page, 0x14 * Page)], HeapCoverage.MissingFromRegions(read, regions, objects, CancellationToken.None));
     }
 
     [Fact]
@@ -59,10 +58,30 @@ public sealed class HeapCoverageTests
         (ulong, ulong)[] regions = [.. held.Select(p => (p * Page, (p + 1) * Page))];
         (ulong, ulong)[] objects = [(0x10 * Page + 8, 0x15 * Page), (0x1F * Page, 0x22 * Page + 0x100), (0x30 * Page, 0x31 * Page)];
 
-        ulong byProbing = HeapCoverage.HeldByProbing(read, objects, CancellationToken.None);
+        var byProbing = HeapCoverage.MissingByProbing(read, objects, CancellationToken.None);
 
-        Assert.Equal(byProbing, HeapCoverage.HeldInRegions(read, regions, objects, CancellationToken.None));
-        Assert.Equal((2 * Page) - 8 + Page + (2 * Page) + 0x100, byProbing);
+        Assert.Equal(byProbing, HeapCoverage.MissingFromRegions(read, regions, objects, CancellationToken.None));
+        Assert.Equal((2 * Page) + Page + Page, HeapCoverage.Length(byProbing));
+    }
+
+    [Theory]
+    [InlineData(0x2000UL, 0x3000UL, true)] // inside the array's data
+    [InlineData(0x1008UL, 0x2000UL, false)] // covers the array's length
+    [InlineData(0x2000UL, 0x5010UL, false)] // runs into the next object's header
+    public void A_hole_is_walkable_only_inside_the_data_of_one_reference_free_object(ulong start, ulong end, bool walkable)
+    {
+        var array = new HeapObject(0x1000, 0x4000, ReferenceFree: true);
+
+        Assert.Equal(walkable, HeapCoverage.InsideContents((start, end), _ => array, pointerSize: 8));
+    }
+
+    [Fact]
+    public void A_hole_in_an_object_that_holds_references_is_not_walkable()
+    {
+        var array = new HeapObject(0x1000, 0x4000, ReferenceFree: false);
+
+        Assert.False(HeapCoverage.InsideContents((0x2000, 0x3000), _ => array, pointerSize: 8));
+        Assert.False(HeapCoverage.InsideContents((0x2000, 0x3000), _ => null, pointerSize: 8));
     }
 
     private static ReadMemory Pages(params ulong[] readable)

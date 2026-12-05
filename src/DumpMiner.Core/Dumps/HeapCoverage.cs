@@ -10,6 +10,17 @@ namespace DumpMiner.Dumps;
 /// <summary>Reads target memory at <paramref name="address"/> and returns the number of bytes read.</summary>
 internal delegate int ReadMemory(ulong address, Span<byte> buffer);
 
+/// <summary>The object that starts before an address on its segment, or <see langword="null"/> when none can be read.</summary>
+internal delegate HeapObject? ObjectBefore(ulong address);
+
+/// <summary>An object's address, size and whether it holds no references.</summary>
+internal readonly record struct HeapObject(ulong Address, ulong Size, bool ReferenceFree);
+
+/// <summary>What a dump holds of the managed heap.</summary>
+/// <param name="Coverage">Share of the heap's object bytes in the dump; 1 only when it holds them all.</param>
+/// <param name="Walkable">Whether every missing byte is inside the contents of an object that holds no references.</param>
+internal readonly record struct HeapCoverageResult(double Coverage, bool Walkable);
+
 /// <summary>
 /// Measures how much of the managed heap a dump holds. Dumps written without the heap still list every GC segment, so
 /// the segments' size alone makes a heap-less dump look complete.
@@ -18,25 +29,28 @@ internal static class HeapCoverage
 {
     private const ulong PageSize = 0x1000;
 
-    /// <summary>
-    /// Returns the share of the bytes of the heap's object ranges that the dump holds: 1 only when it holds every one,
-    /// and 0 when the runtime lists no objects, which no running process has.
-    /// </summary>
-    public static double Measure(IDataReader reader, ClrHeap heap, CancellationToken cancellationToken)
+    /// <summary>Measures the heap's object ranges. No objects at all, which no running process has, counts as nothing held.</summary>
+    public static HeapCoverageResult Measure(IDataReader reader, ClrHeap heap, CancellationToken cancellationToken)
     {
         (ulong Start, ulong End)[] objects = [.. heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.End)).Where(r => r.End > r.Start)];
-        ulong total = objects.Aggregate(0UL, (sum, r) => sum + (r.End - r.Start));
-        if (total == 0)
+        if (objects.Length == 0)
         {
-            return 0;
+            return new HeapCoverageResult(0, Walkable: false);
         }
 
         // An ELF core's regions are its loaded segments, so they say what the file holds. Other readers' regions may
         // describe the process's whole address space, so their dumps are probed page by page.
-        ulong held = reader is IMemoryRegionReader regions && reader.TargetPlatform == OSPlatform.Linux
-            ? HeldInRegions(reader.Read, regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size)), objects, cancellationToken)
-            : HeldByProbing(reader.Read, objects, cancellationToken);
-        return Ratio(held, total);
+        List<(ulong Start, ulong End)> missing = reader is IMemoryRegionReader regions && reader.TargetPlatform == OSPlatform.Linux
+            ? MissingFromRegions(reader.Read, regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size)), objects, cancellationToken)
+            : MissingByProbing(reader.Read, objects, cancellationToken);
+
+        ObjectBefore objectBefore = address => heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o
+            ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false)
+            : null;
+        ulong total = Length(objects);
+        return new HeapCoverageResult(
+            Ratio(total - Length(missing), total),
+            missing.All(range => InsideContents(range, objectBefore, (ulong)reader.PointerSize)));
     }
 
     /// <summary>A share that is 1 only when nothing is missing, however large the heap.</summary>
@@ -44,35 +58,53 @@ internal static class HeapCoverage
         held >= total ? 1 : Math.Min((double)held / total, Math.BitDecrement(1.0));
 
     /// <summary>
-    /// Counts the bytes of <paramref name="objects"/> inside <paramref name="regions"/>. A truncated dump still lists the
-    /// regions it lost, so each overlap counts only when its first and last bytes can be read; otherwise its pages are probed.
+    /// Whether <paramref name="missing"/> lies past the header of one object that holds no references, so a heap walk
+    /// can step over it and no reference is lost. macOS dumps leave out pages a process never touched, such as the
+    /// unwritten part of a large byte array.
     /// </summary>
-    internal static ulong HeldInRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
+    internal static bool InsideContents((ulong Start, ulong End) missing, ObjectBefore objectBefore, ulong pointerSize) =>
+        objectBefore(missing.Start) is { ReferenceFree: true } o
+        && missing.Start >= o.Address + (2 * pointerSize)
+        && missing.End <= o.Address + o.Size;
+
+    /// <summary>
+    /// Returns the parts of <paramref name="objects"/> outside <paramref name="regions"/>. A truncated dump still lists the
+    /// regions it lost, so an overlap counts as held only when its first and last bytes can be read; otherwise it is probed.
+    /// </summary>
+    internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
     {
         List<(ulong Start, ulong End)> merged = Merge(regions);
-        ulong held = 0;
-        foreach (var range in objects.OrderBy(r => r.Start))
+        var missing = new List<(ulong Start, ulong End)>();
+        foreach (var (start, end) in objects.OrderBy(r => r.Start))
         {
-            foreach (var region in merged)
+            ulong next = start;
+            foreach (var region in merged.Where(r => r.End > start && r.Start < end))
             {
-                ulong start = Math.Max(range.Start, region.Start), end = Math.Min(range.End, region.End);
-                if (start >= end)
+                cancellationToken.ThrowIfCancellationRequested();
+                ulong from = Math.Max(start, region.Start), to = Math.Min(end, region.End);
+                Add(missing, next, from);
+                if (!Readable(read, from) || !Readable(read, to - 1))
                 {
-                    continue;
+                    foreach (var (a, b) in MissingByProbing(read, [(from, to)], cancellationToken))
+                    {
+                        Add(missing, a, b);
+                    }
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                held += Readable(read, start) && Readable(read, end - 1) ? end - start : HeldByProbing(read, [(start, end)], cancellationToken);
+                next = to;
             }
+
+            Add(missing, next, end);
         }
 
-        return held;
+        return missing;
     }
 
-    /// <summary>Counts the bytes of <paramref name="objects"/> on pages the dump can read.</summary>
-    internal static ulong HeldByProbing(ReadMemory read, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
+    /// <summary>Returns the parts of <paramref name="objects"/> on pages the dump cannot read.</summary>
+    internal static List<(ulong Start, ulong End)> MissingByProbing(ReadMemory read, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
     {
-        ulong held = 0, pages = 0;
+        var missing = new List<(ulong Start, ulong End)>();
+        ulong pages = 0;
         foreach (var (start, end) in objects)
         {
             for (ulong page = start & ~(PageSize - 1); page < end; page += PageSize)
@@ -82,15 +114,36 @@ internal static class HeapCoverage
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                ulong from = Math.Max(page, start), to = Math.Min(page + PageSize, end);
-                if (Readable(read, from))
+                ulong from = Math.Max(page, start);
+                if (!Readable(read, from))
                 {
-                    held += to - from;
+                    Add(missing, from, Math.Min(page + PageSize, end));
                 }
             }
         }
 
-        return held;
+        return missing;
+    }
+
+    internal static ulong Length(IEnumerable<(ulong Start, ulong End)> ranges) =>
+        ranges.Aggregate(0UL, (sum, r) => sum + (r.End - r.Start));
+
+    /// <summary>Adds a range, joining it to the last one when they touch.</summary>
+    private static void Add(List<(ulong Start, ulong End)> ranges, ulong start, ulong end)
+    {
+        if (start >= end)
+        {
+            return;
+        }
+
+        if (ranges.Count > 0 && ranges[^1].End == start)
+        {
+            ranges[^1] = (ranges[^1].Start, end);
+        }
+        else
+        {
+            ranges.Add((start, end));
+        }
     }
 
     private static bool Readable(ReadMemory read, ulong address)
