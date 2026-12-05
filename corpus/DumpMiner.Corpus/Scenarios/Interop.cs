@@ -20,3 +20,17 @@ internal sealed class NativeHandleWrapper
         }
     }
 }
+
+internal sealed class SlowHandleWrapper
+{
+    private static int s_finalized;
+
+    public static int Finalized => Volatile.Read(ref s_finalized);
+
+    ~SlowHandleWrapper()
+    {
+        // Slow, not blocked: every release takes a while, then returns.
+        Thread.Sleep(20);
+        Interlocked.Increment(ref s_finalized);
+    }
+}

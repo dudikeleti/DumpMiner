@@ -21,6 +21,14 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
+| `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
+| `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
+| `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+
+Traps look like a problem to a careless rule but are not one: `busy-lock` is not
+a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
+blocked finalizer. A rule that fires on them is wrong, and the evaluation counts
+it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
 and .NET 11), so every problem is captured on each supported runtime.
@@ -36,7 +44,7 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 14 heap dumps, about 1.5 GB.
+`list` prints the scenarios. A full run writes 20 heap dumps, about 2.3 GB.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
@@ -55,23 +63,58 @@ artifacts/corpus/
   ...
 ```
 
-`labels.json` (schema version 1):
+`labels.json` (schema version 2):
 
 | Field | Meaning |
 |---|---|
 | `case` | `<scenario>.<target framework>` |
-| `scenario` | `name`, `title`, `description`, and `problem` (`none` for control cases) |
+| `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
+| `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
+| `tolerated` | findings that are true of the dump but not required, in the same form |
 | `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`), `os`, `architecture` |
 | `runtime` | `targetFramework` and the exact runtime `version` |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
 
+A finding matches an expected or tolerated entry when it has the same `problem`
+and names every listed subject; it may name more. A finding that matches neither
+is a false positive, including a finding with the right problem but the wrong
+threads or types. Reporting a tolerated finding is correct but not required.
+
+Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
+
+| Kind | Id |
+|---|---|
+| `thread` | managed thread ID, as a string |
+| `type` | full type name, for example `System.Byte[]` |
+| `method` | `Namespace.Type.Method`, without a signature |
+| `field` | `Namespace.Type.Field` |
+
+Problem categories:
+
+| Problem | Meaning |
+|---|---|
+| `unhandled-exception` | an exception nobody caught terminated the process |
+| `exception-in-flight` | a thread was throwing an exception when the dump was taken |
+| `deadlock` | threads wait for each other's locks in a cycle |
+| `lock-contention` | threads wait for a lock another thread holds, without a cycle |
+| `sync-over-async` | threads block synchronously on asynchronous work |
+| `thread-pool-starvation` | queued work waits because pool threads are blocked |
+| `memory-leak` | objects the program is done with stay reachable |
+| `memory-growth` | a collection grows without a bound |
+| `large-retention` | a root keeps a large amount of memory alive |
+| `blocked-finalizer` | the finalizer thread waits forever, so finalizable objects are never released |
+| `finalizer-backlog` | many objects wait in the finalization queue |
+
 ## Checking the labels
 
 The labels are only useful if they are true. `tests/DumpMiner.Corpus.Tests`
 opens every generated dump with ClrMD and checks each fact directly, for example
-that the two deadlocked threads really wait for each other's locks. CI generates
-the corpus and runs these checks on Linux, Windows and macOS.
+that the two deadlocked threads really wait for each other's locks, that the
+owner of the busy lock waits for no lock, and that the slow finalizer has
+finalized objects. It also checks that every labelled subject exists in the dump
+and that every problem is one of the categories above. CI generates the corpus
+and runs these checks on Linux, Windows and macOS.
 
 ```shell
 DUMPMINER_CORPUS=artifacts/corpus dotnet test --project tests/DumpMiner.Corpus.Tests
@@ -84,7 +127,8 @@ Without `DUMPMINER_CORPUS` the checks are reported as skipped.
 1. Add a class deriving from `Scenario` under `DumpMiner.Corpus/Scenarios/`, and
    put the types that appear in the dump in their own namespace so they are easy
    to recognise.
-2. Return the facts that are only known at run time from `Arrange`.
+2. Return the facts that are only known at run time from `Arrange`, and build
+   the `Expected` and `Tolerated` findings from them.
 3. Register it in `ScenarioCatalog`.
 4. Add a check for its facts in `CorpusLabelTests`. A scenario without a check
    fails the tests.
