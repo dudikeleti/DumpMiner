@@ -3,12 +3,13 @@
   <!--
     One executable is both the generator (`generate`) and the host of every scenario (`scenario <name>`).
     It targets each runtime the corpus covers; `generate` starts the scenario under each target framework.
+    The .NET Framework build only hosts the scenarios that compile there; the generator runs on .NET.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
     <TargetFramework />
-    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;net48</TargetFrameworks>
     <RootNamespace>DumpMiner.Corpus</RootNamespace>
     <Description>Generates memory dumps of synthetic .NET programs whose problem is known, with labels that describe it.</Description>
     <IsPackable>false</IsPackable>
@@ -17,9 +18,30 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
-  <ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <LangVersion>latest</LangVersion>
+    <!--
+      64-bit like the other builds. The runtime identifier is set explicitly because the SDK infers one for
+      .NET Framework executables on Windows only, which would make the lock file differ between operating systems.
+    -->
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
     <PackageReference Include="System.CommandLine" />
+    <Compile Remove="NetFramework/**" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <!-- Referenced explicitly so that restore resolves the same packages with or without an installed targeting pack. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" />
+    <Compile Remove="@(Compile)" />
+    <Compile Include="ExpectedFinding.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
+    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs" />
   </ItemGroup>
 
 </Project>

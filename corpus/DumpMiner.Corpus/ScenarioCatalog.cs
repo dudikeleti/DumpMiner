@@ -9,6 +9,10 @@ namespace DumpMiner.Corpus;
 internal static class ScenarioCatalog
 {
     public static IReadOnlyList<Scenario> All { get; } =
+#if NETFRAMEWORK
+        // The .NET Framework build hosts only the scenarios whose code compiles there.
+        [DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads];
+#else
     [
         new IdleScenario(),
         new UnhandledExceptionScenario(),
@@ -32,6 +36,18 @@ internal static class ScenarioCatalog
         new SubscribedWidgetsScenario(),
         new LargeHeapScenario(),
     ];
+#endif
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
+
+    /// <summary>Writes one line per scenario: its name, then its title.</summary>
+    public static int WriteList(TextWriter writer)
+    {
+        foreach (var scenario in All)
+        {
+            writer.WriteLine($"{scenario.Name,-24} {scenario.Title}");
+        }
+
+        return 0;
+    }
 }

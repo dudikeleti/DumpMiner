@@ -31,11 +31,11 @@ public sealed class CorpusLabelTests
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var summary = DumpInspector.Summarize(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var summary = DumpInspector.Summarize(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
 
         var runtime = Assert.Single(summary.Runtimes);
         Assert.Null(runtime.Error);
-        Assert.Equal(RuntimeKind.Core, runtime.Kind);
+        Assert.Equal(corpusCase.IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core, runtime.Kind);
         Assert.True(runtime.Dac is { Verification: DacVerification.BuildIdentity }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
     }

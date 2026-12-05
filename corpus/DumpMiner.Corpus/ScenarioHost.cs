@@ -1,6 +1,10 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+#if NETFRAMEWORK
+using System.Diagnostics;
+#endif
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -35,10 +39,30 @@ internal static class ScenarioHost
 
     private static JsonObject Envelope(JsonObject facts) => new()
     {
-        ["pid"] = Environment.ProcessId,
-        ["runtimeVersion"] = Environment.Version.ToString(),
+        ["pid"] = ProcessId(),
+        ["runtimeVersion"] = RuntimeVersion(),
+        ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
         ["facts"] = facts.DeepClone(),
     };
+
+#if NETFRAMEWORK
+    private static int ProcessId()
+    {
+        using var self = Process.GetCurrentProcess();
+        return self.Id;
+    }
+
+    /// <summary>The file version of mscorlib, such as 4.8.9363.0; <see cref="Environment.Version"/> is 4.0.30319.42000 on every 4.x release.</summary>
+    private static string RuntimeVersion()
+    {
+        var file = FileVersionInfo.GetVersionInfo(typeof(object).Assembly.Location);
+        return $"{file.FileMajorPart}.{file.FileMinorPart}.{file.FileBuildPart}.{file.FilePrivatePart}";
+    }
+#else
+    private static int ProcessId() => Environment.ProcessId;
+
+    private static string RuntimeVersion() => Environment.Version.ToString();
+#endif
 
     private static void Send(string marker, JsonObject payload)
     {

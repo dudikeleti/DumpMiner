@@ -36,13 +36,7 @@ generate.SetAction(parse => Generator.Run(
     Console.Error));
 
 var list = new Command("list", "List the scenarios.");
-list.SetAction(_ =>
-{
-    foreach (var scenario in ScenarioCatalog.All)
-    {
-        Console.WriteLine($"{scenario.Name,-24} {scenario.Title}");
-    }
-});
+list.SetAction(_ => ScenarioCatalog.WriteList(Console.Out));
 
 var nameArgument = new Argument<string>("name");
 var run = new Command("scenario", "Run one scenario in this process (used by generate).") { nameArgument };

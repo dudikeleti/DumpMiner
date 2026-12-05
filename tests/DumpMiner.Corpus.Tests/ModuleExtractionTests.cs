@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Text.Json.Nodes;
@@ -17,8 +18,6 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class ModuleExtractionTests : IDisposable
 {
-    private const string Application = "DumpMiner.Corpus.dll";
-
     private readonly string _output = Directory.CreateTempSubdirectory("dumpminer-extract-").FullName;
     private readonly string _cache = Directory.CreateTempSubdirectory("dumpminer-cache-").FullName;
 
@@ -40,6 +39,8 @@ public sealed class ModuleExtractionTests : IDisposable
         Assert.NotNull(session.Runtime);
         var extractor = new ModuleExtractor(session);
 
+        // On .NET Framework the scenarios run in an executable, not a library.
+        string applicationName = corpusCase.IsNetFramework ? "DumpMiner.Corpus.exe" : "DumpMiner.Corpus.dll";
         var results = new List<string>();
         ModuleExtraction? application = null;
         foreach (DumpModule module in extractor.Modules)
@@ -48,15 +49,16 @@ public sealed class ModuleExtractionTests : IDisposable
             Assert.True(extraction.IsComplete, $"{module.Name} at {module.ImageBase}: {string.Join(" ", extraction.Notes)}");
 
             string comparison = "not compared with";
-            if (extraction.OutputPath is { } written && module.Path is { } original && SameBuild(original, written))
+            if (extraction.OutputPath is { } written && module.Path is { } original && SameBuild(original, written)
+                && (extraction.Source != ModuleFileSource.Dump || IsILOnly(original)))
             {
-                AssertSameFile(original, written, extraction.SignatureOmitted);
+                AssertSameFile(original, written, extraction.SignatureOmitted, LoadedAt(module));
                 comparison = "equal to";
             }
 
             results.Add($"{module.Name}: {extraction.Source}, {comparison} the file on disk");
 
-            if (module is { Name: Application, InRuntimeList: true })
+            if (module.Name == applicationName && module.InRuntimeList)
             {
                 application = extraction;
             }
@@ -84,11 +86,13 @@ public sealed class ModuleExtractionTests : IDisposable
     private static void AssertDumpPagesMatchTheFile(DumpSession session, DumpModule module)
     {
         ReadMemory read = session.Target.DataReader.Read;
-        ulong imageBase = ulong.Parse(module.ImageBase.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        ulong imageBase = LoadedAt(module);
         RebuiltImage image = PeImageRebuilder.Rebuild(read, imageBase);
         byte[] expected = File.ReadAllBytes(module.Path!);
         PEHeaders headers = Headers(module.Path!);
         Assert.Equal(expected.Length, image.File.Length);
+        byte[] present = new byte[1];
+        AcceptRelocation(expected, headers, imageBase, image.File, offset => AddressOf(headers, image.Layout, imageBase, offset) is { } at && read(at, present) == 1);
 
         int compared = 0;
         Span<byte> one = stackalloc byte[1];
@@ -141,27 +145,112 @@ public sealed class ModuleExtractionTests : IDisposable
         return expected.CoffHeader.TimeDateStamp == actual.CoffHeader.TimeDateStamp && expected.PEHeader!.SizeOfImage == actual.PEHeader!.SizeOfImage;
     }
 
+    // An image with native code (a native DLL, or an NGEN or ReadyToRun image) runs that code, which writes its data
+    // sections and import cells, so its memory is no longer the file. IL-only images are only read.
+    private static bool IsILOnly(string path) => Headers(path).CorHeader is { } cor && cor.Flags.HasFlag(CorFlags.ILOnly);
+
     private static PEHeaders Headers(string path)
     {
         using var reader = new PEReader(File.OpenRead(path));
         return reader.PEHeaders;
     }
 
-    private static void AssertSameFile(string original, string written, bool signatureOmitted)
+    private static void AssertSameFile(string original, string written, bool signatureOmitted, ulong loadedAt)
     {
         byte[] expected = File.ReadAllBytes(original);
         byte[] actual = File.ReadAllBytes(written);
+        PEHeaders headers = Headers(original);
         if (signatureOmitted)
         {
-            DirectoryEntry certificates = Headers(original).PEHeader!.CertificateTableDirectory;
+            DirectoryEntry certificates = headers.PEHeader!.CertificateTableDirectory;
             Assert.Equal(expected.Length, certificates.RelativeVirtualAddress + certificates.Size);
             Assert.InRange(actual.Length, certificates.RelativeVirtualAddress - 7, certificates.RelativeVirtualAddress);
             expected = expected[..actual.Length];
+        }
+
+        if (expected.Length == actual.Length)
+        {
+            AcceptRelocation(expected, headers, loadedAt, actual, _ => true);
         }
 
         int same = expected.AsSpan().CommonPrefixLength(actual);
         Assert.True(
             same == expected.Length && same == actual.Length,
             $"{written} differs from {original} at offset {same} (sizes {actual.Length} and {expected.Length}).");
+    }
+
+    private static ulong LoadedAt(DumpModule module) => ulong.Parse(module.ImageBase.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Windows can load an image away from its preferred base, and then rewrites the header's ImageBase and every slot
+    /// that the image's base relocations name. Where <paramref name="actual"/> holds such a byte (and
+    /// <paramref name="inDump"/> says the dump had it), each of those values must be the file's, or the file's moved by
+    /// exactly the distance between the two bases; <paramref name="expected"/> then takes the actual value, so the
+    /// byte comparison that follows checks everything else.
+    /// A 64-bit process also converts the headers of a 32-bit IL-only image, such as an AnyCPU assembly, to PE32+.
+    /// Those headers are then taken as they are, and only the sections are compared.
+    /// </summary>
+    private static void AcceptRelocation(byte[] expected, PEHeaders headers, ulong loadedAt, byte[] actual, Func<int, bool> inDump)
+    {
+        PEHeader pe = headers.PEHeader!;
+        bool wide = pe.Magic == PEMagic.PE32Plus;
+        int magic = headers.PEHeaderStartOffset;
+        bool converted = !wide && inDump(magic) && BinaryPrimitives.ReadUInt16LittleEndian(actual.AsSpan(magic)) == (ushort)PEMagic.PE32Plus;
+        if (converted)
+        {
+            Assert.True(headers.CorHeader is { Flags: var flags } && flags.HasFlag(CorFlags.ILOnly), "Only IL-only images have their headers converted to PE32+.");
+            actual.AsSpan(0, pe.SizeOfHeaders).CopyTo(expected);
+        }
+
+        if (loadedAt == pe.ImageBase)
+        {
+            return;
+        }
+
+        ulong delta = loadedAt - pe.ImageBase;
+        if (!converted)
+        {
+            Accept(headers.PEHeaderStartOffset + (wide ? 24 : 28), wide ? 8 : 4);
+        }
+
+        if (pe.BaseRelocationTableDirectory.Size <= 0 || !headers.TryGetDirectoryOffset(pe.BaseRelocationTableDirectory, out int block))
+        {
+            return;
+        }
+
+        int end = block + pe.BaseRelocationTableDirectory.Size;
+        while (block + 8 <= end)
+        {
+            int pageRva = BinaryPrimitives.ReadInt32LittleEndian(expected.AsSpan(block));
+            int blockSize = BinaryPrimitives.ReadInt32LittleEndian(expected.AsSpan(block + 4));
+            Assert.InRange(blockSize, 8, end - block);
+            for (int entry = block + 8; entry + 2 <= block + blockSize; entry += 2)
+            {
+                ushort value = BinaryPrimitives.ReadUInt16LittleEndian(expected.AsSpan(entry));
+                int size = (value >> 12) switch { 10 => 8, 3 => 4, _ => 0 };
+                int section = headers.GetContainingSectionIndex(pageRva + (value & 0xFFF));
+                if (size > 0 && section >= 0)
+                {
+                    SectionHeader header = headers.SectionHeaders[section];
+                    Accept(pageRva + (value & 0xFFF) - header.VirtualAddress + header.PointerToRawData, size);
+                }
+            }
+
+            block += blockSize;
+        }
+
+        void Accept(int offset, int size)
+        {
+            if (offset + size > expected.Length || !inDump(offset))
+            {
+                return;
+            }
+
+            ulong file = size == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(expected.AsSpan(offset)) : BinaryPrimitives.ReadUInt32LittleEndian(expected.AsSpan(offset));
+            ulong loaded = size == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(actual.AsSpan(offset)) : BinaryPrimitives.ReadUInt32LittleEndian(actual.AsSpan(offset));
+            ulong moved = size == 8 ? file + delta : (uint)(file + delta);
+            Assert.True(loaded == file || loaded == moved, $"At offset {offset}: {loaded:x} is neither the file's {file:x} nor that moved to the load address ({moved:x}).");
+            actual.AsSpan(offset, size).CopyTo(expected.AsSpan(offset));
+        }
     }
 }

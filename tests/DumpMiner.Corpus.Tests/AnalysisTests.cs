@@ -19,7 +19,10 @@ public sealed class AnalysisTests
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions },
+            TestContext.Current.CancellationToken);
 
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
@@ -36,7 +39,10 @@ public sealed class AnalysisTests
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001" } }, TestContext.Current.CancellationToken);
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0001" } },
+            TestContext.Current.CancellationToken);
 
         RuleRun run = Assert.Single(report.Rules);
         var expected = corpusCase.Expected.Where(f => f.Problem == "exception-in-flight").ToList();
