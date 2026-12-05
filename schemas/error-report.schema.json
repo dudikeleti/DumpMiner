@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/error-report.schema.json",
+  "title": "DumpMiner error report",
+  "description": "Why a command could not run, written instead of its JSON output.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.1"
+    },
+    "error": {
+      "description": "The error.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "What went wrong, for programs to act on.",
+          "oneOf": [
+            {
+              "const": "invalid-arguments",
+              "description": "The command line is not valid: an unknown option, a missing argument or a malformed value."
+            },
+            {
+              "const": "dump-not-found",
+              "description": "The dump file does not exist."
+            },
+            {
+              "const": "dump-unreadable",
+              "description": "The dump file could not be read: it is not a dump, or it is damaged or inaccessible."
+            },
+            {
+              "const": "dac-not-found",
+              "description": "The DAC file given on the command line does not exist."
+            },
+            {
+              "const": "unknown-rule",
+              "description": "A rule ID given on the command line is not a rule of this version."
+            },
+            {
+              "const": "output-not-writable",
+              "description": "The output file could not be written, or it is the dump or the DAC."
+            },
+            {
+              "const": "cancelled",
+              "description": "The command was cancelled before it had a result."
+            },
+            {
+              "const": "internal-error",
+              "description": "DumpMiner failed unexpectedly. This is a bug; the message says where."
+            }
+          ]
+        },
+        "message": {
+          "description": "What went wrong, as a sentence.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "What to do about it; null when there is no advice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "hint"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "error"
+  ]
+}

@@ -1,0 +1,109 @@
+# Command-line tool
+
+`dumpminer` analyses a dump and writes the result for people (Markdown) or for
+programs (JSON, SARIF). Every command runs without prompts, so scripts, CI jobs
+and AI agents can call it directly.
+
+```shell
+dumpminer analyze crash.dmp                 # Markdown report on standard output
+dumpminer analyze crash.dmp --json          # the analysis report as JSON
+dumpminer analyze crash.dmp --format sarif --output crash.sarif
+dumpminer rules --json                      # the rules this version runs
+dumpminer schema                            # the JSON Schema of the report
+```
+
+## Commands
+
+### `analyze <dump>`
+
+Runs the analysis rules on the dump and writes the report: the verdict, each
+finding with its evidence, and the outcome of every rule, including the
+problems it ruled out.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json\|sarif` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json`. |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be the dump or the DAC. |
+| `--rule <id>` | Run only this rule. Repeat the option to run several: `--rule DM0001 --rule DM0002`. Default: all rules. |
+| `--max-cost stacks\|heap` | `stacks` runs only the rules that read thread stacks, which is fast on any dump; `heap` (default) also runs the rules that walk the heap. |
+| `--dac <file>` | The DAC library to use instead of searching for one. |
+| `--no-verify-dac-signature` | Do not check the DAC signature on Windows. Use it only for dumps from a trusted source. |
+
+The JSON report is described in [The analysis report](analysis-report.md). The
+SARIF report follows SARIF 2.1.0: findings are `fail` results, ruled-out and
+not-applicable rules are `pass` and `notApplicable` results, and rules that
+failed, were skipped or were cancelled are tool notifications. The role,
+confidence and subjects of a finding are in its `properties`.
+
+Ctrl+C cancels the analysis. The report is still written: the rules that did not
+finish are marked `cancelled`, and the exit code is 1. If the dump is still being
+opened, there is no report yet, and the command ends with the error `cancelled`.
+A second Ctrl+C ends the process at once.
+
+A badly damaged dump can crash the process inside the .NET runtime's data access
+library (DAC), which DumpMiner cannot catch. The exit code is then the operating
+system's code for a crash, and nothing is written to standard output.
+
+Reports contain absolute paths on the machine that ran the analysis (the dump,
+the runtime module, the DAC), which can include a user name. Review a report
+before you attach it to an issue or share it.
+
+### `info <dump>`
+
+Shows the dump's operating system and architecture and the .NET runtimes in it,
+and checks that a matching DAC is available on this machine. `--json` writes the
+same data as the `dump` property of the analysis report
+([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
+
+### `rules`
+
+Lists the rules of this version. `--json` writes them with their descriptions
+and message templates ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json)).
+
+### `schema [analysis-report|rule-catalog|dump-info|error-report]`
+
+Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
+is installed. Default: `analysis-report`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The command ran and its result is complete. Findings do not change the exit code. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, or the analysis was cancelled. The report (status `partial` or `failed`) says which. |
+| 2 | The command could not run: invalid arguments, or a dump, DAC or output file that cannot be used. |
+| 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
+
+## Errors
+
+Error messages go to standard error, and nothing else goes to standard output.
+When the output format is JSON or SARIF (`--json`, `--format json`,
+`--format sarif`),
+an error is also written to standard output as JSON
+([`error-report.schema.json`](../schemas/error-report.schema.json)), so a
+program that expects JSON always gets it:
+
+```json
+{
+  "schemaVersion": "0.1",
+  "error": {
+    "code": "unknown-rule",
+    "message": "There is no rule DM0999.",
+    "hint": "Run dumpminer rules to list the rules."
+  }
+}
+```
+
+| `code` | Meaning |
+|---|---|
+| `invalid-arguments` | An unknown option, a missing argument or a malformed value. |
+| `dump-not-found` | The dump file does not exist. |
+| `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. |
+| `dac-not-found` | The file given with `--dac` does not exist. |
+| `unknown-rule` | A rule given with `--rule` does not exist in this version. |
+| `output-not-writable` | The file given with `--output` cannot be written, or it is the dump or the DAC. |
+| `cancelled` | The command was cancelled before it had a result. Exit code 1. |
+| `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
+
+New codes may be added; treat an unknown code as a generic failure.

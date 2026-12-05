@@ -67,15 +67,16 @@ Requirements: the .NET 11 SDK (the exact version is pinned in
 ```shell
 dotnet build
 dotnet test
-dotnet run --project src/DumpMiner.Cli -- info path/to/dump
+dotnet run --project src/DumpMiner.Cli -- analyze path/to/dump
 ```
 
 To generate the labelled dump corpus used by the tests, see
 [corpus/README.md](corpus/README.md).
 
-`info` is the only command so far. It shows the dump's operating system and
-architecture and the .NET runtimes in it, and checks that a matching DAC is
-available on this machine.
+`analyze` writes a report in Markdown, JSON or SARIF. So far it runs one rule,
+[DM0001](docs/rules/DM0001.md), which proves the pipeline from dump to report.
+The [command-line documentation](docs/cli.md) lists every command, exit code and
+output format.
 
 ## Contributing
 

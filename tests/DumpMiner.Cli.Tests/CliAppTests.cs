@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
+using DumpMiner.Analysis;
 using DumpMiner.Cli;
 
 namespace DumpMiner.Tests.Cli;
@@ -71,19 +73,176 @@ public sealed class CliAppTests
     }
 
     [Fact]
-    public void Help_lists_the_info_command()
+    public void Help_lists_the_commands()
     {
         var (exitCode, output, _) = Run("--help");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.Contains("info", output, StringComparison.Ordinal);
+        Assert.All(["analyze", "info", "rules", "schema"], command => Assert.Contains(command, output, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(ErrorCode.DumpNotFound, "analyze", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "analyze", "missing.dmp", "--format", "sarif")]
+    [InlineData(ErrorCode.DumpNotFound, "info", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.UnknownRule, "analyze", "--rule", "DM0001", "--rule", "dm0999", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.InvalidArguments, "analyze", "missing.dmp", "--json", "--bogus")]
+    [InlineData(ErrorCode.InvalidArguments, "rules", "--json", "--bogus")]
+    [InlineData(ErrorCode.InvalidArguments, "analyze", "--format", "json")]
+    public void With_json_output_an_error_is_json_too(ErrorCode code, params string[] args)
+    {
+        var (exitCode, output, error) = Run(args);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        ErrorReport report = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!;
+        Assert.Equal((AnalysisReport.CurrentSchemaVersion, code), (report.SchemaVersion, report.Error.Code));
+        Assert.Contains(report.Error.Message, error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("analyze", "missing.dmp")]
+    [InlineData("analyze")]
+    [InlineData("analyze", "missing.dmp", "--bogus")]
+    [InlineData("analyze", "missing.dmp", "--format", "markdown", "--bogus")]
+    [InlineData("info", "missing.dmp", "--bogus")]
+    [InlineData("rules", "--bogus")]
+    public void Without_json_output_an_error_goes_only_to_standard_error(params string[] args)
+    {
+        var (exitCode, output, error) = Run(args);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Empty(output);
+        Assert.NotEmpty(error);
+    }
+
+    [Fact]
+    public void Rule_option_does_not_take_the_dump_path()
+    {
+        var (_, output, _) = Run("analyze", "--rule", "DM0001", "missing.dmp", "--json");
+
+        Assert.Equal(ErrorCode.DumpNotFound, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+    }
+
+    [Fact]
+    public void Missing_dac_is_reported_as_json()
+    {
+        string dump = Path.GetTempFileName();
+        try
+        {
+            var (exitCode, output, _) = Run("analyze", dump, "--dac", dump + ".missing", "--json");
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Equal(ErrorCode.DacNotFound, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+        }
+        finally
+        {
+            File.Delete(dump);
+        }
+    }
+
+    [Fact]
+    public void Output_cannot_overwrite_the_dump()
+    {
+        string dump = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(dump, "the dump");
+
+            var (exitCode, output, _) = Run("analyze", dump, "--output", dump, "--json");
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Equal(ErrorCode.OutputNotWritable, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+            Assert.Equal("the dump", File.ReadAllText(dump));
+        }
+        finally
+        {
+            File.Delete(dump);
+        }
+    }
+
+    [Fact]
+    public void Unreadable_dump_is_reported_for_analysis()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "not a dump");
+
+            var (exitCode, output, _) = Run("analyze", path, "--json");
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Equal(ErrorCode.DumpUnreadable, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Unexpected_failure_is_an_internal_error()
+    {
+        using var error = new StringWriter();
+
+        int exitCode = CliApp.Run(["rules"], new FailingWriter(), error, TestContext.Current.CancellationToken);
+
+        Assert.Equal(CliApp.InternalError, exitCode);
+        Assert.Contains("DumpMiner failed unexpectedly: IOException: The pipe is closed.", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unknown_format_is_a_usage_error()
+    {
+        var (exitCode, _, _) = Run("analyze", "x.dmp", "--format", "html");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+    }
+
+    [Fact]
+    public void Rules_lists_the_built_in_rules_as_json()
+    {
+        var (exitCode, output, _) = Run("rules", "--json");
+
+        Assert.Equal(CliApp.Success, exitCode);
+        RuleCatalog catalog = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.RuleCatalog)!;
+        RuleInfo rule = Assert.Single(catalog.Rules, r => r.Id == "DM0001");
+        Assert.Equal(("exception-in-flight", RuleCost.Stacks), (rule.Problem, rule.Cost));
+    }
+
+    [Fact]
+    public void Rules_lists_the_built_in_rules_as_text()
+    {
+        var (exitCode, output, _) = Run("rules");
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains("DM0001  Exception in flight (exception-in-flight, cost: stacks)", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("analysis-report")]
+    [InlineData("rule-catalog")]
+    [InlineData("dump-info")]
+    [InlineData("error-report")]
+    public void Schema_writes_the_embedded_schema(params string[] name)
+    {
+        var (exitCode, output, _) = Run(["schema", .. name]);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        using var reader = new StreamReader(PublishedSchema.All.Single(s => s.Name == (name.Length == 0 ? "analysis-report" : name[0])).Open());
+        Assert.Equal(reader.ReadToEnd(), output);
     }
 
     private static (int ExitCode, string Output, string Error) Run(params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        int exitCode = CliApp.Run(args, output, error);
+        int exitCode = CliApp.Run(args, output, error, TestContext.Current.CancellationToken);
         return (exitCode, output.ToString(), error.ToString());
+    }
+
+    private sealed class FailingWriter : StringWriter
+    {
+        public override void WriteLine(string? value) => throw new IOException("The pipe is closed.");
     }
 }
