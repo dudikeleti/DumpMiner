@@ -175,6 +175,37 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         return Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name?.Contains(stateMachine, StringComparison.Ordinal) == true);
     }
 
+    /// <summary>The distinct types of the objects that hold a reference to an object of <paramref name="typeName"/>.</summary>
+    public IReadOnlyCollection<ClrType> ReferrerTypes(string typeName)
+    {
+        var targets = Objects(typeName).Select(o => o.Address).ToHashSet();
+        return Heap.EnumerateObjects()
+            .Where(o => o.IsValid && o.EnumerateReferences().Any(r => targets.Contains(r.Address)))
+            .Select(o => o.Type!)
+            .DistinctBy(t => t.MethodTable)
+            .ToList();
+    }
+
+    public static bool IsDelegate(ClrType type) =>
+        type.BaseType is { } baseType && (baseType.Name == "System.MulticastDelegate" || IsDelegate(baseType));
+
+    /// <summary>
+    /// The number of methods a delegate calls. A multicast delegate keeps its invocation list in <c>_invocationList</c> and
+    /// the count in <c>_invocationCount</c> up to .NET 10, and in <c>_helperObject</c> and <c>_extraData</c> from .NET 11.
+    /// </summary>
+    public static long InvocationCount(ClrObject @delegate)
+    {
+        if (@delegate.IsNull)
+        {
+            return 0;
+        }
+
+        var (list, count) = @delegate.Type!.GetFieldByName("_invocationList") is null
+            ? ("_helperObject", "_extraData")
+            : ("_invocationList", "_invocationCount");
+        return @delegate.ReadObjectField(list).IsArray ? @delegate.ReadField<nint>(count) : 1;
+    }
+
     public ClrType? Type(string fullName) =>
         Runtime.EnumerateModules().Select(m => m.GetTypeByName(fullName)).FirstOrDefault(t => t is not null);
 
@@ -186,7 +217,9 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     {
         "thread" => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
         "type" => Type(subject.Id) is not null || Objects(subject.Id).Any(),
-        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
+        // The runtime's method list can miss a method that is on a stack (seen for a finalizer in a Windows .NET 10 dump).
+        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
+                    Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)),
         "field" => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
                    (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
         _ => false,
@@ -245,7 +278,8 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
     }
 
-    private static (string Type, string Member) SplitMember(string id)
+    /// <summary>Splits <c>Namespace.Type.Member</c> into the type and the member name.</summary>
+    public static (string Type, string Member) SplitMember(string id)
     {
         int dot = id.LastIndexOf('.');
         return (id[..dot], id[(dot + 1)..]);
