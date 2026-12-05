@@ -10,6 +10,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../schemas/analysis-report.schema.json" LogicalName="DumpMiner.analysis-report.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="DumpMiner.Core.Tests" />
   </ItemGroup>
 
