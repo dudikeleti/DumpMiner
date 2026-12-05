@@ -41,6 +41,30 @@ public sealed class EvaluatorTests
     }
 
     [Fact]
+    public void Tolerated_labels_count_toward_the_recall_of_a_rule_but_not_of_its_problem()
+    {
+        using var corpus = new TempCorpus();
+        var cases = new[]
+        {
+            corpus.Add(Labels("deadlock.net11.0", [Expect("deadlock", Cycle)], [Expect("lock-contention", Subject.Type("Shop.Account"))])),
+            corpus.Add(Labels("busy-lock.net11.0", [], [Expect("lock-contention", Subject.Type("Shop.Warehouse"))])),
+        };
+        var reports = new Dictionary<string, AnalysisReport>
+        {
+            ["deadlock.net11.0"] = Report([Rule("DM0011", "lock-contention", RuleOutcome.RuledOut)], []),
+            ["busy-lock.net11.0"] = Report(
+                [Rule("DM0011", "lock-contention")],
+                [Finding("F1", "DM0011", "lock-contention", Subject.Type("Shop.Warehouse"))]),
+        };
+
+        var report = Evaluator.Evaluate(cases, (c, _) => reports[c.Labels.Case], Tool, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new Ratio(1, 2), Assert.Single(report.Rules).Accuracy.Recall);
+        Assert.Equal(new Ratio(0, 0), Assert.Single(report.Problems, p => p.Problem == "lock-contention").Accuracy.Recall);
+        Assert.Equal(new Ratio(0, 1), report.Overall.Recall);
+    }
+
+    [Fact]
     public void Problem_without_a_rule_is_reported_as_uncovered()
     {
         using var corpus = new TempCorpus();
