@@ -10,8 +10,9 @@ namespace DumpMiner.Reporting;
 
 /// <summary>
 /// Writes a report as SARIF 2.1.0, for tools that collect static-analysis results. Findings are <c>fail</c>
-/// results; ruled-out and not-applicable rules are <c>pass</c> and <c>notApplicable</c> results; failed,
-/// skipped and cancelled rules are tool notifications. Role, confidence and subjects are result properties.
+/// results; ruled-out, not-applicable and inconclusive rules are <c>pass</c>, <c>notApplicable</c> and <c>open</c>
+/// results; failed, skipped and cancelled rules are tool notifications. Role, confidence, subjects and the reason
+/// code of a rule that was skipped or inconclusive are properties.
 /// </summary>
 public static class SarifReportWriter
 {
@@ -146,6 +147,7 @@ public static class SarifReportWriter
             json.WriteString("level", level);
             WriteMessage(json, "message", $"{run.RuleId} {AnalysisJsonContext.Wire(run.Outcome)}: {run.Message}");
             WriteRuleReference(json, "associatedRule", run.RuleId, ruleIndex);
+            WriteReasonCode(json, run);
             json.WriteEndObject();
         }
 
@@ -202,6 +204,7 @@ public static class SarifReportWriter
             {
                 RuleOutcome.RuledOut => "pass",
                 RuleOutcome.NotApplicable => "notApplicable",
+                RuleOutcome.Inconclusive => "open",
                 _ => null,
             };
             if (kind is null)
@@ -215,10 +218,21 @@ public static class SarifReportWriter
             json.WriteString("kind", kind);
             json.WriteString("level", "none");
             WriteMessage(json, "message", run.Message ?? run.Title);
+            WriteReasonCode(json, run);
             json.WriteEndObject();
         }
 
         json.WriteEndArray();
+    }
+
+    private static void WriteReasonCode(Utf8JsonWriter json, RuleRun run)
+    {
+        if (run.ReasonCode is { } code)
+        {
+            json.WriteStartObject("properties");
+            json.WriteString("reasonCode", AnalysisJsonContext.Wire(code));
+            json.WriteEndObject();
+        }
     }
 
     private static void WriteStacks(Utf8JsonWriter json, Finding finding, IReadOnlyDictionary<string, Evidence> evidence)

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Globalization;
 using DumpMiner.Dumps;
 
@@ -17,17 +18,31 @@ internal static class VerdictBuilder
         return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = $"The dump could not be analysed: {reason}.", FindingIds = [] };
     }
 
-    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs)
+    public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, HeapState heap)
     {
         if (findings.Count == 0)
         {
             int ruledOut = runs.Count(r => r.Outcome == RuleOutcome.RuledOut);
-            int notChecked = runs.Count(r => r.Outcome is not (RuleOutcome.RuledOut or RuleOutcome.Found));
-            string text = notChecked > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"No known problem was found. Ruled out {ruledOut} of {runs.Count} problems; {notChecked} not checked.")
-                : string.Create(CultureInfo.InvariantCulture, $"No known problem was found. Ruled out {ruledOut} of {runs.Count} problems.");
+            int undecided = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
+            int notChecked = runs.Count(r => r.Outcome is not (RuleOutcome.RuledOut or RuleOutcome.Found or RuleOutcome.Inconclusive));
+            string tally = notChecked > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems; {notChecked} not checked.")
+                : string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems.");
+            if (undecided == 0)
+            {
+                return new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally}", FindingIds = [] };
+            }
 
-            return new Verdict { Kind = VerdictKind.NoFindings, Text = text, FindingIds = [] };
+            // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall.
+            OutcomeReason shortfall = runs.First(r => r.Outcome == RuleOutcome.Inconclusive).ReasonCode
+                ?? throw new UnreachableException("The runner gives every inconclusive rule a reason.");
+            string remedy = heap.Remedy(shortfall) is { } sentence ? $" {sentence}" : string.Empty;
+            return new Verdict
+            {
+                Kind = VerdictKind.Inconclusive,
+                Text = string.Create(CultureInfo.InvariantCulture, $"Inconclusive. No known problem was found, but {undecided} of {runs.Count} problems could not be ruled out, because {heap.Explain(shortfall)}. {tally}{remedy}"),
+                FindingIds = [],
+            };
         }
 
         Finding best = findings

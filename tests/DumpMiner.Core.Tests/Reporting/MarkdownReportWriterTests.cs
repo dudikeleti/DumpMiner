@@ -18,7 +18,9 @@ public sealed class MarkdownReportWriterTests
         Assert.Contains("### F1. ", markdown, StringComparison.Ordinal);
         Assert.Contains("### F2. ", markdown, StringComparison.Ordinal);
         Assert.Contains("It contributes to F1.", markdown, StringComparison.Ordinal);
-        Assert.Equal(7, markdown.Split('\n').Count(l => l.StartsWith("| [DM900", StringComparison.Ordinal)));
+        Assert.Equal(8, markdown.Split('\n').Count(l => l.StartsWith("| [DM900", StringComparison.Ordinal)));
+        Assert.Contains("| inconclusive | The dump lacks the contents of some objects. |", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Runtime: .NET 11.0.0, opened; managed heap 1,048,576 bytes, all of it in the dump", markdown, StringComparison.Ordinal);
         Assert.Contains("| ruled out | The finalizer thread is idle. |", markdown, StringComparison.Ordinal);
     }
 

@@ -16,6 +16,7 @@ internal sealed class SyncOverAsyncRule : IRule
         Title = "Sync over async",
         Problem = "sync-over-async",
         Cost = RuleCost.Stacks,
+        HeapAccess = HeapAccess.None,
         Description =
             "Reports thread-pool threads that block until a task completes, with Task.Wait, Task.Result or "
             + "GetAwaiter().GetResult(), instead of awaiting it. Each one is lost to the pool until its task completes, "

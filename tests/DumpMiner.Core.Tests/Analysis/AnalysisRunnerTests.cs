@@ -9,7 +9,7 @@ namespace DumpMiner.Tests.Analysis;
 
 public sealed class AnalysisRunnerTests
 {
-    private static readonly DumpSummary Dump = new("/dumps/app.dmp", DumpOS.Linux, "X64", []);
+    private static readonly DumpSummary Dump = WithHeap(1, true);
 
     [Fact]
     public void Runs_cheaper_rules_first_then_by_id()
@@ -56,7 +56,7 @@ public sealed class AnalysisRunnerTests
         var updates = Run([FakeRule.RulingOut("DM0001"), heap, unselected], new AnalysisOptions { MaxCost = RuleCost.Stacks, RuleIds = new HashSet<string> { "DM0001", "DM0002" } }, TestContext.Current.CancellationToken);
         var report = Completed(updates);
 
-        Assert.Equal([("DM0001", RuleOutcome.RuledOut), ("DM0002", RuleOutcome.Skipped)], report.Rules.Select(r => (r.RuleId, r.Outcome)));
+        Assert.Equal([("DM0001", RuleOutcome.RuledOut, null), ("DM0002", RuleOutcome.Skipped, OutcomeReason.CostLimit)], report.Rules.Select(r => (r.RuleId, r.Outcome, r.ReasonCode)));
         Assert.Equal(0, heap.Calls + unselected.Calls);
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         Assert.Equal(RuleCost.Stacks, Assert.Single(updates.Select(u => u.Value).OfType<StageCompleted>()).Cost);
@@ -249,7 +249,8 @@ public sealed class AnalysisRunnerTests
         Assert.Equal(AnalysisStatus.Failed, report.Status);
         Assert.Equal(VerdictKind.NotAnalyzed, report.Verdict.Kind);
         Assert.Equal("The dump could not be analysed: no .NET runtime in it could be opened (No DAC was found).", report.Verdict.Text);
-        Assert.Equal(RuleOutcome.Skipped, Assert.Single(report.Rules).Outcome);
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal((RuleOutcome.Skipped, OutcomeReason.NoRuntime), (run.Outcome, run.ReasonCode));
     }
 
     [Fact]
@@ -309,6 +310,136 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal("Problem with thread 4.", created!.Message.Text);
         Assert.Equal(("DM0001", "fake-problem"), (created.RuleId, created.Problem));
+    }
+
+    [Theory]
+    [InlineData(1.0, true, HeapAccess.Contents, RuleOutcome.RuledOut, null)]
+    [InlineData(0.98, true, HeapAccess.Objects, RuleOutcome.RuledOut, null)]
+    [InlineData(0.98, true, HeapAccess.Contents, RuleOutcome.Inconclusive, OutcomeReason.HeapContentsPartial)]
+    [InlineData(0.13, false, HeapAccess.Objects, RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)]
+    [InlineData(0.13, false, HeapAccess.None, RuleOutcome.RuledOut, null)]
+    [InlineData(null, null, HeapAccess.Objects, RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump)]
+    public void Ruling_out_needs_the_heap_data_the_rule_reads(double? coverage, bool? walkable, HeapAccess access, RuleOutcome outcome, OutcomeReason? reason)
+    {
+        var report = AnalyzeWithHeap(coverage, walkable, FakeRule.RulingOut("DM0001", heapAccess: access));
+
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal((outcome, reason), (run.Outcome, run.ReasonCode));
+        Assert.Equal(reason is null ? AnalysisStatus.Complete : AnalysisStatus.Partial, report.Status);
+    }
+
+    [Fact]
+    public void A_dump_without_the_heap_turns_ruled_out_into_an_inconclusive_verdict()
+    {
+        var report = AnalyzeWithHeap(0.13, false, FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.Objects), FakeRule.RulingOut("DM0002"));
+
+        RuleRun run = report.Rules[1];
+        Assert.Equal(
+            "Not here. This does not rule the problem out, because the dump does not hold the whole managed heap, so a heap walk can miss objects.",
+            run.Message);
+        Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
+        Assert.Empty(report.Verdict.FindingIds);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 2 problems could not be ruled out, because the dump does not hold the whole managed heap, "
+            + "so a heap walk can miss objects. Ruled out 1 of 2 problems. To check them, capture a dump that includes the heap, such as "
+            + "with dotnet-dump collect --type Full or procdump -ma.",
+            report.Verdict.Text);
+    }
+
+    [Fact]
+    public void A_dump_written_during_a_garbage_collection_is_inconclusive_and_asks_for_another_dump()
+    {
+        var report = AnalyzeWithHeap(1, false, FakeRule.RulingOut("DM0001", RuleCost.Heap));
+
+        Assert.Equal(OutcomeReason.HeapNotInDump, Assert.Single(report.Rules).ReasonCode);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 1 problems could not be ruled out, because the dump was written during a garbage "
+            + "collection, so a heap walk can miss objects. Ruled out 0 of 1 problems. To check them, capture the dump again.",
+            report.Verdict.Text);
+    }
+
+    [Fact]
+    public void Missing_object_contents_give_no_advice_to_capture_again()
+    {
+        var report = AnalyzeWithHeap(0.98, true, FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.Contents));
+
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 1 problems could not be ruled out, because the dump lacks the contents of some objects, "
+            + "such as parts of large arrays that were never written. Ruled out 0 of 1 problems.",
+            report.Verdict.Text);
+    }
+
+    [Fact]
+    public void Findings_stand_whatever_the_dump_holds()
+    {
+        var report = AnalyzeWithHeap(0.13, false, FakeRule.Finding("DM0001", heapAccess: HeapAccess.Contents));
+
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules).Outcome);
+        Assert.Equal((AnalysisStatus.Complete, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
+    }
+
+    [Fact]
+    public void A_rule_can_stop_early_when_the_dump_lacks_what_it_reads()
+    {
+        Inconclusive? onWalkable = null;
+        var rule = new FakeRule("DM0001", RuleCost.Heap, (context, _) =>
+        {
+            onWalkable = context.HeapShortfall(HeapAccess.Objects);
+            return context.HeapShortfall(HeapAccess.Contents) ?? throw new InvalidOperationException("The heap is partial.");
+        });
+
+        var report = AnalyzeWithHeap(0.98, true, rule);
+
+        Assert.Null(onWalkable);
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.HeapContentsPartial), (run.Outcome, run.ReasonCode));
+        Assert.Equal("The dump lacks the contents of some objects, such as parts of large arrays that were never written.", run.Message);
+    }
+
+    [Fact]
+    public void A_rule_that_needs_objects_stops_early_on_a_heap_that_is_not_walkable()
+    {
+        var report = AnalyzeWithHeap(0.13, false, new FakeRule("DM0001", RuleCost.Heap, (context, _) => context.HeapShortfall(HeapAccess.Objects) ?? throw new InvalidOperationException("The heap is partial.")));
+
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), (run.Outcome, run.ReasonCode));
+        Assert.Equal("The dump does not hold the whole managed heap, so a heap walk can miss objects.", run.Message);
+    }
+
+    [Fact]
+    public void Findings_with_an_inconclusive_rule_keep_their_verdict_and_make_the_report_partial()
+    {
+        var report = AnalyzeWithHeap(0.13, false, FakeRule.Finding("DM0001"), FakeRule.RulingOut("DM0002", RuleCost.Heap));
+
+        Assert.Equal((AnalysisStatus.Partial, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
+        Assert.Equal(RuleOutcome.Inconclusive, report.Rules[1].Outcome);
+    }
+
+    [Fact]
+    public void A_problem_that_cannot_occur_stays_not_applicable_without_the_heap()
+    {
+        var report = AnalyzeWithHeap(0, false, new FakeRule("DM0001", RuleCost.Heap, (_, _) => new NotApplicable("No cache type.")));
+
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal((RuleOutcome.NotApplicable, null), (run.Outcome, run.ReasonCode));
+    }
+
+    [Fact]
+    public void A_rule_that_walks_the_heap_must_declare_heap_access()
+    {
+        var exception = Assert.Throws<ArgumentException>(() => new AnalysisRunner([FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.None)]));
+
+        Assert.StartsWith("DM0001 walks the heap", exception.Message, StringComparison.Ordinal);
+    }
+
+    private static DumpSummary WithHeap(double? coverage, bool? walkable) =>
+        new("/dumps/app.dmp", DumpOS.Linux, "X64", [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "libcoreclr.so", null, [], 3, 1 << 20, coverage, walkable, false, null, null)]);
+
+    private static AnalysisReport AnalyzeWithHeap(double? coverage, bool? walkable, params IRule[] rules)
+    {
+        var dump = WithHeap(coverage, walkable);
+        var state = new AnalysisState(dump, runtime: null!, TestContext.Current.CancellationToken);
+        return Completed(new AnalysisRunner(rules).Execute(dump, state, new AnalysisOptions(), TimeProvider.System.GetTimestamp(), 0, TestContext.Current.CancellationToken));
     }
 
     private static Finding NewFinding(RuleContext context) =>

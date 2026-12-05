@@ -19,6 +19,7 @@ internal sealed class AnalysisState
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
     {
         Dump = dump;
+        HeapState = HeapState.Of(dump);
         Runtime = runtime;
         _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
@@ -26,6 +27,8 @@ internal sealed class AnalysisState
     }
 
     public DumpSummary Dump { get; }
+
+    public HeapState HeapState { get; }
 
     public ClrRuntime Runtime { get; }
 

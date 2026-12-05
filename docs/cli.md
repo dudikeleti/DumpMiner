@@ -32,10 +32,12 @@ problems it ruled out.
 | `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
 
 The JSON report is described in [The analysis report](analysis-report.md). The
-SARIF report follows SARIF 2.1.0: findings are `fail` results, ruled-out and
-not-applicable rules are `pass` and `notApplicable` results, and rules that
-failed, were skipped or were cancelled are tool notifications. The role,
-confidence and subjects of a finding are in its `properties`.
+SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
+not-applicable and inconclusive rules are `pass`, `notApplicable` and `open`
+results; and rules that failed, were skipped or were cancelled are tool
+notifications. The role, confidence and subjects of a finding are in its
+`properties`, and so is the `reasonCode` of a rule that was skipped or
+inconclusive.
 
 Ctrl+C cancels the analysis. The report is still written: the rules that did not
 finish are marked `cancelled`, and the exit code is 1. If the dump is still being
@@ -86,7 +88,7 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, or the analysis was cancelled. The report (status `partial` or `failed`) says which. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, or the analysis was cancelled. The report (status `partial` or `failed`) says which. |
 | 2 | The command could not run: invalid arguments, or a dump, DAC or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
