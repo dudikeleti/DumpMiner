@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DumpMiner.Corpus.Scenarios;
 using Microsoft.Diagnostics.NETCore.Client;
 
 namespace DumpMiner.Corpus;
@@ -23,10 +25,17 @@ internal static class Generator
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // labels are never embedded in HTML
     };
 
-    public static int Run(DirectoryInfo output, string[] scenarioNames, string[] frameworks, TimeSpan timeout, TextWriter log, TextWriter error)
+    public static int Run(
+        DirectoryInfo output,
+        string[] scenarioNames,
+        string[] frameworks,
+        double heapGigabytes,
+        TimeSpan timeout,
+        TextWriter log,
+        TextWriter error)
     {
         var scenarios = new List<Scenario>();
-        foreach (string name in scenarioNames.Length == 0 ? ScenarioCatalog.All.Select(s => s.Name) : scenarioNames)
+        foreach (string name in scenarioNames.Length == 0 ? ScenarioCatalog.All.Where(s => !s.OnDemand).Select(s => s.Name) : scenarioNames)
         {
             if (ScenarioCatalog.Find(name) is not { } scenario)
             {
@@ -62,7 +71,7 @@ internal static class Generator
                 var stopwatch = Stopwatch.StartNew();
                 try
                 {
-                    var labels = Generate(scenario, framework, available[framework], directory, timeout);
+                    var labels = Generate(scenario, framework, available[framework], directory, heapGigabytes, timeout);
                     labels["case"] = caseId;
                     File.WriteAllText(Path.Combine(directory.FullName, LabelsFileName), labels.ToJsonString(Indented) + Environment.NewLine);
                     long size = new FileInfo(Path.Combine(directory.FullName, DumpFileName)).Length;
@@ -79,7 +88,13 @@ internal static class Generator
         return failures == 0 ? 0 : 1;
     }
 
-    private static JsonObject Generate(Scenario scenario, string framework, string assemblyPath, DirectoryInfo directory, TimeSpan timeout)
+    private static JsonObject Generate(
+        Scenario scenario,
+        string framework,
+        string assemblyPath,
+        DirectoryInfo directory,
+        double heapGigabytes,
+        TimeSpan timeout)
     {
         string dumpPath = Path.Combine(directory.FullName, DumpFileName);
         var start = new ProcessStartInfo(DotnetHost())
@@ -91,6 +106,7 @@ internal static class Generator
         start.ArgumentList.Add(assemblyPath);
         start.ArgumentList.Add("scenario");
         start.ArgumentList.Add(scenario.Name);
+        start.Environment[LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture);
         if (scenario.Trigger == DumpTrigger.Crash)
         {
             // Ask the runtime to write a dump (with heap) when the process crashes.

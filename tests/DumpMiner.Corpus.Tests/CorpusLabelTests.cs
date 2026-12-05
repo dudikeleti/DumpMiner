@@ -131,17 +131,22 @@ public sealed class CorpusLabelTests
                 }
 
             case "deadlock" or "deadlock-three-way" or "threading-lock-deadlock":
+                AssertDeadlock(dump, facts);
+                break;
+
+            case "large-heap":
                 {
-                    string lockType = facts["lockType"]!.GetValue<string>();
-                    string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
-                    var threads = facts["threads"]!.AsArray().Select(t => dump.Thread(t!["managedThreadId"]!.GetValue<int>())).ToList();
-                    Assert.All(threads, t => Assert.Contains(blockingMethod, OpenDump.Frames(t)));
+                    AssertDeadlock(dump, facts["deadlock"]!.AsObject());
 
-                    for (int i = 0; i < threads.Count; i++)
-                    {
-                        AssertWaitsFor(dump, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
-                    }
-
+                    // Checked without walking the heap, which takes minutes at this size.
+                    ClrObject entries = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
+                    Assert.Equal(facts["entryCount"]!.GetValue<int>(), entries.ReadField<int>("_size"));
+                    Assert.Equal(
+                        facts["entryType"]!.GetValue<string>(),
+                        entries.ReadObjectField("_items").AsArray().GetObjectValue(0).Type?.Name);
+                    long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
+                    long requested = facts["heapBytesRequested"]!.GetValue<long>();
+                    Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
                     break;
                 }
 
@@ -285,6 +290,20 @@ public sealed class CorpusLabelTests
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
+        }
+    }
+
+    /// <summary>Asserts that the labelled threads wait for each other's locks in the labelled order, each for the next.</summary>
+    private static void AssertDeadlock(OpenDump dump, JsonObject facts)
+    {
+        string lockType = facts["lockType"]!.GetValue<string>();
+        string blockingMethod = facts["blockingMethod"]!.GetValue<string>();
+        var threads = facts["threads"]!.AsArray().Select(t => dump.Thread(t!["managedThreadId"]!.GetValue<int>())).ToList();
+        Assert.All(threads, t => Assert.Contains(blockingMethod, OpenDump.Frames(t)));
+
+        for (int i = 0; i < threads.Count; i++)
+        {
+            AssertWaitsFor(dump, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
         }
     }
 
