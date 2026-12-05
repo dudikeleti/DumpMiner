@@ -17,7 +17,7 @@ internal sealed class ExceptionInFlightRule : IRule
         Title = "Exception in flight",
         Problem = "exception-in-flight",
         Cost = RuleCost.Stacks,
-        HeapAccess = HeapAccess.Objects,
+        HeapAccess = HeapAccess.None,
         Description =
             "Reports managed exceptions that a thread was throwing when the dump was taken. In a crash dump this is "
             + "usually the exception that ended the process. In a dump taken while the process was running, the "

@@ -155,7 +155,8 @@ runtime in `dump.runtimes` records what the dump holds:
   when it holds the whole heap.
 
 Each rule declares what it must read before it can rule its problem out (its
-`heapAccess` in the rule catalog): `none`, `objects` (which objects exist, their
+`heapAccess` in the rule catalog): `none` (runtime state, thread stacks and the
+exception each thread is throwing), `objects` (which objects exist, their
 types, sizes and references; needs a walkable heap) or `contents` (also string
 text and the elements of arrays of values; needs coverage 1). When the dump does
 not hold it, a rule that finds nothing is `inconclusive`, never `ruled-out`. A

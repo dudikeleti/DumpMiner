@@ -6,7 +6,7 @@ that walk the heap, so a first verdict is available early.
 
 | ID | Rule | Problem | Cost | Heap access |
 |---|---|---|---|---|
-| [DM0001](DM0001.md) | Exception in flight | `exception-in-flight` | stacks | objects |
+| [DM0001](DM0001.md) | Exception in flight | `exception-in-flight` | stacks | none |
 | [DM0002](DM0002.md) | Unhandled exception | `unhandled-exception` | stacks | none |
 | [DM0003](DM0003.md) | Deadlock | `deadlock` | stacks | objects |
 | [DM0004](DM0004.md) | Lock contention | `lock-contention` | stacks | objects |
@@ -22,7 +22,8 @@ A rule implements `IRule`. Its `RuleDescriptor` gives a new ID, the one problem
 it detects, a message template, its cost, and its heap access: what it must read
 before it can rule its problem out.
 
-- `none`: runtime state and thread stacks only.
+- `none`: runtime state, thread stacks and the exception each thread is
+  throwing, which the runtime writes even into mini and triage dumps.
 - `objects`: which objects exist, their types, sizes and references, and the
   fields of objects that hold references.
 - `contents`: also string text and the elements of arrays of values.
