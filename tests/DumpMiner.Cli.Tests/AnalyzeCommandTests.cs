@@ -32,7 +32,7 @@ public sealed class AnalyzeCommandTests
             Assert.Empty(output);
             Assert.Contains("Report written to", error, StringComparison.Ordinal);
             AnalysisReport report = JsonSerializer.Deserialize(File.ReadAllText(file), AnalysisJsonContext.Default.AnalysisReport)!;
-            Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules).Outcome);
+            Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0002").Outcome);
         }
         finally
         {

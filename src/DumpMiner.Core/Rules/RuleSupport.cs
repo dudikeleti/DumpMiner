@@ -1,0 +1,75 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Rules;
+
+/// <summary>Wording and evidence that several built-in rules share, so they cite and name things the same way.</summary>
+internal static class RuleSupport
+{
+    public const string NoThreadPoolThreads = "The process has no thread-pool threads.";
+
+    /// <summary>The thread-pool worker and I/O completion threads.</summary>
+    public static List<ThreadActivity> ThreadPoolThreads(this RuleContext context) =>
+        [.. context.Stacks.Activities.Where(a => a.IsThreadPoolThread)];
+
+    /// <summary>The methods that made the blocking calls of <paramref name="threads"/>, each once.</summary>
+    public static IEnumerable<Subject> CallerSubjects(this RuleContext context, IEnumerable<ClrThread> threads) =>
+        threads.Select(t => context.Stacks.ActivityOf(t)?.Caller).OfType<ClrMethod>().Select(m => Subject.Method(ClrMapping.MethodName(m))).Distinct();
+
+    /// <summary>Links each of <paramref name="causes"/> to the finding it causes.</summary>
+    public static IEnumerable<CausalLink> LinkTo(this IEnumerable<Finding> causes, Finding effect) =>
+        causes.Select(c => new CausalLink { From = c.Id, To = effect.Id, Relation = CausalRelation.Causes });
+
+    /// <summary>Adds the stack group of a live thread and returns its evidence ID; null for a thread that is not alive.</summary>
+    public static string? AddStackOf(this RuleContext context, ClrThread thread) =>
+        context.Stacks.GroupOf(thread) is { } group ? context.AddEvidence(group) : null;
+
+    /// <summary>Adds the stack groups of threads, each once, in the order of the threads.</summary>
+    public static List<string> AddStacksOf(this RuleContext context, IEnumerable<ClrThread> threads) =>
+        [.. threads.Select(context.AddStackOf).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as
+    /// <c>ThrowHelper.ThrowArgumentException</c> does not hide the code that failed; the first managed frame when all are
+    /// in the core library.
+    /// </summary>
+    public static Frame? ThrowingFrame(ExceptionDetail exception)
+    {
+        Frame? first = null;
+        foreach (Frame frame in exception.Frames)
+        {
+            if (frame.Kind != FrameKind.Managed)
+            {
+                continue;
+            }
+
+            if (!ClrMapping.IsCoreLibrary(frame.Module))
+            {
+                return frame;
+            }
+
+            first ??= frame;
+        }
+
+        return first;
+    }
+
+    /// <summary>The managed thread ID as message text.</summary>
+    public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Joins items as a sentence does: "4", "4 and 5", "4, 5 and 6".</summary>
+    public static string List(IReadOnlyList<string> items) => items switch
+    {
+        [] => "",
+        [var only] => only,
+        _ => $"{string.Join(", ", items.Take(items.Count - 1))} and {items[^1]}",
+    };
+
+    /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
+    public static string Count(long count, string singular, string plural) =>
+        string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? singular : plural)}");
+}

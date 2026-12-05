@@ -1,0 +1,82 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Rules;
+
+/// <summary>DM0004: many threads wait for the same lock.</summary>
+internal sealed class LockContentionRule : IRule
+{
+    /// <summary>
+    /// Fewest waiters reported. A hot lock often has a waiter or two at any moment; a queue of three or more at the
+    /// instant of the dump is rarely chance.
+    /// </summary>
+    internal const int MinWaiters = 3;
+
+    public RuleDescriptor Descriptor { get; } = new()
+    {
+        Id = "DM0004",
+        Title = "Lock contention",
+        Problem = "lock-contention",
+        Cost = RuleCost.Stacks,
+        Description =
+            "Reports a Monitor or System.Threading.Lock held by a live thread that three or more threads wait for at "
+            + "once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
+            + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
+            + "and waiters confirms it.",
+        MessageFormat = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}."),
+    };
+
+    public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+    {
+        LockTable locks = context.Locks;
+        HashSet<ContendedLock> deadlocked = [.. locks.Deadlocks.SelectMany(d => d.Locks)];
+        List<Finding> findings = [];
+        foreach (ContendedLock contended in locks.Locks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (contended.Waiters.Count < MinWaiters || contended.Owner is null || deadlocked.Contains(contended))
+            {
+                continue;
+            }
+
+            string tableId = context.AddEvidence(new LockTableEvidence
+            {
+                Title = $"Lock on {contended.LockObject.Type}",
+                Locks = [contended.ToEntry()],
+            });
+            ClrThread owner = contended.Owner!;
+            List<Subject> subjects = [Subject.Type(contended.LockObject.Type), Subject.Thread(owner.ManagedThreadId)];
+            subjects.AddRange(context.CallerSubjects([owner, .. contended.Waiters]));
+            List<string> ownerStack = context.AddStacksOf([owner]);
+            List<string> evidenceIds = [tableId, .. ownerStack];
+            evidenceIds.AddRange(context.AddStacksOf(contended.Waiters).Except(evidenceIds));
+
+            findings.Add(context.CreateFinding(
+                FindingRole.Cause,
+                Severity.Medium,
+                Confidence.Medium,
+                arguments:
+                [
+                    new MessageArgument { Text = RuleSupport.Count(contended.Waiters.Count, "thread", "threads"), EvidenceId = tableId },
+                    new MessageArgument { Text = contended.LockObject.Type, EvidenceId = tableId },
+                    new MessageArgument { Text = RuleSupport.Id(owner), EvidenceId = ownerStack is [var ownerStackId] ? ownerStackId : tableId },
+                ],
+                subjects: subjects,
+                evidenceIds: evidenceIds));
+        }
+
+        if (findings.Count > 0)
+        {
+            return new Detected(findings);
+        }
+
+        int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).DefaultIfEmpty(0).Max();
+        return new RuledOut(most == 0
+            ? "No thread waits for a lock held by a live thread outside a deadlock."
+            : $"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.");
+    }
+}
