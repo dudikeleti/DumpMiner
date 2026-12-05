@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an analysis, a rule, or an improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to find out from a dump, and what makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What DumpMiner should do. For a new analysis rule, describe the symptom, how to detect it, and what evidence would prove it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other tools or commands you use for this today (for example SOS commands).
