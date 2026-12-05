@@ -1,0 +1,40 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.CommandLine;
+using DumpMiner.Corpus;
+
+var outOption = new Option<DirectoryInfo>("--out") { Description = "Folder to write the corpus to.", Required = true };
+var scenarioOption = new Option<string[]>("--scenario") { Description = "Scenarios to generate (default: all).", AllowMultipleArgumentsPerToken = true };
+var frameworkOption = new Option<string[]>("--framework")
+{
+    Description = "Target frameworks to run the scenarios on (default: every framework this tool was built for).",
+    AllowMultipleArgumentsPerToken = true,
+};
+var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wait for each scenario.", DefaultValueFactory = _ => 120 };
+
+var generate = new Command("generate", "Run scenarios, dump them and write labels.") { outOption, scenarioOption, frameworkOption, timeoutOption };
+generate.SetAction(parse => Generator.Run(
+    parse.GetRequiredValue(outOption),
+    parse.GetValue(scenarioOption) ?? [],
+    parse.GetValue(frameworkOption) ?? [],
+    TimeSpan.FromSeconds(parse.GetValue(timeoutOption)),
+    Console.Out,
+    Console.Error));
+
+var list = new Command("list", "List the scenarios.");
+list.SetAction(_ =>
+{
+    foreach (var scenario in ScenarioCatalog.All)
+    {
+        Console.WriteLine($"{scenario.Name,-24} {scenario.Title}");
+    }
+});
+
+var nameArgument = new Argument<string>("name");
+var run = new Command("scenario", "Run one scenario in this process (used by generate).") { nameArgument };
+run.Hidden = true;
+run.SetAction(parse => ScenarioHost.Run(parse.GetRequiredValue(nameArgument)));
+
+var root = new RootCommand("Generates a labelled corpus of .NET memory dumps for testing DumpMiner.") { generate, list, run };
+return root.Parse(args).Invoke();

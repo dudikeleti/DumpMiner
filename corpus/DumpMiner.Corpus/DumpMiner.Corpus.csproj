@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    One executable is both the generator (`generate`) and the host of every scenario (`scenario <name>`).
+    It targets each runtime the corpus covers; `generate` starts the scenario under each target framework.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
+    <TargetFramework />
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <RootNamespace>DumpMiner.Corpus</RootNamespace>
+    <Description>Generates memory dumps of synthetic .NET programs whose problem is known, with labels that describe it.</Description>
+    <IsPackable>false</IsPackable>
+    <!-- Scenarios intentionally block, deadlock, leak and crash. -->
+    <NoWarn>$(NoWarn);CA1001;CA1031;CA1063;CA1816;CA1821;CA2201;CA5394</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+
+</Project>

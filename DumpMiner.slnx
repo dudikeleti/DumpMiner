@@ -5,6 +5,9 @@
     <File Path="Directory.Packages.props" />
     <File Path="global.json" />
   </Folder>
+  <Folder Name="/corpus/">
+    <Project Path="corpus/DumpMiner.Corpus/DumpMiner.Corpus.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
     <Project Path="src/DumpMiner.Core/DumpMiner.Core.csproj" />

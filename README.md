@@ -67,6 +67,9 @@ dotnet test
 dotnet run --project src/DumpMiner.Cli -- info path/to/dump
 ```
 
+To generate the labelled dump corpus used by the tests, see
+[corpus/README.md](corpus/README.md).
+
 `info` is the only command so far. It shows the dump's operating system and
 architecture and the .NET runtimes in it, and checks that a matching DAC is
 available on this machine.
