@@ -14,12 +14,14 @@ namespace DumpMiner.Analysis;
 public sealed class ThreadStacks
 {
     private readonly Dictionary<ulong, ThreadGroupEvidence> _groupByThread = [];
+    private readonly Dictionary<ulong, ThreadActivity> _activityByThread = [];
 
     internal ThreadStacks(ClrRuntime runtime, CancellationToken cancellationToken)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
         var groups = new Dictionary<string, (List<ThreadRef> Threads, List<ClrThread> Members, ClrMapping.Stack Stack)>(StringComparer.Ordinal);
+        List<ThreadActivity> activities = [];
         foreach (ClrThread thread in runtime.Threads)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -28,7 +30,11 @@ public sealed class ThreadStacks
                 continue;
             }
 
-            ClrMapping.Stack stack = ClrMapping.ReadStack(thread, hash);
+            List<ClrStackFrame> innermost = [];
+            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash);
+            ThreadActivity activity = ThreadActivity.Create(thread, innermost);
+            activities.Add(activity);
+            _activityByThread.Add(thread.Address, activity);
             hash.GetHashAndReset(digest);
             string signature = Convert.ToHexStringLower(digest[..8]);
             if (!groups.TryGetValue(signature, out var group))
@@ -61,6 +67,7 @@ public sealed class ThreadStacks
         }
 
         Groups = ordered;
+        Activities = activities;
     }
 
     /// <summary>Groups of threads with identical stacks, largest first.</summary>
@@ -71,6 +78,25 @@ public sealed class ThreadStacks
     {
         ArgumentNullException.ThrowIfNull(thread);
         return _groupByThread.GetValueOrDefault(thread.Address);
+    }
+
+    /// <summary>What each live thread is doing, in the runtime's thread order.</summary>
+    internal IReadOnlyList<ThreadActivity> Activities { get; }
+
+    /// <summary>What a live thread is doing; <see langword="null"/> for a thread that is not alive.</summary>
+    internal ThreadActivity? ActivityOf(ClrThread thread) => _activityByThread.GetValueOrDefault(thread.Address);
+
+    private static IEnumerable<ClrStackFrame> KeepInnermost(IEnumerable<ClrStackFrame> frames, List<ClrStackFrame> innermost)
+    {
+        foreach (ClrStackFrame frame in frames)
+        {
+            if (innermost.Count < ThreadActivity.MaxClassifiedFrames)
+            {
+                innermost.Add(frame);
+            }
+
+            yield return frame;
+        }
     }
 
     private static string Title(List<ThreadRef> threads, IReadOnlyList<Frame> frames)

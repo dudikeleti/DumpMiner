@@ -42,10 +42,6 @@ internal static class ClrMapping
         _ => null,
     };
 
-    /// <summary>Reads a thread's stack; <paramref name="signature"/>, when given, receives every frame name read.</summary>
-    public static Stack ReadStack(ClrThread thread, IncrementalHash? signature = null) =>
-        ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: MaxStackDepth + 1), signature);
-
     public static ExceptionDetail Exception(ClrException exception) => Exception(exception, depth: 0);
 
     private static ExceptionDetail Exception(ClrException exception, int depth)
@@ -64,7 +60,8 @@ internal static class ClrMapping
         };
     }
 
-    internal static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature)
+    /// <summary>Maps the frames of a stack; <paramref name="signature"/>, when given, receives every frame name read.</summary>
+    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature)
     {
         List<Frame> kept = [];
         int read = 0;
@@ -116,8 +113,15 @@ internal static class ClrMapping
         }
     }
 
-    // Module paths come from the dump's OS, so both separators are possible whatever the host is.
-    private static string? FileName(string? path) => path is null ? null : path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
+    /// <summary>The file name of a module path. Paths come from the dump's OS, so both separators are possible whatever the host is.</summary>
+    public static string? FileName(string? path) => path is null ? null : path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
+
+    /// <summary>Whether a module file is the core library: System.Private.CoreLib on .NET, mscorlib on .NET Framework.</summary>
+    public static bool IsCoreLibrary(string? fileName) =>
+        string.Equals(fileName, "System.Private.CoreLib.dll", StringComparison.OrdinalIgnoreCase) || string.Equals(fileName, "mscorlib.dll", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether a method is defined in the core library.</summary>
+    public static bool IsCoreLibrary(ClrMethod method) => IsCoreLibrary(FileName(method.Type.Module.Name));
 
     /// <summary>The innermost frames of a stack, and how deep it is.</summary>
     public readonly record struct Stack(IReadOnlyList<Frame> Frames, int FrameCount, bool FrameCountIsLowerBound);
