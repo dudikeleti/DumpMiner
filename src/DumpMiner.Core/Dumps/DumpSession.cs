@@ -73,12 +73,13 @@ public sealed class DumpSession : IDisposable
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
+            List<(ulong Start, ulong End)>? fileRanges = DumpFileRanges.Read(fullPath);
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
             foreach (ClrInfo clr in target.ClrVersions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, cancellationToken);
+                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, fileRanges, cancellationToken);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
                 {
@@ -135,7 +136,7 @@ public sealed class DumpSession : IDisposable
         new() { VerifyDacOnWindows = options.VerifyDacSignature, FileLocator = files };
 
     private static (RuntimeSummary Summary, ClrRuntime? Runtime) OpenRuntime(
-        DataTarget target, ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, CancellationToken cancellationToken)
+        DataTarget target, ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, IReadOnlyList<(ulong Start, ulong End)>? fileRanges, CancellationToken cancellationToken)
     {
         RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
         string? version = clr.Version is { Major: > 0 } v ? v.ToString() : null;
@@ -198,7 +199,7 @@ public sealed class DumpSession : IDisposable
                 heapBytes += segment.Length;
             }
 
-            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, cancellationToken);
+            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, fileRanges, cancellationToken);
             var summary = new RuntimeSummary(kind, version, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;

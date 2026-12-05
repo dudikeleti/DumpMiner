@@ -29,8 +29,11 @@ internal static class HeapCoverage
 {
     private const ulong PageSize = 0x1000;
 
-    /// <summary>Measures the heap's object ranges. No objects at all, which no running process has, counts as nothing held.</summary>
-    public static HeapCoverageResult Measure(IDataReader reader, ClrHeap heap, CancellationToken cancellationToken)
+    /// <summary>
+    /// Measures the heap's object ranges against <paramref name="fileRanges"/>, the ranges the dump file's own index lists,
+    /// when known. No objects at all, which no running process has, counts as nothing held.
+    /// </summary>
+    public static HeapCoverageResult Measure(IDataReader reader, ClrHeap heap, IReadOnlyList<(ulong Start, ulong End)>? fileRanges, CancellationToken cancellationToken)
     {
         (ulong Start, ulong End)[] objects = ObjectRanges(heap);
         if (objects.Length == 0)
@@ -38,11 +41,15 @@ internal static class HeapCoverage
             return new HeapCoverageResult(0, Walkable: false);
         }
 
-        // An ELF core's regions are its loaded segments, so they say what the file holds. Other readers' regions may
-        // describe the process's whole address space, so their dumps are probed page by page.
-        List<(ulong Start, ulong End)> missing = reader is IMemoryRegionReader regions && reader.TargetPlatform == OSPlatform.Linux
-            ? MissingFromRegions(reader.Read, regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size)), objects, cancellationToken)
-            : MissingByProbing(reader.Read, objects, cancellationToken);
+        // An ELF core's regions are its loaded segments, so they say what the file holds. Other dumps use the file's own
+        // index when it can be read, and are probed page by page otherwise.
+        IEnumerable<(ulong Start, ulong End)>? held = fileRanges
+            ?? (reader is IMemoryRegionReader regions && reader.TargetPlatform == OSPlatform.Linux
+                ? regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size))
+                : null);
+        List<(ulong Start, ulong End)> missing = held is null
+            ? MissingByProbing(reader.Read, objects, cancellationToken)
+            : MissingFromRegions(reader.Read, held, objects, cancellationToken);
 
         ObjectBefore objectBefore = address => heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o
             ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false)
@@ -86,13 +93,20 @@ internal static class HeapCoverage
     {
         List<(ulong Start, ulong End)> merged = Merge(regions);
         var missing = new List<(ulong Start, ulong End)>();
+        int first = 0;
         foreach (var (start, end) in objects.OrderBy(r => r.Start))
         {
+            // Both lists are sorted, so a region that ends before this range also ends before every later one.
+            while (first < merged.Count && merged[first].End <= start)
+            {
+                first++;
+            }
+
             ulong next = start;
-            foreach (var region in merged.Where(r => r.End > start && r.Start < end))
+            for (int i = first; i < merged.Count && merged[i].Start < end; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ulong from = Math.Max(start, region.Start), to = Math.Min(end, region.End);
+                ulong from = Math.Max(start, merged[i].Start), to = Math.Min(end, merged[i].End);
                 Add(missing, next, from);
                 if (!Readable(read, from) || !Readable(read, to - 1))
                 {
