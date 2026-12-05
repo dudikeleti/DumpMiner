@@ -10,17 +10,34 @@ internal sealed class Account(string name)
     public string Name { get; } = name;
 
     public decimal Balance { get; set; } = 100m;
+
+    /// <summary>Guards the balance in <see cref="Ledger.TransferGuarded"/>, which does not lock the account itself.</summary>
+    public Lock Guard { get; } = new();
 }
 
 internal static class Ledger
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Transfer(Account from, Account to, Barrier bothHoldFirstLock)
+    public static void Transfer(Account from, Account to, Barrier allHoldFirstLock)
     {
         lock (from)
         {
-            bothHoldFirstLock.SignalAndWait();
+            allHoldFirstLock.SignalAndWait();
             lock (to)
+            {
+                from.Balance -= 1;
+                to.Balance += 1;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void TransferGuarded(Account from, Account to, Barrier allHoldFirstLock)
+    {
+        lock (from.Guard)
+        {
+            allHoldFirstLock.SignalAndWait();
+            lock (to.Guard)
             {
                 from.Balance -= 1;
                 to.Balance += 1;
