@@ -34,6 +34,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
+| `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
@@ -56,6 +57,20 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
 `list` prints the scenarios. A full run writes 40 heap dumps, about 4.4 GB on Linux.
+
+### Large dumps
+
+`large-heap` is generated only when named, because its dump is as large as its
+heap. It measures how analysis time grows with the dump: its deadlock can be
+found from thread stacks alone, its growing cache only by walking the heap.
+
+```shell
+dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/large --scenario large-heap --heap-gb 9.5 --timeout 1200
+```
+
+`--heap-gb` sets the heap size (default 10). The scenario process needs that
+much memory and more: on a machine with 16 GB, a 9.5 GB heap works and gives a
+10.4 GB dump with 133 million objects, while a 10 GB heap runs out of memory.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs

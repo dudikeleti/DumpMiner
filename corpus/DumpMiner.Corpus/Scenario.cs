@@ -35,6 +35,9 @@ internal abstract class Scenario
 
     public virtual DumpTrigger Trigger => DumpTrigger.Live;
 
+    /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
+    public virtual bool OnDemand => false;
+
     /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
     /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported

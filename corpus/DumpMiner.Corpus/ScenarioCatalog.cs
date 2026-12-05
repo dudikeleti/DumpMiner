@@ -30,6 +30,7 @@ internal static class ScenarioCatalog
         new HandledExceptionScenario(),
         new AwaitingRequestsScenario(),
         new SubscribedWidgetsScenario(),
+        new LargeHeapScenario(),
     ];
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
