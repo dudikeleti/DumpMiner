@@ -10,7 +10,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="../../schemas/*.schema.json" LogicalName="DumpMiner.%(Filename)%(Extension)" />
+    <!-- The evaluation report's schema is embedded in DumpMiner.Evaluation, which writes that report. -->
+    <EmbeddedResource Include="../../schemas/*.schema.json" Exclude="../../schemas/evaluation-report.schema.json" LogicalName="DumpMiner.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

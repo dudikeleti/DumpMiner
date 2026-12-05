@@ -11,6 +11,7 @@ dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer explain crash.dmp                 # a language model explains the report
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
+dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
 ```
 
 ## Commands
@@ -99,7 +100,48 @@ could not be opened or a module could not be extracted complete. See
 Lists the rules of this version. `--json` writes them with their descriptions
 and message templates ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json)).
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation]`
+### `eval <corpus>`
+
+Measures the accuracy of the rules on a labelled dump corpus, such as the one the
+[corpus generator](../corpus/README.md) writes. Each case is analysed as `analyze`
+would, and its findings are compared with the case's labels:
+
+- A finding that matches an expected label is a true positive. Another finding of
+  the same rule that matches the same label is a duplicate, counted neither way.
+- A finding that matches a tolerated label is correct but not required.
+- Any other finding is a false positive, including one with the right problem but
+  the wrong subjects.
+- An expected label that no rule found is a false negative. If the rule for that
+  problem reported it as ruled out, it is also counted as ruled out wrongly: a
+  confident wrong answer.
+
+The report gives precision and recall, with their 95% Wilson intervals, for all
+rules together, for each rule, for each rule on each OS and runtime, and for each
+problem category; it lists every false positive and missed finding by case, and
+the analysis time per dump. A problem that has expected findings but no rule yet
+has a recall of 0%, so the overall recall is the share of the corpus's ground
+truth that DumpMiner finds today.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`evaluation-report.schema.json`](../schemas/evaluation-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--markdown-output <file>` | Also write the Markdown report to a file, for example for a CI job summary. |
+| `--rule <id>` | Run only this rule; repeat the option to run several. The other rules count as not applicable. |
+| `--max-cost stacks\|heap` | As for `analyze`. |
+| `--no-verify-dac-signature` | As for `analyze`. |
+
+Output files cannot be in a case folder, which holds only the inputs. Progress,
+one line per case, goes to standard error. The exit code is 0 when every case was
+analysed completely, whatever the accuracy, and 1 when a case could not be
+analysed or only partly; each case's `status` and `error` say which. The `timing`
+section differs from run to run; ignore it when comparing reports.
+
+CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
+the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
+
+### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|evaluation-report]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed. Default: `analysis-report`.
@@ -109,8 +151,8 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. |
-| 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC or output file that cannot be used. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `eval`, a case was not analysed completely. |
+| 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC, corpus or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
 ## Errors
@@ -140,7 +182,9 @@ program that expects JSON always gets it:
 | `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. |
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
-| `output-not-writable` | The file given with `--output` cannot be written, or it is the dump or the DAC; or the folder given with `--extract` is not empty or cannot be written. |
+| `corpus-not-found` | The corpus folder given to `eval` does not exist. |
+| `corpus-invalid` | The corpus folder has no `labels.json`, or one cannot be read. |
+| `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |

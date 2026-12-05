@@ -55,7 +55,7 @@ public enum ErrorCode
     /// <summary>A rule ID given on the command line is not a rule of this version.</summary>
     UnknownRule,
 
-    /// <summary>The output file or folder could not be written, the output file is the dump or the DAC, or the folder to extract modules into is not empty.</summary>
+    /// <summary>An output file or folder could not be written, an output file is an input of the command, or the folder to extract modules into is not empty.</summary>
     OutputNotWritable,
 
     /// <summary>The command was cancelled before it had a result.</summary>
@@ -81,4 +81,10 @@ public enum ErrorCode
 
     /// <summary>The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for.</summary>
     AIAnswerUnusable,
+
+    /// <summary>The corpus folder does not exist.</summary>
+    CorpusNotFound,
+
+    /// <summary>The corpus folder has no cases, or a labels file in it cannot be read.</summary>
+    CorpusInvalid,
 }

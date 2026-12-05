@@ -158,6 +158,20 @@ DUMPMINER_CORPUS=artifacts/corpus dotnet test --project tests/DumpMiner.Corpus.T
 
 Without `DUMPMINER_CORPUS` the checks are reported as skipped.
 
+## Measuring accuracy
+
+`dumpminer eval` analyses every case and scores the findings against the labels:
+precision and recall for each rule, OS, runtime and problem, with every false
+positive and missed finding listed by case. See
+[the command-line tool](../docs/cli.md#eval-corpus).
+
+```shell
+dotnet run --project src/DumpMiner.Cli -c Release -- eval artifacts/corpus
+```
+
+CI runs it on the corpus it generates on each OS; the tables are in the job
+summary and in the `rule-accuracy-<os>` artifact.
+
 ## Adding a scenario
 
 1. Add a class deriving from `Scenario` under `DumpMiner.Corpus/Scenarios/`, and

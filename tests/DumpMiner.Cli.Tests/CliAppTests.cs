@@ -5,6 +5,8 @@ using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
+using DumpMiner.Evaluation;
+using static DumpMiner.Tests.Cli.CliRunner;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -106,7 +108,7 @@ public sealed class CliAppTests
         var (exitCode, output, _) = Run("--help");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.All(["analyze", "info", "modules", "rules", "schema"], command => Assert.Contains(command, output, StringComparison.Ordinal));
+        Assert.All(["analyze", "eval", "info", "modules", "rules", "schema"], command => Assert.Contains(command, output, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -142,6 +144,15 @@ public sealed class CliAppTests
         Assert.Equal(CliApp.UsageError, exitCode);
         Assert.Empty(output);
         Assert.NotEmpty(error);
+    }
+
+    [Fact]
+    public void Every_unknown_rule_is_named_in_argument_order()
+    {
+        var (exitCode, output, _) = Run("analyze", "missing.dmp", "--rule", "dm0999", "--rule", "DM0001", "--rule", "DM0998", "--rule", "DM0999", "--json");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal("There are no rules DM0999, DM0998.", JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Message);
     }
 
     [Fact]
@@ -275,21 +286,15 @@ public sealed class CliAppTests
     [InlineData("dump-info")]
     [InlineData("error-report")]
     [InlineData("module-report")]
+    [InlineData("evaluation-report")]
     public void Schema_writes_the_embedded_schema(params string[] name)
     {
         var (exitCode, output, _) = Run(["schema", .. name]);
 
         Assert.Equal(CliApp.Success, exitCode);
-        using var reader = new StreamReader(PublishedSchema.All.Single(s => s.Name == (name.Length == 0 ? "analysis-report" : name[0])).Open());
+        PublishedSchema[] schemas = [.. PublishedSchema.All, EvaluationReport.Schema];
+        using var reader = new StreamReader(schemas.Single(s => s.Name == (name.Length == 0 ? "analysis-report" : name[0])).Open());
         Assert.Equal(reader.ReadToEnd(), output);
-    }
-
-    private static (int ExitCode, string Output, string Error) Run(params string[] args)
-    {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        int exitCode = CliApp.Run(args, output, error, TestContext.Current.CancellationToken);
-        return (exitCode, output.ToString(), error.ToString());
     }
 
     private sealed class FailingWriter : StringWriter
