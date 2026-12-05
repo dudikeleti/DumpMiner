@@ -54,7 +54,8 @@ DumpMiner fetches DACs itself, after the local search of ADR 0011 finds nothing.
 - ClrMD's file locator is replaced by the same store, so module images it fetches
   for missing pages follow the same rules and the offline setting, and are
   reported with the dump. As [ADR 0003](0003-local-first.md)
-  requires, only files of a .NET installation recorded in the dump, and runtime
+  requires, only files in a runtime version folder of a .NET installation recorded
+  in the dump, and runtime
   libraries indexed under the runtime's build ID, are requested from servers; the
   application's own modules come from the machine or the cache only. ClrMD's own
   locator requested every missing module.

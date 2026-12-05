@@ -480,10 +480,10 @@ public sealed class DacLocator
     }
 
     /// <summary>
-    /// Returns the folder of the installation that holds the runtime recorded at <paramref name="runtimeModulePath"/>,
-    /// whose files are all Microsoft's: <c>shared</c> of a .NET installation, or <c>Microsoft.NET</c> for .NET
-    /// Framework. Returns <see langword="null"/> for any other layout, such as a self-contained app, whose runtime
-    /// folder also holds the app.
+    /// Returns the folder of the installation that holds the runtime recorded at <paramref name="runtimeModulePath"/>:
+    /// <c>shared</c> of a .NET installation, or <c>Microsoft.NET</c> for .NET Framework. Returns
+    /// <see langword="null"/> for any other layout, such as a self-contained app, whose runtime folder also holds the
+    /// app. Only the runtime version folders in it hold Microsoft's files alone; see <see cref="IsRuntimeFile"/>.
     /// </summary>
     internal static string? RuntimeInstallationRoot(string runtimeModulePath)
     {
@@ -502,11 +502,26 @@ public sealed class DacLocator
         return dotnet || netFramework ? root : null;
     }
 
-    /// <summary>Returns whether a path recorded in a dump is inside <paramref name="directory"/>, with either separator.</summary>
-    internal static bool IsUnder(string path, string directory) =>
-        path.Length > directory.Length + 1
-        && path.StartsWith(directory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-        && path[directory.Length] is '/' or '\\';
+    /// <summary>
+    /// Returns whether a path recorded in a dump is a file directly in a runtime version folder of
+    /// <paramref name="installation"/>, a folder that <see cref="RuntimeInstallationRoot"/> returned:
+    /// <c>shared/Microsoft.*/&lt;version&gt;</c>, or <c>Microsoft.NET/Framework*/&lt;version&gt;</c>. Other folders of an
+    /// installation hold application assemblies too: the global assembly cache, and ASP.NET's copies of web apps.
+    /// </summary>
+    internal static bool IsRuntimeFile(string path, string installation)
+    {
+        if (DirectoryName(path) is not { } versionDirectory
+            || DirectoryName(versionDirectory) is not { } frameworkDirectory
+            || !string.Equals(DirectoryName(frameworkDirectory), installation, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string framework = FileName(frameworkDirectory);
+        return FileName(installation).Equals("shared", StringComparison.OrdinalIgnoreCase)
+            ? framework.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
+            : framework.Equals("Framework", StringComparison.OrdinalIgnoreCase) || framework.Equals("Framework64", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Returns whether <paramref name="path"/> is an absolute path on a local drive of this machine: a drive letter

@@ -45,11 +45,14 @@ does not check who owns them: give `--symbol-cache` only a folder that no
 untrusted account can write to.
 
 The same cache serves module images that a dump lacks, which the runtime reader
-needs for metadata in heap and mini dumps. Only files of a .NET installation
-recorded in the dump (its `shared` folder, or `Microsoft.NET` for .NET Framework)
-are requested from symbol servers, by file name, timestamp and size. Every other
-module, such as the application's own assemblies, is taken from this machine or the
-cache, so its name never leaves the machine. `info --json` lists what was fetched or
+needs for metadata in heap and mini dumps. Only files directly in a runtime
+version folder of a .NET installation recorded in the dump
+(`shared/Microsoft.*/<version>`, or `Microsoft.NET/Framework*/<version>` for .NET
+Framework) are requested from symbol servers, by file name, timestamp and size.
+Every other module is taken from this machine or the cache, so its name never
+leaves the machine. That includes the application's own assemblies, also when they
+are in the global assembly cache or in ASP.NET's temporary files, which are inside
+`Microsoft.NET`. `info --json` lists what was fetched or
 refused for module images in `symbolNotes`.
 
 ## Machines without network access

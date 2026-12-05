@@ -39,7 +39,10 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
     }
 
-    /// <summary>Sets the installation folders of the dumped runtimes, whose files may be requested from symbol servers.</summary>
+    /// <summary>
+    /// Sets the installation folders of the dumped runtimes. Files in their runtime version folders may be requested
+    /// from symbol servers; see <see cref="DacLocator.IsRuntimeFile"/>.
+    /// </summary>
     /// <param name="runtimeInstallations">Folders as recorded in the dump; see <see cref="DacLocator.RuntimeInstallationRoot"/>.</param>
     public void AllowServerLookupsUnder(IEnumerable<string> runtimeInstallations) => _runtimeInstallations = [.. runtimeInstallations];
 
@@ -65,7 +68,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
         var key = SymbolKey.ForPE(fileName, buildTimeStamp, imageSize);
         SymbolFileCheck check = checkProperties ? sameBuild : SymbolFileChecks.Module(ModuleFormat.PE);
-        return _runtimeInstallations.Any(root => DacLocator.IsUnder(fileName, root))
+        return _runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
             ? Record(store.Fetch(key, check, cancellationToken))
             : Record(store.FetchCached(key, check, NotRuntimeFile));
     }

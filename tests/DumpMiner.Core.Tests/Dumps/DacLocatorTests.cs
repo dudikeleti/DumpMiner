@@ -303,12 +303,25 @@ public sealed class DacLocatorTests : IDisposable
 
     [Theory]
     [InlineData("/usr/share/dotnet/shared/Microsoft.AspNetCore.App/10.0.1/Microsoft.AspNetCore.dll", true)]
-    [InlineData("/usr/share/dotnet/shared", false)]
-    [InlineData("/usr/share/dotnet/shared-not/App.dll", false)]
+    [InlineData("/usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.1/System.Runtime.dll", true)]
+    [InlineData("/usr/share/dotnet/shared/Contoso.Framework/1.0.0/Contoso.dll", false)]
+    [InlineData("/usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.1/plugins/App.dll", false)]
+    [InlineData("/usr/share/dotnet/shared/Microsoft.NETCore.App/App.dll", false)]
+    [InlineData("/usr/share/dotnet/shared-not/Microsoft.NETCore.App/10.0.1/App.dll", false)]
     [InlineData("/srv/app/App.dll", false)]
-    public void A_module_is_under_an_installation_only_inside_its_folder(string modulePath, bool expected)
+    public void Only_files_of_a_runtime_version_folder_are_runtime_files(string modulePath, bool expected)
     {
-        Assert.Equal(expected, DacLocator.IsUnder(modulePath, "/usr/share/dotnet/shared"));
+        Assert.Equal(expected, DacLocator.IsRuntimeFile(modulePath, "/usr/share/dotnet/shared"));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorlib.dll", true)]
+    [InlineData(@"C:\Windows\Microsoft.NET\Framework\v4.0.30319\System.dll", true)]
+    [InlineData(@"C:\Windows\Microsoft.NET\assembly\GAC_MSIL\Contoso.Billing\v4.0_1.0.0.0__0123456789abcdef\Contoso.Billing.dll", false)]
+    [InlineData(@"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\1a2b3c4d\5e6f7a8b\assembly\dl3\0c1d2e3f\00a1b2c3_d4e5f601\Shop.dll", false)]
+    public void Application_assemblies_in_a_net_framework_installation_are_not_runtime_files(string modulePath, bool expected)
+    {
+        Assert.Equal(expected, DacLocator.IsRuntimeFile(modulePath, @"C:\Windows\Microsoft.NET"));
     }
 
     [Fact]

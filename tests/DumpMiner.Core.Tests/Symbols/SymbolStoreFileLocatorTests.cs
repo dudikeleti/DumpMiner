@@ -67,6 +67,7 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
     [Theory]
     [InlineData("/srv/app/Shop.dll")]
     [InlineData("Shop.dll")]
+    [InlineData(Installation + "/Microsoft.NETCore.App/10.0.1/plugins/Shop.dll")]
     public void An_application_module_is_never_requested_from_a_server(string modulePath)
     {
         var locator = Locator();
