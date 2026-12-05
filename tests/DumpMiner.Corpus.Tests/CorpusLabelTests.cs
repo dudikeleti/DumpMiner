@@ -21,7 +21,7 @@ public sealed class CorpusLabelTests
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var summary = DumpInspector.Summarize(corpusCase.DumpPath);
+        var summary = DumpInspector.Summarize(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
 
         var runtime = Assert.Single(summary.Runtimes);
         Assert.Null(runtime.Error);
