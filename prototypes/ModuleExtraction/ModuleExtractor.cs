@@ -13,7 +13,8 @@ public sealed record ModuleCandidate(
     ulong SizeHint,
     bool InNativeModuleList,
     bool InClrModuleList,
-    ModuleLayout ClrLayout);
+    ModuleLayout ClrLayout,
+    ulong ClrModuleAddress = 0);
 
 public sealed class ExtractionResult
 {
@@ -73,14 +74,21 @@ public sealed class ModuleExtractor
                     if (cm.IsDynamic || cm.ImageBase == 0) continue;
                     var name = cm.Name ?? cm.AssemblyName ?? $"module_{cm.ImageBase:x}";
                     if (byBase.TryGetValue(cm.ImageBase, out var existing))
-                        byBase[cm.ImageBase] = existing with { InClrModuleList = true, ClrLayout = cm.Layout, SizeHint = Math.Max(existing.SizeHint, cm.Size) };
+                        byBase[cm.ImageBase] = existing with { InClrModuleList = true, ClrLayout = cm.Layout, SizeHint = Math.Max(existing.SizeHint, cm.Size), ClrModuleAddress = cm.Address };
                     else
-                        byBase[cm.ImageBase] = new ModuleCandidate(System.IO.Path.GetFileName(name), name, cm.ImageBase, cm.Size, false, true, cm.Layout);
+                        byBase[cm.ImageBase] = new ModuleCandidate(FileNameFromClrName(name), name, cm.ImageBase, cm.Size, false, true, cm.Layout, cm.Address);
                 }
             }
         }
 
         return byBase.Values.OrderBy(m => m.ImageBase).ToList();
+    }
+
+    /// <summary>Desktop CLR names byte[]-loaded assemblies by display name ("X, Version=..., Culture=..."): reduce to X.dll.</summary>
+    internal static string FileNameFromClrName(string name)
+    {
+        if (name.Contains(", Version=", StringComparison.Ordinal)) return name[..name.IndexOf(',')] + ".dll";
+        return System.IO.Path.GetFileName(name);
     }
 
     public ExtractionResult Extract(ModuleCandidate module)
@@ -206,6 +214,9 @@ public sealed class ModuleExtractor
         int off = RvaToFileOffset(h, dir.RelativeVirtualAddress); // not TryGetDirectoryOffset: headers were parsed in image mode
         if (off < 0) return 0;
         long delta = (long)(actualBase - preferred);
+        ulong lo = actualBase, hi = actualBase + (ulong)(uint)h.PEHeader.SizeOfImage;
+        // Only revert slots the loader actually patched (value points into the loaded image). x64 loading of a PE32
+        // IL-only image converts it to PE32+ and leaves the HIGHLOW reloc of the jmp [IAT] stub unapplied.
         int count = 0, end = Math.Min(file.Length, off + dir.Size);
         while (off + 8 <= end)
         {
@@ -221,9 +232,9 @@ public sealed class ModuleExtractor
                 int fo = RvaToFileOffset(h, rva);
                 if (fo < 0) continue;
                 if (type == 10 && fo + 8 <= file.Length)
-                { var v = BinaryPrimitives.ReadInt64LittleEndian(file.AsSpan(fo)); BinaryPrimitives.WriteInt64LittleEndian(file.AsSpan(fo), v - delta); count++; }
+                { var v = BinaryPrimitives.ReadUInt64LittleEndian(file.AsSpan(fo)); if (v >= lo && v < hi) { BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(fo), (ulong)((long)v - delta)); count++; } }
                 else if (type == 3 && fo + 4 <= file.Length)
-                { var v = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(fo)); BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(fo), (int)(v - delta)); count++; }
+                { var v = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(fo)); if (v >= lo && v < hi) { BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(fo), (uint)((long)v - delta)); count++; } }
             }
             off += blockSize;
         }

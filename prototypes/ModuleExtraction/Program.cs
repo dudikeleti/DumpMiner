@@ -34,13 +34,13 @@ Console.WriteLine($"dump: {dumpInfo.Length / (1024.0 * 1024):F0} MB, engines: {s
 
 // ---------- candidates + new engine ----------
 var sw = Stopwatch.StartNew();
-using var dt = DataTarget.LoadDump(dumpPath);
+using var dt = DataTarget.LoadDump(dumpPath, new DataTargetOptions { VerifyDacOnWindows = !opts.ContainsKey("no-verify-dac") });
 var extractor = new ModuleExtractor(dt, Get("dac"));
 var candidates = extractor.EnumerateCandidates();
 var enumMs = sw.ElapsedMilliseconds;
 Console.WriteLine($"candidates: {candidates.Count} PE modules ({candidates.Count(c => c.InNativeModuleList)} OS list, {candidates.Count(c => c.InClrModuleList)} CLR list, {candidates.Count(c => c.InClrModuleList && !c.InNativeModuleList)} CLR-only) in {enumMs} ms");
 
-var rows = candidates.ToDictionary(c => c.ImageBase, c => new Row { Base = c.ImageBase, Name = c.Name, Path = c.Path, InOsList = c.InNativeModuleList, InClrList = c.InClrModuleList, ClrLayout = c.ClrLayout.ToString() });
+var rows = candidates.ToDictionary(c => c.ImageBase, c => new Row { Base = c.ImageBase, Name = c.Name, Path = c.Path, InOsList = c.InNativeModuleList, InClrList = c.InClrModuleList, ClrLayout = c.ClrLayout.ToString(), ClrModuleAddress = c.ClrModuleAddress });
 var timings = new Dictionary<string, object>();
 
 if (engines.Contains("new"))
@@ -144,7 +144,7 @@ void RunSos(string cdb, string sos)
     var targets = rows.Values.Where(r => r.InClrList || r.HeaderSaysManaged == true).ToList();
     var script = new StringBuilder();
     script.AppendLine(sos == "clr" ? ".loadby sos clr" : $".load {sos}");
-    foreach (var r in targets) script.AppendLine($"!SaveModule {r.Base:x} {Path.Combine(dir, FileNameFor(r.Base, r.Name))}");
+    foreach (var r in targets) script.AppendLine($"!SaveModule {(r.InClrList && !r.InOsList && r.ClrModuleAddress != 0 ? r.ClrModuleAddress : r.Base):x} {Path.Combine(dir, FileNameFor(r.Base, r.Name))}");
     script.AppendLine("q");
     var scriptPath = Path.Combine(outDir, "sos-script.txt"); File.WriteAllText(scriptPath, script.ToString());
     var log = Path.Combine(outDir, "sos-cdb.log");
@@ -193,11 +193,24 @@ static int LegacyChild(string dump, string dir, string resultJson)
 
 string? FindTruth(Row row)
 {
+    // Pick a truth file of the same build (TimeDateStamp + SizeOfImage) as the image in the dump, not just the same name.
+    (int, int)? stamp = null;
+    try
+    {
+        var hdr = new byte[0x1000];
+        if (dt.DataReader.Read(row.Base, hdr) == hdr.Length)
+        {
+            var ph = new System.Reflection.PortableExecutable.PEHeaders(new MemoryStream(hdr));
+            stamp = (ph.CoffHeader.TimeDateStamp, ph.PEHeader!.SizeOfImage);
+        }
+    }
+    catch { }
+    if (row.Path != null && Path.IsPathRooted(row.Path) && File.Exists(row.Path) && (stamp == null || SameStamp(row.Path, stamp.Value))) return row.Path;
     if (row.Path != null && Path.IsPathRooted(row.Path) && File.Exists(row.Path)) return row.Path;
     foreach (var d in truthDirs)
     {
-        var hit = Directory.EnumerateFiles(d, row.Name, SearchOption.AllDirectories).FirstOrDefault();
-        if (hit != null) return hit;
+        foreach (var hit in Directory.EnumerateFiles(d, row.Name, SearchOption.AllDirectories))
+            if (stamp == null || SameStamp(hit, stamp.Value)) return hit;
     }
     return null;
 }
@@ -242,10 +255,21 @@ static string Cell(EngineResult? e)
     return s;
 }
 
-static bool IsFrameworkName(string n) =>
+static bool IsFrameworkName(string n) => n.EndsWith(".ni.dll", StringComparison.OrdinalIgnoreCase) ||
     n.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || n.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
     n is "mscorlib.dll" or "System.dll" or "netstandard.dll" or "System.Private.CoreLib.dll" || n.StartsWith("WindowsBase", StringComparison.OrdinalIgnoreCase) ||
     n.StartsWith("PresentationCore", StringComparison.OrdinalIgnoreCase) || n.StartsWith("PresentationFramework", StringComparison.OrdinalIgnoreCase);
+
+static bool SameStamp(string file, (int ts, int size) want)
+{
+    try
+    {
+        using var fs = File.OpenRead(file);
+        var h = new System.Reflection.PortableExecutable.PEHeaders(fs);
+        return h.CoffHeader.TimeDateStamp == want.ts && h.PEHeader!.SizeOfImage == want.size;
+    }
+    catch { return false; }
+}
 
 static string FileNameFor(ulong b, string name) => $"{b:x16}_{Path.GetFileName(name)}";
 
@@ -272,6 +296,7 @@ sealed class Row
     public bool InOsList { get; set; }
     public bool InClrList { get; set; }
     public string? ClrLayout { get; set; }
+    public ulong ClrModuleAddress { get; set; }
     public string? NewLayout { get; set; }
     public string? NewLayoutEvidence { get; set; }
     public int NewMissingPages { get; set; }
