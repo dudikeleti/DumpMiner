@@ -170,8 +170,8 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 | `kind` | When |
 |---|---|
-| `diagnosed` | A finding with role `cause` has high confidence. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate. Or there are no findings, but some rules were `inconclusive`, and the text says what the dump lacks and, when it helps, how to capture a dump that has it. |
+| `diagnosed` | A finding with role `cause` has high confidence. When some rules were `inconclusive`, the text also says how many problems could not be ruled out, why, and, when it helps, how to capture a dump that can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that could not be ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, and the text says what the dump lacks and, when it helps, how to capture a dump that has it. |
 | `no-findings` | No rule found its problem, and none was inconclusive. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
