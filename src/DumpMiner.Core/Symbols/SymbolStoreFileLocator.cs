@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Symbols;
@@ -39,6 +40,27 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
     }
 
+    /// <summary>Gets how many notes there are, for <see cref="NotesSince"/>.</summary>
+    public int NoteCount
+    {
+        get
+        {
+            lock (_notesLock)
+            {
+                return _notes.Count;
+            }
+        }
+    }
+
+    /// <summary>Gets the notes added after the first <paramref name="count"/>.</summary>
+    public IReadOnlyList<string> NotesSince(int count)
+    {
+        lock (_notesLock)
+        {
+            return _notes[Math.Min(count, _notes.Count)..];
+        }
+    }
+
     /// <summary>
     /// Sets the installation folders of the dumped runtimes. Files in their runtime version folders may be requested
     /// from symbol servers; see <see cref="DacLocator.IsRuntimeFile"/>.
@@ -46,7 +68,18 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     /// <param name="runtimeInstallations">Folders as recorded in the dump; see <see cref="DacLocator.RuntimeInstallationRoot"/>.</param>
     public void AllowServerLookupsUnder(IEnumerable<string> runtimeInstallations) => _runtimeInstallations = [.. runtimeInstallations];
 
-    public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties)
+    public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties) =>
+        FindImage(fileName, buildTimeStamp, imageSize, checkProperties)?.Path;
+
+    /// <summary>
+    /// Finds the PE file recorded at <paramref name="fileName"/> by its build: the file itself when it is on this
+    /// machine, then the cache, then symbol servers for files of a runtime installation.
+    /// </summary>
+    /// <param name="fileName">Path recorded in the dump, or a file name.</param>
+    /// <param name="buildTimeStamp">The PE <c>TimeDateStamp</c>.</param>
+    /// <param name="imageSize">The PE <c>SizeOfImage</c>.</param>
+    /// <param name="checkProperties">Whether the file must have that stamp and size, not only be a PE file.</param>
+    public ModuleFile? FindImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties = true)
     {
         // ClrMD asks with a zero stamp and size for modules that are not PE files; no server indexes those.
         if (buildTimeStamp == 0 || imageSize == 0)
@@ -58,7 +91,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.PE, build: expected);
         if (DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null)
         {
-            return fileName;
+            return new ModuleFile(fileName, ModuleFileSource.LocalFile);
         }
 
         if (SymbolKey.TryNormalizeFileName(fileName) is null)
@@ -68,9 +101,15 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
 
         var key = SymbolKey.ForPE(fileName, buildTimeStamp, imageSize);
         SymbolFileCheck check = checkProperties ? sameBuild : SymbolFileChecks.Module(ModuleFormat.PE);
-        return _runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
-            ? Record(store.Fetch(key, check, cancellationToken))
-            : Record(store.FetchCached(key, check, NotRuntimeFile));
+        SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
+            ? store.Fetch(key, check, cancellationToken)
+            : store.FetchCached(key, check, NotRuntimeFile));
+        return result switch
+        {
+            { Path: { } path, Status: SymbolFetchStatus.Downloaded } => new ModuleFile(path, ModuleFileSource.SymbolServer),
+            { Path: { } path } => new ModuleFile(path, ModuleFileSource.SymbolCache),
+            _ => null,
+        };
     }
 
     public string? FindPEImage(string fileName, SymbolProperties archivedUnder, ImmutableArray<byte> buildIdOrUUID, OSPlatform originalPlatform, bool checkProperties)
@@ -86,18 +125,16 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         SymbolFileCheck check = SymbolFileChecks.Module(DumpOS.Current.NativeModuleFormat, RuntimeInformation.ProcessArchitecture, own);
 
         // A runtime library is indexed under the runtime's build ID, so its key reveals nothing about the application.
-        return ofRuntime
-            ? Record(store.Fetch(key, check, cancellationToken))
-            : Record(store.FetchCached(key, check, NotRuntimeFile));
+        return Record(ofRuntime ? store.Fetch(key, check, cancellationToken) : store.FetchCached(key, check, NotRuntimeFile)).Path;
     }
 
-    private string? Record(SymbolFetchResult result)
+    private SymbolFetchResult Record(SymbolFetchResult result)
     {
         lock (_notesLock)
         {
             _notes.AddRange(result.Notes);
         }
 
-        return result.Path;
+        return result;
     }
 }

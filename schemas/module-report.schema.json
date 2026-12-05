@@ -1,0 +1,433 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/module-report.schema.json",
+  "title": "DumpMiner module report",
+  "description": "The modules of a dump and the result of extracting them, as dumpminer modules --json writes them.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "dump": {
+      "description": "The dump. Its symbol notes include the lookups made while modules were extracted. A runtime that could not be opened means that the modules only it lists are missing.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Full path of the dump.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system the dump was taken on.",
+          "oneOf": [
+            {
+              "const": "windows",
+              "description": "Windows."
+            },
+            {
+              "const": "linux",
+              "description": "Linux."
+            },
+            {
+              "const": "macos",
+              "description": "macOS."
+            }
+          ]
+        },
+        "architecture": {
+          "description": "Processor architecture of the dumped process.",
+          "type": "string"
+        },
+        "runtimes": {
+          "description": "CLR instances found in the dump; empty for a process without .NET.",
+          "type": "array",
+          "items": {
+            "description": "Summary of one CLR instance in a dump.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Kind of runtime.",
+                "oneOf": [
+                  {
+                    "const": "core",
+                    "description": ".NET (Core), .NET 5 and later."
+                  },
+                  {
+                    "const": "framework",
+                    "description": ".NET Framework."
+                  }
+                ]
+              },
+              "version": {
+                "description": "Runtime version, or null when the dump does not reveal it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runtimeModulePath": {
+                "description": "Path of the runtime library as recorded in the dump.",
+                "type": "string"
+              },
+              "dac": {
+                "description": "The DAC used, or null when none could be loaded.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Where it was found.",
+                    "oneOf": [
+                      {
+                        "const": "user-specified",
+                        "description": "Path given by the user."
+                      },
+                      {
+                        "const": "runtime-directory",
+                        "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                      },
+                      {
+                        "const": "installed-runtime",
+                        "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                      },
+                      {
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
+                      }
+                    ]
+                  },
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "source",
+                  "verification"
+                ]
+              },
+              "dacNotes": {
+                "description": "How the DAC was searched for.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "threads": {
+                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapBytes": {
+                "description": "Total size of the managed heap segments, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC, or null.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "error": {
+                "description": "Why the runtime could not be opened, or null on success.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "runtimeModulePath",
+              "dac",
+              "dacNotes",
+              "threads",
+              "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
+              "isServerGC",
+              "error",
+              "errorCode"
+            ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "os",
+        "architecture",
+        "runtimes",
+        "symbolNotes"
+      ]
+    },
+    "modules": {
+      "description": "PE modules, by address.",
+      "type": "array",
+      "items": {
+        "description": "A PE module loaded in the dumped process.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "File name, such as System.Private.CoreLib.dll.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path recorded in the dump, or null when the module has none, as for an assembly loaded from bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageBase": {
+            "description": "Address the module is loaded at, in hexadecimal.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Size of the module in memory, in bytes.",
+            "type": "integer"
+          },
+          "inLoaderList": {
+            "description": "Whether the operating system's loader lists the module.",
+            "type": "boolean"
+          },
+          "inRuntimeList": {
+            "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "imageBase",
+          "sizeBytes",
+          "inLoaderList",
+          "inRuntimeList"
+        ]
+      }
+    },
+    "modulesWithoutImage": {
+      "description": "Names of modules the runtime lists without a PE image in memory, such as those generated with System.Reflection.Emit. They cannot be extracted.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "extractions": {
+      "description": "Extraction results; empty when no files were extracted.",
+      "type": "array",
+      "items": {
+        "description": "The result of extracting one module.",
+        "type": "object",
+        "properties": {
+          "module": {
+            "description": "The module.",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "File name, such as System.Private.CoreLib.dll.",
+                "type": "string"
+              },
+              "path": {
+                "description": "Path recorded in the dump, or null when the module has none, as for an assembly loaded from bytes.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "imageBase": {
+                "description": "Address the module is loaded at, in hexadecimal.",
+                "type": "string"
+              },
+              "sizeBytes": {
+                "description": "Size of the module in memory, in bytes.",
+                "type": "integer"
+              },
+              "inLoaderList": {
+                "description": "Whether the operating system's loader lists the module.",
+                "type": "boolean"
+              },
+              "inRuntimeList": {
+                "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "imageBase",
+              "sizeBytes",
+              "inLoaderList",
+              "inRuntimeList"
+            ]
+          },
+          "outputPath": {
+            "description": "The file written, or null when nothing could be written.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Where the bytes came from, or null when nothing was written.",
+            "oneOf": [
+              {
+                "const": "dump",
+                "description": "Rebuilt from the dump's memory."
+              },
+              {
+                "const": "local-file",
+                "description": "The file on this machine at the path recorded in the dump, with the same build."
+              },
+              {
+                "const": "symbol-cache",
+                "description": "The symbol cache, with the same build."
+              },
+              {
+                "const": "symbol-server",
+                "description": "Downloaded from a symbol server, with the same build."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pagesMissing": {
+            "description": "Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Why nothing was written, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isComplete": {
+            "description": "Whether a file was written and none of it is zeros in place of missing pages.",
+            "type": "boolean"
+          },
+          "signatureOmitted": {
+            "description": "Whether the module's file is signed but the file written lacks the signature, which a loaded image does not hold. Its header still points to the signature.",
+            "type": "boolean"
+          },
+          "notes": {
+            "description": "How the file was found, or why parts of it are missing.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "module",
+          "outputPath",
+          "source",
+          "pagesMissing",
+          "error",
+          "isComplete",
+          "signatureOmitted",
+          "notes"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "dump",
+    "modules",
+    "modulesWithoutImage",
+    "extractions"
+  ]
+}

@@ -12,13 +12,13 @@ namespace DumpMiner.Dumps;
 public sealed class DumpSession : IDisposable
 {
     private readonly List<IDisposable> _owned;
-    private readonly SymbolStoreFileLocator _files;
 
-    private DumpSession(DumpSummary summary, ClrRuntime? runtime, SymbolStoreFileLocator files, List<IDisposable> owned)
+    private DumpSession(DumpSummary summary, DataTarget target, ClrRuntime? runtime, SymbolStoreFileLocator files, List<IDisposable> owned)
     {
         Summary = summary;
+        Target = target;
         Runtime = runtime;
-        _files = files;
+        Files = files;
         _owned = owned;
     }
 
@@ -32,7 +32,13 @@ public sealed class DumpSession : IDisposable
     /// What was fetched or refused for module images the dump lacks so far, including lookups made while the runtime
     /// is read after opening; <see cref="DumpSummary.SymbolNotes"/> has those made while opening.
     /// </summary>
-    public IReadOnlyList<string> SymbolNotes => _files.Notes;
+    public IReadOnlyList<string> SymbolNotes => Files.Notes;
+
+    /// <summary>Gets the open dump.</summary>
+    internal DataTarget Target { get; }
+
+    /// <summary>Gets the lookup the runtime reader uses for module files the dump lacks.</summary>
+    internal SymbolStoreFileLocator Files { get; }
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
@@ -86,7 +92,7 @@ public sealed class DumpSession : IDisposable
             }
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes) { SymbolNotes = files.Notes };
-            return new DumpSession(dump, kept, files, owned);
+            return new DumpSession(dump, target, kept, files, owned);
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)
         {

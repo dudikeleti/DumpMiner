@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers;
 using System.Globalization;
 using DumpMiner.Dumps;
 
@@ -17,8 +16,6 @@ namespace DumpMiner.Symbols;
 /// </remarks>
 public sealed record SymbolKey
 {
-    private static readonly SearchValues<char> ForbiddenNameChars = SearchValues.Create("/\\:*?\"<>|");
-
     private SymbolKey(string fileName, string index)
     {
         FileName = fileName;
@@ -82,13 +79,7 @@ public sealed record SymbolKey
         }
 
         string name = DacLocator.FileName(path);
-        if (name.Length is 0 or > 255 || name.EndsWith('.') || name.EndsWith(' ') || IsReservedOnWindows(name)
-            || name.AsSpan().ContainsAny(ForbiddenNameChars) || name.AsSpan().ContainsAnyInRange('\0', '\u001F'))
-        {
-            return null;
-        }
-
-        return name.ToLowerInvariant();
+        return PortableFileName.IsValid(name) ? name.ToLowerInvariant() : null;
     }
 
     /// <inheritdoc/>
@@ -103,14 +94,6 @@ public sealed record SymbolKey
 
         string index = $"{prefix}-{(ofRuntime ? "coreclr-" : string.Empty)}{Convert.ToHexStringLower(id)}";
         return new SymbolKey(NormalizeFileName(fileName), index);
-    }
-
-    private static bool IsReservedOnWindows(string name)
-    {
-        ReadOnlySpan<char> stem = name.AsSpan(0, name.IndexOf('.') is >= 0 and var dot ? dot : name.Length);
-        return stem.Equals("CON", StringComparison.OrdinalIgnoreCase) || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
-            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
-            || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) && char.IsAsciiDigit(stem[3]));
     }
 
     private static string NormalizeFileName(string fileName) =>

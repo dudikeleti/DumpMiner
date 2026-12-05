@@ -7,9 +7,6 @@ using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Dumps;
 
-/// <summary>Reads target memory at <paramref name="address"/> and returns the number of bytes read.</summary>
-internal delegate int ReadMemory(ulong address, Span<byte> buffer);
-
 /// <summary>The object that starts before an address on its segment, or <see langword="null"/> when none can be read.</summary>
 internal delegate HeapObject? ObjectBefore(ulong address);
 

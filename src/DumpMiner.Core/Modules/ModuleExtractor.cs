@@ -1,0 +1,256 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Modules;
+
+/// <summary>A module file found outside the dump.</summary>
+/// <param name="Path">Full path of the file.</param>
+/// <param name="Source">Where it was found.</param>
+internal sealed record ModuleFile(string Path, ModuleFileSource Source);
+
+/// <summary>Lists the PE modules of a dump and writes them back as files.</summary>
+/// <remarks>
+/// Modules come from the loader's list and from the runtime's, which also has assemblies loaded from bytes. Outside
+/// Windows there is no PE loader: ClrMD lists every mapped file that is not ELF or Mach-O as a PE module, including the
+/// runtime's second mapping of each assembly and files such as symbol files, so only mappings with a PE header in the
+/// dump and a path the runtime does not list are kept. A file is rebuilt from the dump's memory; when the dump lacks
+/// some of its pages, the same build is taken from this machine, the symbol cache or, for files of a runtime version
+/// folder, a symbol server.
+/// </remarks>
+public sealed class ModuleExtractor
+{
+    private readonly DumpSession _session;
+    private readonly Dictionary<string, Candidate> _candidates;
+    private readonly Dictionary<(string File, int TimeStamp, int ImageSize), ModuleExtraction> _written = [];
+
+    /// <summary>Reads the module lists of <paramref name="session"/>.</summary>
+    public ModuleExtractor(DumpSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        _session = session;
+        var byBase = new SortedDictionary<ulong, Candidate>();
+        foreach (ModuleInfo module in session.Target.EnumerateModules())
+        {
+            if (module.Kind == ModuleKind.PortableExecutable && module.ImageBase != 0)
+            {
+                byBase[module.ImageBase] = new Candidate(
+                    new DumpModule(DacLocator.FileName(module.FileName), module.FileName, Hex.Address(module.ImageBase), module.ImageSize, InLoaderList: true, InRuntimeList: false),
+                    module.ImageBase,
+                    Layout: null,
+                    module.IndexTimeStamp,
+                    module.IndexFileSize);
+            }
+        }
+
+        var withoutImage = new List<string>();
+        if (session.Runtime is { } runtime)
+        {
+            foreach (ClrModule module in runtime.EnumerateModules())
+            {
+                string? name = module.Name ?? module.AssemblyName;
+                if (module.IsDynamic || module.ImageBase == 0)
+                {
+                    withoutImage.Add(name ?? Hex.Address(module.Address));
+                    continue;
+                }
+
+                ImageLayout? layout = (module.Layout & (ModuleLayout.Loaded | ModuleLayout.Mapped)) != 0 ? ImageLayout.Loaded
+                    : (module.Layout & ModuleLayout.Flat) != 0 ? ImageLayout.Flat
+                    : null;
+                byBase[module.ImageBase] = byBase.TryGetValue(module.ImageBase, out Candidate? listed)
+                    ? listed with { Module = listed.Module with { InRuntimeList = true }, Layout = layout }
+                    : new Candidate(
+                        new DumpModule(
+                            FileNameOf(name ?? Hex.Address(module.ImageBase)),
+                            name is not null && DacLocator.DirectoryName(name) is not null ? name : null,
+                            Hex.Address(module.ImageBase),
+                            (long)module.Size,
+                            InLoaderList: false,
+                            InRuntimeList: true),
+                        module.ImageBase,
+                        layout,
+                        TimeStamp: 0,
+                        ImageSize: 0);
+            }
+        }
+
+        if (session.Summary.OS != DumpOS.Windows)
+        {
+            HashSet<string> runtimePaths = [.. byBase.Values.Where(c => c.Module.InRuntimeList).Select(c => c.Module.Path).OfType<string>()];
+            foreach (Candidate mapping in byBase.Values.Where(c => !c.Module.InRuntimeList).ToList())
+            {
+                if (mapping.Module.Path is { } path && runtimePaths.Contains(path) || !PeImageRebuilder.HasPEHeader(session.Target.DataReader.Read, mapping.ImageBase))
+                {
+                    byBase.Remove(mapping.ImageBase);
+                }
+            }
+        }
+
+        Modules = [.. byBase.Values.Select(c => c.Module)];
+        ModulesWithoutImage = withoutImage;
+        _candidates = byBase.Values.ToDictionary(c => c.Module.ImageBase, StringComparer.Ordinal);
+    }
+
+    /// <summary>Gets the PE modules, by address.</summary>
+    public IReadOnlyList<DumpModule> Modules { get; }
+
+    /// <summary>Gets the names of modules the runtime lists without a PE image in memory, which cannot be extracted.</summary>
+    public IReadOnlyList<string> ModulesWithoutImage { get; }
+
+    /// <summary>Writes <paramref name="module"/> into <paramref name="directory"/> as a file.</summary>
+    /// <param name="module">One of <see cref="Modules"/>.</param>
+    /// <param name="directory">Folder to write to; created when missing. An existing file of the same name is not replaced.</param>
+    /// <exception cref="ArgumentException"><paramref name="module"/> is not a module of this dump.</exception>
+    /// <exception cref="IOException">The file cannot be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The folder cannot be written to.</exception>
+    public ModuleExtraction Extract(DumpModule module, string directory)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        if (!_candidates.TryGetValue(module.ImageBase, out Candidate? candidate) || candidate.Module != module)
+        {
+            throw new ArgumentException("The module is not one of this dump's modules.", nameof(module));
+        }
+
+        var notes = new List<string>();
+        RebuiltImage? image = null;
+        string? rebuildError = null;
+        try
+        {
+            image = PeImageRebuilder.Rebuild(_session.Target.DataReader.Read, candidate.ImageBase, candidate.Layout);
+            if (SameFileWritten(module, image.TimeStamp, image.SizeOfImage) is { } earlier)
+            {
+                return earlier;
+            }
+
+            if (image.PagesMissing == 0)
+            {
+                return Remember(module, image.TimeStamp, image.SizeOfImage, FromDump(module, directory, image, notes));
+            }
+
+            notes.Add($"The dump lacks {image.PagesMissing} of the module's {image.PagesTotal} pages.");
+        }
+        catch (InvalidDataException ex)
+        {
+            rebuildError = $"The module could not be rebuilt from the dump: {ex.Message}";
+            notes.Add(rebuildError);
+        }
+
+        int timeStamp = image?.TimeStamp ?? candidate.TimeStamp;
+        int imageSize = image?.SizeOfImage ?? candidate.ImageSize;
+        if (timeStamp == 0 || imageSize == 0)
+        {
+            notes.Add("The dump does not record the module's build, so no file of the same build could be looked for.");
+        }
+        else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file && Copy(directory, module, file.Path, notes) is { } copied)
+        {
+            notes.Add($"Used {file.Path}, which has the same build.");
+            return Remember(module, timeStamp, imageSize, Written(module, copied, file.Source, missing: 0, notes));
+        }
+
+        if (image is null)
+        {
+            return new ModuleExtraction(module, null, null, 0, rebuildError) { Notes = notes };
+        }
+
+        notes.Add("The missing pages were written as zeros.");
+        return Remember(module, image.TimeStamp, image.SizeOfImage, FromDump(module, directory, image, notes));
+    }
+
+    /// <summary>The .NET Framework runtime names assemblies loaded from bytes by display name ("X, Version=..."); the file is X.dll.</summary>
+    internal static string FileNameOf(string name) =>
+        name.IndexOf(", Version=", StringComparison.Ordinal) is > 0 and var comma ? $"{name[..comma]}.dll" : DacLocator.FileName(name);
+
+    /// <summary>Returns a file name for <paramref name="module"/> that is valid on every operating system and unused in <paramref name="directory"/>.</summary>
+    internal static string OutputPath(string directory, DumpModule module)
+    {
+        string name = PortableFileName.MakeValid(module.Name, "module.dll");
+        string path = Path.Combine(directory, name);
+        return File.Exists(path)
+            ? Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(name)}_{module.ImageBase}{Path.GetExtension(name)}")
+            : path;
+    }
+
+    /// <summary>Looks for the same build outside the dump and adds what the lookup tried to <paramref name="notes"/>.</summary>
+    private ModuleFile? FindSameBuild(DumpModule module, int timeStamp, int imageSize, List<string> notes)
+    {
+        int known = _session.Files.NoteCount;
+        ModuleFile? file = _session.Files.FindImage(module.Path ?? module.Name, timeStamp, imageSize);
+        notes.AddRange(_session.Files.NotesSince(known));
+        if (file is null)
+        {
+            // Only a local path is checked: a network path from the dump must not make this machine connect anywhere.
+            notes.Add(module.Path is { } path && DacLocator.IsLocalPath(path) && File.Exists(path)
+                ? $"The file at {path} on this machine is another build, and no file of the same build was found."
+                : "No file of the same build was found.");
+        }
+
+        return file;
+    }
+
+    /// <summary>
+    /// Returns the earlier result for the same file of the same build: a process can map one file twice, and both
+    /// mappings rebuild to the same file.
+    /// </summary>
+    private ModuleExtraction? SameFileWritten(DumpModule module, int timeStamp, int imageSize) =>
+        _written.TryGetValue(Key(module, timeStamp, imageSize), out ModuleExtraction? earlier)
+            ? earlier with { Module = module, Notes = [$"The same file of the same build as the module at {earlier.Module.ImageBase}, written once."] }
+            : null;
+
+    private ModuleExtraction Remember(DumpModule module, int timeStamp, int imageSize, ModuleExtraction extraction)
+    {
+        _written[Key(module, timeStamp, imageSize)] = extraction;
+        return extraction;
+    }
+
+    private (string File, int TimeStamp, int ImageSize) Key(DumpModule module, int timeStamp, int imageSize)
+    {
+        string file = module.Path ?? module.Name;
+        return (_session.Summary.OS == DumpOS.Windows ? file.ToUpperInvariant() : file, timeStamp, imageSize);
+    }
+
+    private static ModuleExtraction FromDump(DumpModule module, string directory, RebuiltImage image, List<string> notes)
+    {
+        if (image.SignatureOmitted)
+        {
+            notes.Add("The file is signed, but the signature is not loaded into memory, so the file written has none.");
+        }
+
+        return Written(module, Write(directory, module, image.File), ModuleFileSource.Dump, image.PagesMissing, notes) with { SignatureOmitted = image.SignatureOmitted };
+    }
+
+    private static ModuleExtraction Written(DumpModule module, string path, ModuleFileSource source, int missing, List<string> notes) =>
+        new(module, path, source, missing, Error: null) { Notes = notes };
+
+    private static string Write(string directory, DumpModule module, byte[] file)
+    {
+        Directory.CreateDirectory(directory);
+        string path = OutputPath(directory, module);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        stream.Write(file);
+        return path;
+    }
+
+    /// <summary>Copies <paramref name="source"/>; returns <see langword="null"/>, with a note, when it cannot be read.</summary>
+    private static string? Copy(string directory, DumpModule module, string source, List<string> notes)
+    {
+        byte[] file;
+        try
+        {
+            file = File.ReadAllBytes(source);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            notes.Add($"{source} has the same build but could not be read: {ex.Message}");
+            return null;
+        }
+
+        return Write(directory, module, file);
+    }
+
+    private sealed record Candidate(DumpModule Module, ulong ImageBase, ImageLayout? Layout, int TimeStamp, int ImageSize);
+}

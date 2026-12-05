@@ -9,6 +9,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using DumpMiner.Reporting;
 using DumpMiner.Symbols;
 
@@ -25,8 +26,8 @@ internal sealed class CliApp
     public const int Success = 0;
 
     /// <summary>
-    /// Exit code when the result is incomplete: a runtime in the dump could not be opened, a rule failed, or the
-    /// analysis was cancelled.
+    /// Exit code when the result is incomplete: a runtime in the dump could not be opened, a rule failed, a module
+    /// could not be extracted complete, or the command was cancelled.
     /// </summary>
     public const int Incomplete = 1;
 
@@ -135,6 +136,27 @@ internal sealed class CliApp
             parse.GetRequiredValue(maxCostOption) == "stacks" ? RuleCost.Stacks : RuleCost.Heap,
             OpenOptions(parse)));
 
+        var extractOption = new Option<DirectoryInfo?>("--extract") { Description = "Write the modules as files into this new or empty folder." };
+        var nameOption = new Option<string[]>("--name") { Description = "Only modules whose file name contains this text; repeat the option for several." };
+        var modules = new Command("modules", "List the PE modules in a dump, and write them back as files with --extract.")
+        {
+            dumpArgument,
+            extractOption,
+            nameOption,
+            dacOption,
+            noVerifyOption,
+            symbolServerOption,
+            symbolCacheOption,
+            offlineOption,
+            jsonOption,
+        };
+        modules.SetAction(parse => Modules(
+            parse.GetRequiredValue(dumpArgument),
+            OpenOptions(parse),
+            parse.GetValue(extractOption),
+            parse.GetValue(nameOption) ?? [],
+            parse.GetValue(jsonOption)));
+
         var rulesJsonOption = new Option<bool>("--json") { Description = "Write the rules as JSON." };
         var rules = new Command("rules", "List the analysis rules of this version.") { rulesJsonOption };
         rules.SetAction(parse => Rules(parse.GetValue(rulesJsonOption)));
@@ -159,7 +181,7 @@ internal sealed class CliApp
             };
         }
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, info, rules, schema };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, info, modules, rules, schema };
         ParseResult parsed = root.Parse(args);
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption)
             || parsed.GetResult(formatOption) is { Implicit: false } format && !format.Errors.Any() && parsed.GetValue(formatOption) is JsonFormat or Sarif;
@@ -200,13 +222,9 @@ internal sealed class CliApp
         {
             summary = DumpInspector.Summarize(dump.FullName, options, _cancellationToken);
         }
-        catch (Exception ex) when (IsUnreadableDump(ex))
+        catch (Exception ex) when (IsOpenFailure(ex))
         {
-            return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
-        }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
-        {
-            return Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete);
+            return OpenFailed(dump, ex, json);
         }
 
         if (json)
@@ -262,13 +280,9 @@ internal sealed class CliApp
                 }
             }
         }
-        catch (Exception ex) when (IsUnreadableDump(ex))
+        catch (Exception ex) when (IsOpenFailure(ex))
         {
-            return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
-        }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
-        {
-            return Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete);
+            return OpenFailed(dump, ex, json);
         }
 
         if (report is null)
@@ -297,6 +311,81 @@ internal sealed class CliApp
         }
 
         return report.Status == AnalysisStatus.Complete ? Success : Incomplete;
+    }
+
+    private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool json)
+    {
+        if (CheckInputs(dump, options, json) is { } failed)
+        {
+            return failed;
+        }
+
+        // Module names come from the dump, so files are only ever created, never replaced.
+        if (extractTo is not null && CannotExtractInto(extractTo) is { } problem)
+        {
+            return Fail(ErrorCode.OutputNotWritable, $"Refusing to extract into {extractTo.FullName}: {problem}", "Choose a new or empty folder.", json);
+        }
+
+        DumpSession session;
+        try
+        {
+            session = DumpSession.Open(dump.FullName, options, _cancellationToken);
+        }
+        catch (Exception ex) when (IsOpenFailure(ex))
+        {
+            return OpenFailed(dump, ex, json);
+        }
+
+        using (session)
+        {
+            var extractor = new ModuleExtractor(session);
+            List<DumpModule> selected = [.. extractor.Modules.Where(m => names.Length == 0 || names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+            List<ModuleExtraction> extractions = [];
+            if (extractTo is not null)
+            {
+                try
+                {
+                    foreach (DumpModule module in selected)
+                    {
+                        _cancellationToken.ThrowIfCancellationRequested();
+                        extractions.Add(extractor.Extract(module, extractTo.FullName));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Fail(ErrorCode.OutputNotWritable, $"Cannot write to {extractTo.FullName}: {ex.Message}", null, json);
+                }
+                catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+                {
+                    return Fail(ErrorCode.Cancelled, $"Cancelled after {extractions.Count} of {selected.Count} modules were extracted.", null, json, Incomplete);
+                }
+            }
+
+            // Lookups for missing pages add symbol notes after the dump was opened.
+            var report = ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, selected, extractor.ModulesWithoutImage, extractions);
+            if (json)
+            {
+                _output.WriteLine(JsonSerializer.Serialize(report, Json.ModuleReport));
+            }
+            else
+            {
+                WriteText(report);
+            }
+
+            return report.Dump.Runtimes.Any(r => r.Error is not null) || extractions.Any(e => !e.IsComplete) ? Incomplete : Success;
+        }
+    }
+
+    private static string? CannotExtractInto(DirectoryInfo folder)
+    {
+        try
+        {
+            return folder.Exists && folder.EnumerateFileSystemInfos().Any() ? "the folder is not empty." : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
     }
 
     // Written beside the target and moved over it, so a link at the output path is replaced, never the file it
@@ -368,6 +457,12 @@ internal sealed class CliApp
         : options.DacPath is { } dac && !File.Exists(dac) ? Fail(ErrorCode.DacNotFound, $"DAC not found: {dac}", null, json)
         : null;
 
+    private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : IsUnreadableDump(ex);
+
+    private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex is OperationCanceledException
+        ? Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete)
+        : Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
+
     private static bool IsUnreadableDump(Exception ex) =>
         ex is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
 
@@ -380,6 +475,43 @@ internal sealed class CliApp
         }
 
         return exitCode;
+    }
+
+    private void WriteText(ModuleReport report)
+    {
+        var c = CultureInfo.InvariantCulture;
+        if (report.Dump.Runtimes.FirstOrDefault(r => r.Error is not null) is { } failed)
+        {
+            _output.WriteLine(string.Create(c, $"A .NET runtime in the dump could not be opened ({failed.Error}); the modules only it lists are missing."));
+        }
+
+        _output.WriteLine(string.Create(c, $"{"Address",-20}{"Size",14}  {"Listed by",-17}Name"));
+        foreach (DumpModule module in report.Modules)
+        {
+            string listedBy = (module.InLoaderList, module.InRuntimeList) switch
+            {
+                (true, true) => "loader, runtime",
+                (true, false) => "loader",
+                _ => "runtime",
+            };
+            _output.WriteLine(string.Create(c, $"{module.ImageBase,-20}{module.SizeBytes,14:N0}  {listedBy,-17}{module.Path ?? module.Name}"));
+        }
+
+        if (report.ModulesWithoutImage.Count > 0)
+        {
+            _output.WriteLine(string.Create(c, $"Modules without an image in memory: {string.Join(", ", report.ModulesWithoutImage)}"));
+        }
+
+        foreach (ModuleExtraction extraction in report.Extractions)
+        {
+            string outcome = extraction switch
+            {
+                { OutputPath: null } => $"not written: {extraction.Error}",
+                { IsComplete: true } => $"{extraction.OutputPath} (from {Origin(extraction.Source)})",
+                _ => $"{extraction.OutputPath} (from {Origin(extraction.Source)}, {extraction.PagesMissing} pages missing, written as zeros)",
+            };
+            _output.WriteLine(string.Create(c, $"Extracted {extraction.Module.Name}: {outcome}"));
+        }
     }
 
     private void WriteText(DumpSummary summary)
@@ -457,6 +589,14 @@ internal sealed class CliApp
 
         return [.. servers];
     }
+
+    private static string Origin(ModuleFileSource? source) => source switch
+    {
+        ModuleFileSource.LocalFile => "this machine",
+        ModuleFileSource.SymbolCache => "the symbol cache",
+        ModuleFileSource.SymbolServer => "a symbol server",
+        _ => "the dump",
+    };
 
     private static string Origin(DacSource source) => source == DacSource.SymbolServer ? "downloaded" : "symbol cache";
 
