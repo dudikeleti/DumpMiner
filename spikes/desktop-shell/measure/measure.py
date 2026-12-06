@@ -10,7 +10,9 @@ Memory is the sum over the shell's process and every web view process that serve
 - Windows (WebView2) and Linux (WebKitGTK): descendants of the shell process.
 - macOS (WKWebView): WebKit's XPC services are children of launchd, not of the app, so the
   script adds the com.apple.WebKit.* processes that started after the shell did.
-USS is the memory only these processes use; RSS also counts shared libraries.
+USS is the memory only these processes use; RSS also counts shared libraries. macOS gives USS
+only to root, so there the script records each process's footprint (`footprint`), the measure
+Activity Monitor shows.
 """
 
 import argparse
@@ -33,11 +35,32 @@ def tree(root: psutil.Process, launched: float) -> list[psutil.Process]:
     except psutil.NoSuchProcess:
         pass
     if sys.platform == "darwin":
-        for process in psutil.process_iter(["name", "create_time"]):
+        # Only this user's WebKit services: the system runs its own, which belong to no shell.
+        user = os.getuid()
+        for process in psutil.process_iter(["name", "create_time", "uids"]):
             name = process.info["name"] or ""
-            if name.startswith("com.apple.WebKit") and process.info["create_time"] >= launched - 1:
+            uids = process.info["uids"]
+            if (name.startswith("com.apple.WebKit") and uids is not None and uids.real == user
+                    and process.info["create_time"] >= launched - 1):
                 processes.append(process)
     return processes
+
+
+def footprint(pid: int) -> int | None:
+    """macOS's own measure of a process's memory (what Activity Monitor shows); USS needs root there."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "footprint.json")
+        try:
+            subprocess.run(["footprint", "-j", path, "-p", str(pid)], capture_output=True, check=True, timeout=60)
+            with open(path, encoding="utf-8") as file:
+                document = json.load(file)
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return None
+    for process in document.get("processes", []):
+        if process.get("pid") == pid:
+            value = process.get("footprint") or process.get("phys_footprint")
+            return int(value) if isinstance(value, (int, float)) else None
+    return None
 
 
 def memory(processes: list[psutil.Process]) -> dict:
@@ -46,26 +69,26 @@ def memory(processes: list[psutil.Process]) -> dict:
     for process in processes:
         try:
             name = process.name()
+            info = process.memory_info()
             try:
-                info = process.memory_full_info()
-                uss = info.uss
+                uss = process.memory_full_info().uss
             except (psutil.AccessDenied, AttributeError):
-                info = process.memory_info()
-                uss = None
-            total_rss += info.rss
-            if uss is not None:
-                total_uss += uss
-            rows.append({"name": name, "pid": process.pid, "rssBytes": info.rss, "ussBytes": uss})
-        except psutil.NoSuchProcess:
+                uss = footprint(process.pid) if sys.platform == "darwin" else None
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    return {"rssBytes": total_rss, "ussBytes": total_uss, "processes": rows}
+        total_rss += info.rss
+        if uss is not None:
+            total_uss += uss
+        rows.append({"name": name, "pid": process.pid, "rssBytes": info.rss, "ussBytes": uss})
+    return {"rssBytes": total_rss, "ussBytes": total_uss if all(row["ussBytes"] is not None for row in rows) else None,
+            "processes": rows}
 
 
 def end(processes: list[psutil.Process]) -> None:
     for process in reversed(processes):
         try:
             process.kill()
-        except psutil.NoSuchProcess:
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
     psutil.wait_procs(processes, timeout=10)
 
@@ -164,7 +187,7 @@ def main() -> int:
             result = run_once([executable], options.dump, options.settle, options.timeout)
             print(f"{name} run {index + 1}: ready {result['readyMs']:.0f} ms, rendered {result['renderedMs']:.0f} ms, "
                   f"engine {result['engineMs']:.0f} ms, 10 MiB {result['ipc10MiBMs']:.0f} ms, "
-                  f"idle USS {result['idleUssBytes'] / 2**20:.1f} MiB, RSS {result['idleRssBytes'] / 2**20:.1f} MiB, "
+                  f"idle USS {(result['idleUssBytes'] or 0) / 2**20:.1f} MiB, RSS {result['idleRssBytes'] / 2**20:.1f} MiB, "
                   f"{len(result['idleProcesses'])} processes", flush=True)
             runs[name].append(result)
 

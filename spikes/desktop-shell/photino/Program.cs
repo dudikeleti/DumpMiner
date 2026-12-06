@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Photino.NET;
+using Velopack;
 
 namespace DumpMiner.ShellSpike;
 
@@ -16,6 +17,9 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        // Handles Velopack's install, update and uninstall hooks, then returns for a normal start.
+        VelopackApp.Build().Run();
+
         var page = Path.Combine(AppContext.BaseDirectory, "web", "index.html");
         var window = new PhotinoWindow()
             // Photino logs every call and message by default, which would distort the transfer timings.

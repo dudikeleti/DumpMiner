@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageVersion Include="Photino.NET" Version="4.0.16" />
+    <PackageVersion Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
 </Project>
