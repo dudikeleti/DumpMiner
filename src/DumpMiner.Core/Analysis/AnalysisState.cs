@@ -14,6 +14,7 @@ internal sealed class AnalysisState
     private readonly Lazy<ThreadStacks> _stacks;
     private readonly Lazy<LockTable> _locks;
     private readonly Lazy<CrashRecord> _crash;
+    private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
@@ -25,6 +26,7 @@ internal sealed class AnalysisState
         _stacks = new(() => new ThreadStacks(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
+        _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
     }
 
@@ -40,7 +42,12 @@ internal sealed class AnalysisState
 
     public CrashRecord Crash => _crash.Value;
 
-    /// <summary>The exception a live thread is throwing, as one evidence instance however many rules cite it.</summary>
+    public IReadOnlyDictionary<ulong, DispatchedException>? Dispatched => _dispatched.Value;
+
+    /// <summary>
+    /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
+    /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
+    /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
         if (_exceptions.TryGetValue(thread.Address, out ExceptionEvidence? evidence))
@@ -48,7 +55,11 @@ internal sealed class AnalysisState
             return evidence;
         }
 
-        if (thread.CurrentException is not { } exception)
+        ClrException? marked = Dispatched?.GetValueOrDefault(thread.Address) is { Unhandled: true, Object: not 0 and var address } &&
+            Runtime.Heap.GetObject(address) is { IsValid: true, IsException: true } thrown
+            ? thrown.AsException()
+            : null;
+        if ((marked ?? thread.CurrentException) is not { } exception)
         {
             return null;
         }
