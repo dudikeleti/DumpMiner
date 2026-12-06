@@ -247,6 +247,10 @@ version. In .NET, `PublishedSchema` opens them.
 - Each finding gives `message.template`, the template its text was rendered
   from. The rule catalog lists every template of a rule in `messageTemplates`,
   which replaces `messageTemplate`.
+- Each runtime in `dump` gives `version`, the product version the release is
+  known by (such as `10.0.15`), and `fileVersion`, the runtime library's file
+  version (such as `10.0.1526.53008`). `version` used to hold the file version,
+  when the dump revealed it.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.

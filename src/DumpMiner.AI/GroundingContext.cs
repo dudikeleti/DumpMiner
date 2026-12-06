@@ -198,6 +198,7 @@ internal sealed partial class GroundingContext
         {
             ["kind"] = Value(r.Kind),
             ["version"] = r.Version,
+            ["fileVersion"] = r.FileVersion,
             ["threads"] = r.Threads,
             ["managedHeapBytes"] = r.ManagedHeapBytes,
             ["isServerGC"] = r.IsServerGC,

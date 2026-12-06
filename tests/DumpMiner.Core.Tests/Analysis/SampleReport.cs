@@ -27,7 +27,7 @@ internal static class SampleReport
             "/dumps/shop.dmp",
             DumpOS.Linux,
             "X64",
-            [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "/usr/share/dotnet/libcoreclr.so", new DacCandidate("/usr/share/dotnet/libmscordaccore.so", DacSource.RuntimeDirectory, DacVerification.BuildIdentity), [], 12, 1_048_576, 1, true, false, null, null)]),
+            [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "11.0.26.53018", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", new DacCandidate("/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so", DacSource.RuntimeDirectory, DacVerification.BuildIdentity), [], 12, 1_048_576, 1, true, false, null, null)]),
         Status = AnalysisStatus.Partial,
         Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.", FindingIds = ["F1"] },
         Findings =

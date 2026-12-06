@@ -499,7 +499,14 @@
                     "x-dumpminer-open": true
                   },
                   "version": {
-                    "description": "Runtime version, or null when the dump does not reveal it.",
+                    "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "fileVersion": {
+                    "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
                     "type": [
                       "string",
                       "null"
@@ -665,6 +672,7 @@
                 "required": [
                   "kind",
                   "version",
+                  "fileVersion",
                   "runtimeModulePath",
                   "dac",
                   "dacNotes",

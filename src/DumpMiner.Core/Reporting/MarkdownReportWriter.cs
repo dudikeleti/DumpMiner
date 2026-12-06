@@ -30,7 +30,7 @@ public static class MarkdownReportWriter
             string state = runtime.Error is null
                 ? string.Create(Invariant, $"opened; managed heap {runtime.ManagedHeapBytes:N0} bytes, {HeapState.Of(runtime)}")
                 : $"not opened: {Escape(runtime.Error)}";
-            writer.WriteLine($"- Runtime: {name} {runtime.Version ?? "(version unknown)"}, {state}");
+            writer.WriteLine($"- Runtime: {name} {VersionText(runtime)}, {state}");
         }
 
         writer.WriteLine($"- Status: {Words(report.Status)}");
@@ -39,6 +39,10 @@ public static class MarkdownReportWriter
         writer.WriteLine();
         writer.WriteLine(string.Create(Invariant, $"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}. Analysed in {report.Timing.TotalMs:0} ms."));
     }
+
+    /// <summary>How a runtime's version reads to a person: the product version, else the file version.</summary>
+    public static string VersionText(RuntimeSummary runtime) =>
+        runtime.Version ?? (runtime.FileVersion is { } file ? $"(file version {file})" : "(version unknown)");
 
     private static void WriteFindings(AnalysisReport report, TextWriter writer)
     {
