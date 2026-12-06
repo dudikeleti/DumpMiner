@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -506,15 +507,20 @@ internal sealed class HeapGraph
     /// <summary>
     /// Counts references from the registers and stack of every thread, and follows the objects only they reference.
     /// Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for words that hold the
-    /// address of an object, from the thread's stack pointer up to its stack base, or, where the dump does not record
-    /// the base, up to the first page the dump lacks. A stale word can only make an object look shared or live, never
-    /// owned by one referrer.
+    /// address of an object, from the thread's stack pointer up to the end of its stack (see <see cref="StackEnd"/>), or,
+    /// where that is not known, up to the first page the dump lacks. A stale word can only make an object look shared or
+    /// live, never owned by one referrer.
     /// </summary>
     private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         byte[] context = new byte[ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
+        CachedStackBounds? cachedBounds = RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+            descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset) &&
+            descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset)
+            ? new CachedStackBounds(baseOffset, limitOffset)
+            : null;
         try
         {
             foreach (ClrThread thread in runtime.Threads)
@@ -546,8 +552,9 @@ internal sealed class HeapGraph
                 }
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
-                bool knownBase = thread.StackBase > address && thread.StackBase - address <= MaxStackBytes;
-                ulong end = knownBase ? thread.StackBase : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
+                ulong stackEnd = StackEnd(thread, cachedBounds, address);
+                bool knownBase = stackEnd != 0;
+                ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
                 ulong scanned = 0;
                 while (address < end)
                 {
@@ -585,6 +592,69 @@ internal sealed class HeapGraph
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// Where the stack of <paramref name="thread"/> ends above <paramref name="stackPointer"/>; 0 when not known. A
+    /// Windows dump records it in the thread's environment block. Other dumps do not, and memory past a thread's stack
+    /// can be another mapping the kernel merged with it, such as a malloc arena that holds the finalization queue, so a
+    /// scan to the first missing page would make every object such memory points to look live. The runtime publishes
+    /// the bounds it cached for each thread from .NET 11 on; on x64 Linux the thread's control block ends the stack.
+    /// </summary>
+    private ulong StackEnd(ClrThread thread, CachedStackBounds? cachedBounds, ulong stackPointer)
+    {
+        if (IsStackEnd(thread.StackBase))
+        {
+            return thread.StackBase;
+        }
+
+        // A stack pointer outside the cached bounds is on another stack, such as the one a signal handler runs on.
+        if (cachedBounds is { } bounds &&
+            _reader.ReadPointer(thread.Address + (ulong)bounds.BaseOffset, out ulong cachedBase) && IsStackEnd(cachedBase) &&
+            _reader.ReadPointer(thread.Address + (ulong)bounds.LimitOffset, out ulong cachedLimit) && cachedLimit <= stackPointer)
+        {
+            return cachedBase;
+        }
+
+        return _reader is { TargetPlatform: var platform, Architecture: Architecture.X64 } && platform == OSPlatform.Linux
+            ? FindThreadControlBlock(_reader, stackPointer)
+            : 0;
+
+        bool IsStackEnd(ulong value) => value > stackPointer && value - stackPointer <= MaxStackBytes;
+    }
+
+    /// <summary>
+    /// The address of the glibc thread control block that sits at the top of an x64 Linux thread's stack mapping, above
+    /// <paramref name="stackPointer"/>: the first 64-byte aligned word past it that holds its own address and whose
+    /// <c>self</c> field, two words on, holds it too. 0 when none is found before the first page the dump lacks, as for
+    /// a process's main thread, whose control block is not on its stack, or under musl, whose block differs.
+    /// </summary>
+    internal static ulong FindThreadControlBlock(IMemoryReader memory, ulong stackPointer)
+    {
+        const int Alignment = 64;
+        const int SelfOffset = 16;
+        Span<byte> buffer = stackalloc byte[PageSize];
+        ulong start = (stackPointer + Alignment) & ~(ulong)(Alignment - 1);
+        for (ulong chunk = start; chunk - start < MaxStackBytes; chunk += (ulong)buffer.Length)
+        {
+            int read = memory.Read(chunk, buffer);
+            for (int offset = 0; offset + SelfOffset + sizeof(ulong) <= read; offset += Alignment)
+            {
+                ulong candidate = chunk + (ulong)offset;
+                if (BinaryPrimitives.ReadUInt64LittleEndian(buffer[offset..]) == candidate &&
+                    BinaryPrimitives.ReadUInt64LittleEndian(buffer[(offset + SelfOffset)..]) == candidate)
+                {
+                    return candidate;
+                }
+            }
+
+            if (read < buffer.Length)
+            {
+                return 0;
+            }
+        }
+
+        return 0;
     }
 
     private void AddStackWord(ulong word, string rootName, Stack<MarkFrame> pending)
@@ -686,6 +756,9 @@ internal sealed class HeapGraph
     }
 
     private readonly record struct Shape(DelegateLayout? Delegate, CollectionLayout? Collection, bool ReferenceArray);
+
+    /// <summary>Offsets of the stack base and limit the runtime caches in its native thread object.</summary>
+    private readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
 
     // Next is Unvisited before the object is counted, Done after its last reference, and otherwise the next element
     // of an array of references, or 0 while References has more to yield. OwnedFrame uses the same encoding.
