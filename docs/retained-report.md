@@ -1,0 +1,122 @@
+# Retained size and owners
+
+`dumpminer retained <dump>` answers "what keeps this memory alive?": for each
+root and for each *owner*, the bytes that would be freed if it let go. The JSON
+report ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json))
+is the same document that agents and dump comparison read.
+
+```shell
+dumpminer retained app.dmp                    # Markdown: roots, then the owner tree
+dumpminer retained app.dmp --json --top 0 --min-bytes 0
+```
+
+## What is measured
+
+Only live objects count: those that a static field, a GC handle, the
+finalization queue or a thread's stack keeps alive, found by the same heap walk
+as the analysis rules. Thread stacks are scanned conservatively: every word of a
+stack that points at an object counts as a reference, so a stale stack slot can
+keep an object alive in the report that the GC would collect.
+
+The heap becomes a graph: a virtual root, then one node per root (each static
+field per application domain and each GC handle is a root of its own; each
+thread's stack is one root, and so is the finalization queue), then one node per
+live object, with an edge for each reference.
+
+An object *dominates* another when every path from the virtual root to the other
+passes through it. The *retained size* of an object or a root is the total size
+of what it dominates, its own size included: exactly the bytes a collection
+would free if nothing else referenced it. An object that two roots reach is
+dominated by neither: no single root dominates it, and the report counts such
+bytes as `sharedBytes`.
+
+Dominators are computed with the Semi-NCA algorithm (Georgiadis, Tarjan and
+Werneck, 2006). Most objects of a real heap have a single referrer and lead only
+to such objects; these are left out of the computation and added to the object
+they hang from, which gives the same result for a fraction of the memory. Tests
+compare the result with two independent algorithms on 10,000 random graphs, and
+with the iterative algorithm of Cooper, Harvey and Kennedy on every corpus dump
+of up to a million live objects.
+
+## Owners
+
+Thousands of objects of one type held the same way are one problem, so the
+dominator tree is grouped by path:
+
+- an object that a root dominates starts the owner *(root, type)*;
+- an object that no single root dominates starts *(several roots, type)*;
+- any other object belongs to the owner of its dominator extended by its type,
+  or to that owner itself when the types are the same, so a linked list is one
+  owner at any length;
+- owners 32 steps from their root keep everything below them.
+
+An owner's `retainedBytes` are its own objects' bytes (`shallowBytes`) plus those
+of the owners below it. Owners from different threads' stacks that hold the same
+types are one owner, whose root has no name. Roots group by their name as a
+signature reads it, so a static field of each application domain is one owner.
+
+`steps[].field` is the field through which the previous step's object references
+the step's first object; it is informational and can differ between dumps.
+
+## Signatures
+
+Each owner has a `signature`: 16 hex digits that are the same for the same
+ownership in another dump of the same program, so that dumps can be compared
+owner by owner. It is the first 8 bytes of a SHA-256 over:
+
+- a version tag;
+- the root's kind, and its name except for stacks and several roots;
+- each step's type, with what varies between builds removed: the counters in
+  compiler-generated names (`<>c__DisplayClass12_0` becomes
+  `<>c__DisplayClass`, `<Run>d__4` becomes `<Run>d__`), generic arity markers,
+  and assembly names in generic arguments written the reflection way.
+  Consecutive steps of one type count once.
+
+Fields and addresses are not part of it, so two fields of one object that hold
+the same type are one owner. Signatures compare only between reports with the
+same `owners.signatureVersion`, which changes whenever the signature of the same
+path would. The `signature` of `object-path` evidence in the analysis report is
+computed the same way.
+
+## The report
+
+| Property | Meaning |
+|---|---|
+| `status` | `complete` when the heap was measured and every runtime opened; `partial` when the heap of one runtime was measured but another runtime could not be opened (`dump.runtimes[].error` says why); `failed` when the heap was not measured. |
+| `reasonCode` | Why the heap was not measured: `no-runtime` or `heap-not-in-dump` (a dump without the whole heap, such as a minidump, or one written during a garbage collection). Null when it was. |
+| `thresholds` | `top` (most roots and owners listed, 0 for all) and `minBytes`. |
+| `heap` | `liveObjects`, `liveBytes`, `rootCount` and `sharedBytes`; null when the heap was not measured. Handles of the same kind to the same object count as one root. |
+| `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, and handles of the same kind to objects of the same type, share one. |
+| `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. When the list is truncated, an owner's parent may be missing from it. |
+| `timing` | `graphMs` (heap walk and reference graph), `dominatorsMs` (dominators, retained sizes and owners), `totalMs`, in milliseconds; `graphMs` and `dominatorsMs` are null when the heap was not measured. Not deterministic. |
+
+`roots` and `owners` give `total`, `truncated` and `items`. A root's `kind` is
+never `multiple`: that kind appears only in an owner's `root`, and never in an
+analysis report's `object-path`.
+
+## Cost
+
+The graph takes 12 bytes per live object and 4 per reference; above 64 MiB its
+arrays are memory-mapped files in the temporary folder, deleted when the report
+is done. The space is reserved up front, so a full disk fails the command with
+`resource-limit` instead of crashing it. On a temporary folder held in memory,
+such as `tmpfs`, mapping saves no memory. The dominator computation itself
+takes about 56 bytes of process memory per object that is not a dead end.
+
+Measured with `dumpminer retained` on Linux x64 (4 cores, 15 GB of memory),
+counting the process's private memory, not the dump's pages that the operating
+system caches; "from disk" is after the operating system dropped its cache:
+
+| Dump file | Live objects | Time, from disk | Time, cached | Private memory, peak |
+|---|---:|---:|---:|---:|
+| 2.3 GB | 27.8 million | 20 s | 10 s | 0.2 GB |
+| 10.4 GB | 131.9 million | 70 s | 51 s | 0.4 GB |
+
+Most of the time is the heap walk. It takes longer when free memory is short:
+with the cache full of other files, the 10.4 GB dump took 172 s. The work runs
+on one thread; on the 2.3 GB dump, 2 or 4 cores take 11 s, and a single core,
+shared with the runtime's own threads, 22 s.
+
+A heap of more than about 2.1 billion live objects, or with more than about 2.1
+billion references between live objects, is not supported: the command fails
+with `resource-limit`.

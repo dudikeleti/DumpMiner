@@ -328,7 +328,7 @@ internal sealed class HeapGraph
         }
 
         var pathRoot = new PathRoot { Kind = root.Kind, Name = root.Name };
-        return new ObjectPathEvidence { Title = title, Root = pathRoot, Steps = steps, Signature = ClrMapping.PathSignature(pathRoot, steps) };
+        return new ObjectPathEvidence { Title = title, Root = pathRoot, Steps = steps, Signature = OwnerSignature.Compute(pathRoot, steps) };
     }
 
     /// <summary>A compiler-generated backing field <c>&lt;Name&gt;k__BackingField</c> is named after its property.</summary>

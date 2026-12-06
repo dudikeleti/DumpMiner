@@ -177,7 +177,7 @@ internal sealed class SyncOverAsyncRule : IRule
             Title = string.Create(CultureInfo.InvariantCulture, $"From thread {RuleSupport.Id(thread)} through a callback queued to its synchronization context to the task it waits for"),
             Root = root,
             Steps = steps,
-            Signature = ClrMapping.PathSignature(root, [.. steps.Where(s => s.Field != "_sequentialNext")]),
+            Signature = OwnerSignature.Compute(root, steps.Where(s => s.Field != "_sequentialNext")),
         };
     }
 }

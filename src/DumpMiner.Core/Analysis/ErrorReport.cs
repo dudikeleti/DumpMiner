@@ -102,4 +102,10 @@ public enum ErrorCode
     /// runtime's DAC crashed on this dump. Other requests on the same dump may still succeed.
     /// </summary>
     EngineCrashed,
+
+    /// <summary>
+    /// The dump is beyond what this version can measure, such as more references than an index can number, or the
+    /// temporary folder has no room for the reference graph.
+    /// </summary>
+    ResourceLimit,
 }
