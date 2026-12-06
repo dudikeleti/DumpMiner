@@ -5,31 +5,38 @@ using System.CommandLine;
 using DumpMiner.Corpus;
 
 var outOption = new Option<DirectoryInfo>("--out") { Description = "Folder to write the corpus to.", Required = true };
-var scenarioOption = new Option<string[]>("--scenario") { Description = "Scenarios to generate (default: all).", AllowMultipleArgumentsPerToken = true };
+var scenarioOption = new Option<string[]>("--scenario")
+{
+    Description = "Scenarios to generate (default: all but the on-demand ones).",
+    AllowMultipleArgumentsPerToken = true,
+};
 var frameworkOption = new Option<string[]>("--framework")
 {
     Description = "Target frameworks to run the scenarios on (default: every framework this tool was built for).",
     AllowMultipleArgumentsPerToken = true,
 };
+var heapOption = new Option<double>("--heap-gb")
+{
+    Description = "Heap size in GB for scenarios that build a large heap (large-heap).",
+    DefaultValueFactory = _ => 10,
+};
 var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wait for each scenario.", DefaultValueFactory = _ => 120 };
 
-var generate = new Command("generate", "Run scenarios, dump them and write labels.") { outOption, scenarioOption, frameworkOption, timeoutOption };
+var generate = new Command("generate", "Run scenarios, dump them and write labels.")
+{
+    outOption, scenarioOption, frameworkOption, heapOption, timeoutOption,
+};
 generate.SetAction(parse => Generator.Run(
     parse.GetRequiredValue(outOption),
     parse.GetValue(scenarioOption) ?? [],
     parse.GetValue(frameworkOption) ?? [],
+    parse.GetValue(heapOption),
     TimeSpan.FromSeconds(parse.GetValue(timeoutOption)),
     Console.Out,
     Console.Error));
 
 var list = new Command("list", "List the scenarios.");
-list.SetAction(_ =>
-{
-    foreach (var scenario in ScenarioCatalog.All)
-    {
-        Console.WriteLine($"{scenario.Name,-24} {scenario.Title}");
-    }
-});
+list.SetAction(_ => ScenarioCatalog.WriteList(Console.Out));
 
 var nameArgument = new Argument<string>("name");
 var run = new Command("scenario", "Run one scenario in this process (used by generate).") { nameArgument };

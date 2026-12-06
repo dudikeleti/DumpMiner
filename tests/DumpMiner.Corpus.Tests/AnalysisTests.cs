@@ -4,7 +4,6 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
-using AnalysisSubject = DumpMiner.Analysis.Subject;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -13,13 +12,18 @@ public sealed class AnalysisTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> Variants => CorpusCase.VariantIds();
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Analysis_completes_and_the_report_round_trips(string id)
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions },
+            TestContext.Current.CancellationToken);
 
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
@@ -36,13 +40,16 @@ public sealed class AnalysisTests
     {
         var corpusCase = CorpusCase.Load(id);
 
-        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001" } }, TestContext.Current.CancellationToken);
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0001" } },
+            TestContext.Current.CancellationToken);
 
         RuleRun run = Assert.Single(report.Rules);
         var expected = corpusCase.Expected.Where(f => f.Problem == "exception-in-flight").ToList();
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == "exception-in-flight").ToList();
-        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsCoveredBy(finding)));
-        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsCoveredBy));
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
+        Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.Equal(report.Findings.Count == 0 ? RuleOutcome.RuledOut : RuleOutcome.Found, run.Outcome);
         if (report.Findings.Count == 0)
         {
@@ -59,9 +66,9 @@ public sealed class AnalysisTests
         Finding crash = Assert.Single(report.Findings);
         Assert.Equal(
             [
-                AnalysisSubject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
-                AnalysisSubject.Type(facts["exceptionType"]!.GetValue<string>()),
-                AnalysisSubject.Method(facts["throwingMethod"]!.GetValue<string>()),
+                Subject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()),
+                Subject.Type(facts["exceptionType"]!.GetValue<string>()),
+                Subject.Method(facts["throwingMethod"]!.GetValue<string>()),
             ],
             crash.Subjects);
         var exception = Assert.IsType<ExceptionEvidence>(report.Evidence[crash.EvidenceIds[0]]);
@@ -69,6 +76,43 @@ public sealed class AnalysisTests
         Assert.IsType<ThreadGroupEvidence>(report.Evidence[crash.EvidenceIds[1]]);
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
+    }
+
+    // A rule that reads no heap must reach the same result without it. A rule that does must not rule its problem out
+    // on a dump whose heap it cannot walk: on a minidump it either still finds the problem or says it cannot decide.
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void Rules_report_the_same_on_a_minidump_unless_they_read_the_heap(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        var runner = AnalysisRunner.CreateDefault();
+
+        var full = Results(runner, corpusCase.DumpPath, corpusCase.OpenOptions);
+        var mini = Results(runner, variant.Path, corpusCase.OpenOptions);
+
+        Assert.All(runner.Rules, rule =>
+        {
+            Assert.NotEqual(RuleOutcome.Failed, full[rule.Id].Outcome);
+            if (rule.HeapAccess == HeapAccess.None)
+            {
+                Assert.Equal(full[rule.Id], mini[rule.Id]);
+            }
+            else
+            {
+                Assert.True(
+                    mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump },
+                    $"{rule.Id} on the minidump: {mini[rule.Id]}");
+            }
+        });
+    }
+
+    private static Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Results(AnalysisRunner runner, string dump, DumpOpenOptions options)
+    {
+        var report = runner.Analyze(dump, new AnalysisOptions { Dump = options }, TestContext.Current.CancellationToken);
+        return report.Rules.ToDictionary(
+            r => r.RuleId,
+            r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
+                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(s => $"{s.Kind}:{s.Id}"))}]"))));
     }
 
     [Theory]

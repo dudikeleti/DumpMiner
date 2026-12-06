@@ -3,7 +3,10 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Evaluation;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -13,35 +16,59 @@ public sealed class CorpusCase
 {
     public const string EnvironmentVariable = "DUMPMINER_CORPUS";
     public const string NoCorpus = "(no corpus)";
+    public const string NoVariants = "(no dump variants)";
 
-    private CorpusCase(string directory, JsonObject labels)
+    private CorpusCase(string directory, JsonObject labels, CaseLabels parsed)
     {
         Directory = directory;
         Labels = labels;
+        Parsed = parsed;
     }
 
     public string Directory { get; }
 
     public JsonObject Labels { get; }
 
+    /// <summary>The labels as the evaluation reads them.</summary>
+    public CaseLabels Parsed { get; }
+
     public string Id => Labels["case"]!.GetValue<string>();
 
     public string Scenario => Labels["scenario"]!["name"]!.GetValue<string>();
 
-    public string Problem => Labels["scenario"]!["problem"]!.GetValue<string>();
+    public string Problem => Parsed.Scenario.Problem;
 
     public JsonObject Facts => Labels["facts"]!.AsObject();
 
-    public IReadOnlyList<ExpectedFinding> Expected => Findings("expected");
+    public IReadOnlyList<LabelledFinding> Expected => Parsed.Expected;
 
-    public IReadOnlyList<ExpectedFinding> Tolerated => Findings("tolerated");
-
-    /// <summary>Whether the scenario ran on .NET Framework, whose thread pool queues the analysis does not read.</summary>
-    public bool IsNetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>().StartsWith("net4", StringComparison.Ordinal);
+    public IReadOnlyList<LabelledFinding> Tolerated => Parsed.Tolerated;
 
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
+    public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
+
+    /// <summary>Whether the case ran on .NET Framework, whose target framework monikers have no dot (net48, unlike net10.0).</summary>
+    public bool IsNetFramework => !TargetFramework.Contains('.', StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether to run ClrMD's own DAC signature check, which rejects the genuine DAC of some .NET Framework 4.8 builds.
+    /// Without it, the DAC still has to match the dumped runtime's build identity.
+    /// </summary>
+    public bool VerifyDacSignature => !IsNetFramework;
+
+    /// <summary>How DumpMiner should open this case's dump.</summary>
+    public DumpOpenOptions OpenOptions => new() { VerifyDacSignature = VerifyDacSignature };
+
     public string DumpPath => Path.Combine(Directory, Labels["dump"]!["file"]!.GetValue<string>());
+
+    /// <summary>Other dumps of the same process at the same moment, such as a minidump.</summary>
+    public IReadOnlyList<DumpVariant> Variants =>
+    [
+        .. Labels["dump"]!["variants"]!.AsArray().Select(v => new DumpVariant(
+            Path.Combine(Directory, v!["file"]!.GetValue<string>()),
+            v["type"]!.GetValue<string>())),
+    ];
 
     public static string? CorpusDirectory => Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } path ? path : null;
 
@@ -55,12 +82,50 @@ public sealed class CorpusCase
             return data;
         }
 
-        foreach (string labels in System.IO.Directory.EnumerateFiles(root, "labels.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        foreach (string id in CaseIds(root))
         {
-            data.Add(Path.GetFileName(Path.GetDirectoryName(labels)!));
+            data.Add(id);
         }
 
         return data;
+    }
+
+    /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
+    public static TheoryData<string> VariantIds()
+    {
+        var data = new TheoryData<string>();
+        if (CorpusDirectory is not { } root)
+        {
+            data.Add(NoCorpus);
+            return data;
+        }
+
+        foreach (string id in CaseIds(root))
+        {
+            foreach (var variant in Load(id).Variants)
+            {
+                data.Add($"{id}/{Path.GetFileName(variant.Path)}");
+            }
+        }
+
+        if (data.Count == 0)
+        {
+            data.Add(NoVariants);
+        }
+
+        return data;
+    }
+
+    public static (CorpusCase Case, DumpVariant Variant) LoadVariant(string id)
+    {
+        if (id == NoVariants)
+        {
+            Assert.Skip("No case in the corpus has a dump variant; the .NET Framework cases, generated on Windows, have one.");
+        }
+
+        string[] parts = id.Split('/');
+        var corpusCase = Load(parts[0]);
+        return (corpusCase, Assert.Single(corpusCase.Variants, v => Path.GetFileName(v.Path) == parts[^1]));
     }
 
     public static CorpusCase Load(string id)
@@ -72,22 +137,26 @@ public sealed class CorpusCase
         }
 
         string directory = Path.Combine(root, id);
-        var labels = JsonNode.Parse(File.ReadAllText(Path.Combine(directory, "labels.json")))!.AsObject();
-        return new CorpusCase(directory, labels);
+        string path = Path.Combine(directory, LabelledCorpus.LabelsFileName);
+        return new CorpusCase(directory, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
     }
 
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
-    public OpenDump Open()
+    public OpenDump Open() => Open(DumpPath);
+
+    /// <summary>Opens another dump of this case, such as a variant, the same way.</summary>
+    public OpenDump Open(string path)
     {
-        var target = DataTarget.LoadDump(DumpPath);
+        var target = DataTarget.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature });
         try
         {
             ClrInfo clr = Assert.Single(target.ClrVersions);
             var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
             var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
-            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, RuntimeKind.Core, clr.ModuleInfo.FileName, identity));
+            var kind = IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
+            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
             ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
-            return new OpenDump(target, runtime);
+            return new OpenDump(target, runtime, RuntimeMajorVersion);
         }
         catch
         {
@@ -98,22 +167,14 @@ public sealed class CorpusCase
 
     public override string ToString() => Id;
 
-    private IReadOnlyList<ExpectedFinding> Findings(string section) =>
-    [
-        .. Labels[section]!.AsArray().Select(e => new ExpectedFinding(
-            e!["problem"]!.GetValue<string>(),
-            [.. e["subjects"]!.AsArray().Select(s => new Subject(s!["kind"]!.GetValue<string>(), s["id"]!.GetValue<string>()))])),
-    ];
+    private static IEnumerable<string> CaseIds(string root) =>
+        System.IO.Directory.EnumerateFiles(root, LabelledCorpus.LabelsFileName, SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .Select(labels => Path.GetFileName(Path.GetDirectoryName(labels)!));
 }
 
-public sealed record Subject(string Kind, string Id);
-
-public sealed record ExpectedFinding(string Problem, IReadOnlyList<Subject> Subjects)
-{
-    /// <summary>Whether a finding names every subject of this label; it may name more.</summary>
-    public bool IsCoveredBy(DumpMiner.Analysis.Finding finding) =>
-        Subjects.All(s => finding.Subjects.Contains(new DumpMiner.Analysis.Subject { Kind = Enum.Parse<DumpMiner.Analysis.SubjectKind>(s.Kind, ignoreCase: true), Id = s.Id }));
-}
+/// <summary>Another dump of a case's process, written right after the main one.</summary>
+public sealed record DumpVariant(string Path, string Type);
 
 /// <summary>How a lock records its owner.</summary>
 public enum LockMechanism
@@ -128,13 +189,17 @@ public enum LockMechanism
 /// <summary>A thread waits for a lock that another thread owns.</summary>
 public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddress, LockMechanism Mechanism);
 
-public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposable
+public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion) : IDisposable
 {
     private Dictionary<ulong, int>? _monitorOwners;
 
     public ClrRuntime Runtime { get; } = runtime;
 
+    public int RuntimeMajorVersion { get; } = runtimeMajorVersion;
+
     public ClrHeap Heap => Runtime.Heap;
+
+    public int ProcessId => target.DataReader.ProcessId;
 
     public void Dispose()
     {
@@ -145,12 +210,63 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
     /// <summary>Returns the managed thread with the given <see cref="Environment.CurrentManagedThreadId"/>.</summary>
     public ClrThread Thread(int managedThreadId) => Assert.Single(Runtime.Threads, t => t.ManagedThreadId == managedThreadId);
 
-    /// <summary>Returns the full method names on a thread's stack, innermost first.</summary>
-    public static IReadOnlyList<string> Frames(ClrThread thread) =>
-        [.. thread.EnumerateStackTrace().Select(f => f.Method is { } m ? $"{m.Type.Name}.{m.Name}" : string.Empty).Where(n => n.Length > 0)];
+    /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods on a thread's stack, innermost first.</summary>
+    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(thread.EnumerateStackTrace());
+
+    /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods in a stack trace, innermost first.</summary>
+    public static IReadOnlyList<string> Frames(IEnumerable<ClrStackFrame> frames) =>
+        [.. frames.Select(f => f.Method is { } m ? SourceName(m) : null).OfType<string>()];
+
+    /// <summary>
+    /// <c>Namespace.Type.Method</c> as the method is written in source: the <c>MoveNext</c> of a compiler-generated
+    /// async or iterator state machine is named after the method that declares it.
+    /// </summary>
+    public static string SourceName(ClrMethod method) =>
+        method.Name == "MoveNext" && StateMachine().Match(method.Type.Name ?? string.Empty) is { Success: true } match
+            ? $"{match.Groups["type"].Value}.{match.Groups["method"].Value}"
+            : $"{method.Type.Name}.{method.Name}";
 
     public IEnumerable<ClrObject> Objects(string typeName) =>
         Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
+
+    /// <summary>The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>.</summary>
+    public IEnumerable<ClrObject> AsyncStateMachines(string methodId)
+    {
+        var (type, method) = SplitMember(methodId);
+        string stateMachine = $"{type}+<{method}>d__";
+        return Heap.EnumerateObjects().Where(o => o.IsValid && o.Type?.Name?.Contains(stateMachine, StringComparison.Ordinal) == true);
+    }
+
+    /// <summary>The distinct types of the objects that hold a reference to an object of <paramref name="typeName"/>.</summary>
+    public IReadOnlyCollection<ClrType> ReferrerTypes(string typeName)
+    {
+        var targets = Objects(typeName).Select(o => o.Address).ToHashSet();
+        return Heap.EnumerateObjects()
+            .Where(o => o.IsValid && o.EnumerateReferences().Any(r => targets.Contains(r.Address)))
+            .Select(o => o.Type!)
+            .DistinctBy(t => t.MethodTable)
+            .ToList();
+    }
+
+    public static bool IsDelegate(ClrType type) =>
+        type.BaseType is { } baseType && (baseType.Name == "System.MulticastDelegate" || IsDelegate(baseType));
+
+    /// <summary>
+    /// The number of methods a delegate calls. A multicast delegate keeps its invocation list in <c>_invocationList</c> and
+    /// the count in <c>_invocationCount</c> up to .NET 10, and in <c>_helperObject</c> and <c>_extraData</c> from .NET 11.
+    /// </summary>
+    public static long InvocationCount(ClrObject @delegate)
+    {
+        if (@delegate.IsNull)
+        {
+            return 0;
+        }
+
+        var (list, count) = @delegate.Type!.GetFieldByName("_invocationList") is null
+            ? ("_helperObject", "_extraData")
+            : ("_invocationList", "_invocationCount");
+        return @delegate.ReadObjectField(list).IsArray ? @delegate.ReadField<nint>(count) : 1;
+    }
 
     public ClrType? Type(string fullName) =>
         Runtime.EnumerateModules().Select(m => m.GetTypeByName(fullName)).FirstOrDefault(t => t is not null);
@@ -161,11 +277,13 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
     /// <summary>Whether a labelled subject names something that exists in this dump.</summary>
     public bool Contains(Subject subject) => subject.Kind switch
     {
-        "thread" => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
-        "type" => Type(subject.Id) is not null || Objects(subject.Id).Any(),
-        "method" => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true,
-        "field" => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
-                   (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
+        SubjectKind.Thread => Runtime.Threads.Any(t => t.ManagedThreadId.ToString(CultureInfo.InvariantCulture) == subject.Id),
+        SubjectKind.Type => Type(subject.Id) is not null || Objects(subject.Id).Any(),
+        // The runtime's method list can miss a method that is on a stack (seen for a finalizer in a Windows .NET 10 dump).
+        SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
+                              Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)),
+        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
+                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
         _ => false,
     };
 
@@ -182,14 +300,29 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
             {
                 waits.Add(new LockWait(owner, obj.Address, LockMechanism.SyncBlock));
             }
-            else if (obj.Type?.Name == "System.Threading.Lock" &&
-                     obj.ReadField<int>("_owningThreadId") is var lockOwner && lockOwner != 0 && lockOwner != thread.ManagedThreadId)
+            else if (obj.Type?.Name == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
             {
                 waits.Add(new LockWait(lockOwner, obj.Address, LockMechanism.Lock));
             }
         }
 
         return waits;
+    }
+
+    /// <summary>
+    /// The managed thread ID of the thread that owns a <c>System.Threading.Lock</c>, or null when it is free. .NET 10
+    /// records the owner's OS thread ID, .NET 11 its managed thread ID.
+    /// </summary>
+    private int? LockOwner(ClrObject lockObject)
+    {
+        if (RuntimeMajorVersion >= 11)
+        {
+            int id = lockObject.ReadField<int>("_owningThreadId");
+            return id == 0 ? null : id;
+        }
+
+        uint osId = lockObject.ReadField<uint>("_owningThreadId");
+        return osId == 0 ? null : Runtime.Threads.SingleOrDefault(t => t.OSThreadId == osId)?.ManagedThreadId;
     }
 
     private Dictionary<ulong, int> MonitorOwners()
@@ -207,9 +340,13 @@ public sealed class OpenDump(DataTarget target, ClrRuntime runtime) : IDisposabl
         return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
     }
 
-    private static (string Type, string Member) SplitMember(string id)
+    /// <summary>Splits <c>Namespace.Type.Member</c> into the type and the member name.</summary>
+    public static (string Type, string Member) SplitMember(string id)
     {
         int dot = id.LastIndexOf('.');
         return (id[..dot], id[(dot + 1)..]);
     }
+
+    [GeneratedRegex(@"^(?<type>.+)\+<(?<method>[^>]+)>d__\d+$")]
+    private static partial Regex StateMachine();
 }

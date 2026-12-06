@@ -16,22 +16,39 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 |---|---|---|
 | `idle` | none (control case: any finding is a false positive) | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
+| `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
+| `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
+| `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
+| `sync-over-async-result` | the same, but through `Task.Result` | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
+| `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
+| `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
+| `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+| `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
+| `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
+| `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
+| `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
+| `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
-blocked finalizer. A rule that fires on them is wrong, and the evaluation counts
-it as a false positive.
+blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
+sync over async, `subscribed-widgets` is not a leak, and `batch-in-progress` is
+neither a leak nor memory growth. A rule that fires on them is wrong, and the
+evaluation counts it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
-and .NET 11), so every problem is captured on each supported runtime.
+and .NET 11), so every problem is captured on each supported runtime. On Windows,
+`deadlock` and `deadlock-three-way` also run on .NET Framework 4.8 (`net48`):
+that build hosts only the scenarios whose code compiles there, and `generate`
+asks it which ones with its `list` command.
 
 ## Generating
 
@@ -44,13 +61,39 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 20 heap dumps, about 2.3 GB.
+`list` prints the scenarios. A full run writes 42 heap dumps, about 4.6 GB on Linux,
+and a minidump of about 8 MB for each of the 38 live cases; on Windows, two .NET
+Framework full dumps of about 110 MB each and their minidumps as well.
+
+### Large dumps
+
+`large-heap` is generated only when named, because its dump is as large as its
+heap. It measures how analysis time grows with the dump: its deadlock can be
+found from thread stacks alone, its growing cache only by walking the heap.
+
+```shell
+dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/large --scenario large-heap --heap-gb 9.5 --timeout 1200
+```
+
+`--heap-gb` sets the heap size (default 10). The scenario process needs that
+much memory and more: on a machine with 16 GB, a 9.5 GB heap works and gives a
+10.4 GB dump with 133 million objects, while a 10 GB heap runs out of memory.
 
 Live dumps are requested from the scenario's runtime over its diagnostics IPC
 channel, as `dotnet-dump collect --type Heap` does; the runtime then runs
 `createdump` as its own child, so no debugging privileges over another process
 are needed. Crash dumps are written by the runtime itself
-(`DOTNET_DbgEnableMiniDump`, heap dump).
+(`DOTNET_DbgEnableMiniDump`, heap dump). .NET Framework has no such channel, so
+its dumps are written with `MiniDumpWriteDump` from dbghelp as full-memory
+dumps, the kind `procdump -ma` writes.
+
+Right after the dump of a live case, the generator also writes `dump.mini.dmp`,
+a minidump of the same process (`dotnet-dump collect --type Mini`, or
+`MiniDumpNormal` for .NET Framework): thread stacks, the module list and the
+runtime's own data, such as the exception a thread is throwing, but none of the
+heap's objects. .NET still lists the heap's segments in it. It tests how
+analysis copes with the least a dump can hold; the labels describe the full
+dump. A crash is dumped once, by the runtime, so crash cases have no minidump.
 
 ## Output
 
@@ -71,8 +114,8 @@ artifacts/corpus/
 | `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
-| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`), `os`, `architecture` |
-| `runtime` | `targetFramework` and the exact runtime `version` |
+| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, and `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`) |
+| `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
 
@@ -87,8 +130,8 @@ Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
 |---|---|
 | `thread` | managed thread ID, as a string |
 | `type` | full type name, for example `System.Byte[]` |
-| `method` | `Namespace.Type.Method`, without a signature |
-| `field` | `Namespace.Type.Field` |
+| `method` | `Namespace.Type.Method`, without a signature; an async method or iterator by its own name, not its compiler-generated `MoveNext` |
+| `field` | `Namespace.Type.Field`; for retained memory, the field that holds the objects (the event, the collection), which can differ from the static root above it |
 
 Problem categories:
 
@@ -122,11 +165,26 @@ DUMPMINER_CORPUS=artifacts/corpus dotnet test --project tests/DumpMiner.Corpus.T
 
 Without `DUMPMINER_CORPUS` the checks are reported as skipped.
 
+## Measuring accuracy
+
+`dumpminer eval` analyses every case and scores the findings against the labels:
+precision and recall for each rule, OS, runtime and problem, with every false
+positive and missed finding listed by case. See
+[the command-line tool](../docs/cli.md#eval-corpus).
+
+```shell
+dotnet run --project src/DumpMiner.Cli -c Release -- eval artifacts/corpus
+```
+
+CI runs it on the corpus it generates on each OS; the tables are in the job
+summary and in the `rule-accuracy-<os>` artifact.
+
 ## Adding a scenario
 
 1. Add a class deriving from `Scenario` under `DumpMiner.Corpus/Scenarios/`, and
    put the types that appear in the dump in their own namespace so they are easy
-   to recognise.
+   to recognise. A variant of an existing scenario is another instance of the
+   same class, as in `DeadlockScenario`.
 2. Return the facts that are only known at run time from `Arrange`, and build
    the `Expected` and `Tolerated` findings from them.
 3. Register it in `ScenarioCatalog`.

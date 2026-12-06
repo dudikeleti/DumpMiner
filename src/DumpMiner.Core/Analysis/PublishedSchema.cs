@@ -5,13 +5,20 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes. The schemas are published in the
-/// repository's <c>schemas</c> folder and embedded in this library, so a consumer can read the exact version it
-/// talks to.
+/// repository's <c>schemas</c> folder and embedded in the library that writes the document, so a consumer can read
+/// the exact version it talks to.
 /// </summary>
 public sealed class PublishedSchema
 {
-    private PublishedSchema(string name, string title, Type root)
+    /// <summary>Describes a schema embedded in the assembly of <paramref name="root"/> as <c>DumpMiner.{name}.schema.json</c>.</summary>
+    /// <param name="name">Short name, such as <c>analysis-report</c>.</param>
+    /// <param name="title">The schema's title.</param>
+    /// <param name="root">The type of the document.</param>
+    public PublishedSchema(string name, string title, Type root)
     {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(title);
+        ArgumentNullException.ThrowIfNull(root);
         Name = name;
         Title = title;
         Root = root;
@@ -35,7 +42,7 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.Explanation"/>.</summary>
     public static PublishedSchema Explanation { get; } = new("explanation", "DumpMiner explanation", typeof(Explanation));
 
-    /// <summary>All published schemas.</summary>
+    /// <summary>The schemas of the documents this library writes.</summary>
     public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation];
 
     /// <summary>Short name, such as <c>analysis-report</c>; the file is <c>schemas/{Name}.schema.json</c>.</summary>
@@ -44,13 +51,15 @@ public sealed class PublishedSchema
     /// <summary>The schema's <c>$id</c>, where the latest version is published.</summary>
     public Uri Id => new($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/{Name}.schema.json");
 
-    internal string Title { get; }
+    /// <summary>The schema's title.</summary>
+    public string Title { get; }
 
-    internal Type Root { get; }
+    /// <summary>The type of the document.</summary>
+    public Type Root { get; }
 
     /// <summary>Opens the schema of the version this library writes.</summary>
     public Stream Open() =>
-        typeof(PublishedSchema).Assembly.GetManifestResourceStream($"DumpMiner.{Name}.schema.json")
+        Root.Assembly.GetManifestResourceStream($"DumpMiner.{Name}.schema.json")
         ?? throw new InvalidOperationException($"The schema {Name} is missing from the build.");
 
     /// <inheritdoc/>

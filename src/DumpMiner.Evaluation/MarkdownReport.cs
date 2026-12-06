@@ -1,0 +1,165 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Evaluation;
+
+/// <summary>Writes an evaluation report as Markdown tables, for terminals and CI job summaries.</summary>
+public static class MarkdownReport
+{
+    private static readonly CultureInfo C = CultureInfo.InvariantCulture;
+
+    /// <summary>Writes <paramref name="report"/> to <paramref name="output"/>.</summary>
+    public static void Write(EvaluationReport report, TextWriter output)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(output);
+
+        var corpus = report.Corpus;
+        output.WriteLine("# Rule accuracy");
+        output.WriteLine();
+        output.WriteLine(string.Create(C,
+            $"{corpus.Cases} cases ({string.Join(", ", corpus.OperatingSystems)}; {string.Join(", ", corpus.TargetFrameworks)}): " +
+            $"{corpus.Analyzed} analyzed, {corpus.Failed} failed."));
+        output.WriteLine();
+        output.WriteLine(
+            "Precision counts tolerated findings as correct. A rule's recall counts every label of its problem, because a " +
+            "tolerated label is true but not required; recall per problem and for all rules counts expected findings only. " +
+            "Ranges are 95% Wilson intervals: with few cases they are wide, and the range is what the corpus supports, not " +
+            "the percentage.");
+        output.WriteLine();
+
+        Table(output, ["", "Precision", "Recall", "TP", "FP", "FN", "Tolerated"], [["All rules", .. Scores(report.Overall)]]);
+
+        output.WriteLine("## Rules");
+        output.WriteLine();
+        if (report.Rules.Count == 0)
+        {
+            output.WriteLine("No rule ran.");
+            output.WriteLine();
+        }
+        else
+        {
+            Table(
+                output,
+                ["Rule", "Problem", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated", "Tolerated missed", "Ruled out wrongly", "Failures", "Inconclusive"],
+                report.Rules.Select(r => (string[])
+                [
+                    r.RuleId, r.Problem, Number(r.Cases), .. Scores(r.Accuracy), Number(r.Accuracy.Counts.ToleratedLabelsMissed),
+                    Number(r.Accuracy.Counts.RuledOutWrongly), Number(r.Accuracy.Counts.Failures), Number(r.Inconclusive),
+                ]));
+
+            output.WriteLine("### By OS and runtime");
+            output.WriteLine();
+            Table(
+                output,
+                ["Rule", "OS", "Runtime", "Cases", "Precision", "Recall", "TP", "FP", "FN", "Tolerated"],
+                report.Rules.SelectMany(r => r.Slices.Select(s => (string[])
+                    [r.RuleId, s.Os, s.TargetFramework, Number(s.Cases), .. Scores(s.Accuracy)])));
+        }
+
+        output.WriteLine("## Problems");
+        output.WriteLine();
+        Table(
+            output,
+            ["Problem", "Rules", "Precision", "Recall", "TP", "FP", "FN", "Tolerated"],
+            report.Problems.Select(p => (string[])
+                [p.Problem, p.Rules.Count == 0 ? "**none**" : string.Join(", ", p.Rules), .. Scores(p.Accuracy)]));
+
+        output.WriteLine("## False positives");
+        output.WriteLine();
+        var falsePositives = report.Cases
+            .SelectMany(c => c.Findings
+                .Where(f => f.Verdict is FindingVerdict.WrongSubjects or FindingVerdict.Unexpected)
+                .Select(f => (string[])[c.Case, f.RuleId, f.FindingId, f.Problem, Verdict(f.Verdict)]))
+            .ToList();
+        TableOrNone(output, ["Case", "Rule", "Finding", "Problem", "Why"], falsePositives);
+
+        output.WriteLine("## Missed");
+        output.WriteLine();
+        var missed = report.Cases
+            .SelectMany(c => c.Expected
+                .Where(e => e.FoundBy.Count == 0)
+                .Select(e => (string[])
+                [
+                    c.Case, e.Problem, string.Join(", ", e.Subjects.Select(Describe)),
+                    e.MissedBy.Count == 0 ? "no rule for this problem" : string.Join(", ", e.MissedBy),
+                ]))
+            .ToList();
+        TableOrNone(output, ["Case", "Problem", "Subjects", "Missed by"], missed);
+
+        if (corpus.Failed > 0)
+        {
+            output.WriteLine("## Failed cases");
+            output.WriteLine();
+            Table(output, ["Case", "Error"], report.Cases.Where(c => c.Error is not null).Select(c => (string[])[c.Case, c.Error!]));
+        }
+
+        output.WriteLine("## Time per dump");
+        output.WriteLine();
+        Table(
+            output,
+            ["", "Median", "Max"],
+            [["First verdict", .. Durations(report.Timing.FirstVerdictMs)], ["Whole analysis", .. Durations(report.Timing.TotalMs)]]);
+    }
+
+    private static string[] Scores(Accuracy accuracy) =>
+    [
+        Percent(accuracy.Precision),
+        Percent(accuracy.Recall),
+        Number(accuracy.Counts.TruePositives),
+        Number(accuracy.Counts.FalsePositives),
+        Number(accuracy.Counts.FalseNegatives),
+        Number(accuracy.Counts.Tolerated),
+    ];
+
+    private static string Percent(Ratio ratio) => ratio is { Value: { } value, Low: { } low, High: { } high }
+        ? string.Create(C, $"{value * 100:0}% ({ratio.Numerator}/{ratio.Denominator}; {low * 100:0}–{high * 100:0}%)")
+        : "n/a";
+
+    private static string[] Durations(Distribution? distribution) => distribution is null
+        ? ["n/a", "n/a"]
+        : [string.Create(C, $"{distribution.Median:N0} ms"), string.Create(C, $"{distribution.Max:N0} ms")];
+
+    private static string Number(int value) => value.ToString(C);
+
+    // A thread ID is a bare number; type and method names speak for themselves.
+    private static string Describe(Subject subject) => subject.Kind == SubjectKind.Thread ? $"thread {subject.Id}" : subject.Id;
+
+    private static string Verdict(FindingVerdict verdict) => verdict switch
+    {
+        FindingVerdict.WrongSubjects => "right problem, wrong subjects",
+        FindingVerdict.Unexpected => "problem not in the labels",
+        _ => verdict.ToString(),
+    };
+
+    private static void TableOrNone(TextWriter output, string[] header, List<string[]> rows)
+    {
+        if (rows.Count == 0)
+        {
+            output.WriteLine("None.");
+            output.WriteLine();
+            return;
+        }
+
+        Table(output, header, rows);
+    }
+
+    private static void Table(TextWriter output, string[] header, IEnumerable<string[]> rows)
+    {
+        output.WriteLine(Row(header));
+        output.WriteLine(Row([.. header.Select(_ => "---")]));
+        foreach (string[] row in rows)
+        {
+            output.WriteLine(Row(row));
+        }
+
+        output.WriteLine();
+    }
+
+    private static string Row(string[] cells) => $"| {string.Join(" | ", cells.Select(Escape))} |";
+
+    private static string Escape(string cell) => cell.Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
+}

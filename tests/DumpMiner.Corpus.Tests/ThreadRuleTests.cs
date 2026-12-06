@@ -30,17 +30,17 @@ public sealed class ThreadRuleTests
             var findings = report.Findings.Where(f => f.RuleId == run.RuleId).ToList();
             var expected = corpusCase.Expected.Where(l => l.Problem == run.Problem).ToList();
             var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(l => l.Problem == run.Problem).ToList();
-            Assert.All(findings, finding => Assert.True(allowed.Exists(label => label.IsCoveredBy(finding)), $"{run.RuleId} reported an unlabelled finding: {finding.Message.Text}"));
+            Assert.All(findings, finding => Assert.True(allowed.Exists(label => label.IsMatchedBy(finding)), $"{run.RuleId} reported an unlabelled finding: {finding.Message.Text}"));
             Assert.All(expected, label =>
             {
-                if (!findings.Exists(label.IsCoveredBy))
+                if (!findings.Exists(label.IsMatchedBy))
                 {
                     string threads = run.Problem is "deadlock" or "lock-contention" or "blocked-finalizer" ? DescribeLockWaits(corpusCase) : DescribeThreads(corpusCase);
                     Assert.Fail($"{run.RuleId} missed {label.Problem} [{string.Join(", ", label.Subjects)}]: {run.Message}{Environment.NewLine}{threads}");
                 }
             });
             RuleOutcome outcome = findings.Count > 0 ? RuleOutcome.Found
-                : run.RuleId == "DM0007" && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
+                : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? RuleOutcome.NotApplicable
                 : RuleOutcome.RuledOut;
             Assert.Equal(outcome, run.Outcome);
         });
@@ -147,6 +147,87 @@ public sealed class ThreadRuleTests
         RuleResult result = rule.Evaluate(new RuleContext(new AnalysisState(partial, session.Runtime!, cancellationToken), rule.Descriptor), cancellationToken);
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.IsType<Inconclusive>(result.Value).Code);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Without_stack_roots_the_stack_memory_names_the_locks_the_roots_name(string id)
+    {
+        // ClrMD can leave out a frame's stack roots, and the stack memory then stands in for them: it must name the
+        // owned lock the roots name, and never a lock they do not.
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        var rooted = new LockTable(dump.Runtime, stacks.Activities, cancellationToken);
+        var rootless = new LockTable(dump.Runtime, stacks.Activities, static _ => [], cancellationToken);
+
+        int recovered = 0;
+        foreach (ThreadActivity activity in stacks.Activities.Where(a => a.Blocking == Blocking.Lock))
+        {
+            string? fromRoots = rooted.LockInStackRoots(activity);
+            string? fromMemory = rootless.WaitedBy(activity.Thread)?.LockObject.Address;
+            if (fromMemory is not null)
+            {
+                Assert.Equal(fromRoots, fromMemory);
+            }
+
+            if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots)
+            {
+                Assert.Equal(fromRoots, fromMemory);
+                recovered++;
+            }
+        }
+
+        Assert.Equal(rooted.Deadlocks.Count, rootless.Deadlocks.Count);
+        Assert.True(!corpusCase.Facts.ContainsKey("lockType") || recovered > 0, "A lock case had no lock wait to check.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_calling_frame_with_stack_roots_but_no_lock_leaves_its_thread_out(string id) =>
+        LeaveOutThreadsWithLocklessCallerRoots(CorpusCase.Load(id));
+
+    [Fact]
+    public void Some_lock_case_has_a_calling_frame_with_stack_roots_but_no_lock()
+    {
+        // Otherwise the theory above checks nothing. How many calling frames qualify depends on the runtime and OS.
+        int leftOut = CorpusCase.Ids().Select(row => CorpusCase.Load(row.Data)).Where(c => c.Facts.ContainsKey("lockType")).Sum(LeaveOutThreadsWithLocklessCallerRoots);
+
+        Assert.NotEqual(0, leftOut);
+    }
+
+    /// <summary>
+    /// Keeps only the calling frame's stack roots that are not locks: the stack memory stands in only for a calling frame
+    /// without roots, so each such thread must be left out instead of guessed from stack memory. Returns how many were.
+    /// </summary>
+    private static int LeaveOutThreadsWithLocklessCallerRoots(CorpusCase corpusCase)
+    {
+        using OpenDump dump = corpusCase.Open();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        HashSet<ulong> heldMonitors = [.. dump.Runtime.Heap.EnumerateSyncBlocks().Where(s => s.IsMonitorHeld).Select(s => s.Object)];
+        Dictionary<ulong, ulong> callerStackPointers = stacks.Activities
+            .Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0)
+            .ToDictionary(a => a.Thread.Address, a => a.Frames[a.CallerIndex].StackPointer);
+        var lockless = new LockTable(dump.Runtime, stacks.Activities, LocklessCallerRoots, cancellationToken);
+
+        int leftOut = 0;
+        foreach (ThreadActivity activity in stacks.Activities.Where(a => callerStackPointers.ContainsKey(a.Thread.Address)))
+        {
+            if (LocklessCallerRoots(activity.Thread).Any())
+            {
+                Assert.Null(lockless.WaitedBy(activity.Thread));
+                Assert.Contains(activity.Thread, lockless.UnknownWaiters);
+                leftOut++;
+            }
+        }
+
+        return leftOut;
+
+        IEnumerable<ClrStackRoot> LocklessCallerRoots(ClrThread thread) => thread.EnumerateStackRoots().Where(root =>
+            root.StackFrame?.StackPointer == callerStackPointers.GetValueOrDefault(thread.Address) &&
+            root.Object.Type?.Name != "System.Threading.Lock" && !heldMonitors.Contains(root.Object.Address));
     }
 
     /// <summary>The state and innermost frames of the threads the rules look at, so that a failure on CI shows what the dump holds.</summary>

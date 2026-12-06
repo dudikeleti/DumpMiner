@@ -33,10 +33,14 @@ internal sealed class EventHandlerLeakScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        for (int i = 0; i < Widgets; i++)
+        // On a thread that ends, so no live stack can keep a stale address of a widget that a conservative scan reads.
+        ScenarioContext.StartThread("PriceWidgets", () =>
         {
-            new Pricing.PriceWidget().Close();
-        }
+            for (int i = 0; i < Widgets; i++)
+            {
+                new Pricing.PriceWidget().Close();
+            }
+        }).Join();
 
         GC.Collect();
         GC.WaitForPendingFinalizers();

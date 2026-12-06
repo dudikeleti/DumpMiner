@@ -1,0 +1,148 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Evaluation;
+
+/// <summary>Compares the analysis report of one dump with the dump's labels.</summary>
+internal static class CaseScorer
+{
+    public static CaseResult Score(CaseLabels labels, AnalysisReport report)
+    {
+        // (rule, index of the label) pairs: each rule scores each label at most once.
+        var hits = new HashSet<(string RuleId, int Expected)>();
+        var toleratedHits = new HashSet<(string RuleId, int Tolerated)>();
+        var findings = new List<ScoredFinding>(report.Findings.Count);
+        foreach (var finding in report.Findings)
+        {
+            findings.Add(new ScoredFinding
+            {
+                FindingId = finding.Id,
+                RuleId = finding.RuleId,
+                Problem = finding.Problem,
+                Subjects = finding.Subjects,
+                Verdict = Judge(finding, labels, hits, toleratedHits),
+            });
+        }
+
+        var applicable = report.Rules.Where(r => Applies(r.Outcome)).ToList();
+        var expected = labels.Expected.Select((e, i) =>
+        {
+            var foundBy = hits.Where(h => h.Expected == i).Select(h => h.RuleId).Order(StringComparer.Ordinal).ToList();
+            return new ExpectedResult
+            {
+                Problem = e.Problem,
+                Subjects = e.Subjects,
+                FoundBy = foundBy,
+                MissedBy = [.. applicable.Where(r => r.Problem == e.Problem && !foundBy.Contains(r.RuleId)).Select(r => r.RuleId)],
+            };
+        }).ToList();
+
+        return new CaseResult
+        {
+            Case = labels.Case,
+            Scenario = labels.Scenario.Name,
+            Os = labels.Dump.Os,
+            TargetFramework = labels.Runtime.TargetFramework,
+            Status = report.Status,
+            Error = null,
+            Findings = findings,
+            Expected = expected,
+            Rules = [.. report.Rules.Select(r => new RuleCaseResult
+            {
+                RuleId = r.RuleId,
+                Problem = r.Problem,
+                Outcome = r.Outcome,
+                Counts = Applies(r.Outcome) ? CountRule(r, labels, findings, hits, toleratedHits) : new Counts(),
+            })],
+        };
+    }
+
+    public static CaseResult Failed(CaseLabels labels, string error) => new()
+    {
+        Case = labels.Case,
+        Scenario = labels.Scenario.Name,
+        Os = labels.Dump.Os,
+        TargetFramework = labels.Runtime.TargetFramework,
+        Status = AnalysisStatus.Failed,
+        Error = error,
+        Findings = [],
+        Expected = [],
+        Rules = [],
+    };
+
+    /// <summary>
+    /// Whether a rule's run on a dump is scored: the rule decided, failed or was cancelled. A rule that does not apply
+    /// or was not selected says nothing about the dump, and neither does an outcome this version does not know.
+    /// </summary>
+    public static bool Applies(RuleOutcome outcome) =>
+        outcome is RuleOutcome.Found or RuleOutcome.RuledOut or RuleOutcome.Failed or RuleOutcome.Cancelled;
+
+    private static FindingVerdict Judge(
+        Finding finding, CaseLabels labels, HashSet<(string RuleId, int Expected)> hits, HashSet<(string RuleId, int Tolerated)> toleratedHits)
+    {
+        bool matchesExpected = false;
+        for (int i = 0; i < labels.Expected.Count; i++)
+        {
+            if (labels.Expected[i].IsMatchedBy(finding))
+            {
+                matchesExpected = true;
+                if (hits.Add((finding.RuleId, i)))
+                {
+                    return FindingVerdict.Hit;
+                }
+            }
+        }
+
+        if (matchesExpected)
+        {
+            return FindingVerdict.Duplicate;
+        }
+
+        bool tolerated = false;
+        for (int i = 0; i < labels.Tolerated.Count; i++)
+        {
+            if (labels.Tolerated[i].IsMatchedBy(finding))
+            {
+                tolerated = true;
+                toleratedHits.Add((finding.RuleId, i));
+            }
+        }
+
+        if (tolerated)
+        {
+            return FindingVerdict.Tolerated;
+        }
+
+        return labels.Expected.Concat(labels.Tolerated).Any(l => l.Problem == finding.Problem)
+            ? FindingVerdict.WrongSubjects
+            : FindingVerdict.Unexpected;
+    }
+
+    private static Counts CountRule(
+        RuleRun rule,
+        CaseLabels labels,
+        List<ScoredFinding> findings,
+        HashSet<(string RuleId, int Expected)> hits,
+        HashSet<(string RuleId, int Tolerated)> toleratedHits)
+    {
+        int truePositives = hits.Count(h => h.RuleId == rule.RuleId);
+        int falseNegatives = labels.Expected.Count(e => e.Problem == rule.Problem) - truePositives;
+        int toleratedFound = toleratedHits.Count(h => h.RuleId == rule.RuleId);
+        int toleratedMissed = labels.Tolerated.Count(t => t.Problem == rule.Problem) - toleratedFound;
+        var own = findings.Where(f => f.RuleId == rule.RuleId).ToList();
+        return new Counts
+        {
+            TruePositives = truePositives,
+            FalseNegatives = falseNegatives,
+            FalsePositives = own.Count(f => f.Verdict is FindingVerdict.WrongSubjects or FindingVerdict.Unexpected),
+            Tolerated = own.Count(f => f.Verdict == FindingVerdict.Tolerated),
+            Duplicates = own.Count(f => f.Verdict == FindingVerdict.Duplicate),
+            ToleratedLabelsFound = toleratedFound,
+            ToleratedLabelsMissed = toleratedMissed,
+            RuledOutWrongly = rule.Outcome == RuleOutcome.RuledOut ? falseNegatives + toleratedMissed : 0,
+            Failures = rule.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled ? 1 : 0,
+        };
+    }
+}
