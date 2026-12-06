@@ -23,6 +23,7 @@ internal static class BuiltInRules
         new LargeRetentionRule(),
         new FinalizerBacklogRule(),
         new LohFragmentationRule(),
+        new TimerLeakRule(),
         new NativeMemoryRule(),
     ];
 }

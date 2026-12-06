@@ -45,6 +45,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
 | `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
+| `timer-leak` | objects dropped without disposing their periodic timers, which after a full garbage collection are all that keep them alive: 300 `PriceWatcher`s, each with a `System.Threading.Timer` that calls `PriceWatcher.Refresh`; 150 `IdleSessionMonitor`s, each with a `System.Timers.Timer` whose `Elapsed` calls `IdleSessionMonitor.OnIdleCheck`; and 120 `AuditFlusher`s that subscribe to a `System.Timers.Timer` they do not keep | live |
+| `timer-leak-callbacks` | the same defect, with timers that reach their objects in other ways: 200 `HealthProbe`s whose timers call a lambda that captured the probe, 110 `StatusBadge`s whose timers call a helper's lambda that wraps `StatusBadge.Blink`, 120 `SessionHeartbeat`s that a static method gets as the timer's state, and 130 `RetryQueue`s that a lambda captured, on a `System.Timers.Timer` they do not keep | live |
+| `timers-in-use` | trap: 300 `PriceWatcher`s with running timers are pinned in `Dashboard.Pinned`, 300 more are disposed after use, 300 `ReminderNote`s keep a timer that fires once in an hour, 150 pinned `CacheJanitor`s pass their timers a weak reference to themselves, 200 pinned `ServerConnection`s ping from a lambda that captured them, schedulers keep the timers of 150 `ReportJob`s and 120 `FolderSync`s that only the timers' callbacks reference, one dropped `FeedReader` has 150 timers that share one callback, 150 dropped `CleanupJob`s hold timers that a registry also holds, 150 dropped `MessageRelay`s publish their timers' callbacks on a bus that keeps them, and a `LogTailer` in use follows 150 files on timers it does not keep, whose handlers captured the tailer and the path | live |
 | `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
 | `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
@@ -60,10 +63,11 @@ a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
 sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
-task exception, `loh-few-holes`, `loh-compacted` and `loh-mostly-live` are not a
-fragmented large object heap, and `parked-threads` and `in-flight-work-set` are
-not native memory that nothing accounts for (nor a lock problem, a leak or memory
-growth). A rule that fires on them is wrong, and the
+task exception, `timers-in-use` has no timer leak, `loh-few-holes`,
+`loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
+and `parked-threads` and `in-flight-work-set` are not native memory that nothing
+accounts for (nor a lock problem, a leak or memory growth). A rule that fires on
+them is wrong, and the
 evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -118,8 +122,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 56 heap dumps, about 6.5 GB on Linux, a minidump of about 8 MB for
-each of the 50 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 68 heap dumps, about 8.7 GB on Linux, a minidump of about 8 MB for
+each of the 62 live cases, and 38 series dumps (19 for each .NET build), about
 3.4 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
@@ -214,6 +218,7 @@ Problem categories:
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 | `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
 | `unobserved-task-exception` | tasks faulted and no code observed their exceptions |
+| `timer-leak` | running periodic timers keep alive objects that nothing else references |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of
