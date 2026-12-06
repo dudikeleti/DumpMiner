@@ -13,6 +13,11 @@ on:
       - spikes/desktop-shell/**
       - .github/workflows/desktop-shell-spike.yml
   workflow_dispatch:
+    inputs:
+      reports-only:
+        description: Only analyse the Windows corpus cases; skip the shell measurements.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +36,7 @@ env:
 jobs:
   measure:
     name: Measure (${{ matrix.os }})
+    if: ${{ !inputs.reports-only }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
