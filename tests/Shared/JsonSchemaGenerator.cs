@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using DumpMiner.Serialization;
 
 namespace DumpMiner.Tests;
 
@@ -80,8 +81,16 @@ internal static class JsonSchemaGenerator
 
         if (type.IsEnum && schema["enum"] is JsonArray values)
         {
+            bool open = OpenEnums.IsOpen(type);
+            string? unknown = open ? JsonSerializer.SerializeToNode(Enum.Parse(type, OpenEnums.UnknownMember), type, options)!.GetValue<string>() : null;
             schema.Remove("enum");
-            schema["oneOf"] = new JsonArray([.. values.Select(value => DescribeEnumValue(type, value, docs, options))]);
+            schema["oneOf"] = new JsonArray([.. values
+                .Where(value => value is null || value.GetValue<string>() != unknown)
+                .Select(value => DescribeEnumValue(type, value, docs, options))]);
+            if (open)
+            {
+                schema["x-dumpminer-open"] = true;
+            }
         }
 
         return schema;

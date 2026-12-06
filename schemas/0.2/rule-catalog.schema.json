@@ -63,9 +63,12 @@
             "description": "What the rule detects and when it can be wrong.",
             "type": "string"
           },
-          "messageTemplate": {
-            "description": "Template of the finding sentence. {0}, {1}, ... stand for the finding's message arguments, in order.",
-            "type": "string"
+          "messageTemplates": {
+            "description": "Templates of the finding sentence, the main one first; a finding names the one it used. {0}, {1}, ... stand for the finding's message arguments, in order.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "helpUri": {
             "description": "Documentation of the rule.",
@@ -80,7 +83,7 @@
           "cost",
           "heapAccess",
           "description",
-          "messageTemplate",
+          "messageTemplates",
           "helpUri"
         ]
       }

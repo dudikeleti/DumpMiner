@@ -78,7 +78,8 @@
                           "const": "runtime",
                           "description": "A transition frame of the runtime, such as a call into native code."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "name": {
                       "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
@@ -313,7 +314,8 @@
                           "const": "threading-lock",
                           "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "owner": {
                       "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
@@ -397,7 +399,8 @@
                         "const": "other",
                         "description": "Any other root."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "name": {
                     "description": "The root in words, such as a static field name or \"local in thread 4\".",
@@ -489,7 +492,8 @@
                     "const": "percent",
                     "description": "A percentage from 0 to 100."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [

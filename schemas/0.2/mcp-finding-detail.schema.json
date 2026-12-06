@@ -109,8 +109,12 @@
               "description": "The rendered sentence.",
               "type": "string"
             },
+            "template": {
+              "description": "The template the text was rendered from, one of the rule's message templates: {0}, {1}, ... stand for the arguments in order, and {{ and }} for literal braces. A viewer finds where each argument sits in the text from it.",
+              "type": "string"
+            },
             "arguments": {
-              "description": "The values inserted into the rule's message template, in template order.",
+              "description": "The values inserted into the template, in argument order.",
               "type": "array",
               "items": {
                 "description": "A value inserted into a message template.",
@@ -137,6 +141,7 @@
           },
           "required": [
             "text",
+            "template",
             "arguments"
           ]
         },
@@ -174,7 +179,8 @@
                     "const": "module",
                     "description": "A loaded module."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               },
               "id": {
                 "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
@@ -214,11 +220,15 @@
                   },
                   {
                     "const": "synchronization-context-not-found",
-                    "description": "The thread's synchronization context was not found."
+                    "description": "The thread's Thread object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads or cannot be read."
+                  },
+                  {
+                    "const": "no-synchronization-context",
+                    "description": "The thread has no synchronization context, so there is no queue to read. A continuation queued through a context the thread had before, such as one an await captured before the code removed it, is not seen."
                   },
                   {
                     "const": "waiter-not-on-stack",
-                    "description": "The thread's stack does not show the task it waits for together with the waiter Task.Wait registers on it, as while Task.Wait still spins. A dump taken a moment later can decide."
+                    "description": "The thread's stack does not show the task it waits for together with the waiter that Task.Wait or Task.WaitAll registers on it, as while Task.Wait still spins before it registers the waiter. A dump taken a moment later can decide."
                   },
                   {
                     "const": "unsupported-synchronization-context",
@@ -228,7 +238,8 @@
                     "const": "search-limit",
                     "description": "What the check must read is larger than DumpMiner reads."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -347,7 +358,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "findingIds": {
           "description": "Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that already report part of what it found, which it does not report again.",
@@ -450,7 +462,8 @@
                           "const": "runtime",
                           "description": "A transition frame of the runtime, such as a call into native code."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "name": {
                       "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
@@ -685,7 +698,8 @@
                           "const": "threading-lock",
                           "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "owner": {
                       "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
@@ -769,7 +783,8 @@
                         "const": "other",
                         "description": "Any other root."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "name": {
                     "description": "The root in words, such as a static field name or \"local in thread 4\".",
@@ -861,7 +876,8 @@
                     "const": "percent",
                     "description": "A percentage from 0 to 100."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -1020,7 +1036,8 @@
                 "const": "contributes-to",
                 "description": "The first finding makes the second worse or more likely."
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           }
         },
         "required": [

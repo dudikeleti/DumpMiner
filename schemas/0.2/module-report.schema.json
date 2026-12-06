@@ -33,7 +33,8 @@
               "const": "macos",
               "description": "macOS."
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "architecture": {
           "description": "Processor architecture of the dumped process.",
@@ -57,10 +58,18 @@
                     "const": "framework",
                     "description": ".NET Framework."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               },
               "version": {
-                "description": "Runtime version, or null when the dump does not reveal it.",
+                "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
                 "type": [
                   "string",
                   "null"
@@ -104,7 +113,8 @@
                         "const": "symbol-server",
                         "description": "Downloaded from a symbol server during this lookup."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "verification": {
                     "description": "How it was matched to the dumped runtime.",
@@ -125,7 +135,8 @@
                         "const": "symbol-server-index",
                         "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -217,12 +228,14 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
               "kind",
               "version",
+              "fileVersion",
               "runtimeModulePath",
               "dac",
               "dacNotes",
@@ -381,7 +394,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           },
           "pagesMissing": {
             "description": "Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.",

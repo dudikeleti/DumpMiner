@@ -201,9 +201,9 @@ internal sealed record ThreadActivity(
 
     /// <summary>
     /// Whether the outermost task wait above <paramref name="callerIndex"/>, the API the caller used, has no timeout and
-    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, or <c>Task.Wait()</c>. The JIT can
-    /// inline <c>Task.Wait()</c> into its caller, which leaves <c>Wait(Int32, CancellationToken)</c> on the stack, so
-    /// that one counts as a wait that can time out.
+    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, <c>Task.Wait()</c> or
+    /// <c>Task.WaitAll(tasks)</c>. The JIT can inline <c>Task.Wait()</c> into its caller, which leaves
+    /// <c>Wait(Int32, CancellationToken)</c> on the stack, so that one counts as a wait that can time out.
     /// </summary>
     internal static bool WaitsUntilCompletion(ReadOnlySpan<FrameDescription> frames, int callerIndex)
     {
@@ -214,7 +214,7 @@ internal sealed record ThreadActivity(
                 return (type, frame.Method) switch
                 {
                     ("System.Threading.Tasks.Task", "get_Result" or "GetResultCore") => true,
-                    ("System.Threading.Tasks.Task", "Wait") => frame.Parameterless,
+                    ("System.Threading.Tasks.Task", "Wait" or "WaitAll") => frame.WithoutTimeout,
                     ("System.Threading.Tasks.Task", _) => false,
                     _ => true,
                 };
@@ -231,8 +231,22 @@ internal sealed record ThreadActivity(
                 method.Name ?? "?",
                 ClrMapping.IsCoreLibrary(method),
                 WaitsForContext: method.Name == "Wait" && ClrMapping.DerivesFrom(method.Type, "System.Threading.SynchronizationContext"),
-                Parameterless: method.Name == "Wait" && method.Signature?.EndsWith("()", StringComparison.Ordinal) == true)
+                WithoutTimeout: method.Name is "Wait" or "WaitAll" && TakesNoTimeout(method.Signature))
             : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
+
+    /// <summary>Whether the parameters in a method's signature include no timeout and no cancellation token.</summary>
+    internal static bool TakesNoTimeout(string? signature)
+    {
+        int open = signature?.IndexOf('(', StringComparison.Ordinal) ?? -1;
+        if (open < 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> parameters = signature.AsSpan(open);
+        return !parameters.Contains("Int32", StringComparison.Ordinal) && !parameters.Contains("TimeSpan", StringComparison.Ordinal) &&
+            !parameters.Contains("CancellationToken", StringComparison.Ordinal);
+    }
 
     private static bool IsTaskWait(string type, string method) => TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method);
 
@@ -313,5 +327,5 @@ internal sealed record ThreadActivity(
 /// <param name="Method">Method name.</param>
 /// <param name="InCoreLibrary">Whether the method is in System.Private.CoreLib or mscorlib.</param>
 /// <param name="WaitsForContext">Whether the method is a synchronization context's override of <c>Wait</c>.</param>
-/// <param name="Parameterless">Whether the method takes no parameters.</param>
-internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary, bool WaitsForContext = false, bool Parameterless = false);
+/// <param name="WithoutTimeout">Whether the method is <c>Wait</c> or <c>WaitAll</c> and takes no timeout and no cancellation token.</param>
+internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary, bool WaitsForContext = false, bool WithoutTimeout = false);

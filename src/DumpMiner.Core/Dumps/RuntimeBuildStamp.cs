@@ -35,6 +35,10 @@ internal static class RuntimeBuildStamp
         return null;
     }
 
+    /// <summary>The file version a stamp starts with, such as <c>10.0.1526.53008</c>, or <see langword="null"/>.</summary>
+    public static string? FileVersion(string? stamp) =>
+        stamp?.Split(' ', 2)[0] is { } version && Version.TryParse(version, out Version? parsed) && parsed.Major > 0 ? version : null;
+
     /// <summary>Returns the stamp of the binary at <paramref name="path"/>, or <see langword="null"/>.</summary>
     public static string? TryRead(string path)
     {

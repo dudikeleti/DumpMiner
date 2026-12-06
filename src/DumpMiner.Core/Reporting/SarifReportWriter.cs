@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using DumpMiner.Analysis;
@@ -54,7 +56,7 @@ public static class SarifReportWriter
             json.WriteEndArray();
         }
 
-        WriteResults(json, report, ruleIndex);
+        WriteResults(json, report, ruleIndex, descriptors);
 
         json.WriteStartObject("properties");
         json.WriteString("reportSchemaVersion", report.SchemaVersion);
@@ -90,7 +92,11 @@ public static class SarifReportWriter
             {
                 WriteMessage(json, "fullDescription", descriptor.Description);
                 json.WriteStartObject("messageStrings");
-                WriteMessage(json, "default", descriptor.MessageFormat.Format);
+                foreach ((int index, CompositeFormat format) in descriptor.MessageFormats.Index())
+                {
+                    WriteMessage(json, MessageId(index), format.Format);
+                }
+
                 json.WriteEndObject();
             }
 
@@ -156,7 +162,7 @@ public static class SarifReportWriter
         json.WriteEndArray();
     }
 
-    private static void WriteResults(Utf8JsonWriter json, AnalysisReport report, Dictionary<string, int> ruleIndex)
+    private static void WriteResults(Utf8JsonWriter json, AnalysisReport report, Dictionary<string, int> ruleIndex, Dictionary<string, RuleDescriptor> descriptors)
     {
         json.WriteStartArray("results");
         foreach (Finding finding in report.Findings)
@@ -173,8 +179,13 @@ public static class SarifReportWriter
             });
             json.WriteStartObject("message");
             json.WriteString("text", finding.Message.Text);
-            json.WriteString("id", "default");
-            WriteStrings(json, "arguments", [.. finding.Message.Arguments.Select(a => a.Text)]);
+            if (descriptors.TryGetValue(finding.RuleId, out RuleDescriptor? descriptor)
+                && descriptor.MessageFormats.Index().FirstOrDefault(f => f.Item.Format == finding.Message.Template) is { Item: not null } used)
+            {
+                json.WriteString("id", MessageId(used.Index));
+                WriteStrings(json, "arguments", [.. finding.Message.Arguments.Select(a => a.Text)]);
+            }
+
             json.WriteEndObject();
             WriteStacks(json, finding, report.Evidence);
             json.WriteStartObject("properties");
@@ -304,6 +315,9 @@ public static class SarifReportWriter
         json.WriteNumber("index", ruleIndex[ruleId]);
         json.WriteEndObject();
     }
+
+    // SARIF names a rule's message strings; the main template keeps the conventional "default".
+    private static string MessageId(int index) => index == 0 ? "default" : string.Create(CultureInfo.InvariantCulture, $"variant{index}");
 
     private static void WriteMessage(Utf8JsonWriter json, string name, string text)
     {

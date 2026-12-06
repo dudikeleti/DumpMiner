@@ -254,6 +254,18 @@ public sealed class AnalysisRunnerTests
             }
         },
         {
+            "subject kind only reading produces",
+            context => new Detected([context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, [new MessageArgument { Text = "x" }], [Subject.Thread(4) with { Kind = SubjectKind.Unknown }], [])])
+        },
+        {
+            "evidence kind only reading produces",
+            context =>
+            {
+                string evidence = context.AddEvidence(new UnknownEvidence { Kind = "later", Title = "later" });
+                return new RuledOut("nothing") { EvidenceIds = [evidence] };
+            }
+        },
+        {
             "link to an unknown finding",
             context =>
             {
@@ -280,7 +292,7 @@ public sealed class AnalysisRunnerTests
     public void Without_a_runtime_nothing_is_analysed()
     {
         var runner = new AnalysisRunner([FakeRule.RulingOut("DM0001")]);
-        var failedDump = Dump with { Runtimes = [new RuntimeSummary(RuntimeKind.Core, null, "libcoreclr.so", null, [], null, null, null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound)] };
+        var failedDump = Dump with { Runtimes = [new RuntimeSummary(RuntimeKind.Core, null, null, "libcoreclr.so", null, [], null, null, null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound)] };
 
         var report = Completed(runner.Execute(failedDump, state: null, new AnalysisOptions(), TimeProvider.System.GetTimestamp(), 0, TestContext.Current.CancellationToken));
 
@@ -298,8 +310,8 @@ public sealed class AnalysisRunnerTests
         {
             Runtimes =
             [
-                new RuntimeSummary(RuntimeKind.Core, "11.0.0", "libcoreclr.so", null, [], 3, 0, 1, true, false, null, null),
-                new RuntimeSummary(RuntimeKind.Core, null, "other/libcoreclr.so", null, [], null, null, null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound),
+                new RuntimeSummary(RuntimeKind.Core, "11.0.0", null, "libcoreclr.so", null, [], 3, 0, 1, true, false, null, null),
+                new RuntimeSummary(RuntimeKind.Core, null, null, "other/libcoreclr.so", null, [], null, null, null, null, null, "No DAC was found.", RuntimeOpenError.DacNotFound),
             ],
         };
         var runner = new AnalysisRunner([FakeRule.RulingOut("DM0001")]);
@@ -347,7 +359,34 @@ public sealed class AnalysisRunnerTests
         Analyze([rule]);
 
         Assert.Equal("Problem with thread 4.", created!.Message.Text);
+        Assert.Equal("Problem with {0}.", created.Message.Template);
         Assert.Equal(("DM0001", "fake-problem"), (created.RuleId, created.Problem));
+    }
+
+    [Fact]
+    public void A_finding_can_use_another_template_its_rule_declares_and_says_which()
+    {
+        CompositeFormat declared = CompositeFormat.Parse("{0} waits for {1}.");
+        Finding? created = null;
+        var rule = new FakeRule(
+            "DM0001",
+            RuleCost.Stacks,
+            (context, _) =>
+            {
+                MessageArgument[] two = [new() { Text = "Thread 4" }, new() { Text = "lock {x}" }];
+                Assert.Throws<ArgumentException>(() => context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, two, [], [], messageFormat: CompositeFormat.Parse("{0} is {1}.")));
+                Assert.Throws<ArgumentException>(() => context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, [two[0]], [], [], messageFormat: declared));
+                created = context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, two, [], [], messageFormat: CompositeFormat.Parse(declared.Format));
+                return new Detected([created]);
+            },
+            otherMessageFormats: [declared]);
+
+        AnalysisReport report = Analyze([rule]);
+
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules).Outcome);
+        Assert.Equal("Thread 4 waits for lock {x}.", created!.Message.Text);
+        Assert.Equal("{0} waits for {1}.", created.Message.Template);
+        Assert.Equal(["Problem with {0}.", "{0} waits for {1}."], RuleCatalog.Create([rule.Descriptor]).Rules[0].MessageTemplates);
     }
 
     [Theory]
@@ -473,7 +512,7 @@ public sealed class AnalysisRunnerTests
     }
 
     private static DumpSummary WithHeap(double? coverage, bool? walkable) =>
-        new("/dumps/app.dmp", DumpOS.Linux, "X64", [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "libcoreclr.so", null, [], 3, 1 << 20, coverage, walkable, false, null, null)]);
+        new("/dumps/app.dmp", DumpOS.Linux, "X64", [new RuntimeSummary(RuntimeKind.Core, "11.0.0", null, "libcoreclr.so", null, [], 3, 1 << 20, coverage, walkable, false, null, null)]);
 
     private static AnalysisReport AnalyzeWithHeap(double? coverage, bool? walkable, params IRule[] rules)
     {

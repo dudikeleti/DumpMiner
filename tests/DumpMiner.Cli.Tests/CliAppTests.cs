@@ -93,7 +93,7 @@ public sealed class CliAppTests
     public void Json_names_of_dac_results_and_errors_are_stable()
     {
         RuntimeSummary runtime = new(
-            RuntimeKind.Core, null, "/rt/libcoreclr.so", new DacCandidate("/cache/libmscordaccore.so", DacSource.SymbolCache, DacVerification.SameVersionAndCommit),
+            RuntimeKind.Core, null, null, "/rt/libcoreclr.so", new DacCandidate("/cache/libmscordaccore.so", DacSource.SymbolCache, DacVerification.SameVersionAndCommit),
             [], null, null, null, null, null, "error", RuntimeOpenError.DacUnavailableOffline);
 
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(new DumpSummary("d.dmp", DumpOS.Linux, "X64", [runtime]), AnalysisJsonContext.Default.DumpSummary));

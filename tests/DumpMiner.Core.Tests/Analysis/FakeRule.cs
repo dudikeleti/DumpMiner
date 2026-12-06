@@ -7,7 +7,12 @@ using DumpMiner.Analysis;
 namespace DumpMiner.Tests.Analysis;
 
 /// <summary>A rule whose behaviour is a lambda, for testing the runner without a dump.</summary>
-internal sealed class FakeRule(string id, RuleCost cost, Func<RuleContext, CancellationToken, RuleResult> evaluate, HeapAccess? heapAccess = null) : IRule
+internal sealed class FakeRule(
+    string id,
+    RuleCost cost,
+    Func<RuleContext, CancellationToken, RuleResult> evaluate,
+    HeapAccess? heapAccess = null,
+    IReadOnlyList<CompositeFormat>? otherMessageFormats = null) : IRule
 {
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -18,6 +23,7 @@ internal sealed class FakeRule(string id, RuleCost cost, Func<RuleContext, Cance
         HeapAccess = heapAccess ?? (cost == RuleCost.Heap ? HeapAccess.Objects : HeapAccess.None),
         Description = "A rule for tests.",
         MessageFormat = CompositeFormat.Parse("Problem with {0}."),
+        OtherMessageFormats = otherMessageFormats ?? [],
     };
 
     public int Calls { get; private set; }

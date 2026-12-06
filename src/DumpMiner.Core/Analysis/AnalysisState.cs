@@ -20,6 +20,12 @@ internal sealed class AnalysisState
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
+        : this(dump, runtime, () => new SynchronizationContexts(runtime, cancellationToken), cancellationToken)
+    {
+    }
+
+    /// <summary>A test seam: <paramref name="synchronizationContexts"/> can create an index that reads less of the dump.</summary>
+    internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts> synchronizationContexts, CancellationToken cancellationToken)
     {
         Dump = dump;
         HeapState = HeapState.Of(dump);
@@ -29,7 +35,7 @@ internal sealed class AnalysisState
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
-        _synchronizationContexts = new(() => new SynchronizationContexts(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }

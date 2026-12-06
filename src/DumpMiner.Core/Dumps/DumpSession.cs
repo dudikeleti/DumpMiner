@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -9,7 +10,7 @@ using Microsoft.Diagnostics.Runtime.Utilities;
 namespace DumpMiner.Dumps;
 
 /// <summary>An open dump and the first .NET runtime in it that could be opened, kept open for analysis.</summary>
-public sealed class DumpSession : IDisposable
+public sealed partial class DumpSession : IDisposable
 {
     private readonly List<IDisposable> _owned;
 
@@ -129,6 +130,20 @@ public sealed class DumpSession : IDisposable
         exception is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
 
     /// <summary>
+    /// The product version of a .NET runtime loaded from a shared framework folder,
+    /// <c>.../shared/Microsoft.NETCore.App/&lt;version&gt;/</c>, or <see langword="null"/>.
+    /// </summary>
+    internal static string? ProductVersion(string runtimeModulePath) =>
+        runtimeModulePath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries) is [.., var framework, var version, _]
+        && framework.Equals("Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase)
+        && ProductVersionPattern().IsMatch(version)
+            ? version
+            : null;
+
+    [GeneratedRegex(@"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")]
+    private static partial Regex ProductVersionPattern();
+
+    /// <summary>
     /// Searches the runtime module's pages that the dump holds for its <see cref="RuntimeBuildStamp"/>. Heap dumps
     /// keep writable data, so the stamp is found when the runtime stores it there (.NET 11 on Linux does).
     /// </summary>
@@ -159,8 +174,12 @@ public sealed class DumpSession : IDisposable
         DataTarget target, ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, IReadOnlyList<(ulong Start, ulong End)>? fileRanges, CancellationToken cancellationToken)
     {
         RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
-        string? version = clr.Version is { Major: > 0 } v ? v.ToString() : null;
         string modulePath = clr.ModuleInfo.FileName;
+        string? version = kind == RuntimeKind.Core ? ProductVersion(modulePath) : null;
+        var stamp = new Lazy<string?>(() => ReadRuntimeStamp(target.DataReader, clr.ModuleInfo));
+
+        // ClrMD 4.2 reads the file version of a Linux runtime as 0.0; .NET 11 Linux dumps hold the runtime's stamp.
+        string? fileVersion = clr.Version is { Major: > 0 } v ? v.ToString() : RuntimeBuildStamp.FileVersion(stamp.Value);
 
         DacLookup lookup;
         if (options.DacPath is not null)
@@ -179,13 +198,13 @@ public sealed class DumpSession : IDisposable
                 {
                     Architecture = target.DataReader.Architecture,
                     SymbolIndexes = DacIndexes.From(clr.DebuggingLibraries, os, locator.HostOS, locator.HostArchitecture),
-                    ReadRuntimeStamp = () => ReadRuntimeStamp(target.DataReader, clr.ModuleInfo),
+                    ReadRuntimeStamp = () => stamp.Value,
                 },
                 cancellationToken);
         }
 
         (RuntimeSummary, ClrRuntime?) Failed(RuntimeOpenError error, string message) =>
-            (new RuntimeSummary(kind, version, modulePath, lookup.Dac, lookup.Notes, null, null, null, null, null, message, error), null);
+            (new RuntimeSummary(kind, version, fileVersion, modulePath, lookup.Dac, lookup.Notes, null, null, null, null, null, message, error), null);
 
         if (lookup.Dac is not { } found)
         {
@@ -220,7 +239,7 @@ public sealed class DumpSession : IDisposable
             }
 
             HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, runtime.Heap, fileRanges, cancellationToken);
-            var summary = new RuntimeSummary(kind, version, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
+            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, runtime.Heap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);

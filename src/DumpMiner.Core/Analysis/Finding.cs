@@ -68,18 +68,31 @@ public sealed record NotCheckedProblem
 [JsonConverter(typeof(KebabCaseEnumConverter<NotCheckedReason>))]
 public enum NotCheckedReason
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>
     /// The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's
     /// <c>heap-not-in-dump</c>: a new dump that includes the heap can decide.
     /// </summary>
     HeapNotInDump,
 
-    /// <summary>The thread's synchronization context was not found.</summary>
+    /// <summary>
+    /// The thread's <c>Thread</c> object, which holds its synchronization context, was not found, or its fields are not
+    /// the ones DumpMiner reads or cannot be read.
+    /// </summary>
     SynchronizationContextNotFound,
 
     /// <summary>
-    /// The thread's stack does not show the task it waits for together with the waiter <c>Task.Wait</c> registers on
-    /// it, as while <c>Task.Wait</c> still spins. A dump taken a moment later can decide.
+    /// The thread has no synchronization context, so there is no queue to read. A continuation queued through a context
+    /// the thread had before, such as one an <c>await</c> captured before the code removed it, is not seen.
+    /// </summary>
+    NoSynchronizationContext,
+
+    /// <summary>
+    /// The thread's stack does not show the task it waits for together with the waiter that <c>Task.Wait</c> or
+    /// <c>Task.WaitAll</c> registers on it, as while <c>Task.Wait</c> still spins before it registers the waiter. A dump
+    /// taken a moment later can decide.
     /// </summary>
     WaiterNotOnStack,
 
@@ -153,7 +166,14 @@ public sealed record FindingMessage
     /// <summary>The rendered sentence.</summary>
     public required string Text { get; init; }
 
-    /// <summary>The values inserted into the rule's message template, in template order.</summary>
+    /// <summary>
+    /// The template the text was rendered from, one of the rule's message templates: <c>{0}</c>, <c>{1}</c>, ... stand
+    /// for the arguments in order, and <c>{{</c> and <c>}}</c> for literal braces. A viewer finds where each argument
+    /// sits in the text from it.
+    /// </summary>
+    public required string Template { get; init; }
+
+    /// <summary>The values inserted into the template, in argument order.</summary>
     public required IReadOnlyList<MessageArgument> Arguments { get; init; }
 }
 
@@ -217,6 +237,9 @@ public sealed partial record Subject
 [JsonConverter(typeof(KebabCaseEnumConverter<SubjectKind>))]
 public enum SubjectKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A managed thread.</summary>
     Thread,
 
@@ -254,6 +277,9 @@ public sealed record CausalLink
 [JsonConverter(typeof(KebabCaseEnumConverter<CausalRelation>))]
 public enum CausalRelation
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The first finding causes the second.</summary>
     Causes,
 

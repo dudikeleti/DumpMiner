@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -96,7 +97,8 @@ public sealed class RuleContext
     }
 
     /// <summary>
-    /// Creates a finding of this rule, with its sentence rendered from <see cref="RuleDescriptor.MessageFormat"/>.
+    /// Creates a finding of this rule, with its sentence rendered from <see cref="RuleDescriptor.MessageFormat"/> or
+    /// another of the rule's <see cref="RuleDescriptor.MessageFormats"/>.
     /// The rule must return every finding it creates, in the order it created them.
     /// </summary>
     /// <param name="role">The part the finding plays in the failure.</param>
@@ -106,6 +108,7 @@ public sealed class RuleContext
     /// <param name="subjects">What the finding is about.</param>
     /// <param name="evidenceIds">Evidence returned by <see cref="AddEvidence"/>.</param>
     /// <param name="notChecked">Problems the finding could also be that the rule did not check; none by default.</param>
+    /// <param name="messageFormat">One of the rule's <see cref="RuleDescriptor.MessageFormats"/>; the main one by default.</param>
     public Finding CreateFinding(
         FindingRole role,
         Severity severity,
@@ -113,16 +116,23 @@ public sealed class RuleContext
         IReadOnlyList<MessageArgument> arguments,
         IReadOnlyList<Subject> subjects,
         IReadOnlyList<string> evidenceIds,
-        IReadOnlyList<NotCheckedProblem>? notChecked = null)
+        IReadOnlyList<NotCheckedProblem>? notChecked = null,
+        CompositeFormat? messageFormat = null)
     {
         ThrowIfNullOrHasNull(arguments);
         ThrowIfNullOrHasNull(subjects);
         ThrowIfNullOrHasNull(evidenceIds);
         notChecked ??= [];
         ThrowIfNullOrHasNull(notChecked);
-        if (arguments.Count != Rule.MessageFormat.MinimumArgumentCount)
+        CompositeFormat format = messageFormat ?? Rule.MessageFormat;
+        if (!Rule.MessageFormats.Any(declared => declared.Format == format.Format))
         {
-            throw new ArgumentException($"The message template of {Rule.Id} takes {Rule.MessageFormat.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
+            throw new ArgumentException($"\"{format.Format}\" is not one of the message templates {Rule.Id} declares.", nameof(messageFormat));
+        }
+
+        if (arguments.Count != format.MinimumArgumentCount)
+        {
+            throw new ArgumentException($"The message template \"{format.Format}\" of {Rule.Id} takes {format.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
         }
 
         var finding = new Finding
@@ -135,7 +145,8 @@ public sealed class RuleContext
             Confidence = confidence,
             Message = new FindingMessage
             {
-                Text = string.Format(CultureInfo.InvariantCulture, Rule.MessageFormat, [.. arguments.Select(a => (object?)a.Text)]),
+                Text = string.Format(CultureInfo.InvariantCulture, format, [.. arguments.Select(a => (object?)a.Text)]),
+                Template = format.Format,
                 Arguments = arguments,
             },
             Subjects = subjects,

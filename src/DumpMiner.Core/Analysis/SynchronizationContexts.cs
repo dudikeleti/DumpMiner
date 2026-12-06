@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -19,8 +20,11 @@ internal enum ContinuationSearch
     /// <summary>The thread's queue was read whole, and none of its callbacks leads to the task.</summary>
     NotQueued,
 
-    /// <summary>The thread's <c>Thread</c> object or its synchronization context was not found.</summary>
+    /// <summary>The thread has no synchronization context, so there is no queue to read.</summary>
     NoContext,
+
+    /// <summary>The thread's <c>Thread</c> object was not found, its fields are not the expected ones, or one cannot be read.</summary>
+    ContextNotFound,
 
     /// <summary>
     /// The stack does not show the task the thread waits for together with its waiter, as while <c>Task.Wait</c> still
@@ -74,12 +78,26 @@ internal sealed class SynchronizationContexts
         ("System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter", "s_sendOrPostCallbackRunAction"),
     ];
 
+    // The waiters that Task.Wait and Task.WaitAll register on the tasks they wait for.
+    internal static readonly FrozenSet<string> Waiters = FrozenSet.Create(
+        StringComparer.Ordinal, "System.Threading.Tasks.Task+SetOnInvokeMres", "System.Threading.Tasks.Task+SetOnCountdownMres");
+
     private readonly ClrRuntime _runtime;
+    private readonly FrozenSet<string> _waiters;
+
+    // A thread whose Thread object is missing was not found; an empty chain means the thread has no context.
     private readonly Dictionary<ulong, ChainLink[]> _contexts = [];
     private readonly HashSet<ulong> _postedCallbacks = [];
 
     public SynchronizationContexts(ClrRuntime runtime, CancellationToken cancellationToken)
+        : this(runtime, runtime.EnumerateHandles(), Waiters, cancellationToken)
     {
+    }
+
+    /// <summary>A test seam: fewer handles hide <c>Thread</c> objects, fewer waiter types hide the waits.</summary>
+    internal SynchronizationContexts(ClrRuntime runtime, IEnumerable<ClrHandle> handles, FrozenSet<string> waiters, CancellationToken cancellationToken)
+    {
+        _waiters = waiters;
         _runtime = runtime;
         foreach (var (typeName, fieldName) in PostedCallbacks)
         {
@@ -96,13 +114,13 @@ internal sealed class SynchronizationContexts
         }
 
         IDataReader memory = runtime.DataTarget.DataReader;
-        foreach (ClrHandle handle in runtime.EnumerateHandles())
+        foreach (ClrHandle handle in handles)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (handle.HandleKind == ClrHandleKind.Strong &&
                 handle.Object is { IsValid: true, Type: { Name: "System.Threading.Thread" } type } thread &&
                 (type.GetFieldByName("_DONT_USE_InternalThread") ?? type.GetFieldByName("DONT_USE_InternalThread")) is { } native &&
-                ContextOf(thread) is { } chain)
+                ContextOf(thread, type) is { } chain)
             {
                 _contexts.TryAdd(memory.ReadPointer(native.GetAddress(thread.Address)), chain);
             }
@@ -113,6 +131,11 @@ internal sealed class SynchronizationContexts
     public QueuedContinuation Find(ThreadActivity activity)
     {
         if (!_contexts.TryGetValue(activity.Thread.Address, out ChainLink[]? toContext))
+        {
+            return new(ContinuationSearch.ContextNotFound);
+        }
+
+        if (toContext.Length == 0)
         {
             return new(ContinuationSearch.NoContext);
         }
@@ -154,7 +177,8 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The tasks the thread waits for: incomplete tasks that its stack, from the blocking call to the end of the calling
-    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations.
+    /// frame, refers to, directly or through an array or list of tasks, together with the waiter that <c>Task.Wait</c>
+    /// or <c>Task.WaitAll</c> added to their continuations.
     /// </summary>
     internal HashSet<ulong>? WaitedTasks(ThreadActivity activity)
     {
@@ -184,11 +208,23 @@ internal sealed class SynchronizationContexts
         HashSet<ulong> tasks = [];
         foreach (ulong value in stack)
         {
-            if (heap.GetSegmentByAddress(value) is not null && heap.GetObject(value) is { IsValid: true, Type: { } type } task &&
-                IsTask(type) && task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
-                HasWaiterIn(task, stack))
+            if (heap.GetSegmentByAddress(value) is null || heap.GetObject(value) is not { IsValid: true, Type: { } type } obj)
             {
-                tasks.Add(value);
+                continue;
+            }
+
+            // Task.WaitAll keeps the tasks it waits for in an array or a list, which its frames refer to.
+            IEnumerable<ClrObject> candidates = IsTask(type) ? [obj]
+                : type.Name == "System.Collections.Generic.List<System.Threading.Tasks.Task>" && Reference(obj, "_items") is { } items ? Elements(items.Object) ?? []
+                : type.Name == "System.Threading.Tasks.Task[]" ? Elements(obj) ?? []
+                : [];
+            foreach (ClrObject task in candidates)
+            {
+                if (task.Type is { } taskType && IsTask(taskType) && task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
+                    HasWaiterIn(task, stack))
+                {
+                    tasks.Add(task.Address);
+                }
             }
         }
 
@@ -335,8 +371,8 @@ internal sealed class SynchronizationContexts
             : null;
     }
 
-    /// <summary>Whether a waiter that <c>Task.Wait</c> added to the task's continuations is in <paramref name="stack"/>.</summary>
-    private static bool HasWaiterIn(ClrObject task, HashSet<ulong> stack)
+    /// <summary>Whether a waiter that <c>Task.Wait</c> or <c>Task.WaitAll</c> added to the task's continuations is in <paramref name="stack"/>.</summary>
+    private bool HasWaiterIn(ClrObject task, HashSet<ulong> stack)
     {
         if (Reference(task, "m_continuationObject") is not { Object: var continuation })
         {
@@ -353,7 +389,7 @@ internal sealed class SynchronizationContexts
             elements.Any(item => IsSynchronousWaiter(item) && stack.Contains(item.Address));
     }
 
-    private static bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.Name == "System.Threading.Tasks.Task+SetOnInvokeMres";
+    private bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.Name is { } name && _waiters.Contains(name);
 
     /// <summary>
     /// The callbacks queued to a Windows Forms or WPF synchronization context, in the order they were queued; null for
@@ -442,19 +478,52 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The references from a <c>Thread</c> object to its synchronization context: <c>_synchronizationContext</c> on
-    /// .NET, <c>m_ExecutionContext._syncContext</c> on .NET Framework; null when it has none.
+    /// .NET, <c>m_ExecutionContext._syncContext</c> on .NET Framework, which creates the execution context when the
+    /// thread first sets one. Empty when the thread has no synchronization context; null when the fields are not these
+    /// or a reference cannot be read.
     /// </summary>
-    private static ChainLink[]? ContextOf(ClrObject thread)
+    private ChainLink[]? ContextOf(ClrObject thread, ClrType type)
     {
-        if (Reference(thread, "_synchronizationContext") is { } context)
+        if (type.GetFieldByName("_synchronizationContext") is { IsObjectReference: true } contextField)
         {
-            return [new(thread, null), context];
+            return ReadReference(thread, contextField) switch
+            {
+                { IsNull: true } => [],
+                { IsValid: true } context => [new(thread, null), new(context, contextField.Name)],
+                _ => null,
+            };
         }
 
-        return Reference(thread, "m_ExecutionContext") is { } executionContext && Reference(executionContext.Object, "_syncContext") is { } frameworkContext
-            ? [new(thread, null), executionContext, frameworkContext]
-            : null;
+        if (type.GetFieldByName("m_ExecutionContext") is not { IsObjectReference: true } executionContextField ||
+            ReadReference(thread, executionContextField) is not { } executionContext)
+        {
+            return null;
+        }
+
+        if (executionContext.IsNull)
+        {
+            return [];
+        }
+
+        if (!executionContext.IsValid || executionContext.Type?.GetFieldByName("_syncContext") is not { IsObjectReference: true } frameworkField)
+        {
+            return null;
+        }
+
+        return ReadReference(executionContext, frameworkField) switch
+        {
+            { IsNull: true } => [],
+            { IsValid: true } context => [new(thread, null), new(executionContext, executionContextField.Name), new(context, frameworkField.Name)],
+            _ => null,
+        };
     }
+
+    /// <summary>
+    /// The object a reference field refers to, unlike <see cref="ClrObject.TryReadObjectField"/> telling a null
+    /// reference, an object at address 0, from one that cannot be read, null.
+    /// </summary>
+    private ClrObject? ReadReference(ClrObject obj, ClrInstanceField field) =>
+        _runtime.DataTarget.DataReader.ReadPointer(field.GetAddress(obj.Address), out ulong value) ? _runtime.Heap.GetObject(value) : null;
 
     /// <summary>
     /// The object that the first of <paramref name="fields"/> the type has refers to, with that field; null when the type

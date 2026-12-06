@@ -95,7 +95,7 @@ public sealed class GroundingContextTests
         string[] reviewed =
         [
             "address", "architecture", "confidence", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
-            "field", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
+            "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
             "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "os", "osThreadId", "outcome",
             "owner", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
@@ -206,6 +206,6 @@ public sealed class GroundingContextTests
             @"C:\Users\Jane Doe\dumps\shop.dmp",
             DumpOS.Windows,
             "X64",
-            [new RuntimeSummary(RuntimeKind.Core, "10.0.1", @"C:\Program Files\dotnet\shared\coreclr.dll", new DacCandidate(@"\\build\share\mscordaccore.dll", DacSource.UserSpecified, DacVerification.None), ["note"], null, null, null, null, null, @"Could not load C:\Users\Jane Doe\AppData\dac.dll and /home/jane/.dotnet/dac.so", null)]),
+            [new RuntimeSummary(RuntimeKind.Core, "10.0.1", "10.0.126.57212", @"C:\Program Files\dotnet\shared\coreclr.dll", new DacCandidate(@"\\build\share\mscordaccore.dll", DacSource.UserSpecified, DacVerification.None), ["note"], null, null, null, null, null, @"Could not load C:\Users\Jane Doe\AppData\dac.dll and /home/jane/.dotnet/dac.so", null)]),
     };
 }
