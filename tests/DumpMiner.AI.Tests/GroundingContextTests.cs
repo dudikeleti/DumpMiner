@@ -114,7 +114,7 @@ public sealed class GroundingContextTests
             "address", "architecture", "confidence", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
             "field", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
-            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "os", "osThreadId", "outcome",
+            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "os", "osThreadId", "outcome",
             "owner", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
             "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "type", "unhandled", "unit", "value", "verdict",
             "version", "waiters",

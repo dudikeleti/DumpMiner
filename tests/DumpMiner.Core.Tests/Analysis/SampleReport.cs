@@ -47,6 +47,7 @@ internal static class SampleReport
                 },
                 Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer")],
                 EvidenceIds = ["E1", "E2"],
+                NotChecked = [],
             },
             new Finding
             {
@@ -59,6 +60,7 @@ internal static class SampleReport
                 Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
                 Subjects = [Subject.Field("Shop.Cache.Items"), Subject.Module("Shop.dll")],
                 EvidenceIds = ["E3", "E4", "E5", "E6"],
+                NotChecked = [new NotCheckedProblem { Problem = "memory-leak", ReasonCode = NotCheckedReason.HeapContentsPartial }],
             },
         ],
         Links = [new CausalLink { From = "F2", To = "F1", Relation = CausalRelation.ContributesTo }],

@@ -92,6 +92,27 @@ evidence.
 | `field` | `Namespace.Type.Field` |
 | `module` | Module file name |
 
+`notChecked` lists problems the finding could also be that its rule did not
+check, and why. It is empty when the rule checked all it could. A program can
+tell from it whether a stronger finding was ruled out or not looked at, without
+reading `message.text`. For example, DM0006 reports a UI thread blocked on a
+task with severity `high`. That thread is also deadlocked when the task needs a
+callback queued to it, which only the heap shows. On a minidump the finding has
+`"notChecked": [{ "problem": "deadlock", "reasonCode": "heap-not-in-dump" }]`;
+on a full dump where the queue holds no such callback, it is `[]`.
+
+`problem` is a name from the same set as a finding's own `problem`. The
+`reasonCode` values:
+
+| `reasonCode` | Meaning |
+|---|---|
+| `heap-not-in-dump` | As for a rule: a new dump that includes the heap can decide. |
+| `heap-contents-partial` | As for a rule: on macOS, capturing the dump again does not help. |
+| `synchronization-context-not-found` | The thread's synchronization context was not found. |
+| `waiter-not-on-stack` | The thread's stack does not show the task it waits for together with the waiter `Task.Wait` registers on it, as while `Task.Wait` still spins. |
+| `unsupported-synchronization-context` | DumpMiner does not read the queue of this kind of synchronization context. |
+| `search-limit` | What the check must read is larger than DumpMiner reads. |
+
 `links` connect findings: `{ "from": "F2", "to": "F1", "relation": "causes" }`
 means F2 causes F1. `contributes-to` means it makes F1 worse or more likely.
 
@@ -207,6 +228,8 @@ version. In .NET, `PublishedSchema` opens them.
   (`source`) and how it was checked (`verification`). See
   [dump access](dump-access.md).
 - Evidence kind `crash`.
+- Each finding gives `notChecked`: the problems it could also be that its rule
+  did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
 

@@ -78,6 +78,7 @@ public sealed class VerdictBuilderTests
         Message = new FindingMessage { Text = $"Sentence {id}.", Arguments = [] },
         Subjects = [],
         EvidenceIds = [],
+        NotChecked = [],
     };
 
     private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null) => new()

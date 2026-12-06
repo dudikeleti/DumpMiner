@@ -105,17 +105,21 @@ public sealed class RuleContext
     /// <param name="arguments">Values for the template's placeholders, in order, each with the evidence that shows it.</param>
     /// <param name="subjects">What the finding is about.</param>
     /// <param name="evidenceIds">Evidence returned by <see cref="AddEvidence"/>.</param>
+    /// <param name="notChecked">Problems the finding could also be that the rule did not check; none by default.</param>
     public Finding CreateFinding(
         FindingRole role,
         Severity severity,
         Confidence confidence,
         IReadOnlyList<MessageArgument> arguments,
         IReadOnlyList<Subject> subjects,
-        IReadOnlyList<string> evidenceIds)
+        IReadOnlyList<string> evidenceIds,
+        IReadOnlyList<NotCheckedProblem>? notChecked = null)
     {
         ThrowIfNullOrHasNull(arguments);
         ThrowIfNullOrHasNull(subjects);
         ThrowIfNullOrHasNull(evidenceIds);
+        notChecked ??= [];
+        ThrowIfNullOrHasNull(notChecked);
         if (arguments.Count != Rule.MessageFormat.MinimumArgumentCount)
         {
             throw new ArgumentException($"The message template of {Rule.Id} takes {Rule.MessageFormat.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
@@ -136,6 +140,7 @@ public sealed class RuleContext
             },
             Subjects = subjects,
             EvidenceIds = evidenceIds,
+            NotChecked = notChecked,
         };
         _created.Add(finding);
         return finding;

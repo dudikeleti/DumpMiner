@@ -52,6 +52,7 @@ internal static class Build
         Message = new FindingMessage { Text = problem, Arguments = [] },
         Subjects = subjects,
         EvidenceIds = [],
+        NotChecked = [],
     };
 
     public static AnalysisReport Report(

@@ -181,10 +181,12 @@ public sealed class ThreadRuleTests
             Assert.Equal(Severity.High, finding.Severity);
             Assert.Empty(chains);
             Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
+            Assert.Empty(finding.NotChecked);
             return;
         }
 
         Assert.True(finding.Severity == Severity.Critical, $"{finding.Message.Text} Stack: {string.Join(" < ", OpenDump.Frames(dump.Thread(threadId)).Take(16))}");
+        Assert.Empty(finding.NotChecked);
 
         // The chain runs from the UI thread's Thread object, through its synchronization context and the queued
         // continuation of the awaiting method, to the task that method completes, which the UI thread waits for.
@@ -220,6 +222,7 @@ public sealed class ThreadRuleTests
         Assert.Equal(Severity.High, finding.Severity);
         Assert.DoesNotContain(finding.EvidenceIds, e => report.Evidence[e] is ObjectPathEvidence);
         Assert.Contains("was not checked, because the dump", finding.Message.Text, StringComparison.Ordinal);
+        Assert.Equal([new NotCheckedProblem { Problem = "deadlock", ReasonCode = NotCheckedReason.HeapNotInDump }], finding.NotChecked);
     }
 
     [Theory]

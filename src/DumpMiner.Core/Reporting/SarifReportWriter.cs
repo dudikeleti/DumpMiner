@@ -194,6 +194,16 @@ public static class SarifReportWriter
 
             json.WriteEndArray();
             WriteStrings(json, "evidenceIds", finding.EvidenceIds);
+            json.WriteStartArray("notChecked");
+            foreach (NotCheckedProblem problem in finding.NotChecked)
+            {
+                json.WriteStartObject();
+                json.WriteString("problem", problem.Problem);
+                json.WriteString("reasonCode", AnalysisJsonContext.Wire(problem.ReasonCode));
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
             json.WriteEndObject();
             json.WriteEndObject();
         }
