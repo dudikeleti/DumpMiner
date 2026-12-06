@@ -51,6 +51,24 @@ public sealed class ObjectMarksTests
         Assert.False(marks.IsShared(First + 0x200));
     }
 
+    [Theory]
+    [InlineData(0x40UL)]
+    [InlineData(0x48UL)]
+    public void Another_address_in_the_slot_of_a_reached_object_is_not_that_object(ulong start)
+    {
+        ObjectMarks marks = Create();
+        marks.AddReference(First + start);
+
+        foreach (ulong other in new[] { start + 1, start ^ 8, start + 7 }.Select(static offset => First + offset))
+        {
+            Assert.False(marks.IsReached(other));
+            marks.AddReferrer(other);
+        }
+
+        Assert.True(marks.IsReached(First + start));
+        Assert.True(marks.IsSingle(First + start));
+    }
+
     [Fact]
     public void Only_an_object_reached_once_has_a_single_referrer()
     {
