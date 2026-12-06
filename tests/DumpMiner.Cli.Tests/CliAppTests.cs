@@ -56,13 +56,15 @@ public sealed class CliAppTests
         }
     }
 
-    [Fact]
-    public void File_that_is_not_a_dump_is_reported()
+    [Theory]
+    [InlineData("not a dump")]
+    [InlineData("")]
+    public void File_that_is_not_a_dump_is_reported(string content)
     {
         string path = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(path, "not a dump");
+            File.WriteAllText(path, content);
 
             var (exitCode, _, error) = Run("info", path);
 

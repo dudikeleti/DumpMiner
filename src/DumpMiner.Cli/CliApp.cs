@@ -625,14 +625,11 @@ internal sealed partial class CliApp
         : options.DacPath is { } dac && !File.Exists(dac) ? Fail(ErrorCode.DacNotFound, $"DAC not found: {dac}", null, json)
         : null;
 
-    private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : IsUnreadableDump(ex);
+    private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : DumpSession.IsUnreadable(ex);
 
     private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex is OperationCanceledException
         ? Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete)
         : Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
-
-    private static bool IsUnreadableDump(Exception ex) =>
-        ex is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
 
     private int Fail(ErrorCode code, string message, string? hint, bool json, int exitCode = UsageError)
     {

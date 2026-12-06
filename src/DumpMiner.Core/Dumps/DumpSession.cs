@@ -60,6 +60,11 @@ public sealed class DumpSession : IDisposable
             throw new FileNotFoundException("The dump file does not exist.", fullPath);
         }
 
+        if (new FileInfo(fullPath).Length == 0)
+        {
+            throw new InvalidDataException("The dump file is empty.");
+        }
+
         // Disposed in reverse order: the runtime, then the data target it reads from, then the store the target fetches files from.
         List<IDisposable> owned = [];
         try
@@ -100,6 +105,12 @@ public sealed class DumpSession : IDisposable
             DisposeAll(owned);
             throw new InvalidDataException($"The dump is damaged: {ex.Message}", ex);
         }
+        catch (OutOfMemoryException ex) when (ex.InnerException is IOException)
+        {
+            // ClrMD's memory-mapped reader reports a read past the end of a cut-short file as running out of memory.
+            DisposeAll(owned);
+            throw new InvalidDataException($"The dump is damaged or cut short: a read inside it failed ({ex.InnerException.Message}).", ex);
+        }
         catch
         {
             DisposeAll(owned);
@@ -109,6 +120,13 @@ public sealed class DumpSession : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => DisposeAll(_owned);
+
+    /// <summary>
+    /// Whether <paramref name="exception"/>, thrown while a dump was opened or read, means that the file cannot be
+    /// used as a dump (it is not one, it is damaged, or it cannot be accessed), rather than a bug.
+    /// </summary>
+    public static bool IsUnreadable(Exception exception) =>
+        exception is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
 
     /// <summary>
     /// Searches the runtime module's pages that the dump holds for its <see cref="RuntimeBuildStamp"/>. Heap dumps
