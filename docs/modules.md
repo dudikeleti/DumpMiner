@@ -51,9 +51,11 @@ module's own code wrote to its memory:
   ahead of time (NGen, or ReadyToRun, as most assemblies of .NET itself are)
   writes its data sections and import cells while it runs, so those parts of the
   rebuilt file hold the process's values. In a ReadyToRun image only the data
-  section differs: its IL and metadata are the original ones. When you need the
-  original bytes of such a module, take the file of the same build from the
-  machine that ran the process.
+  section differs: its IL and metadata are the original ones. A composite
+  ReadyToRun build keeps the native code of several assemblies in one image, and
+  only that image is written to; the assemblies themselves stay the original
+  files. When you need the original bytes of a module with native code, take the
+  file of the same build from the machine that ran the process.
 
 An assembly with no native code differs at most in the first two ways.
 
