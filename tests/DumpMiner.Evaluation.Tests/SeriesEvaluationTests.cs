@@ -95,6 +95,93 @@ public sealed class SeriesEvaluationTests
     }
 
     [Fact]
+    public void The_chain_that_holds_the_labelled_field_is_ranked_among_the_growing_chains()
+    {
+        using var corpus = new TempCorpus();
+        SeriesCase byRoot = corpus.AddSeries(Series("event-growth.net11.0", [Expect("memory-leak", Subject.Type(Widget), Subject.Field("Shop.Feed.Changed"))]));
+        SeriesCase byStep = corpus.AddSeries(Series("singleton-growth.net11.0", [Expect("memory-growth", Subject.Type(Widget), Subject.Field("Shop.Catalog._items"))]));
+        var feed = new OwnerRoot(RootKind.StaticField, "Shop.Feed.Changed");
+        var catalog = new OwnerRoot(RootKind.StaticField, "Shop.Catalog.Instance");
+        var shared = new OwnerRoot(RootKind.Multiple, null);
+        var diffs = new Dictionary<string, DiffReport>
+        {
+            [byRoot.Labels.Case] = WithOwners(
+                Diff(Change(Widget, growing: true)),
+                Owner("a", null, feed, growing: true, ("System.EventHandler", null)),
+                Owner("b", "a", feed, growing: true, ("System.EventHandler", null), ("System.Object[]", "_invocationList")),
+                Owner("c", null, shared, growing: false, ("System.String", null))),
+            [byStep.Labels.Case] = WithOwners(
+                Diff(Change(Widget, growing: true)),
+                Owner("x", null, shared, growing: true, ("System.Byte[]", null)),
+                Owner("d", null, catalog, growing: true, ("Shop.Catalog", null)),
+                Owner("e", "d", catalog, growing: true, ("Shop.Catalog", null), ("System.Collections.Generic.List<Shop.Widget>", "_items"))),
+        };
+
+        SeriesEvaluation series = Evaluate([byRoot, byStep], diffs).Series!;
+
+        Assert.Equal(1, Assert.Single(series.Results.Single(r => r.Case == byRoot.Labels.Case).Expected).OwnerRank);
+        SeriesResult step = series.Results.Single(r => r.Case == byStep.Labels.Case);
+        Assert.Equal(2, Assert.Single(step.Expected).OwnerRank);
+        Assert.Equal(["several roots > System.Byte[]", "static field Shop.Catalog.Instance > Shop.Catalog"], step.GrowingOwners);
+        Assert.Equal(1, series.LabelledOwnerFirst);
+    }
+
+    [Fact]
+    public void A_field_held_by_two_chains_ranks_by_the_better_and_two_fields_by_the_worse()
+    {
+        using var corpus = new TempCorpus();
+        SeriesCase twoChains = corpus.AddSeries(Series("event-growth.net11.0", [Expect("memory-leak", Subject.Type(Widget), Subject.Field("Shop.Feed.Changed"))]));
+        SeriesCase twoFields = corpus.AddSeries(Series("feed-growth.net11.0", [Expect("memory-leak", Subject.Type(Widget), Subject.Field("Shop.Feed.Changed"), Subject.Field("Shop.Log.Entries"))]));
+        var feed = new OwnerRoot(RootKind.StaticField, "Shop.Feed.Changed");
+        var log = new OwnerRoot(RootKind.StaticField, "Shop.Log.Entries");
+        var holder = new OwnerRoot(RootKind.StaticField, "Shop.Holder.Instance");
+        OwnerChange[] owners =
+        [
+            Owner("h", null, holder, growing: true, ("Shop.Holder", null)),
+            Owner("i", "h", holder, growing: true, ("Shop.Holder", null), ("Shop.Feed", "_feed")),
+            Owner("j", "i", holder, growing: true, ("Shop.Holder", null), ("Shop.Feed", "_feed"), ("System.EventHandler", "Changed")),
+            Owner("f", null, feed, growing: true, ("System.EventHandler", null)),
+            Owner("l", null, log, growing: true, ("System.Collections.Generic.List<Shop.Entry>", null)),
+        ];
+        var diffs = new Dictionary<string, DiffReport>
+        {
+            [twoChains.Labels.Case] = WithOwners(Diff(Change(Widget, growing: true)), owners),
+            [twoFields.Labels.Case] = WithOwners(Diff(Change(Widget, growing: true)), owners),
+        };
+
+        SeriesEvaluation series = Evaluate([twoChains, twoFields], diffs).Series!;
+
+        Assert.Equal(1, Assert.Single(series.Results.Single(r => r.Case == twoChains.Labels.Case).Expected).OwnerRank);
+        Assert.Equal(3, Assert.Single(series.Results.Single(r => r.Case == twoFields.Labels.Case).Expected).OwnerRank);
+    }
+
+    [Fact]
+    public void A_labelled_field_that_no_growing_owner_holds_has_no_owner_rank()
+    {
+        using var corpus = new TempCorpus();
+        SeriesCase leak = corpus.AddSeries(Series("event-growth.net11.0", [Expect("memory-leak", Subject.Type(Widget), Subject.Field("Shop.Feed.Changed"))]));
+        DiffReport diff = WithOwners(Diff(Change(Widget, growing: true)), Owner("a", null, new OwnerRoot(RootKind.StaticField, "Shop.Feed.Changed"), growing: false, ("System.EventHandler", null)));
+
+        SeriesEvaluation series = Evaluate([leak], new() { [leak.Labels.Case] = diff }).Series!;
+
+        Assert.Null(Assert.Single(Assert.Single(series.Results).Expected).OwnerRank);
+        Assert.Equal(0, series.LabelledOwnerFirst);
+    }
+
+    [Fact]
+    public void A_trap_with_a_growing_owner_is_a_false_positive()
+    {
+        using var corpus = new TempCorpus();
+        SeriesCase trap = corpus.AddSeries(Series("steady-state.net11.0", []));
+        DiffReport diff = WithOwners(Diff(), Owner("a", null, new OwnerRoot(RootKind.Stack, null), growing: true, ("Shop.Request", null)));
+
+        SeriesEvaluation series = Evaluate([trap], new() { [trap.Labels.Case] = diff }).Series!;
+
+        Assert.Equal((1, 1), (series.TrapSeries, series.TrapsWithGrowth));
+        Assert.Equal(["thread stacks > Shop.Request"], Assert.Single(series.Results).GrowingOwners);
+    }
+
+    [Fact]
     public void A_series_whose_diff_fails_fails_only_itself()
     {
         using var corpus = new TempCorpus();
@@ -167,7 +254,7 @@ public sealed class SeriesEvaluationTests
 
         string text = writer.ToString();
         Assert.Contains("## Dump diff on series", text, StringComparison.Ordinal);
-        Assert.Contains("| event-growth.net11.0 | memory-leak | growth | Shop.Widget | 1 |", text, StringComparison.Ordinal);
+        Assert.Contains("| event-growth.net11.0 | memory-leak | growth | Shop.Widget | 1 | none | - |", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -221,6 +308,26 @@ public sealed class SeriesEvaluationTests
         Thresholds = new DiffThresholds { MinBytes = 1, MinCount = 1 },
         Dumps = [],
         Types = new TypeChanges { Total = changes.Length, Truncated = false, Items = changes },
+        Owners = null,
         Timing = new DiffTiming { TotalMs = 1, DumpMs = [] },
+    };
+
+    private static DiffReport WithOwners(DiffReport report, params OwnerChange[] owners) =>
+        report with { Owners = new OwnerChanges { SignatureVersion = "dumpminer-owner-1", Total = owners.Length, Truncated = false, Items = owners } };
+
+    // An owner whose chain is the root, then each (type, field) step.
+    private static OwnerChange Owner(string signature, string? parent, OwnerRoot root, bool growing, params (string Type, string? Field)[] steps) => new()
+    {
+        Signature = signature,
+        Parent = parent,
+        Root = root,
+        Steps = [.. steps.Select(s => new OwnerStep(s.Type, s.Field))],
+        Counts = [1, 2, 3],
+        Bytes = [10, 20, 30],
+        CountDelta = 2,
+        BytesDelta = 20,
+        BytesTrend = Trend.Grew,
+        CountTrend = Trend.Grew,
+        Growing = growing,
     };
 }

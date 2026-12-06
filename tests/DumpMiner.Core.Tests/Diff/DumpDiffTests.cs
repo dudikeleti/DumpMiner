@@ -166,14 +166,238 @@ public sealed class DumpDiffTests
     {
         HeapCensus[] censuses =
         [
-            Census(7, (Widget, 1000, 32_000), (Bytes, 1, 10)) with { Note = "1 thread stack is not in the dump." },
+            Owned(Census(7, (Widget, 1000, 32_000), (Bytes, 1, 10)) with { Note = "1 thread stack is not in the dump." }, Top(1, MiB), Child(1, 900_000)),
             NotCompared(null),
-            Census(7, (Widget, 3000, 96_000)),
+            Owned(Census(7, (Widget, 3000, 96_000)), Top(3, 3 * MiB), Child(3, 2_900_000)),
         ];
         HeapCensus[] read = [.. censuses.Select(c => JsonSerializer.Deserialize(JsonSerializer.Serialize(c, CensusJsonContext.Default.HeapCensus), CensusJsonContext.Default.HeapCensus)!)];
 
         Assert.Equal(Json(Build(censuses)), Json(Build(read)));
         Assert.Equal(censuses[0].Heap!.Types, read[0].Heap!.Types);
+        Assert.Equal(censuses[0].Heap!.Owners!.Items, read[0].Heap!.Owners!.Items);
+        Assert.NotEmpty(Build(read).Owners!.Items);
+    }
+
+    [Fact]
+    public void An_owner_that_keeps_more_alive_in_every_interval_grows_and_its_chain_comes_from_its_parents()
+    {
+        DiffReport report = Build(
+            Owned(Census(1), Top(10, 1 * MiB), Child(9, 900_000)),
+            Owned(Census(1), Top(20, 2 * MiB), Child(19, 1_900_000)),
+            Owned(Census(1), Top(30, 3 * MiB), Child(29, 2_900_000)));
+
+        Assert.Equal([TopOwner, ChildOwner], report.Owners!.Items.Select(o => o.Signature));
+        OwnerChange top = report.Owners.Items[0];
+        OwnerChange child = report.Owners.Items[1];
+        Assert.All(report.Owners.Items, o => Assert.True(o.Growing, o.Signature));
+        Assert.Null(top.Parent);
+        Assert.Equal(TopOwner, child.Parent);
+        Assert.Equal(new OwnerRoot(RootKind.StaticField, CacheField), child.Root);
+        Assert.Equal([new OwnerStep(CacheType, null), new OwnerStep(Widget, "_items")], child.Steps);
+        Assert.Equal([1 * MiB, 2 * MiB, 3 * MiB], top.Bytes);
+        Assert.Equal([10L, 20L, 30L], top.Counts);
+        Assert.Equal(2 * MiB, top.BytesDelta);
+        Assert.Equal(Trend.Grew, top.BytesTrend);
+        Assert.Equal(OwnerSignatureVersion, report.Owners.SignatureVersion);
+        Assert.Equal(DiffVerdictKind.Growth, report.Verdict.Kind);
+    }
+
+    [Fact]
+    public void Owners_that_gained_the_same_come_top_most_first()
+    {
+        DiffReport report = Build(
+            Owned(Census(1), Child(10, 1 * MiB), Top(10, 1 * MiB)),
+            Owned(Census(1), Child(20, 2 * MiB), Top(20, 2 * MiB)),
+            Owned(Census(1), Child(30, 3 * MiB), Top(30, 3 * MiB)));
+
+        Assert.Equal([TopOwner, ChildOwner], report.Owners!.Items.Select(o => o.Signature));
+    }
+
+    [Fact]
+    public void An_owner_missing_from_a_dump_keeps_nothing_alive_there()
+    {
+        DiffReport report = Build(Owned(Census(1)), Owned(Census(1), Top(3000, 2 * MiB)));
+
+        OwnerChange change = Assert.Single(report.Owners!.Items);
+        Assert.Equal([0L, 2 * MiB], change.Bytes);
+        Assert.True(change.Growing);
+    }
+
+    [Fact]
+    public void Owners_that_did_not_change_are_not_listed()
+    {
+        DiffReport report = Build(
+            Owned(Census(1), Top(10, MiB), Child(9, 900_000)),
+            Owned(Census(1), Top(11, MiB + 100), Child(9, 900_000)));
+
+        Assert.Equal(TopOwner, Assert.Single(report.Owners!.Items).Signature);
+        Assert.Equal(1, report.Owners.Total);
+    }
+
+    [Fact]
+    public void A_census_whose_owners_do_not_form_a_tree_is_rejected()
+    {
+        HeapCensus orphan = Owned(Census(1), (ChildOwner, Child(1, 10).Owner with { Parent = "0000000000000000" }));
+        HeapCensus loop = Owned(Census(1), (TopOwner, Top(1, 10).Owner with { Parent = ChildOwner }), Child(1, 10));
+
+        Assert.Contains("is missing", Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Owned(Census(1)), orphan], null, Stopwatch.GetTimestamp())).Message, StringComparison.Ordinal);
+        Assert.Contains("loops", Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Owned(Census(1)), loop], null, Stopwatch.GetTimestamp())).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_verdict_counts_a_growing_owner_and_those_above_it_as_one_chain()
+    {
+        DiffReport report = Build(
+            Owned(Census(1), Top(10, 1 * MiB), Child(9, 900_000)),
+            Owned(Census(1), Top(20, 2 * MiB), Child(19, 1_900_000)),
+            Owned(Census(1), Top(30, 3 * MiB), Child(29, 2_900_000)));
+
+        Assert.Equal(2, report.Owners!.Items.Count(o => o.Growing));
+        Assert.Contains("1 chain of owners grew over the 3 dumps compared; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 20 objects.", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Top_cuts_the_owners_too_and_the_verdict_still_names_the_chain()
+    {
+        DiffReport report = Build(
+            new DiffOptions { Top = 1 },
+            Owned(Census(1), Top(10, 1 * MiB), Child(9, 900_000)),
+            Owned(Census(1), Top(20, 2 * MiB), Child(19, 1_900_000)));
+
+        Assert.Equal(TopOwner, Assert.Single(report.Owners!.Items).Signature);
+        Assert.Equal(2, report.Owners.Total);
+        Assert.True(report.Owners.Truncated);
+        Assert.Contains("static field App.Cache.Items > App.Cache", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_owners_the_report_has_none_and_the_verdict_speaks_of_types()
+    {
+        DiffReport report = Build(Census(1, (Widget, 1, 10)), Census(1, (Widget, 1, 10)));
+
+        Assert.Null(report.Owners);
+        Assert.StartsWith("No type grew in every interval", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void With_owners_a_verdict_of_no_growth_speaks_of_types_and_owners()
+    {
+        DiffReport report = Build(Owned(Census(1, (Widget, 1, 10)), Top(1, 10)), Owned(Census(1, (Widget, 1, 10)), Top(1, 10)));
+
+        Assert.Empty(report.Owners!.Items);
+        Assert.StartsWith("No type or owner grew in every interval", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_verdict_names_the_owner_that_gained_the_most_after_the_type()
+    {
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB)), Top(1001, 1 * MiB)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB)), Top(2001, 2 * MiB)),
+            Owned(Census(1, (Widget, 3000, 3 * MiB)), Top(3001, 3 * MiB)));
+
+        Assert.Equal(
+            "1 type grew over the 3 dumps compared; the most, App.Widget, by 2.0 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 2,000 objects.",
+            report.Verdict.Text);
+    }
+
+    [Fact]
+    public void An_owner_can_grow_when_no_type_does()
+    {
+        DiffReport report = Build(
+            Owned(Census(1, ("A", 10, 1 * MiB), ("B", 10, 1 * MiB)), Top(20, 1 * MiB)),
+            Owned(Census(1, ("A", 10, 2 * MiB), ("B", 10, 1 * MiB)), Top(20, 2 * MiB)),
+            Owned(Census(1, ("A", 10, 2 * MiB), ("B", 10, 2 * MiB)), Top(20, 3 * MiB)));
+
+        Assert.DoesNotContain(report.Types.Items, t => t.Growing);
+        Assert.Equal(DiffVerdictKind.Growth, report.Verdict.Kind);
+        Assert.StartsWith("No type grew, but 1 chain of owners grew over the 3 dumps compared; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB.", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_type_can_grow_when_no_owner_does_and_the_verdict_says_so()
+    {
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB)), Top(1, 10)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB)), Top(1, 10)));
+
+        Assert.Contains(" No owner grew.", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Owners_compare_only_when_every_compared_dump_has_them_and_the_verdict_says_when_one_does_not()
+    {
+        DiffReport report = Build(Owned(Census(1, (Widget, 1, 10)), Top(1, 10)), Census(1, (Widget, 1, 10)));
+
+        Assert.Null(report.Owners);
+        Assert.Contains("Owners were not compared: they could not be measured in 1 of the 2 dumps compared.", report.Verdict.Text, StringComparison.Ordinal);
+
+        // A dump that was not compared has no owners to measure either way.
+        Assert.NotNull(Build(Owned(Census(1)), NotCompared(1), Owned(Census(1))).Owners);
+    }
+
+    [Fact]
+    public void Chains_are_the_growing_owners_whose_parent_is_not_growing_in_the_order_given()
+    {
+        static OwnerChange Change(string signature, string? parent, bool growing) => new()
+        {
+            Signature = signature,
+            Parent = parent,
+            Root = new OwnerRoot(RootKind.StaticField, CacheField),
+            Steps = [new OwnerStep(CacheType, null)],
+            Counts = [],
+            Bytes = [],
+            CountDelta = 0,
+            BytesDelta = 0,
+            BytesTrend = Trend.Grew,
+            CountTrend = Trend.Grew,
+            Growing = growing,
+        };
+        OwnerChange[] owners = [Change("b", null, true), Change("c", "b", true), Change("d", "x", false), Change("e", "d", true), Change("a", null, true)];
+
+        var chains = new OwnerChains(owners);
+
+        Assert.Equal(["b", "e", "a"], chains.Tops.Select(o => o.Signature));
+        Assert.Same(owners[0], chains.TopOf(owners[1]));
+        Assert.Same(owners[3], chains.TopOf(owners[3]));
+    }
+
+    [Fact]
+    public void An_owner_is_described_by_its_root_and_steps_and_a_long_chain_by_its_ends()
+    {
+        OwnerStep[] steps = [new("A", null), new("B", "_b"), new("C", null), new("D", "_d")];
+
+        Assert.Equal("static field App.Cache.Items > A > B > C", OwnerChains.Describe(new OwnerRoot(RootKind.StaticField, CacheField), steps[..3]));
+        Assert.Equal("several roots > A > ... > D", OwnerChains.Describe(new OwnerRoot(RootKind.Multiple, null), steps));
+        Assert.Equal("thread stacks > A", OwnerChains.Describe(new OwnerRoot(RootKind.Stack, null), steps[..1]));
+        Assert.Equal("finalizer queue > A", OwnerChains.Describe(new OwnerRoot(RootKind.FinalizerQueue, null), steps[..1]));
+    }
+
+    [Fact]
+    public void Owner_signatures_of_different_versions_cannot_be_compared()
+    {
+        HeapCensus other = Owned(Census(1));
+        other = other with { Heap = other.Heap! with { Owners = other.Heap.Owners! with { SignatureVersion = "dumpminer-owner-0" } } };
+
+        Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Owned(Census(1)), other], null, Stopwatch.GetTimestamp()));
+    }
+
+    [Fact]
+    public void Each_owner_keeps_alive_its_own_objects_and_those_of_the_owners_below_it()
+    {
+        static RetainedOwner Owner(string signature, string? parent, int depth, long objects) =>
+            new(signature, parent, new OwnerRoot(RootKind.StaticField, CacheField), [.. Enumerable.Repeat(new OwnerStep(Widget, null), depth)], 0, 0, objects);
+
+        OwnerCensus census = OwnerCensus.Of(new RetainedOwners(
+            OwnerSignatureVersion,
+            4,
+            false,
+            [Owner("a", null, 1, 1), Owner("b", "a", 2, 3), Owner("d", "a", 2, 2), Owner("c", "b", 3, 5)]));
+
+        Assert.Equal(11, census.Items["a"].RetainedCount);
+        Assert.Equal(8, census.Items["b"].RetainedCount);
+        Assert.Equal(5, census.Items["c"].RetainedCount);
+        Assert.Equal(2, census.Items["d"].RetainedCount);
     }
 
     [Fact]
@@ -332,6 +556,23 @@ public sealed class DumpDiffTests
         Assert.Contains("b.dmp: It was not compared", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Markdown_shows_the_owners_that_changed_as_a_tree()
+    {
+        DiffReport report = Build(
+            Owned(Census(1), Top(10, 1 * MiB), Child(9, 900_000)),
+            Owned(Census(1), Top(20, 2 * MiB), Child(19, 1_900_000)),
+            Owned(Census(1), Top(30, 3 * MiB), Child(29, 2_900_000)));
+        using var writer = new StringWriter();
+
+        MarkdownDiffWriter.Write(report, writer);
+
+        string text = writer.ToString();
+        Assert.Contains("## Owners that changed", text, StringComparison.Ordinal);
+        Assert.Contains("- **growing** 1.0 MiB → 2.0 MiB → 3.0 MiB (2.0 MiB, 20 objects): static field App.Cache.Items > App.Cache\n", text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("\n  - **growing** 878.9 KiB → 1.8 MiB → 2.8 MiB (1.9 MiB, 20 objects): \\_items: App.Widget\n", text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     // CI validates this file against the published schema; locally the test only writes it.
     [Fact]
     public void Sample_output_is_written_for_schema_validation()
@@ -340,7 +581,10 @@ public sealed class DumpDiffTests
         Assert.SkipWhen(root is null, "Set DUMPMINER_SAMPLE_OUTPUT to a directory to write the sample outputs.");
 
         string directory = Directory.CreateDirectory(Path.Combine(root, "diff")).FullName;
-        DiffReport report = Build(Census(1, (Widget, 1000, 32_000), (Bytes, 1, 10)), NotCompared(1), Census(1, (Widget, 3000, 96_000)));
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 32_000), (Bytes, 1, 10)), Top(1000, 32_000), Child(999, 31_000)),
+            NotCompared(1),
+            Owned(Census(1, (Widget, 3000, 96_000)), Top(3000, 96_000), Child(2999, 95_000)));
         File.WriteAllText(Path.Combine(directory, "sample.json"), JsonSerializer.Serialize(report, AnalysisJsonContext.Default.DiffReport));
     }
 
@@ -363,7 +607,26 @@ public sealed class DumpDiffTests
         types.ToDictionary(t => t.Type, t => new TypeTotal(t.Count, t.Bytes), StringComparer.Ordinal),
         types.Sum(t => t.Count),
         types.Sum(t => t.Bytes),
-        0);
+        0,
+        null);
+
+    private const string OwnerSignatureVersion = "dumpminer-owner-1";
+    private const string TopOwner = "00000000000000a1";
+    private const string ChildOwner = "00000000000000b2";
+    private const string CacheField = "App.Cache.Items";
+    private const string CacheType = "App.Cache";
+
+    // A static field holds an App.Cache, which holds App.Widget objects through its _items field.
+    private static (string Signature, OwnerTotal Owner) Top(long count, long bytes) =>
+        (TopOwner, new OwnerTotal(null, new OwnerRoot(RootKind.StaticField, CacheField), new OwnerStep(CacheType, null), bytes, count));
+
+    private static (string Signature, OwnerTotal Owner) Child(long count, long bytes) =>
+        (ChildOwner, new OwnerTotal(TopOwner, new OwnerRoot(RootKind.StaticField, CacheField), new OwnerStep(Widget, "_items"), bytes, count));
+
+    private static HeapCensus Owned(HeapCensus census, params (string Signature, OwnerTotal Owner)[] owners) => census with
+    {
+        Heap = census.Heap! with { Owners = new OwnerCensus(OwnerSignatureVersion, owners.ToDictionary(o => o.Signature, o => o.Owner, StringComparer.Ordinal)) },
+    };
 
     private static HeapCensus NotCompared(int? processId) =>
         new(Summary(), processId, null, NotComparedReason.HeapNotInDump, "It was not compared because the dump does not hold the whole managed heap.", 1);

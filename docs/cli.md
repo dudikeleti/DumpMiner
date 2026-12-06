@@ -8,7 +8,7 @@ and AI agents can call it directly.
 dumpminer analyze crash.dmp                 # Markdown report on standard output
 dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
-dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew between dumps
+dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which live objects grew between dumps, and what keeps them
 dumpminer explain crash.dmp                 # a language model explains the report
 dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
@@ -62,8 +62,9 @@ before you attach it to an issue or share it.
 ### `diff <dump> <dump> [<dump>...]`
 
 Compares dumps of one process, oldest first, and says which types of live
-objects grew: rose from every dump to the next, by at least 1 MiB or 1,000
-objects in all, an equal share in every interval. Garbage is never growth. [Comparing dumps](diff.md) describes
+objects grew, and which owners (a root and a chain of types) keep the growth
+alive: rose from every dump to the next, by at least 1 MiB or 1,000 objects in
+all, an equal share in every interval. Garbage is never growth. [Comparing dumps](diff.md) describes
 what is counted, the report and the limits.
 
 | Option | Meaning |
@@ -71,13 +72,14 @@ what is counted, the report and the limits.
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be one of the dumps or the DAC. |
-| `--top <n>` | List at most this many changed types, growing ones first; `0` lists all. Default: 50. |
-| `--min-bytes <n>`, `--min-count <n>` | How much a type must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
+| `--top <n>` | List at most this many changed types, and as many changed owners, growing ones first; `0` lists all. Default: 50. |
+| `--min-bytes <n>`, `--min-count <n>` | How much a type or an owner must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
+| `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
 | `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
 
 Progress, one line per dump, goes to standard error. The exit code is 0 when
-every dump was compared and 1 when one could not be, such as a minidump; the
-report is written in both cases.
+every dump was compared and 1 when one could not be, such as a minidump, or when
+the owners of one could not be measured; the report is written in both cases.
 
 ### `explain <dump or report>`
 
@@ -241,8 +243,11 @@ section differs from run to run; ignore it when comparing reports.
 When the corpus has series cases (dumps of one process over time, see the
 [corpus](../corpus/README.md#series)), `eval` also compares each series with `diff`
 and reports, in `series`, whether every labelled type of a growth series is
-growing, where the diff ranks it among the growing types, and whether a trap shows
-any growth. A series with a dump that could not be compared (`status` `partial`)
+growing, where the diff ranks it among the growing types, where it ranks the
+owner chain that holds the labelled field among the growing chains (a chain is a
+growing owner whose parent is not growing, with the growing owners below it;
+`labelledOwnerFirst` counts the series where it is first), and whether a trap
+shows any growing type or owner. A series with a dump that could not be compared (`status` `partial`)
 or whose diff failed (`failed`) is left out of these counts, as an inconclusive
 rule is left out of a rule's. Series are left out with `--max-cost stacks`,
 because a diff walks the heap, and a corpus of only series is then an error.
@@ -268,7 +273,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

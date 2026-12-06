@@ -179,7 +179,8 @@ public sealed class EvalCommandTests : IDisposable
         Counts dm0001 = Assert.Single(report.Rules, r => r.RuleId == "DM0001").Accuracy.Counts;
         Assert.Equal((0, 0), (dm0001.FalsePositives, dm0001.Failures));
 
-        // The diff gate at the type level: every labelled type of a growth series grows, and no trap shows growth.
+        // The diff gates: every labelled type of a growth series grows, the chain through its labelled field is the
+        // first growing owner chain, and no trap shows a growing type or owner.
         int seriesCases = Directory.GetFiles(root, LabelledCorpus.SeriesLabelsFileName, SearchOption.AllDirectories).Length;
         if (seriesCases == 0)
         {
@@ -190,6 +191,7 @@ public sealed class EvalCommandTests : IDisposable
         SeriesEvaluation series = Assert.IsType<SeriesEvaluation>(report.Series);
         Assert.Equal((seriesCases, seriesCases), (series.Cases, series.Compared));
         Assert.Equal(series.GrowthSeries, series.GrowthFound);
+        Assert.Equal(series.GrowthSeries, series.LabelledOwnerFirst);
         Assert.Equal(0, series.TrapsWithGrowth);
     }
 

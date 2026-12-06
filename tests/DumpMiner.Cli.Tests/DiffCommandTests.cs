@@ -83,6 +83,23 @@ public sealed class DiffCommandTests : IDisposable
         TypeChange entries = Assert.Single(report.Types.Items, t => t.Type == "DumpMiner.Corpus.Scenarios.Auditing.AuditEntry");
         Assert.True(entries.Growing);
         Assert.Equal(6000, entries.CountDelta);
+        OwnerChange owner = report.Owners!.Items[0];
+        Assert.True(owner.Growing);
+        Assert.Equal(new OwnerRoot(RootKind.StaticField, "DumpMiner.Corpus.Scenarios.Auditing.AuditTrail.Entries"), owner.Root);
+    }
+
+    [Fact]
+    public void Without_owners_the_diff_compares_types_only()
+    {
+        string[] steps = SeriesSteps("static-collection-growth.net11.0");
+
+        var (exitCode, output, _) = Run(["diff", .. steps, "--json", "--no-owners"]);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        DiffReport report = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.DiffReport)!;
+        Assert.Null(report.Owners);
+        Assert.Contains(report.Types.Items, t => t.Growing);
+        Assert.DoesNotContain("owner", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -94,7 +111,8 @@ public sealed class DiffCommandTests : IDisposable
 
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith("# DumpMiner diff of 3 dumps", output, StringComparison.Ordinal);
-        Assert.Contains("No type grew", output, StringComparison.Ordinal);
+        Assert.Contains("No type or owner grew", output, StringComparison.Ordinal);
+        Assert.Contains("## Owners that changed", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -116,6 +134,7 @@ public sealed class DiffCommandTests : IDisposable
         Assert.Equal(NotComparedReason.HeapNotInDump, report.Dumps[1].ReasonCode);
         Assert.NotNull(report.Dumps[1].Note);
         Assert.Empty(report.Types.Items);
+        Assert.Empty(report.Owners!.Items);
     }
 
     private string NotADump(string name)
