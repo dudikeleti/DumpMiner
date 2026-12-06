@@ -104,7 +104,7 @@ public sealed class ThreadRuleTests
     public void Starvation_is_found_or_ruled_out_on_counts_and_names_sync_over_async_as_its_cause(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "sync-over-async")
+        if (!BlocksPoolThreads(corpusCase))
         {
             return;
         }
@@ -131,10 +131,40 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_UI_thread_blocked_on_its_own_queued_continuation_is_a_deadlock(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        List<Finding> onThreads = [.. report.Findings.Where(f => f.RuleId == "DM0006" && f.Subjects.Any(s => s.Kind == SubjectKind.Thread))];
+        if (corpusCase.Facts["uiThread"] is not { } uiThread)
+        {
+            Assert.Empty(onThreads);
+            return;
+        }
+
+        Finding finding = Assert.Single(onThreads);
+        Assert.Contains(AnalysisSubject.Thread(uiThread["managedThreadId"]!.GetValue<int>()), finding.Subjects);
+        Assert.Equal(Severity.Critical, finding.Severity);
+
+        // The cited chain runs from the UI thread's Thread object, through its synchronization context and the queued
+        // continuation, to the task the awaiting method completes, which the UI thread waits for.
+        ObjectPathEvidence chain = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
+        Assert.Equal("System.Threading.Thread", chain.Steps[0].Type);
+        Assert.Contains(chain.Steps, s => s.Type == corpusCase.Facts["synchronizationContext"]!.GetValue<string>());
+        var (type, method) = OpenDump.SplitMember(corpusCase.Facts["awaitingMethod"]!.GetValue<string>());
+        Assert.Contains(chain.Steps, s => s.Type.Contains($"{type}+<{method}>d__", StringComparison.Ordinal));
+        Assert.StartsWith("System.", chain.Steps[^1].Type, StringComparison.Ordinal);
+        Assert.Contains("Task", chain.Steps[^1].Type, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Starvation_is_inconclusive_when_a_heap_walk_can_miss_objects(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "sync-over-async")
+        if (!BlocksPoolThreads(corpusCase))
         {
             return;
         }
@@ -274,6 +304,9 @@ public sealed class ThreadRuleTests
 
     private static string Describe(ClrStackFrame frame) =>
         frame.Method is { } method ? $"{method.Type.Name}.{method.Name}" : $"[{frame.FrameName ?? frame.Kind.ToString()}]";
+
+    /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
+    private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);

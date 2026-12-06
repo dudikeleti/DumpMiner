@@ -50,6 +50,32 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
 
+    /// <summary>
+    /// The stack memory from the blocking call to the end of the calling frame, [<paramref name="start"/>,
+    /// <paramref name="end"/>): the stack grows down, so the calling frame ends where the frame that called it starts.
+    /// False when the frames do not show both ends or the range is longer than <paramref name="maxBytes"/>.
+    /// </summary>
+    public bool TryGetCallStack(ulong maxBytes, out ulong start, out ulong end)
+    {
+        start = ulong.MaxValue;
+        end = 0;
+        if (CallerIndex < 0 || CallerIndex + 1 >= Frames.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i <= CallerIndex; i++)
+        {
+            if (Frames[i].StackPointer is var sp and not 0)
+            {
+                start = Math.Min(start, sp);
+            }
+        }
+
+        end = Frames[CallerIndex + 1].StackPointer;
+        return end > start && end - start <= maxBytes;
+    }
+
     /// <summary>Classifies a thread from its innermost frames.</summary>
     public static ThreadActivity Create(ClrThread thread, IReadOnlyList<ClrStackFrame> frames)
     {

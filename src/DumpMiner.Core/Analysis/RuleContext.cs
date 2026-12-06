@@ -58,6 +58,9 @@ public sealed class RuleContext
     /// </summary>
     internal HeapGraph Heap => _state.Heap;
 
+    /// <summary>The synchronization context of each thread and the work queued to it, read on first use.</summary>
+    internal SynchronizationContexts SynchronizationContexts => _state.SynchronizationContexts;
+
     /// <summary>Findings of the rules that already completed, for causal links.</summary>
     public IReadOnlyList<Finding> PriorFindings => _state.Findings;
 

@@ -201,24 +201,7 @@ internal sealed class LockTable
     /// </summary>
     private Candidate? FromStackMemory(ThreadActivity activity)
     {
-        int caller = activity.CallerIndex;
-        if (caller < 0 || caller + 1 >= activity.Frames.Count)
-        {
-            return null;
-        }
-
-        // The stack grows down: the calling frame ends where the frame that called it starts.
-        ulong start = ulong.MaxValue;
-        for (int i = 0; i <= caller; i++)
-        {
-            if (activity.Frames[i].StackPointer is var sp and not 0)
-            {
-                start = Math.Min(start, sp);
-            }
-        }
-
-        ulong end = activity.Frames[caller + 1].StackPointer;
-        if (end <= start || end - start > MaxScannedStackBytes)
+        if (!activity.TryGetCallStack(MaxScannedStackBytes, out ulong start, out ulong end))
         {
             return null;
         }
@@ -229,7 +212,7 @@ internal sealed class LockTable
         try
         {
             int read = memory.Read(start, stack.AsSpan(0, length));
-            int callerStart = activity.Frames[caller].StackPointer is var callerSp && callerSp >= start && callerSp < end ? (int)(callerSp - start) : 0;
+            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp < end ? (int)(callerSp - start) : 0;
             return OnlyHeldLock(stack.AsSpan(0, read), callerStart, memory.PointerSize, value => At(value) is { } c ? (c.Key, c.Owner is not null) : null) is { } value
                 ? At(value)
                 : null;

@@ -217,6 +217,17 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "ui-sync-over-async" or "wpf-sync-over-async":
+                {
+                    var thread = dump.Thread(facts["uiThread"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    Assert.NotEmpty(dump.Objects(facts["synchronizationContext"]!.GetValue<string>()));
+
+                    // One call of the awaiting method, still suspended: its continuation waits in the UI thread's queue.
+                    Assert.Single(dump.AsyncStateMachines(facts["awaitingMethod"]!.GetValue<string>()));
+                    break;
+                }
+
             case "awaiting-requests":
                 {
                     string awaitingMethod = facts["awaitingMethod"]!.GetValue<string>();

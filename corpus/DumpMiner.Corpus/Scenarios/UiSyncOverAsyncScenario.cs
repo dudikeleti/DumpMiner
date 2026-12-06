@@ -1,0 +1,79 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+using DumpMiner.Corpus.Scenarios.Desktop;
+
+namespace DumpMiner.Corpus.Scenarios;
+
+/// <summary>A UI thread blocks on a task whose continuation is queued to that same thread, so neither can go on.</summary>
+internal sealed class UiSyncOverAsyncScenario(
+    string name,
+    string title,
+    string description,
+    UiFramework framework,
+    Func<Task<decimal[]>, decimal> refresh,
+    string blockingMethod,
+    string awaitingMethod,
+    string synchronizationContext) : Scenario
+{
+    private readonly UiFramework _framework = framework;
+    private readonly Func<Task<decimal[]>, decimal> _refresh = refresh;
+    private readonly string _blockingMethod = blockingMethod;
+    private readonly string _awaitingMethod = awaitingMethod;
+    private readonly string _synchronizationContext = synchronizationContext;
+
+    public static UiSyncOverAsyncScenario WindowsForms { get; } = new(
+        "ui-sync-over-async",
+        "UI thread deadlocked on Task.Result (Windows Forms)",
+        "The Windows Forms UI thread runs OrderScreen.RefreshTotal, which reads OrderService.LoadTotalAsync(...).Result. " +
+        "LoadTotalAsync awaits the order lines on the UI thread's synchronization context, so when the lines arrive its " +
+        "continuation is posted to the UI thread, which is blocked until LoadTotalAsync completes. Neither can go on.",
+        UiFramework.WindowsForms,
+        OrderScreen.RefreshTotal,
+        "DumpMiner.Corpus.Scenarios.Desktop.OrderScreen.RefreshTotal",
+        "DumpMiner.Corpus.Scenarios.Desktop.OrderService.LoadTotalAsync",
+        "System.Windows.Forms.WindowsFormsSynchronizationContext");
+
+    public static UiSyncOverAsyncScenario Wpf { get; } = new(
+        "wpf-sync-over-async",
+        "UI thread deadlocked on GetAwaiter().GetResult() (WPF)",
+        "The WPF dispatcher thread runs PortfolioView.RefreshPrices, which blocks on " +
+        "PriceFeed.GetBestPriceAsync(...).GetAwaiter().GetResult(). GetBestPriceAsync awaits the quotes on the " +
+        "dispatcher's synchronization context, so its continuation is queued to the dispatcher, whose thread is the " +
+        "one that waits. Neither can go on.",
+        UiFramework.Wpf,
+        PortfolioView.RefreshPrices,
+        "DumpMiner.Corpus.Scenarios.Desktop.PortfolioView.RefreshPrices",
+        "DumpMiner.Corpus.Scenarios.Desktop.PriceFeed.GetBestPriceAsync",
+        "System.Windows.Threading.DispatcherSynchronizationContext");
+
+    public override string Name { get; } = name;
+
+    public override string Title { get; } = title;
+
+    public override string Description { get; } = description;
+
+    public override string Problem => "sync-over-async";
+
+    public override bool NeedsDesktop => true;
+
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+    [
+        new(Problem, [
+            Subject.Method(facts["blockingMethod"]!.GetValue<string>()),
+            Subject.Thread(facts["uiThread"]!["managedThreadId"]!.GetValue<int>())]),
+    ];
+
+    public override JsonObject Arrange(ScenarioContext context)
+    {
+        var ui = UiThread.BlockWithQueuedContinuation(_framework, _refresh);
+        return new JsonObject
+        {
+            ["blockingMethod"] = _blockingMethod,
+            ["awaitingMethod"] = _awaitingMethod,
+            ["synchronizationContext"] = _synchronizationContext,
+            ["uiThread"] = new JsonObject { ["managedThreadId"] = ui.ManagedThreadId },
+        };
+    }
+}
