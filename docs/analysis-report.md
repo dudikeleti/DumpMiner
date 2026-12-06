@@ -1,7 +1,7 @@
 # The analysis report
 
 Every DumpMiner front end reads the same report: the command-line tool's JSON
-output, the in-process .NET API, and later the MCP server and the desktop app.
+output, the in-process .NET API, the MCP server, and later the desktop app.
 It is a public contract, published as a JSON Schema in
 [`schemas/0.2/analysis-report.schema.json`](../schemas/0.2/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
@@ -208,7 +208,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 ## Other JSON documents
 
-Four other documents share the report's `schemaVersion` and conventions:
+Other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
   ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
@@ -218,10 +218,14 @@ Four other documents share the report's `schemaVersion` and conventions:
   ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
   ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
-  [Explanations by a language model](ai.md#output)).
+  [Explanations by a language model](ai.md#output));
+- the module report, written by `dumpminer modules --json`
+  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json));
+- the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
+  in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
-`dumpminer schema <name>` writes any of the five schemas for the installed
-version. In .NET, `PublishedSchema` opens them.
+`dumpminer schema <name>` writes any of these schemas for the installed version.
+In .NET, `PublishedSchema` opens them.
 
 ## Changes
 
@@ -244,6 +248,9 @@ version. In .NET, `PublishedSchema` opens them.
   did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
+- The error report's `code` can be `unknown-handle`, `unknown-item` or
+  `engine-crashed`, which only the MCP server returns.
+- New documents: the results of the MCP server's tools, `mcp-*.schema.json`.
 
 ### 0.1
 

@@ -1,0 +1,109 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.CommandLine;
+using DumpMiner.Engine;
+using DumpMiner.Mcp;
+
+namespace DumpMiner.Cli;
+
+/// <summary>The <c>mcp</c> command, which serves DumpMiner to AI agents, and the <c>engine</c> command it starts per dump.</summary>
+internal sealed partial class CliApp
+{
+    private const string EngineCommand = "engine";
+
+    private Command CreateMcp(Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption)
+    {
+        var includePaths = new Option<bool>("--include-paths")
+        {
+            Description = "Keep file paths in results. By default the dump's, runtime's and DAC's paths become file names and other paths become <path>, because they can contain user and machine names.",
+        };
+        var includeExceptionMessages = new Option<bool>("--include-exception-messages")
+        {
+            Description = "Include exception messages in results. They are text from the process's memory and can contain personal data or secrets.",
+        };
+        var maxOpenDumps = new Option<int>("--max-open-dumps")
+        {
+            Description = "Most dumps open at once, each in its own engine process; opening another closes the one used least recently.",
+            DefaultValueFactory = _ => McpServerSettings.DefaultMaxOpenDumps,
+        };
+        maxOpenDumps.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<int>() is < 1 or > 64)
+            {
+                result.AddError("--max-open-dumps must be from 1 to 64.");
+            }
+        });
+
+        var callTimeLimit = new Option<int>("--call-time-limit")
+        {
+            Description = "Most seconds a tool call may work on a dump before it is stopped, because the runtime's DAC can loop on a damaged dump. An analysis stopped this way returns the rules that finished.",
+            DefaultValueFactory = _ => McpServerSettings.DefaultCallTimeLimitSeconds,
+        };
+        callTimeLimit.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<int>() is < 1 or > 86_400)
+            {
+                result.AddError("--call-time-limit must be from 1 to 86400 seconds.");
+            }
+        });
+
+        var command = new Command("mcp", "Serve DumpMiner to AI agents over the Model Context Protocol on standard input and output. Each open dump is analysed in its own engine process, so a dump that crashes the runtime's DAC does not stop the server.")
+        {
+            includePaths,
+            includeExceptionMessages,
+            maxOpenDumps,
+            callTimeLimit,
+            noVerifyOption,
+            symbolServerOption,
+            symbolCacheOption,
+            offlineOption,
+        };
+        command.SetAction(parse =>
+        {
+            TextWriter log = TextWriter.Synchronized(_error);
+            var settings = new McpServerSettings
+            {
+                Engine = CurrentEngine(),
+                Log = log.WriteLine,
+                IncludePaths = parse.GetValue(includePaths),
+                IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
+                MaxOpenDumps = parse.GetValue(maxOpenDumps),
+                CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
+                VerifyDacSignature = !parse.GetValue(noVerifyOption),
+                SymbolServers = parse.GetValue(symbolServerOption) is { Length: > 0 } servers ? servers : null,
+                SymbolCache = parse.GetValue(symbolCacheOption)?.FullName,
+                Offline = parse.GetValue(offlineOption),
+            };
+            DumpMinerMcpServer.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), settings, _cancellationToken).GetAwaiter().GetResult();
+            return Success;
+        });
+        return command;
+    }
+
+    private Command CreateEngine()
+    {
+        var command = new Command(EngineCommand, "Run the analysis engine for one dump over JSON-RPC on standard input and output, for the MCP server and the desktop app (see docs/engine.md).")
+        {
+            Hidden = true,
+        };
+        command.SetAction(_ =>
+        {
+            EngineServer.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), TextWriter.Synchronized(_error), _environment, _runner, _cancellationToken).GetAwaiter().GetResult();
+            return Success;
+        });
+        return command;
+    }
+
+    /// <summary>
+    /// This executable with the engine command: <c>dumpminer engine</c>, or <c>dotnet dumpminer.dll engine</c> when
+    /// the .NET host runs it.
+    /// </summary>
+    private static EngineLaunch CurrentEngine()
+    {
+        string process = Environment.ProcessPath ?? throw new InvalidOperationException("The path of the running executable is unknown.");
+        return Path.GetFileNameWithoutExtension(process).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            ? new EngineLaunch(process, [typeof(CliApp).Assembly.Location, EngineCommand])
+            : new EngineLaunch(process, [EngineCommand]);
+    }
+}

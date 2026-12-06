@@ -1,0 +1,174 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Cli;
+using DumpMiner.Mcp;
+using DumpMiner.Privacy;
+
+namespace DumpMiner.Tests.Mcp;
+
+/// <summary>
+/// Every tool on every corpus dump through a real server, as an agent calls them: results are what the published
+/// schemas describe (CI validates the samples), the analysis is the CLI's after redaction, and no path leaves.
+/// </summary>
+public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<McpServerFixture>
+{
+    public const string CorpusVariable = "DUMPMINER_CORPUS";
+    public const string SampleVariable = "DUMPMINER_SAMPLE_OUTPUT";
+
+    public static TheoryData<string> Cases()
+    {
+        var data = new TheoryData<string>();
+        foreach (string dump in CorpusDumps())
+        {
+            data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
+        }
+
+        if (data.Count == 0)
+        {
+            data.Add("(no corpus)");
+        }
+
+        return data;
+    }
+
+    /// <summary>The main dump of every case of the corpus in <see cref="CorpusVariable"/>.</summary>
+    public static IEnumerable<string> CorpusDumps() =>
+        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
+            ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            : [];
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task Every_tool_works_and_matches_the_cli(string id)
+    {
+        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        McpServerProcess server = fixture.Server;
+        var results = new List<(string Schema, string Text)>();
+
+        async Task<JsonElement> Call(string tool, string schema, object arguments)
+        {
+            var result = await server.CallAsync(tool, arguments);
+            string text = McpServerProcess.TextOf(result);
+            Assert.False(result.IsError == true, $"{tool} failed on {id}: {text}");
+            results.Add((schema, text));
+            return result.StructuredContent!.Value;
+        }
+
+        JsonElement opened = await Call("open_dump", McpSchemas.OpenedDump.Name, new { path = dump });
+        string handle = opened.GetProperty("handle").GetString()!;
+        Assert.Equal("dump.dmp", opened.GetProperty("dump").GetProperty("path").GetString());
+
+        JsonElement overview = await Call("analyze_dump", McpSchemas.AnalysisOverview.Name, new { handle });
+        AssertSameAnalysisAsCli(dump, overview);
+
+        foreach (JsonElement finding in overview.GetProperty("findings").EnumerateArray())
+        {
+            JsonElement detail = await Call("get_finding", McpSchemas.FindingDetail.Name, new { handle, findingId = finding.GetProperty("id").GetString() });
+            Assert.True(JsonElement.DeepEquals(finding, detail.GetProperty("finding")));
+        }
+
+        string[] evidenceIds = [.. overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name)];
+        foreach (string[] chunk in evidenceIds.Chunk(50))
+        {
+            JsonElement evidence = await Call("get_evidence", McpSchemas.EvidenceList.Name, new { handle, evidenceIds = chunk });
+            Assert.Equal(chunk, evidence.GetProperty("evidence").EnumerateObject().Select(p => p.Name));
+            Assert.All(evidence.GetProperty("evidence").EnumerateObject(), item => AssertExceptionMessagesWithheld(item.Value));
+        }
+
+        int modules = 0;
+        string? cursor = null;
+        int total;
+        do
+        {
+            JsonElement page = await Call("list_modules", McpSchemas.ModuleList.Name, cursor is null ? new { handle, maxItems = 100 } : new { handle, maxItems = 100, cursor });
+            modules += page.GetProperty("modules").GetArrayLength();
+            total = page.GetProperty("page").GetProperty("total").GetInt32();
+            cursor = page.GetProperty("page").GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+        Assert.Equal(total, modules);
+
+        await Call("list_rules", PublishedSchema.RuleCatalog.Name, new { });
+        await Call("close_dump", McpSchemas.ClosedDump.Name, new { handle });
+        Assert.Equal("unknown-handle", await server.CallFailingAsync("analyze_dump", new { handle }));
+
+        string corpus = Path.GetDirectoryName(Path.GetDirectoryName(dump))!;
+        foreach ((string schema, string text) in results)
+        {
+            Assert.False(Redaction.HasPath(text), $"A {schema} result on {id} holds a path: {text}");
+            Assert.DoesNotContain(corpus, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        SaveSamples(id, results);
+    }
+
+    // The MCP analysis must be the CLI's: same Core call, same report, only redacted.
+    private static void AssertSameAnalysisAsCli(string dump, JsonElement overview)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["analyze", dump, "--json"], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        AnalysisReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.AnalysisReport)!;
+
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        JsonNode expected = redactor.Finish(new JsonObject
+        {
+            ["status"] = JsonSerializer.SerializeToNode(report.Status, AnalysisJsonContext.Default.AnalysisStatus),
+            ["verdict"] = JsonSerializer.SerializeToNode(report.Verdict, AnalysisJsonContext.Default.Verdict),
+            ["findings"] = JsonSerializer.SerializeToNode(report.Findings, AnalysisJsonContext.Default.IReadOnlyListFinding),
+            ["links"] = JsonSerializer.SerializeToNode(report.Links, AnalysisJsonContext.Default.IReadOnlyListCausalLink),
+            ["rules"] = JsonSerializer.SerializeToNode<IReadOnlyList<RuleRun>>([.. report.Rules.Select(redactor.Rule)], AnalysisJsonContext.Default.IReadOnlyListRuleRun),
+        });
+        var actual = new JsonObject();
+        foreach (string name in (string[])["status", "verdict", "findings", "links", "rules"])
+        {
+            actual[name] = JsonNode.Parse(overview.GetProperty(name).GetRawText());
+        }
+
+        Assert.Equal(expected.ToJsonString(), actual.ToJsonString());
+        Assert.Equal(report.Evidence.Keys, overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name));
+    }
+
+    // Exception messages are free text the dumped program wrote; the server withholds them by default.
+    private static void AssertExceptionMessagesWithheld(JsonElement evidence)
+    {
+        JsonElement exception = evidence.TryGetProperty("exception", out JsonElement value) ? value : default;
+        while (exception.ValueKind == JsonValueKind.Object)
+        {
+            Assert.Equal(JsonValueKind.Null, exception.GetProperty("message").ValueKind);
+            exception = exception.TryGetProperty("innerException", out value) ? value : default;
+        }
+    }
+
+    private static void SaveSamples(string id, List<(string Schema, string Text)> results)
+    {
+        if (Environment.GetEnvironmentVariable(SampleVariable) is not { Length: > 0 } root)
+        {
+            return;
+        }
+
+        foreach (var (group, index) in results.GroupBy(r => r.Schema).SelectMany(g => g.Select((r, i) => (r, i))))
+        {
+            string folder = Path.Combine(root, "mcp", group.Schema);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, $"{id}.{index}.json"), group.Text[(DumpMinerTools.Preamble.Length + 1)..]);
+        }
+    }
+
+    internal static Exception SkipNoCorpus() => Xunit.Sdk.SkipException.ForSkip($"Set {CorpusVariable} to a generated corpus to run this test.");
+}
+
+/// <summary>One server for every corpus case, as one agent session would use it.</summary>
+public sealed class McpServerFixture : IAsyncLifetime
+{
+    public McpServerProcess Server { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync() => Server = await DumpMinerProcess.StartServerAsync();
+
+    public ValueTask DisposeAsync() => Server.DisposeAsync();
+}

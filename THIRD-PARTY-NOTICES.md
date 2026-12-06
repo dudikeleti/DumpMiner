@@ -25,6 +25,7 @@ distributed and are not listed.
 | System.Numerics.Tensors | 11.0.0 | MIT | Microsoft Corporation | https://github.com/dotnet/dotnet |
 | OpenAI | 2.15.0 | MIT | OpenAI | https://github.com/openai/openai-dotnet |
 | OllamaSharp | 5.5.2 | MIT | Andreas Wäscher | https://github.com/awaescher/OllamaSharp |
+| ModelContextProtocol.Core | 2.4.1 | Apache-2.0 | Model Context Protocol a Series of LF Projects, LLC. | https://github.com/modelcontextprotocol/csharp-sdk |
 
 The Azure and identity packages are dependencies of ClrMD, which uses them to
 authenticate to private symbol servers.
@@ -32,6 +33,10 @@ authenticate to private symbol servers.
 Microsoft.Extensions.AI, OpenAI and OllamaSharp are used by `dumpminer explain`
 to talk to a language model; System.Numerics.Tensors is a dependency of
 Microsoft.Extensions.AI.
+
+ModelContextProtocol.Core implements the Model Context Protocol for `dumpminer mcp`.
+It is licensed under the Apache License 2.0, the same license as DumpMiner; its
+text is in [LICENSE](LICENSE). The package has no NOTICE file.
 
 When a dependency changes, this file must be updated in the same pull request.
 

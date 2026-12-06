@@ -1,0 +1,52 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Engine;
+
+namespace DumpMiner.Mcp;
+
+/// <summary>
+/// How the MCP server runs. The user sets these when starting the server; an agent cannot change them, so they are
+/// where privacy and network choices belong.
+/// </summary>
+public sealed record McpServerSettings
+{
+    /// <summary>How to start an engine process for each open dump.</summary>
+    public required EngineLaunch Engine { get; init; }
+
+    /// <summary>Receives diagnostics, including the engines' standard error. Never standard output, which carries the protocol.</summary>
+    public required Action<string> Log { get; init; }
+
+    /// <summary>Whether results keep file paths. By default paths are reduced to file names or <c>&lt;path&gt;</c>.</summary>
+    public bool IncludePaths { get; init; }
+
+    /// <summary>Whether results include exception messages, which are text from the process's memory.</summary>
+    public bool IncludeExceptionMessages { get; init; }
+
+    /// <summary>Whether DAC signatures are checked on Windows.</summary>
+    public bool VerifyDacSignature { get; init; } = true;
+
+    /// <summary>Symbol servers for DACs and missing module images; null for the default.</summary>
+    public IReadOnlyList<Uri>? SymbolServers { get; init; }
+
+    /// <summary>Directory for downloaded symbol files; null for the default.</summary>
+    public string? SymbolCache { get; init; }
+
+    /// <summary>Whether to use only this machine and the symbol cache.</summary>
+    public bool Offline { get; init; }
+
+    /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
+    public const int DefaultMaxOpenDumps = 4;
+
+    /// <summary>Most dumps open at once; opening another closes the one used least recently.</summary>
+    public int MaxOpenDumps { get; init; } = DefaultMaxOpenDumps;
+
+    /// <summary>Default of <see cref="CallTimeLimit"/>, in seconds.</summary>
+    public const int DefaultCallTimeLimitSeconds = 600;
+
+    /// <summary>
+    /// Longest a tool call may work on a dump. The DAC can loop on a damaged dump, so a call that runs longer is
+    /// cancelled, and its engine ended if it does not stop; an analysis cancelled this way returns the rules that finished.
+    /// </summary>
+    public TimeSpan CallTimeLimit { get; init; } = TimeSpan.FromSeconds(DefaultCallTimeLimitSeconds);
+}

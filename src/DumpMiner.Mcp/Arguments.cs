@@ -1,0 +1,89 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.ComponentModel;
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Mcp;
+
+/// <summary>Arguments of <c>open_dump</c>.</summary>
+internal sealed record OpenDumpArguments
+{
+    [Description("Absolute path of the dump file on this machine (.dmp, a Linux core dump, or a macOS dump).")]
+    public required string Path { get; init; }
+}
+
+/// <summary>Arguments of the tools that take only a handle.</summary>
+internal sealed record HandleArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+}
+
+/// <summary>Arguments of <c>analyze_dump</c>.</summary>
+internal sealed record AnalyzeDumpArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Run only these rules, such as DM0003; see list_rules. Omit to run every rule, which is usually right.")]
+    public IReadOnlyList<string>? Rules { get; init; }
+
+    [Description("stacks runs only the rules that read thread stacks (seconds on any dump); heap, the default, also walks the managed heap.")]
+    public RuleCost MaxCost { get; init; } = RuleCost.Heap;
+}
+
+/// <summary>Arguments of <c>get_finding</c>.</summary>
+internal sealed record GetFindingArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("ID of a finding from analyze_dump, such as F1.")]
+    public required string FindingId { get; init; }
+
+    [Description("Most stack frames to return per stack, innermost first (1-200, default 30).")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+}
+
+/// <summary>Arguments of <c>get_evidence</c>.</summary>
+internal sealed record GetEvidenceArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("IDs of evidence items from analyze_dump or get_finding, such as E1 (1-50 IDs).")]
+    public required IReadOnlyList<string> EvidenceIds { get; init; }
+
+    [Description("Most stack frames to return per stack, innermost first (1-200, default 30).")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+}
+
+/// <summary>Arguments of <c>list_modules</c>.</summary>
+internal sealed record ListModulesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only modules whose file name contains this text, ignoring case.")]
+    public string? NameContains { get; init; }
+
+    [Description("Most modules to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of the tools that take none.</summary>
+internal sealed record NoArguments;
+
+/// <summary>Bounds of the arguments that size a result.</summary>
+internal static class Limits
+{
+    public const int DefaultItems = 20;
+    public const int MaxItems = 200;
+    public const int DefaultFrames = 30;
+    public const int MaxFrames = 200;
+    public const int MaxEvidenceIds = 50;
+}

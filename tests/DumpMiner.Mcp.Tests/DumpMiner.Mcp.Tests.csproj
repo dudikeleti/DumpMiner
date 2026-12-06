@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests the MCP server and the engine host through real processes, as an agent and the server use them.
+    The corpus tests need a generated corpus in DUMPMINER_CORPUS (see corpus/README.md); without it, they are skipped.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
+    <ProjectReference Include="../../src/DumpMiner.Mcp/DumpMiner.Mcp.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <Compile Include="../DumpMiner.Core.Tests/Analysis/SampleReport.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,31 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Mcp;
+
+/// <summary>The output schemas of the MCP tools, published in the repository as <c>schemas/{version}/mcp-*.schema.json</c>.</summary>
+public static class McpSchemas
+{
+    /// <summary>The schema of <see cref="Mcp.OpenedDump"/>, the result of <c>open_dump</c>.</summary>
+    public static PublishedSchema OpenedDump { get; } = new("mcp-opened-dump", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP open_dump result", typeof(OpenedDump));
+
+    /// <summary>The schema of <see cref="Mcp.ClosedDump"/>, the result of <c>close_dump</c>.</summary>
+    public static PublishedSchema ClosedDump { get; } = new("mcp-closed-dump", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP close_dump result", typeof(ClosedDump));
+
+    /// <summary>The schema of <see cref="Mcp.AnalysisOverview"/>, the result of <c>analyze_dump</c>.</summary>
+    public static PublishedSchema AnalysisOverview { get; } = new("mcp-analysis-overview", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP analyze_dump result", typeof(AnalysisOverview));
+
+    /// <summary>The schema of <see cref="Mcp.FindingDetail"/>, the result of <c>get_finding</c>.</summary>
+    public static PublishedSchema FindingDetail { get; } = new("mcp-finding-detail", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_finding result", typeof(FindingDetail));
+
+    /// <summary>The schema of <see cref="Mcp.EvidenceList"/>, the result of <c>get_evidence</c>.</summary>
+    public static PublishedSchema EvidenceList { get; } = new("mcp-evidence-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_evidence result", typeof(EvidenceList));
+
+    /// <summary>The schema of <see cref="Mcp.ModuleList"/>, the result of <c>list_modules</c>.</summary>
+    public static PublishedSchema ModuleList { get; } = new("mcp-module-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_modules result", typeof(ModuleList));
+
+    /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList];
+}

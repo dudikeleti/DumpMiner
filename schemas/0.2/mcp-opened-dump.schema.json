@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-opened-dump.schema.json",
+  "title": "DumpMiner MCP open_dump result",
+  "description": "Result of open_dump: the handle that the other tools take, and what the dump contains.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "Handle of the open dump, valid until it is closed or the server stops.",
+      "type": "string"
+    },
+    "dump": {
+      "description": "The dump, the runtimes in it and whether they could be opened. Paths are reduced to file names unless the server runs with --include-paths.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Full path of the dump.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system the dump was taken on.",
+          "oneOf": [
+            {
+              "const": "windows",
+              "description": "Windows."
+            },
+            {
+              "const": "linux",
+              "description": "Linux."
+            },
+            {
+              "const": "macos",
+              "description": "macOS."
+            }
+          ]
+        },
+        "architecture": {
+          "description": "Processor architecture of the dumped process.",
+          "type": "string"
+        },
+        "runtimes": {
+          "description": "CLR instances found in the dump; empty for a process without .NET.",
+          "type": "array",
+          "items": {
+            "description": "Summary of one CLR instance in a dump.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Kind of runtime.",
+                "oneOf": [
+                  {
+                    "const": "core",
+                    "description": ".NET (Core), .NET 5 and later."
+                  },
+                  {
+                    "const": "framework",
+                    "description": ".NET Framework."
+                  }
+                ]
+              },
+              "version": {
+                "description": "Runtime version, or null when the dump does not reveal it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runtimeModulePath": {
+                "description": "Path of the runtime library as recorded in the dump.",
+                "type": "string"
+              },
+              "dac": {
+                "description": "The DAC used, or null when none could be loaded.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Where it was found.",
+                    "oneOf": [
+                      {
+                        "const": "user-specified",
+                        "description": "Path given by the user."
+                      },
+                      {
+                        "const": "runtime-directory",
+                        "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                      },
+                      {
+                        "const": "installed-runtime",
+                        "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                      },
+                      {
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
+                      }
+                    ]
+                  },
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "source",
+                  "verification"
+                ]
+              },
+              "dacNotes": {
+                "description": "How the DAC was searched for.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "threads": {
+                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapBytes": {
+                "description": "Total size of the managed heap segments, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC, or null.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "error": {
+                "description": "Why the runtime could not be opened, or null on success.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "runtimeModulePath",
+              "dac",
+              "dacNotes",
+              "threads",
+              "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
+              "isServerGC",
+              "error",
+              "errorCode"
+            ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "os",
+        "architecture",
+        "runtimes",
+        "symbolNotes"
+      ]
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "dump",
+    "redactions",
+    "next"
+  ]
+}

@@ -1,0 +1,188 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Tests.Mcp;
+
+/// <summary>The engine host protocol through a real <c>dumpminer engine</c> process.</summary>
+public sealed class EngineTests
+{
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task An_engine_says_what_it_is()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        EngineInfo info = await engine.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation);
+
+        Assert.Equal(EngineInfo.Current, info with { Methods = EngineInfo.Current.Methods });
+        Assert.Equal(EngineProtocol.Methods, info.Methods);
+    }
+
+    [Fact]
+    public async Task Opening_a_missing_dump_fails_with_dump_not_found()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        var error = await Assert.ThrowsAsync<EngineException>(() => Open(engine, Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dmp")));
+
+        Assert.Equal(ErrorCode.DumpNotFound, error.Error.Code);
+        Assert.False(engine.HasEnded);
+    }
+
+    [Fact]
+    public async Task A_request_before_open_fails_and_the_engine_keeps_serving()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest(), EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation));
+        Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code);
+
+        await engine.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation);
+    }
+
+    [Fact]
+    public async Task An_unknown_method_fails()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync("format-disk", new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation));
+
+        Assert.Contains("format-disk", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_engine_that_dies_fails_the_waiting_request_with_its_exit_code_and_last_errors()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine((EngineProtocol.CrashOnVariable, EngineProtocol.Open)), _ => { }, Cancellation);
+
+        var crash = await Assert.ThrowsAsync<EngineCrashedException>(() => Open(engine, typeof(EngineTests).Assembly.Location));
+
+        Assert.Equal(ErrorCode.EngineCrashed, crash.Error.Code);
+        Assert.NotEqual(0, crash.ExitCode);
+        Assert.Contains(crash.LastErrorLines, line => line.Contains(nameof(EngineServer), StringComparison.Ordinal));
+        Assert.True(engine.HasEnded);
+        await Assert.ThrowsAsync<EngineCrashedException>(() => Open(engine, typeof(EngineTests).Assembly.Location));
+    }
+
+    [Fact]
+    public async Task An_engine_that_ignores_a_cancel_is_stopped_after_the_grace_period()
+    {
+        EngineLaunch launch = DumpMinerProcess.Engine((EngineProtocol.HangOnVariable, EngineProtocol.Analyze)) with { CancelGracePeriod = TimeSpan.FromSeconds(1) };
+        await using EngineClient engine = await EngineClient.StartAsync(launch, _ => { }, Cancellation);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        var crash = await Assert.ThrowsAsync<EngineCrashedException>(
+            () => engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest(), EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, cancel.Token))
+            .WaitAsync(TimeSpan.FromSeconds(30), Cancellation);
+
+        Assert.Equal(ErrorCode.EngineCrashed, crash.Error.Code);
+        Assert.True(engine.HasEnded);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[null]")]
+    [InlineData("[\"\"]")]
+    public async Task Rules_that_name_no_rule_are_invalid_parameters(string rules)
+    {
+        await using var output = new MemoryStream();
+        string requests = $$$"""
+            {"jsonrpc":"2.0","id":1,"method":"analyze","params":{"rules":{{{rules}}}}}
+
+            """;
+
+        await EngineServer.RunAsync(new MemoryStream(Encoding.UTF8.GetBytes(requests)), output, TextWriter.Null, _ => null, cancellationToken: Cancellation);
+
+        JsonElement answer = JsonElement.Parse(Encoding.UTF8.GetString(output.ToArray()));
+        Assert.Equal(-32602, answer.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", answer.GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task A_queued_request_that_is_cancelled_is_answered_without_being_served()
+    {
+        // The first answer blocks until the engine has read every line, so the second request is still queued when its cancel arrives.
+        string requests = """
+            {"jsonrpc":"2.0","id":1,"method":"initialize"}
+            {"jsonrpc":"2.0","id":2,"method":"initialize"}
+            {"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":2}}
+
+            """;
+        var input = new EndSignallingStream(Encoding.UTF8.GetBytes(requests));
+        var output = new GatedStream(input.Ended);
+
+        await EngineServer.RunAsync(input, output, TextWriter.Null, _ => null, cancellationToken: Cancellation);
+
+        JsonElement[] answers = [.. Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonElement.Parse(line))];
+        Assert.Equal(2, answers.Length);
+        Assert.True(answers[0].TryGetProperty("result", out _));
+        Assert.Equal(2, answers[1].GetProperty("id").GetInt32());
+        Assert.Equal("cancelled", answers[1].GetProperty("error").GetProperty("data").GetProperty("code").GetString());
+    }
+
+    private static Task<DumpInfo> Open(EngineClient engine, string path) =>
+        engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);
+}
+
+/// <summary>A request stream that says when the engine has read all of it.</summary>
+internal sealed class EndSignallingStream(byte[] content) : MemoryStream(content)
+{
+    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task Ended => _ended.Task;
+
+    public override int Read(byte[] buffer, int offset, int count) => Signal(base.Read(buffer, offset, count));
+
+    public override int Read(Span<byte> buffer) => Signal(base.Read(buffer));
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        Signal(await base.ReadAsync(buffer, cancellationToken));
+
+    public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        Signal(await base.ReadAsync(buffer.AsMemory(offset, count), cancellationToken));
+
+    private int Signal(int read)
+    {
+        if (read == 0)
+        {
+            _ended.TrySetResult();
+        }
+
+        return read;
+    }
+}
+
+/// <summary>An answer stream whose writes wait until <paramref name="open"/> completes.</summary>
+internal sealed class GatedStream(Task open) : MemoryStream
+{
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        open.Wait();
+        base.Write(buffer, offset, count);
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        open.Wait();
+        base.Write(buffer);
+    }
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await open.WaitAsync(cancellationToken);
+        await base.WriteAsync(buffer, cancellationToken);
+    }
+
+    public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    {
+        await open.WaitAsync(cancellationToken);
+        await base.WriteAsync(buffer.AsMemory(offset, count), cancellationToken);
+    }
+}

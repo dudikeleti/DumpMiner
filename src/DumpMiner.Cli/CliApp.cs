@@ -11,6 +11,7 @@ using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
+using DumpMiner.Mcp;
 using DumpMiner.Modules;
 using DumpMiner.Reporting;
 using DumpMiner.Symbols;
@@ -48,7 +49,7 @@ internal sealed partial class CliApp
 
     private static readonly EvaluationJsonContext EvaluationJson = new(Relaxed(EvaluationJsonContext.Default.Options));
 
-    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema];
+    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, .. McpSchemas.All];
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
@@ -228,7 +229,8 @@ internal sealed partial class CliApp
 
         ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema, eval };
+        Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema, eval, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption)
             || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption);
@@ -402,7 +404,7 @@ internal sealed partial class CliApp
         using (session)
         {
             var extractor = new ModuleExtractor(session);
-            List<DumpModule> selected = [.. extractor.Modules.Where(m => names.Length == 0 || names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+            IReadOnlyList<DumpModule> selected = extractor.Select(names);
             List<ModuleExtraction> extractions = [];
             if (extractTo is not null)
             {

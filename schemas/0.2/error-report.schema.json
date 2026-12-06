@@ -80,6 +80,18 @@
             {
               "const": "corpus-invalid",
               "description": "The corpus folder has no cases, or a labels file in it cannot be read."
+            },
+            {
+              "const": "unknown-handle",
+              "description": "The dump handle was not issued by this server, or its dump was closed; open the dump again."
+            },
+            {
+              "const": "unknown-item",
+              "description": "The finding, evidence or other item named in the request is not in the result it refers to."
+            },
+            {
+              "const": "engine-crashed",
+              "description": "The analysis engine process for the dump stopped while it worked on the request, for example because the runtime's DAC crashed on this dump. Other requests on the same dump may still succeed."
             }
           ]
         },

@@ -87,4 +87,16 @@ public enum ErrorCode
 
     /// <summary>The corpus folder has no cases, or a labels file in it cannot be read.</summary>
     CorpusInvalid,
+
+    /// <summary>The dump handle was not issued by this server, or its dump was closed; open the dump again.</summary>
+    UnknownHandle,
+
+    /// <summary>The finding, evidence or other item named in the request is not in the result it refers to.</summary>
+    UnknownItem,
+
+    /// <summary>
+    /// The analysis engine process for the dump stopped while it worked on the request, for example because the
+    /// runtime's DAC crashed on this dump. Other requests on the same dump may still succeed.
+    /// </summary>
+    EngineCrashed,
 }

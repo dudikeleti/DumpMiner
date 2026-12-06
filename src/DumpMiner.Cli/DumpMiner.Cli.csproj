@@ -14,11 +14,13 @@
     <ProjectReference Include="../DumpMiner.AI/DumpMiner.AI.csproj" />
     <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
     <ProjectReference Include="../DumpMiner.Evaluation/DumpMiner.Evaluation.csproj" />
+    <ProjectReference Include="../DumpMiner.Mcp/DumpMiner.Mcp.csproj" />
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="DumpMiner.Cli.Tests" />
+    <InternalsVisibleTo Include="DumpMiner.Mcp.Tests" />
   </ItemGroup>
 
 </Project>

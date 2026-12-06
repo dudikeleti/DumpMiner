@@ -10,6 +10,10 @@
     <PackageVersion Include="System.CommandLine" Version="3.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="MCP server">
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+  </ItemGroup>
+
   <ItemGroup Label="AI">
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />

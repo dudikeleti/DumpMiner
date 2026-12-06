@@ -23,6 +23,6 @@ namespace DumpMiner.Analysis;
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
     /// <summary>The spelling of <paramref name="value"/> in DumpMiner's JSON documents.</summary>
-    internal static string Wire<T>(T value)
+    public static string Wire<T>(T value)
         where T : struct, Enum => JsonSerializer.SerializeToElement(value, typeof(T), Default).GetString()!;
 }
