@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -203,20 +204,29 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private async Task DispatchAsync(JsonElement id, string method, JsonElement parameters, CancellationToken cancellationToken)
+    /// <summary>
+    /// Crashes or hangs the engine when a test hook names <paramref name="point"/>: a method, when the engine starts to
+    /// serve it, or a rule ID, right after the engine reports the rule's outcome.
+    /// </summary>
+    private void TestHook(string point)
     {
-        if (_environment(EngineProtocol.CrashOnVariable) == method)
+        if (_environment(EngineProtocol.CrashOnVariable) == point)
         {
-            Environment.FailFast($"{EngineProtocol.CrashOnVariable} asked the engine to fail on {method}.");
+            Environment.FailFast($"{EngineProtocol.CrashOnVariable} asked the engine to fail on {point}.");
         }
 
-        if (_environment(EngineProtocol.HangOnVariable) == method)
+        if (_environment(EngineProtocol.HangOnVariable) == point)
         {
-            // The line tells a test that the request has started, so its cancel cannot arrive while the request is queued.
-            _log.WriteLine($"{EngineProtocol.HangOnVariable} made the engine hang on {method}.");
+            // The line tells a test that the hang has started, so its cancel cannot arrive while the request is queued.
+            _log.WriteLine($"{EngineProtocol.HangOnVariable} made the engine hang on {point}.");
             _log.Flush();
             Thread.Sleep(Timeout.Infinite);
         }
+    }
+
+    private async Task DispatchAsync(JsonElement id, string method, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        TestHook(method);
 
         try
         {
@@ -281,6 +291,7 @@ public sealed class EngineServer : IDisposable
         var symbols = new SymbolStoreOptions { CacheDirectory = request.SymbolCache, Offline = request.Offline };
         var options = new DumpOpenOptions
         {
+            DacPath = request.DacPath,
             VerifyDacSignature = request.VerifyDacSignature,
             Symbols = request.SymbolServers is { Count: > 0 } servers ? symbols with { Servers = [.. servers] } : symbols,
         };
@@ -319,10 +330,16 @@ public sealed class EngineServer : IDisposable
 
         DumpSession session = SessionOrFail();
 
+        if (request.TimeLimitSeconds is { } seconds && !(seconds > 0 && seconds <= AnalysisOptions.MaxTimeLimit.TotalSeconds))
+        {
+            throw new InvalidParamsException(string.Create(CultureInfo.InvariantCulture, $"timeLimitSeconds must be more than 0 and at most {AnalysisOptions.MaxTimeLimit.TotalSeconds}."));
+        }
+
         var options = new AnalysisOptions
         {
             RuleIds = request.Rules is { } rules ? rules.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal) : null,
             MaxCost = request.MaxCost,
+            TimeLimit = request.TimeLimitSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null,
         };
 
         IEnumerable<AnalysisUpdate> updates;
@@ -337,6 +354,7 @@ public sealed class EngineServer : IDisposable
 
         long requestId = id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out long number) ? number : 0;
         AnalysisReport? report = null;
+        string? afterRule = null;
         foreach (AnalysisUpdate update in updates)
         {
             AnalyzeProgress? progress = null;
@@ -348,7 +366,17 @@ public sealed class EngineServer : IDisposable
                         _log.WriteLine($"Rule {completed.Run.RuleId} failed: {error}");
                     }
 
-                    progress = new AnalyzeProgress { RequestId = requestId, Run = completed.Run };
+                    afterRule = completed.Run.RuleId;
+
+                    progress = new AnalyzeProgress
+                    {
+                        RequestId = requestId,
+                        Run = completed.Run,
+                        Findings = completed.Findings,
+                        Evidence = completed.Evidence,
+                        Links = completed.Links,
+                        Ms = completed.Ms,
+                    };
                     break;
                 case StageCompleted stage:
                     progress = new AnalyzeProgress { RequestId = requestId, StageCost = stage.Cost, Verdict = stage.Verdict };
@@ -361,6 +389,12 @@ public sealed class EngineServer : IDisposable
             if (progress is not null)
             {
                 await WriteNotificationAsync(EngineProtocol.AnalyzeProgressNotification, progress, EngineJsonContext.Default.AnalyzeProgress).ConfigureAwait(false);
+            }
+
+            if (afterRule is not null)
+            {
+                TestHook(afterRule);
+                afterRule = null;
             }
         }
 

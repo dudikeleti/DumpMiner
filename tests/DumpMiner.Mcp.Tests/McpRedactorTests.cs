@@ -77,11 +77,13 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
-    [InlineData(RuleOutcome.Failed, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
-    [InlineData(RuleOutcome.RuledOut, "No thread waits on a lock.", "No thread waits on a lock.")]
-    public void A_failed_rule_keeps_its_exception_type_but_not_its_message(RuleOutcome outcome, string message, string expected)
+    [InlineData(RuleOutcome.Failed, null, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
+    [InlineData(RuleOutcome.Failed, OutcomeReason.HeapNotInDump, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
+    [InlineData(RuleOutcome.Failed, OutcomeReason.EngineCrashed, "The analysis engine stopped while the rule ran (exit code 139).", "The analysis engine stopped while the rule ran (exit code 139).")]
+    [InlineData(RuleOutcome.RuledOut, null, "No thread waits on a lock.", "No thread waits on a lock.")]
+    public void A_failed_rule_keeps_its_exception_type_but_not_its_message(RuleOutcome outcome, OutcomeReason? reason, string message, string expected)
     {
-        var run = new RuleRun { RuleId = "DM0003", Title = "Deadlock", Problem = "deadlock", Cost = RuleCost.Stacks, HelpUri = new Uri("https://example.com"), Outcome = outcome, Message = message, FindingIds = [], EvidenceIds = [], Subjects = [] };
+        var run = new RuleRun { RuleId = "DM0003", Title = "Deadlock", Problem = "deadlock", Cost = RuleCost.Stacks, HelpUri = new Uri("https://example.com"), Outcome = outcome, Message = message, ReasonCode = reason, FindingIds = [], EvidenceIds = [], Subjects = [] };
 
         Assert.Equal(expected, new McpRedactor(includePaths: false, includeExceptionMessages: false).Rule(run).Message);
     }

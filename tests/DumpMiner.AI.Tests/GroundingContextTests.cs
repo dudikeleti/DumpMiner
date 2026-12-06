@@ -88,6 +88,20 @@ public sealed class GroundingContextTests
         Assert.Equal(0, included.WithheldExceptionMessages);
     }
 
+    [Fact]
+    public void Message_of_a_rule_that_failed_because_the_engine_crashed_is_sent()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        RuleRun crashed = sample.Rules.First(r => r.Outcome == RuleOutcome.Failed) with
+        {
+            Message = "The analysis engine stopped while the rule ran (exit code 139).",
+            ReasonCode = OutcomeReason.EngineCrashed,
+        };
+        AnalysisReport report = sample with { Rules = [.. sample.Rules.Select(r => r.RuleId == crashed.RuleId ? crashed : r)] };
+
+        Assert.Contains("The analysis engine stopped while the rule ran (exit code 139).", GroundingContext.Build(report, All).Json, StringComparison.Ordinal);
+    }
+
     // A new property in the report must not reach a model unnoticed: add it here only after deciding it may be sent.
     [Fact]
     public void Only_reviewed_properties_are_sent()

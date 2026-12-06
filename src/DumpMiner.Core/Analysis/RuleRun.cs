@@ -34,7 +34,11 @@ public sealed record RuleRun
     /// </summary>
     public string? Message { get; init; }
 
-    /// <summary>Why the rule was skipped or could not decide, for programs; null for the other outcomes.</summary>
+    /// <summary>
+    /// Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out
+    /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit or an
+    /// engine crash. A cancellation the caller asked for has none.
+    /// </summary>
     public OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>
@@ -69,13 +73,19 @@ public enum RuleOutcome
     /// </summary>
     Inconclusive,
 
-    /// <summary>The rule threw an error; its problem is neither confirmed nor ruled out.</summary>
+    /// <summary>
+    /// The rule threw an error, or the engine process that ran it crashed (<see cref="OutcomeReason.EngineCrashed"/>); its
+    /// problem is neither confirmed nor ruled out.
+    /// </summary>
     Failed,
 
     /// <summary>The rule was not run: its cost is above the limit the caller set, or no runtime could be opened.</summary>
     Skipped,
 
-    /// <summary>The analysis was cancelled before the rule finished.</summary>
+    /// <summary>
+    /// The analysis was cancelled, ran past its time limit (<see cref="OutcomeReason.TimeLimit"/>), or lost its engine
+    /// process (<see cref="OutcomeReason.EngineCrashed"/>) before the rule finished.
+    /// </summary>
     Cancelled,
 }
 
@@ -90,7 +100,7 @@ public enum RuleCost
     Heap,
 }
 
-/// <summary>Why a rule was skipped or could not decide.</summary>
+/// <summary>Why a rule was skipped, could not decide, or was stopped.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<OutcomeReason>))]
 public enum OutcomeReason
 {
@@ -114,4 +124,16 @@ public enum OutcomeReason
     /// large arrays that were never written, which macOS dumps leave out.
     /// </summary>
     HeapContentsPartial,
+
+    /// <summary>
+    /// The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A
+    /// larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one.
+    /// </summary>
+    TimeLimit,
+
+    /// <summary>
+    /// The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a
+    /// damaged dump. The rule that was running is failed; the rules after it never started.
+    /// </summary>
+    EngineCrashed,
 }

@@ -167,12 +167,15 @@ the caller did not select, such as with `--rule`, are left out.
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
 | `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. |
 | `inconclusive` | The rule found nothing, but the dump does not hold all the heap data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
-| `failed` | The rule threw an error. Its problem is neither confirmed nor ruled out. |
+| `failed` | The rule threw an error, or the engine process running it crashed (`reasonCode` `engine-crashed`). Its problem is neither confirmed nor ruled out. |
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
-| `cancelled` | The analysis stopped before the rule finished. |
+| `cancelled` | The analysis stopped before the rule finished: the caller cancelled it, or `reasonCode` says why. |
 
-`reasonCode` gives the cause of `skipped` and `inconclusive` for programs, and
-is `null` for the other outcomes:
+`reasonCode` gives the cause for programs. It is `null` for `found`,
+`ruled-out` and `not-applicable`, and for a `failed` or `cancelled` rule unless
+it gives the cause: `null` on a `failed` rule means the rule threw, and on a
+`cancelled` rule that the caller cancelled the analysis, which the caller
+already knows.
 
 | `reasonCode` | Meaning |
 |---|---|
@@ -180,6 +183,8 @@ is `null` for the other outcomes:
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
+| `time-limit` | On `cancelled`: the analysis ran out of the time the caller or the server allowed, such as `analyze --time-limit` or the MCP server's `--call-time-limit`, while the rule ran or before it started. A larger limit can decide. On a small dump, a rule cut off this way is likely stuck in the runtime's DAC on a damaged dump. |
+| `engine-crashed` | The engine process that analysed the dump crashed, usually because the runtime's DAC crashed on a damaged dump. On `failed`: the rule was running. On `cancelled`: the rule never started. Analysing again with only the rules that did not run may check them. |
 
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
@@ -214,9 +219,9 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 | `kind` | When |
 |---|---|
-| `diagnosed` | A finding with role `cause` has high confidence. When some rules were `inconclusive`, the text also says how many problems could not be ruled out, why, and, when it helps, how to capture a dump that can decide. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that could not be ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, and the text says what the dump lacks and, when it helps, how to capture a dump that has it. |
-| `no-findings` | No rule found its problem, and none was inconclusive. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `diagnosed` | A finding with role `cause` has high confidence. When some rules were `inconclusive`, or were cut off by a time limit or an engine crash, the text also says how many problems could not be ruled out, why, and, when it helps, how to capture a dump that can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that could not be ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, or were cut off by a time limit or an engine crash, and the text says what the dump lacks or what stopped the analysis, and what can decide. |
+| `no-findings` | No rule found its problem, none was inconclusive, and none was cut off by a time limit or an engine crash. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 ## Other JSON documents
@@ -273,8 +278,15 @@ installed version. In .NET, `PublishedSchema` opens them.
   did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
-- The error report's `code` can be `unknown-handle`, `unknown-item` or
-  `engine-crashed`, which only the MCP server returns.
+- The error report's `code` can be `unknown-handle` or `unknown-item`, which
+  only the MCP server returns, or `engine-crashed` and `time-limit`.
+- `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
+  and `failed` rules, and a cut-off analysis with no findings has verdict
+  `inconclusive`. The command line and the MCP server then return the partial
+  report where they used to hang, crash or fail: an MCP call that runs past the
+  server's limit fails with `time-limit` instead of `cancelled`, and
+  `analyze_dump` returns a partial report when the engine crashes instead of
+  failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, and the results of the MCP
   server's tools, `mcp-*.schema.json`.
 

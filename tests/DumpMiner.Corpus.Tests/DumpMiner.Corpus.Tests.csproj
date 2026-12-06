@@ -10,4 +10,8 @@
     <ProjectReference Include="../../src/DumpMiner.Evaluation/DumpMiner.Evaluation.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Shared/EngineProgress.cs" LinkBase="Shared" />
+  </ItemGroup>
+
 </Project>

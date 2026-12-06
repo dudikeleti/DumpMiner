@@ -14,7 +14,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "1";
+    public const string Version = "2";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -39,13 +39,16 @@ public static class EngineProtocol
 
     /// <summary>
     /// Environment variable that names a method on which the engine fails fast, so that hosts can test how they
-    /// handle an engine that dies, as it does when the runtime's DAC crashes on a damaged dump.
+    /// handle an engine that dies, as it does when the runtime's DAC crashes on a damaged dump. A rule ID instead makes
+    /// the engine fail right after it reports that rule's outcome, as if the next rule crashed it.
     /// </summary>
     public const string CrashOnVariable = "DUMPMINER_ENGINE_CRASH_ON";
 
     /// <summary>
     /// Environment variable that names a method on which the engine stops responding and ignores cancellation, so that
-    /// hosts can test how they handle an engine that hangs, as native code can on a damaged dump.
+    /// hosts can test how they handle an engine that hangs, as native code can on a damaged dump. A rule ID instead makes
+    /// the engine hang right after it reports that rule's outcome. The engine first writes a line that starts with the
+    /// variable's name to standard error.
     /// </summary>
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
@@ -84,6 +87,9 @@ public sealed record OpenRequest
     /// <summary>Path of the dump.</summary>
     public required string Path { get; init; }
 
+    /// <summary>Path of the DAC to use instead of finding it; null to find it.</summary>
+    public string? DacPath { get; init; }
+
     /// <summary>Whether DAC signatures are checked on Windows.</summary>
     public bool VerifyDacSignature { get; init; } = true;
 
@@ -105,6 +111,14 @@ public sealed record AnalyzeRequest
 
     /// <summary>The most expensive rules to run.</summary>
     public RuleCost MaxCost { get; init; } = RuleCost.Heap;
+
+    /// <summary>
+    /// The most seconds the analysis may take; null for no limit. Rules it stops are reported as cancelled with
+    /// <see cref="OutcomeReason.TimeLimit"/>. A rule stuck in native code does not stop, so a host also stops the
+    /// request a little after the limit, and builds the report from the progress it received (see
+    /// <see cref="EngineAnalysis"/>).
+    /// </summary>
+    public double? TimeLimitSeconds { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Modules"/>.</summary>
@@ -131,6 +145,22 @@ public sealed record AnalyzeProgress
 
     /// <summary>The verdict at the end of the stage; null for a rule.</summary>
     public Verdict? Verdict { get; init; }
+
+    /// <summary>The findings the rule reported; empty for a stage.</summary>
+    public IReadOnlyList<Finding> Findings { get; init; } = [];
+
+    /// <summary>The evidence the rule added, keyed by ID, in the order it was added; empty for a stage.</summary>
+    public IReadOnlyDictionary<string, Evidence> Evidence { get; init; } = new Dictionary<string, Evidence>();
+
+    /// <summary>The causal links the rule reported; empty for a stage.</summary>
+    public IReadOnlyList<CausalLink> Links { get; init; } = [];
+
+    /// <summary>How long the rule ran, in milliseconds; null for a stage and for a rule that did not run.</summary>
+    public double? Ms { get; init; }
+
+    /// <summary>The rule's outcome as the runner reported it; null for a stage.</summary>
+    public RuleCompleted? ToRuleCompleted() =>
+        Run is null ? null : new RuleCompleted(Run, Findings, Evidence) { Links = Links, Ms = Ms };
 }
 
 /// <summary>Serializes the engine protocol's own messages; results use <see cref="AnalysisJsonContext"/>.</summary>

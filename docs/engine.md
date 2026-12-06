@@ -1,7 +1,8 @@
 # The engine protocol
 
 A program that shows DumpMiner's analysis to people or agents, such as the
-[MCP server](mcp.md), does not read dumps in its own process. It starts one engine
+[MCP server](mcp.md) or the command-line tool's `analyze`, does not read dumps in
+its own process. It starts one engine
 process per open dump and talks to it with this protocol. The .NET runtime's data
 access component (DAC), which the engine loads to read a dump, can crash or hang on a
 damaged dump; that then ends or blocks only that dump's engine. The decision is
@@ -27,14 +28,14 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"1","schemaVersion":"0.2","methods":["initialize","open","analyze","modules"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules"]}}
 ```
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `engineVersion`, `protocolVersion`, `schemaVersion` of the documents it returns, and the `methods` it serves. Send it first, and refuse an engine with another `protocolVersion`, as `EngineClient.StartAsync` does. |
-| `open` | `path`, and optionally `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine opens one dump. |
-| `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. |
+| `initialize` | none | `engineVersion`, `protocolVersion`, `schemaVersion` of the documents it returns, and the `methods` it serves. Send it first, and refuse an engine of another build, as `EngineClient.StartAsync` does: it requires the same `engineVersion`, which names the commit, and `protocolVersion`. |
+| `open` | `path`, and optionally `dacPath`, `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine opens one dump. |
+| `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`), `timeLimitSeconds` (more than 0; no limit when left out) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. Rules still running when the time limit passes, and the rules after them, are `cancelled` with `reasonCode` `time-limit`. |
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
 
 Results are DumpMiner's JSON documents as the command-line tool writes them, with
@@ -42,10 +43,23 @@ paths and exception messages. A host that passes them on applies its own privacy
 rules, as the MCP server does.
 
 While `analyze` runs, the engine sends `analyze/progress` notifications with the
-request's `requestId` (its `id` when that is a number, otherwise 0) and either the
-`run` of a rule that completed or, at the end
-of the rules of one cost, the `stageCost` and the `verdict` so far. A host can show
-a first verdict from the fast rules while the heap rules still run.
+request's `requestId` (its `id` when that is a number, otherwise 0) and either a
+rule that completed or, at the end of the rules of one cost, the `stageCost` and
+the `verdict` so far. A host can show a first verdict from the fast rules while the
+heap rules still run. For a rule, the notification has its `run`, and the
+`findings`, `evidence` (keyed by ID, in the order the rule added it), `links` and
+`ms` it reported, which is everything the report holds of the rule. So when the
+engine ends before it answers, a host can still build a partial report from the
+rules that completed. These properties have no published schema: a host reads them
+only from an engine of its own build.
+
+In .NET, `EngineAnalysis.AnalyzeAsync` runs an analysis this way and always ends
+with a report: the engine's, or one that `AnalysisRecorder` builds when the engine
+crashes or is ended. A rule that was running when the engine crashed is then
+`failed`, and the rules after it `cancelled`, all with `reasonCode`
+`engine-crashed`. When the engine passes `timeLimitSeconds` and does not stop, the
+rules are `cancelled` with `time-limit`. The command-line tool and the MCP server
+both use it.
 
 A host matches each response to its request by `id`, and must not rely on their
 order. The engine serves one request at a time, in the order they arrive.
@@ -74,8 +88,11 @@ running, or never end. Every host must therefore end the engine process when a
 request it cancelled has no answer within 10 seconds, and treat the request as
 failed with `engine-crashed`; a host must also bound how long it lets a request run,
 because a damaged dump can make the DAC loop. `EngineClient` does the first, with
-`EngineLaunch.CancelGracePeriod`, and the MCP server the second, with
-`--call-time-limit`.
+`EngineLaunch.CancelGracePeriod`. `EngineAnalysis` does the second for `analyze`:
+it cancels the request 5 seconds (`EngineAnalysis.LimitGrace`) after
+`timeLimitSeconds`, which leaves the engine time to stop the rules itself. The
+command-line tool bounds every analysis with `--time-limit`, and the MCP server
+every call with `--call-time-limit`.
 
 When its standard input ends, the engine answers the requests it has already read
 and exits.
@@ -98,9 +115,11 @@ fails them with `EngineCrashedException`: the error code `engine-crashed`, the e
 code, and the last lines the engine wrote to standard error. Those lines can quote
 the dump, so the MCP server does not pass them on.
 
-To test how a host handles a failing engine, set one of these variables to a
-method name in the engine's environment. The engine then acts when it starts to
-serve a request for that method:
+To test how a host handles a failing engine, set one of these variables in the
+engine's environment, to a method name or a rule ID. The engine then acts when it
+starts to serve a request for that method, or right after it reports that rule's
+outcome, as if the next rule had failed it. The command-line tool passes these
+variables on to its engines.
 
 | Variable | The engine |
 |---|---|

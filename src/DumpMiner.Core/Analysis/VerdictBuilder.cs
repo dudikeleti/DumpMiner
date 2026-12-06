@@ -55,18 +55,37 @@ internal static class VerdictBuilder
     {
         public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap)
         {
-            int count = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
-            if (count == 0)
+            List<string> clauses = [];
+            List<string> remedies = [];
+            int inconclusive = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
+            if (inconclusive > 0)
             {
-                return null;
+                // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall.
+                OutcomeReason shortfall = runs.First(r => r.Outcome == RuleOutcome.Inconclusive).ReasonCode
+                    ?? throw new UnreachableException("The runner gives every inconclusive rule a reason.");
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be ruled out, because {heap.Explain(shortfall)}"));
+                if (heap.Remedy(shortfall) is { } sentence)
+                {
+                    remedies.Add(sentence);
+                }
             }
 
-            // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall.
-            OutcomeReason shortfall = runs.First(r => r.Outcome == RuleOutcome.Inconclusive).ReasonCode
-                ?? throw new UnreachableException("The runner gives every inconclusive rule a reason.");
-            return new(
-                string.Create(CultureInfo.InvariantCulture, $"{count} of {runs.Count} problems could not be ruled out, because {heap.Explain(shortfall)}"),
-                heap.Remedy(shortfall) is { } sentence ? $" {sentence}" : string.Empty);
+            // A rule cut off by the time limit or an engine crash was never decided either, so the verdict must not read as clean.
+            int timedOut = runs.Count(r => r.ReasonCode == OutcomeReason.TimeLimit);
+            if (timedOut > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} problems were not checked, because the analysis ran past its time limit"));
+                remedies.Add("To check them, analyse the dump again with a larger time limit, or with only the rules that were cut off.");
+            }
+
+            int crashed = runs.Count(r => r.ReasonCode == OutcomeReason.EngineCrashed);
+            if (crashed > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{crashed} of {runs.Count} problems were not checked, because the analysis engine stopped, usually because the runtime's DAC crashed on a damaged dump"));
+                remedies.Add("Analysing the dump again with only the rules that did not run may check them.");
+            }
+
+            return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
         }
     }
 }

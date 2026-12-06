@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Globalization;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
 
@@ -48,6 +49,7 @@ public sealed class AnalysisRunner
     /// <exception cref="InvalidDataException">The file is not a dump ClrMD can read.</exception>
     /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or the symbol options name a server that cannot be used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled while the dump was opened, before any rule ran.</exception>
+    /// <exception cref="TimeoutException">Opening the dump took longer than <see cref="AnalysisOptions.TimeLimit"/>.</exception>
     public AnalysisReport Analyze(string dumpPath, AnalysisOptions? options = null, CancellationToken cancellationToken = default)
     {
         foreach (AnalysisUpdate update in Run(dumpPath, options, cancellationToken))
@@ -65,14 +67,15 @@ public sealed class AnalysisRunner
     /// Analyses the dump at <paramref name="dumpPath"/> and reports progress as it happens; the last update is
     /// <see cref="AnalysisCompleted"/>. The dump is opened when enumeration starts and closed when it ends, so
     /// opening errors are thrown from the first <c>MoveNext</c>. Cancellation while the dump is opened throws
-    /// <see cref="OperationCanceledException"/> from there too; later, it ends the analysis with a partial report.
+    /// <see cref="OperationCanceledException"/> from there too, and <see cref="AnalysisOptions.TimeLimit"/> passing
+    /// throws <see cref="TimeoutException"/>; later, either ends the analysis with a partial report.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or <see cref="AnalysisOptions.TimeLimit"/> is not positive.</exception>
     public IEnumerable<AnalysisUpdate> Run(string dumpPath, AnalysisOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(dumpPath);
         options ??= new AnalysisOptions();
-        CheckRuleIds(options);
+        CheckOptions(options);
         return OpenAndRun(dumpPath, options, cancellationToken);
     }
 
@@ -80,120 +83,130 @@ public sealed class AnalysisRunner
     /// Analyses a dump that is already open, for example one an engine keeps open between requests, and reports
     /// progress as <see cref="Run(string, AnalysisOptions?, CancellationToken)"/> does, without its
     /// <see cref="DumpOpened"/>. <see cref="AnalysisOptions.Dump"/> is not used, and the report's open time is 0.
-    /// Cancellation ends the analysis with a partial report.
+    /// Cancellation, or <see cref="AnalysisOptions.TimeLimit"/> passing, ends the analysis with a partial report.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or <see cref="AnalysisOptions.TimeLimit"/> is not positive.</exception>
     public IEnumerable<AnalysisUpdate> Run(DumpSession session, AnalysisOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
         options ??= new AnalysisOptions();
-        CheckRuleIds(options);
-        AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, cancellationToken) : null;
-        return Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, cancellationToken);
+        CheckOptions(options);
+        return RunOn(session, options, cancellationToken);
     }
 
-    private void CheckRuleIds(AnalysisOptions options)
+    /// <summary>
+    /// Starts recording an analysis that runs elsewhere, such as in an engine process, so that a host can build the
+    /// report from the rules that completed if the analysis ends early. The recorder assigns the rules of
+    /// <paramref name="options"/> that did not complete the outcomes this runner would have given them.
+    /// </summary>
+    /// <param name="dump">The dump the analysis runs on.</param>
+    /// <param name="options">The options the analysis runs with.</param>
+    /// <param name="opening">How long opening the dump took; the report's times count from when it started.</param>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule, or <see cref="AnalysisOptions.TimeLimit"/> is not positive.</exception>
+    public AnalysisRecorder Record(DumpSummary dump, AnalysisOptions options, TimeSpan opening)
+    {
+        ArgumentNullException.ThrowIfNull(dump);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThan(opening, TimeSpan.Zero);
+        CheckOptions(options);
+        long openingStarted = _time.GetTimestamp() - (long)(opening.TotalSeconds * _time.TimestampFrequency);
+        return new AnalysisRecorder(dump, Selected(options), options, _time, openingStarted, Math.Round(opening.TotalMilliseconds, 3));
+    }
+
+    private void CheckOptions(AnalysisOptions options)
     {
         if (options.RuleIds?.FirstOrDefault(id => !_rules.Any(r => r.Descriptor.Id == id)) is { } unknown)
         {
             throw new ArgumentException($"There is no rule {unknown}.", nameof(options));
         }
-    }
 
-    internal IEnumerable<AnalysisUpdate> Execute(DumpSummary dump, AnalysisState? state, AnalysisOptions options, long started, double openMs, CancellationToken cancellationToken)
-    {
-        List<IRule> selected = options.RuleIds is { } ids ? [.. _rules.Where(r => ids.Contains(r.Descriptor.Id))] : [.. _rules];
-        List<RuleRun> runs = new(selected.Count);
-        var ruleMs = new OrderedDictionary<string, double>(StringComparer.Ordinal);
-        double? firstFindingMs = null;
-        double? firstVerdictMs = null;
-        bool cancelled = false;
-        bool stageRan = false;
-        for (int i = 0; i < selected.Count; i++)
+        if (options.TimeLimit is { } limit && (limit <= TimeSpan.Zero || limit > AnalysisOptions.MaxTimeLimit))
         {
-            RuleDescriptor descriptor = selected[i].Descriptor;
-            RuleCompleted completed;
-            if (descriptor.Cost > options.MaxCost)
-            {
-                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, $"Its cost ({descriptor.Cost}) is above the limit ({options.MaxCost}).", OutcomeReason.CostLimit);
-            }
-            else if (state is null)
-            {
-                completed = WithoutFindings(descriptor, RuleOutcome.Skipped, "No .NET runtime in the dump could be opened.", OutcomeReason.NoRuntime);
-            }
-            else if (cancelled || cancellationToken.IsCancellationRequested)
-            {
-                completed = WithoutFindings(descriptor, RuleOutcome.Cancelled, "The analysis was cancelled before the rule started.");
-            }
-            else
-            {
-                long ruleStarted = _time.GetTimestamp();
-                completed = Evaluate(selected[i], state, cancellationToken);
-                ruleMs.Add(descriptor.Id, Elapsed(ruleStarted));
-                stageRan = true;
-            }
-
-            cancelled |= completed.Run.Outcome == RuleOutcome.Cancelled;
-            runs.Add(completed.Run);
-            if (completed.Findings.Count > 0)
-            {
-                firstFindingMs ??= Elapsed(started);
-            }
-
-            yield return completed;
-
-            if (i == selected.Count - 1 || selected[i + 1].Descriptor.Cost != descriptor.Cost)
-            {
-                if (state is not null && stageRan && !cancelled)
-                {
-                    firstVerdictMs ??= Elapsed(started);
-                    yield return new StageCompleted(descriptor.Cost, VerdictBuilder.Build(state.Findings, runs, state.HeapState));
-                }
-
-                stageRan = false;
-            }
+            throw new ArgumentException($"The time limit must be positive and at most {AnalysisOptions.MaxTimeLimit}.", nameof(options));
         }
-
-        var timing = new AnalysisTiming
-        {
-            OpenMs = openMs,
-            FirstFindingMs = firstFindingMs,
-            FirstVerdictMs = firstVerdictMs,
-            TotalMs = Elapsed(started),
-            RuleMs = ruleMs,
-        };
-        yield return new AnalysisCompleted(state is null
-            ? Report(dump, AnalysisStatus.Failed, VerdictBuilder.NotAnalyzed(dump), [], [], Empty, runs, timing)
-            : Report(
-                dump,
-                runs.Any(r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled or RuleOutcome.Inconclusive) || dump.Runtimes.Any(r => r.Error is not null)
-                    ? AnalysisStatus.Partial
-                    : AnalysisStatus.Complete,
-                VerdictBuilder.Build(state.Findings, runs, state.HeapState),
-                state.Findings,
-                state.Links,
-                state.Evidence,
-                runs,
-                timing));
     }
 
-    private static readonly IReadOnlyDictionary<string, Evidence> Empty = new Dictionary<string, Evidence>();
+    private List<IRule> Selected(AnalysisOptions options) =>
+        options.RuleIds is { } ids ? [.. _rules.Where(r => ids.Contains(r.Descriptor.Id))] : [.. _rules];
 
-    private IEnumerable<AnalysisUpdate> OpenAndRun(string dumpPath, AnalysisOptions options, CancellationToken cancellationToken)
+    private IEnumerable<AnalysisUpdate> RunOn(DumpSession session, AnalysisOptions options, CancellationToken cancellationToken)
     {
-        long started = _time.GetTimestamp();
-        using DumpSession session = DumpSession.Open(dumpPath, options.Dump, cancellationToken);
-        double openMs = Elapsed(started);
-        yield return new DumpOpened(session.Summary);
-
-        AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, cancellationToken) : null;
-        foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, cancellationToken))
+        using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
+        AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) : null;
+        foreach (AnalysisUpdate update in Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, deadline))
         {
             yield return update;
         }
     }
 
-    private static RuleCompleted Evaluate(IRule rule, AnalysisState state, CancellationToken cancellationToken)
+    internal IEnumerable<AnalysisUpdate> Execute(DumpSummary dump, AnalysisState? state, AnalysisOptions options, long started, double openMs, CancellationToken cancellationToken)
+    {
+        using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
+        foreach (AnalysisUpdate update in Execute(dump, state, options, started, openMs, deadline))
+        {
+            yield return update;
+        }
+    }
+
+    private IEnumerable<AnalysisUpdate> Execute(DumpSummary dump, AnalysisState? state, AnalysisOptions options, long started, double openMs, AnalysisDeadline deadline)
+    {
+        var recorder = new AnalysisRecorder(dump, Selected(options), options, _time, started, openMs);
+        while (recorder.Next is { } rule)
+        {
+            RuleCompleted completed;
+            if (recorder.Unevaluated(rule.Descriptor) is { } unevaluated)
+            {
+                completed = unevaluated;
+            }
+            else if (deadline.Token.IsCancellationRequested)
+            {
+                completed = deadline.Stop.Of(rule.Descriptor, running: false);
+            }
+            else
+            {
+                long ruleStarted = _time.GetTimestamp();
+                completed = Evaluate(rule, state ?? throw new UnreachableException("A dump with a runtime has an analysis state."), deadline) with { Ms = Elapsed(ruleStarted) };
+            }
+
+            StageCompleted? stage = recorder.Add(completed);
+            yield return completed;
+            if (stage is not null)
+            {
+                yield return stage;
+            }
+        }
+
+        yield return new AnalysisCompleted(recorder.Complete());
+    }
+
+    private IEnumerable<AnalysisUpdate> OpenAndRun(string dumpPath, AnalysisOptions options, CancellationToken cancellationToken)
+    {
+        long started = _time.GetTimestamp();
+        using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
+        using DumpSession session = Open(dumpPath, options.Dump, deadline);
+        double openMs = Elapsed(started);
+        yield return new DumpOpened(session.Summary);
+
+        AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) : null;
+        foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, deadline))
+        {
+            yield return update;
+        }
+    }
+
+    private static DumpSession Open(string dumpPath, DumpOpenOptions options, AnalysisDeadline deadline)
+    {
+        try
+        {
+            return DumpSession.Open(dumpPath, options, deadline.Token);
+        }
+        catch (OperationCanceledException ex) when (deadline.LimitPassed)
+        {
+            throw new TimeoutException($"Opening the dump took longer than the time limit of {deadline.Limit!.Value.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} s.", ex);
+        }
+    }
+
+    private static RuleCompleted Evaluate(IRule rule, AnalysisState state, AnalysisDeadline deadline)
     {
         RuleDescriptor descriptor = rule.Descriptor;
         var context = new RuleContext(state, descriptor);
@@ -201,30 +214,30 @@ public sealed class AnalysisRunner
         IReadOnlyList<CausalLink> links;
         try
         {
-            RuleResult result = rule.Evaluate(context, cancellationToken);
+            RuleResult result = rule.Evaluate(context, deadline.Token);
             if (RuleOutputValidator.Validate(result, context, state) is { } error)
             {
-                return WithoutFindings(descriptor, RuleOutcome.Failed, $"The rule returned an invalid result: {error}");
+                return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"The rule returned an invalid result: {error}");
             }
 
             (run, links) = result.Value switch
             {
-                Detected detected => (Entry(descriptor, RuleOutcome.Found, detected.Note) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
+                Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
                 RuledOut ruledOut when state.HeapState.Shortfall(descriptor.HeapAccess) is { } code =>
-                    (Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
-                RuledOut ruledOut => (Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
-                NotApplicable notApplicable => (Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
-                Inconclusive inconclusive => (Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
+                    (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                NotApplicable notApplicable => (AnalysisRecorder.Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
+                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested)
         {
-            return WithoutFindings(descriptor, RuleOutcome.Cancelled, "The analysis was cancelled.");
+            return deadline.Stop.Of(descriptor, running: true);
         }
         catch (Exception ex)
         {
-            return WithoutFindings(descriptor, RuleOutcome.Failed, $"{ex.GetType().Name}: {ex.Message}") with { Error = ex };
+            return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"{ex.GetType().Name}: {ex.Message}") with { Error = ex };
         }
 
         state.Commit(context, links);
@@ -234,48 +247,8 @@ public sealed class AnalysisRunner
             evidence.Add(id, item);
         }
 
-        return new RuleCompleted(run, context.CreatedFindings, evidence);
+        return new RuleCompleted(run, context.CreatedFindings, evidence) { Links = links };
     }
-
-    private static RuleCompleted WithoutFindings(RuleDescriptor rule, RuleOutcome outcome, string message, OutcomeReason? reason = null) =>
-        new(Entry(rule, outcome, message, reason), [], Empty);
-
-    private static RuleRun Entry(RuleDescriptor rule, RuleOutcome outcome, string? message, OutcomeReason? reason = null) => new()
-    {
-        RuleId = rule.Id,
-        Title = rule.Title,
-        Problem = rule.Problem,
-        Cost = rule.Cost,
-        HelpUri = rule.HelpUri,
-        Outcome = outcome,
-        Message = message,
-        ReasonCode = reason,
-        FindingIds = [],
-        EvidenceIds = [],
-        Subjects = [],
-    };
-
-    private static AnalysisReport Report(
-        DumpSummary dump,
-        AnalysisStatus status,
-        Verdict verdict,
-        IReadOnlyList<Finding> findings,
-        IReadOnlyList<CausalLink> links,
-        IReadOnlyDictionary<string, Evidence> evidence,
-        IReadOnlyList<RuleRun> runs,
-        AnalysisTiming timing) => new()
-        {
-            SchemaVersion = AnalysisReport.CurrentSchemaVersion,
-            Tool = ToolInfo.Current,
-            Dump = dump,
-            Status = status,
-            Verdict = verdict,
-            Findings = findings,
-            Links = links,
-            Evidence = evidence,
-            Rules = runs,
-            Timing = timing,
-        };
 
     private double Elapsed(long started) => Math.Round(_time.GetElapsedTime(started).TotalMilliseconds, 3);
 }

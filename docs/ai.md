@@ -164,6 +164,9 @@ document
 - 0: the explanation is complete, or a dry run, and the analysis is complete.
 - 1: the model could not answer, or the analysis is partial. A failed
   explanation is still written, with the reason in `error` and on standard error.
+  When the dump could not be opened within `--time-limit`, or the command was
+  cancelled while it was opened, a JSON error report with the code `time-limit`
+  or `cancelled` is written instead.
 - 2: the command could not run, for example because a setting is missing or the
   report is not one this version reads. A JSON error report is written instead
   of an explanation.

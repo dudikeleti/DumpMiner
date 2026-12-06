@@ -234,7 +234,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         var request = new ModulesRequest { Names = arguments.NameContains is { Length: > 0 } name ? [name] : [] };
         ModuleReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, limited) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, limited),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         DumpModule[] page = [.. report.Modules.Skip(offset).Take(maxItems).Select(redactor.Module)];
@@ -264,36 +264,41 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     }
 
     private Task<AnalysisReport> LatestReportAsync(string handle, ToolCall call, CancellationToken cancellationToken) =>
-        _dumps.UseAsync(handle, async (dump, engine, limited) => dump.LatestReport ?? await AnalyzeOnAsync(dump, engine, new AnalyzeRequest(), call, limited, cancellationToken).ConfigureAwait(false), cancellationToken);
+        _dumps.UseAsync(handle, async (dump, engine, budget) => dump.LatestReport ?? await AnalyzeOnAsync(dump, engine, new AnalyzeRequest(), call, budget, cancellationToken).ConfigureAwait(false), cancellationToken);
 
     private Task<AnalysisReport> AnalyzeAsync(string handle, AnalyzeRequest request, ToolCall call, CancellationToken cancellationToken) =>
-        _dumps.UseAsync(handle, (dump, engine, limited) => AnalyzeOnAsync(dump, engine, request, call, limited, cancellationToken), cancellationToken);
+        _dumps.UseAsync(handle, (dump, engine, budget) => AnalyzeOnAsync(dump, engine, request, call, budget, cancellationToken), cancellationToken);
 
-    // limited is the client's cancellation or the call time limit; clientCancellation is the client's alone.
-    private async Task<AnalysisReport> AnalyzeOnAsync(OpenDump dump, EngineClient engine, AnalyzeRequest request, ToolCall call, CancellationToken limited, CancellationToken clientCancellation)
+    // The analysis gets the time left of the call's limit, and ends with a report even when the engine does not stop
+    // at it or crashes; clientCancellation is the client's own cancellation.
+    private async Task<AnalysisReport> AnalyzeOnAsync(OpenDump dump, EngineClient engine, AnalyzeRequest request, ToolCall call, CallBudget budget, CancellationToken clientCancellation)
     {
-        int completed = 0;
-        Action<string, JsonElement>? notification = null;
-        if (call.Progress is { } progress)
+        var options = new AnalysisOptions
         {
-            notification = (method, parameters) =>
-            {
-                if (method == EngineProtocol.AnalyzeProgressNotification && parameters.Deserialize(EngineJsonContext.Default.AnalyzeProgress)?.Run is { } run)
-                {
-                    progress(++completed, null, $"{run.RuleId} {AnalysisJsonContext.Wire(run.Outcome)}");
-                }
-            };
+            RuleIds = request.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
+            MaxCost = request.MaxCost,
+            TimeLimit = budget.Remaining,
+        };
+        int completed = 0;
+        Action<RuleCompleted>? onRule = call.Progress is { } progress
+            ? rule => progress(++completed, null, $"{rule.Run.RuleId} {AnalysisJsonContext.Wire(rule.Run.Outcome)}")
+            : null;
+        AnalysisReport report;
+        try
+        {
+            report = await EngineAnalysis.AnalyzeAsync(engine, _runner, dump.Info.Dump, options, opening: TimeSpan.Zero, onRule, clientCancellation).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new EngineException(new ErrorDetail { Code = ErrorCode.UnknownRule, Message = ex.Message });
         }
 
-        AnalysisReport report = await engine.RequestAsync(
-            EngineProtocol.Analyze, request, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, notification, limited).ConfigureAwait(false);
-
         // An analysis the client cancelled returns the rules that finished, which no one reads; get_finding and
-        // get_evidence must not take it for the dump's result. One the time limit cancelled is the result the client gets.
+        // get_evidence must not take it for the dump's result. One the time limit cut short is the result the client gets.
         clientCancellation.ThrowIfCancellationRequested();
-        if (limited.IsCancellationRequested)
+        if (report.Rules.FirstOrDefault(r => r.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed) is { } cut)
         {
-            _settings.Log($"The analysis of {dump.Handle} ran past the call time limit; its unfinished rules are cancelled.");
+            _settings.Log($"The analysis of {dump.Handle} ended early at {cut.RuleId}: {cut.Message}");
         }
 
         dump.LatestReport = report;
@@ -329,8 +334,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         error = error.Code switch
         {
-            // The engine's hint names the command-line tool.
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
+            ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
             ErrorCode.InternalError when !_settings.IncludeExceptionMessages => Logged(error) with { Message = "DumpMiner failed unexpectedly; the server's log on standard error has the details." },
             _ => error,

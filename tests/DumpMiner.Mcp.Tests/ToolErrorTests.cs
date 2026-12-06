@@ -125,21 +125,35 @@ public sealed class EngineCrashTests
     }
 
     [Fact]
-    public async Task A_call_that_runs_past_the_time_limit_is_stopped_and_the_handle_still_works()
+    public async Task An_analysis_that_runs_past_the_time_limit_reports_its_rules_as_cut_off_and_the_handle_still_works()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
-            ["--call-time-limit", "1"],
+            // The limit also bounds open_dump, which can take seconds on a slow runner.
+            ["--call-time-limit", "15"],
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
         // The hung engine ignores the cancellation, so the server ends it after the grace period.
-        CallToolResult result = await server.CallAsync("analyze_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        JsonElement overview = await server.CallOkAsync("analyze_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(120), TestContext.Current.CancellationToken);
 
-        JsonElement error = JsonElement.Parse(McpServerProcess.TextOf(result)).GetProperty("error");
-        Assert.Equal("engine-crashed", error.GetProperty("code").GetString());
-        Assert.Contains("limit of 1 seconds", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal("partial", overview.GetProperty("status").GetString());
+        Assert.Equal("inconclusive", overview.GetProperty("verdict").GetProperty("kind").GetString());
+        JsonElement[] rules = [.. overview.GetProperty("rules").EnumerateArray()];
+        Assert.All(rules, rule => Assert.Equal(("cancelled", "time-limit"), (rule.GetProperty("outcome").GetString(), rule.GetProperty("reasonCode").GetString())));
+        Assert.Contains("the engine process that ran it was ended", rules[0].GetProperty("message").GetString(), StringComparison.Ordinal);
         await server.CallOkAsync("list_modules", new { handle });
+    }
+
+    [Fact]
+    public async Task Opening_a_dump_that_runs_past_the_time_limit_fails_with_time_limit()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            ["--call-time-limit", "1"],
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Open });
+
+        Assert.Equal("time-limit", await server.CallFailingAsync("open_dump", new { path = dump }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -147,10 +161,17 @@ public sealed class EngineCrashTests
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
-            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.CrashOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.CrashOnVariable] = "DM0001" });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
-        Assert.Equal("engine-crashed", await server.CallFailingAsync("analyze_dump", new { handle }));
+        // DM0001 completed, the rule after it was running when the engine crashed, and the others never started; the
+        // message of the failed rule is DumpMiner's own, so it is kept.
+        JsonElement[] rules = [.. (await server.CallOkAsync("analyze_dump", new { handle })).GetProperty("rules").EnumerateArray()];
+        Assert.Equal("DM0001", rules[0].GetProperty("ruleId").GetString());
+        Assert.DoesNotContain(rules[0].GetProperty("outcome").GetString(), (string[])["failed", "cancelled"]);
+        Assert.Equal(("failed", "engine-crashed"), (rules[1].GetProperty("outcome").GetString(), rules[1].GetProperty("reasonCode").GetString()));
+        Assert.StartsWith("The analysis engine stopped while the rule ran", rules[1].GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.All(rules[2..], rule => Assert.Equal(("cancelled", "engine-crashed"), (rule.GetProperty("outcome").GetString(), rule.GetProperty("reasonCode").GetString())));
 
         // The next call starts a new engine for the same handle.
         await server.CallOkAsync("list_modules", new { handle });

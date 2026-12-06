@@ -8,9 +8,10 @@
 
 ## Context
 
-The command-line tool analyses one dump and exits, so a crash costs one command.
-The MCP server and the planned desktop app are long-lived: one process serves
-many dumps, for an agent or a person who expects it to stay up.
+The command-line tool analyses one dump and exits, but a crash there still loses
+every result of the analysis, and a loop never ends, which leaves a script or an
+agent waiting forever. The MCP server and the planned desktop app are long-lived:
+one process serves many dumps, for an agent or a person who expects it to stay up.
 
 Reading a dump runs the .NET runtime's data access component (DAC), native code
 that trusts the dump's memory. On a damaged dump it can crash the process that
@@ -25,7 +26,7 @@ processes that crashed because their memory was corrupt.
 
 ## Decision
 
-- A front end never reads a dump in its own process. It starts one engine
+- A front end does not analyse a dump in its own process. It starts one engine
   process per open dump (`dumpminer engine`) and talks to it with JSON-RPC 2.0,
   one JSON object per line, over the engine's standard input and output, as
   [The engine protocol](../engine.md) describes.
@@ -36,8 +37,19 @@ processes that crashed because their memory was corrupt.
   next request. An engine that does not answer a cancelled request within a grace
   period is ended the same way, because native code can loop as well as crash. A
   front end bounds how long a request may run, since a client may never cancel it.
-- `dumpminer mcp` is the first front end built this way; the planned desktop app
-  will use the same protocol and the same .NET client, `EngineClient`.
+- An analysis keeps the rules that finished. The engine sends each rule's result
+  as it finishes, and when the engine ends or runs past the time limit, the front
+  end completes the report from them: the rule that was running and the rules
+  after it get a `reasonCode` (`time-limit` or `engine-crashed`), and the report is
+  `partial`. One damaged structure then costs the rules that read it, not the
+  findings of the others.
+- `dumpminer mcp` and the command-line tool's `analyze`, `explain` and `eval` work
+  this way, with a time limit that covers opening the dump. The planned desktop
+  app will use the same protocol and the same .NET client, `EngineClient`, with
+  `EngineAnalysis` to build the partial report. The command line's `info`,
+  `modules`, `diff` and the series cases of `eval` still read dumps in the
+  command's own process; they move to the engine when their documents can cross
+  the protocol.
 
 ## Consequences
 
@@ -51,4 +63,8 @@ processes that crashed because their memory was corrupt.
 - Every result crosses a process boundary as JSON, so a front end can only use
   what the published documents carry.
 - The protocol is a contract of its own, versioned by `protocolVersion`, which a
-  front end checks when the engine starts.
+  front end checks when the engine starts, together with the engine's version: a
+  front end only talks to the engine of its own build.
+- A command-line analysis starts a second process. On Linux, one stacks rule on an
+  80 MB corpus dump took 0.70 s instead of 0.36 s; for an analysis that reads the
+  heap of a large dump the difference is small, but `eval` pays it for every dump.

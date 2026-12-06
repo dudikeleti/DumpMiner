@@ -17,7 +17,9 @@ without claiming more than the evidence shows.
   `claude mcp add --transport stdio dumpminer -- dumpminer mcp`. If its tools are
   missing, tell the user how to add it; see the repository's `docs/mcp.md`.
 - Command line: `dumpminer analyze <dump> --json` writes the same report as one JSON
-  document. Exit code 0 = complete, 1 = incomplete (the report says why),
+  document. It stops after `--time-limit` seconds (default 1800) and still
+  reports the rules that finished. Exit code 0 = complete, 1 = incomplete (the report says why,
+  or, when the dump could not be opened in time, an error report with the code `time-limit`),
   2 = the command could not run (an error report on standard output), 3 = a bug.
   Unlike the MCP server, the command line removes nothing: its output has full
   paths and exception messages, so keep it out of anything you share.
@@ -35,7 +37,15 @@ without claiming more than the evidence shows.
    evidence before explaining it. Follow `links` to see which finding causes which.
 4. Read `rules`: `inconclusive`, `failed`, `skipped` and `cancelled` mean the
    problem was not ruled out, and a finding's `notChecked` lists what it did not
-   check. Say so instead of calling the process healthy.
+   check. Say so instead of calling the process healthy. A rule's `reasonCode`
+   `time-limit` means the analysis ran out of time, and `engine-crashed` means
+   the process that read the dump stopped, usually on a damaged dump; the rules
+   that finished still count. Read and cite their findings first: a new
+   `analyze_dump` replaces the result that `get_finding` reads, and its IDs
+   start again. Then you may run `analyze_dump` once more with `rules` set to the
+   rules that were `cancelled`, leaving out a rule that `failed` with
+   `engine-crashed`, which will crash the engine again. A rule that is cut off
+   again stays not checked: report its problem that way.
 5. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
    for more items.
 

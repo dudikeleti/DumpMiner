@@ -610,7 +610,7 @@
                     },
                     {
                       "const": "failed",
-                      "description": "The rule threw an error; its problem is neither confirmed nor ruled out."
+                      "description": "The rule threw an error, or the engine process that ran it crashed (EngineCrashed); its problem is neither confirmed nor ruled out."
                     },
                     {
                       "const": "skipped",
@@ -618,7 +618,7 @@
                     },
                     {
                       "const": "cancelled",
-                      "description": "The analysis was cancelled before the rule finished."
+                      "description": "The analysis was cancelled, ran past its time limit (TimeLimit), or lost its engine process (EngineCrashed) before the rule finished."
                     }
                   ]
                 },

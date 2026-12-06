@@ -102,4 +102,10 @@ public enum ErrorCode
     /// runtime's DAC crashed on this dump. Other requests on the same dump may still succeed.
     /// </summary>
     EngineCrashed,
+
+    /// <summary>
+    /// The command or request ran out of the time it was allowed before it had a result, for example while the dump was
+    /// opened. A larger limit may help; a dump that runs past a generous limit may be damaged.
+    /// </summary>
+    TimeLimit,
 }

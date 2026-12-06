@@ -92,6 +92,10 @@
             {
               "const": "engine-crashed",
               "description": "The analysis engine process for the dump stopped while it worked on the request, for example because the runtime's DAC crashed on this dump. Other requests on the same dump may still succeed."
+            },
+            {
+              "const": "time-limit",
+              "description": "The command or request ran out of the time it was allowed before it had a result, for example while the dump was opened. A larger limit may help; a dump that runs past a generous limit may be damaged."
             }
           ],
           "x-dumpminer-open": true
