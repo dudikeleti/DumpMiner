@@ -1,15 +1,24 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
 
-/// <summary>DM0006: thread-pool threads block until a task completes instead of awaiting it.</summary>
+/// <summary>DM0006: thread-pool threads and UI threads block until a task completes instead of awaiting it.</summary>
 internal sealed class SyncOverAsyncRule : IRule
 {
+    // Frames of the message loops that run a UI thread, in Windows Forms and WPF, on .NET and .NET Framework.
+    private static readonly FrozenSet<string> MessageLoops = FrozenSet.Create(
+        StringComparer.Ordinal,
+        "System.Windows.Forms.Application+ThreadContext.RunMessageLoopInner",
+        "System.Windows.Threading.Dispatcher.PushFrameImpl");
+
     public RuleDescriptor Descriptor { get; } = new()
     {
         Id = "DM0006",
@@ -18,11 +27,14 @@ internal sealed class SyncOverAsyncRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.None,
         Description =
-            "Reports thread-pool threads that block until a task completes, with Task.Wait, Task.Result or "
-            + "GetAwaiter().GetResult(), instead of awaiting it. Each one is lost to the pool until its task completes, "
-            + "and when the task needs a pool thread to complete, the pool starves. One finding per method that "
-            + "blocks. A dedicated thread that blocks on a task, such as the main thread of a console app, is not "
-            + "reported.",
+            "Reports thread-pool threads and UI threads that block until a task completes, with Task.Wait, Task.Result "
+            + "or GetAwaiter().GetResult(), instead of awaiting it. Each pool thread is lost to the pool until its task "
+            + "completes, and when the task needs a pool thread to complete, the pool starves; one finding per method "
+            + "that blocks. A UI thread, one that runs a Windows Forms or WPF message loop, stops responding; one "
+            + "finding per thread. When the dump holds the heap and a callback queued to that thread must run before "
+            + "the task can complete, the finding cites the references from the thread to the task, and when the wait "
+            + "has no timeout or cancellation token, says it is a deadlock. Any other thread that blocks on a task, "
+            + "such as the main thread of a console app, is not reported.",
         MessageFormat = CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}."),
     };
 
@@ -35,11 +47,20 @@ internal sealed class SyncOverAsyncRule : IRule
             .OrderByDescending(g => g.Count())
             .ThenBy(g => g.Key, StringComparer.Ordinal)
             .ToList();
-        if (blocking.Count == 0)
+        List<(ThreadActivity Activity, ClrMethod Caller)> uiThreads = [];
+        foreach (ThreadActivity activity in context.Stacks.Activities)
+        {
+            if (activity is { IsThreadPoolThread: false, WaitsForTask: true, Caller: { } caller } && RunsMessageLoop(activity))
+            {
+                uiThreads.Add((activity, caller));
+            }
+        }
+
+        if (blocking.Count == 0 && uiThreads.Count == 0)
         {
             return new RuledOut(pool.Count == 0
-                ? RuleSupport.NoThreadPoolThreads
-                : string.Create(CultureInfo.InvariantCulture, $"None of the {pool.Count} thread-pool threads blocks on a task."));
+                ? "The process has no thread-pool threads, and no thread that runs a Windows Forms or WPF message loop blocks on a task."
+                : string.Create(CultureInfo.InvariantCulture, $"None of the {pool.Count} thread-pool threads blocks on a task, and no thread that runs a Windows Forms or WPF message loop does."));
         }
 
         List<Finding> findings = [];
@@ -70,6 +91,74 @@ internal sealed class SyncOverAsyncRule : IRule
                 evidenceIds: stackIds));
         }
 
+        foreach (var (activity, caller) in uiThreads)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            findings.Add(OnUiThread(context, activity, caller));
+        }
+
         return new Detected(findings);
+    }
+
+    /// <summary>
+    /// A UI thread that blocks on a task. The finding rests on the stack alone. When the dump holds the heap, the queue
+    /// of the thread's synchronization context shows whether the task needs a callback queued there, which only this
+    /// thread can run: a deadlock, unless the wait can time out or be canceled.
+    /// </summary>
+    private static Finding OnUiThread(RuleContext context, ThreadActivity activity, ClrMethod caller)
+    {
+        string method = ClrMapping.MethodName(caller);
+        string? stackId = context.AddStackOf(activity.Thread);
+        string thread = string.Create(CultureInfo.InvariantCulture, $"UI thread {RuleSupport.Id(activity.Thread)}");
+        OutcomeReason? shortfall = context.HeapState.Shortfall(HeapAccess.Objects);
+        QueuedContinuation? search = shortfall is null ? context.SynchronizationContexts.Find(activity) : null;
+        string? chainId = search is { Outcome: ContinuationSearch.Found, Chain: { } chain } ? context.AddEvidence(Describe(chain, activity.Thread)) : null;
+        bool deadlock = chainId is not null && activity.WaitsUntilTaskCompletes;
+        string? notChecked = (shortfall, search?.Outcome) switch
+        {
+            ({ } heap, _) => context.HeapState.Explain(heap),
+            (_, ContinuationSearch.NoContext) => "its synchronization context was not found",
+            (_, ContinuationSearch.TaskNotFound) => "its stack does not show the waiter that Task.Wait registers on the task",
+            (_, ContinuationSearch.UnknownQueue) => $"DumpMiner does not read the queue of {search?.ContextType ?? "its synchronization context"}",
+            (_, ContinuationSearch.Truncated) => "the queue of its synchronization context, or what the queued callbacks lead to, is larger than DumpMiner reads",
+            (_, ContinuationSearch.Found or ContinuationSearch.NotQueued or ContinuationSearch.CanEndOtherwise) => null,
+            _ => throw new UnreachableException(),
+        };
+        string where = notChecked is not null
+            ? $"{thread}; whether the task waits for a callback queued to this thread was not checked, because {notChecked}"
+            : search?.Outcome == ContinuationSearch.CanEndOtherwise ? $"{thread}; the task it waits for can also complete through another task, a timeout or a cancellation"
+            : chainId is null ? thread
+            : deadlock ? $"{thread}, which must run a callback queued to it before the task can complete: a deadlock"
+            : $"{thread}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled";
+        return context.CreateFinding(
+            FindingRole.Cause,
+            deadlock ? Severity.Critical : Severity.High,
+            Confidence.High,
+            arguments:
+            [
+                new MessageArgument { Text = method, EvidenceId = stackId },
+                new MessageArgument { Text = where, EvidenceId = chainId ?? stackId },
+            ],
+            subjects: [Subject.Method(method), Subject.Thread(activity.Thread.ManagedThreadId)],
+            evidenceIds: [.. new[] { stackId, chainId }.OfType<string>()]);
+    }
+
+    private static bool RunsMessageLoop(ThreadActivity activity) =>
+        activity.Frames.Skip(activity.CallerIndex + 1).Any(f =>
+            f.Method is { Name: "RunMessageLoopInner" or "PushFrameImpl" } m && MessageLoops.Contains(ClrMapping.MethodName(m)));
+
+    private static ObjectPathEvidence Describe(IReadOnlyList<ChainLink> chain, ClrThread thread)
+    {
+        // The signature leaves out the thread and the callback's place in a WPF queue, so that the same defect has the
+        // same signature in another dump.
+        var root = new PathRoot { Kind = RootKind.Handle, Name = "strong handle to System.Threading.Thread" };
+        List<PathStep> steps = [.. chain.Select(link => new PathStep { Address = Hex.Address(link.Object.Address), Type = link.Object.Type?.Name ?? "?", Field = link.Field })];
+        return new ObjectPathEvidence
+        {
+            Title = string.Create(CultureInfo.InvariantCulture, $"From thread {RuleSupport.Id(thread)} through a callback queued to its synchronization context to the task it waits for"),
+            Root = root,
+            Steps = steps,
+            Signature = ClrMapping.PathSignature(root, [.. steps.Where(s => s.Field != "_sequentialNext")]),
+        };
     }
 }

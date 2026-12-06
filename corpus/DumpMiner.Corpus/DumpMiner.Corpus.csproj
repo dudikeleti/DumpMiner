@@ -4,12 +4,15 @@
     One executable is both the generator (`generate`) and the host of every scenario (`scenario <name>`).
     It targets each runtime the corpus covers; `generate` starts the scenario under each target framework.
     The .NET Framework build only hosts the scenarios that compile there; the generator runs on .NET.
+    The builds for Windows (net*-windows) host the scenarios that need a UI framework, and only run on Windows.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
     <TargetFramework />
-    <TargetFrameworks>net11.0;net10.0;net48</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;net11.0-windows;net10.0-windows;net48</TargetFrameworks>
+    <!-- Every operating system builds the Windows targets, so that restore and the lock file are the same everywhere. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>DumpMiner.Corpus</RootNamespace>
     <Description>Generates memory dumps of synthetic .NET programs whose problem is known, with labels that describe it.</Description>
     <IsPackable>false</IsPackable>
@@ -29,6 +32,16 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
 
+  <PropertyGroup Condition="$(TargetFramework.EndsWith('-windows'))">
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$(TargetFramework.EndsWith('-windows'))">
+    <!-- WPF drops System.IO from the implicit usings, which the shared code relies on. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
     <PackageReference Include="System.CommandLine" />
@@ -41,7 +54,9 @@
     <PackageReference Include="System.Text.Json" />
     <Compile Remove="@(Compile)" />
     <Compile Include="ExpectedFinding.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
-    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs" />
+    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs;Scenarios/Desktop.cs;Scenarios/UiSyncOverAsyncScenario.cs" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="WindowsBase" />
   </ItemGroup>
 
 </Project>

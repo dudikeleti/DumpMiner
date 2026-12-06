@@ -98,7 +98,8 @@ internal sealed class ThreadPoolStarvationRule : IRule
         HashSet<Subject> methods = [.. callers.Select(Subject.Method)];
         return context.PriorFindings.Where(f => f.Problem switch
         {
-            "sync-over-async" => f.Subjects.Any(methods.Contains),
+            // A finding about a UI thread names that thread, which is not a pool thread.
+            "sync-over-async" => f.Subjects.Any(methods.Contains) && f.Subjects.All(s => s.Kind != SubjectKind.Thread || threads.Contains(s)),
             "deadlock" or "lock-contention" => f.Subjects.Any(threads.Contains) || f.Subjects.Any(methods.Contains),
             _ => false,
         });

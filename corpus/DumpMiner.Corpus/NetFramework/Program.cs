@@ -13,12 +13,17 @@ internal static class Program
             return ScenarioCatalog.WriteList(Console.Out);
         }
 
+        if (args is { Length: 1 } && args[0] == "hosted")
+        {
+            return ScenarioCatalog.WriteHosted(Console.Out);
+        }
+
         if (args is { Length: 2 } && args[0] == "scenario")
         {
             return ScenarioHost.Run(args[1]);
         }
 
-        Console.Error.WriteLine("Usage: DumpMiner.Corpus list | scenario <name>");
+        Console.Error.WriteLine("Usage: DumpMiner.Corpus list | hosted | scenario <name>");
         return 2;
     }
 }

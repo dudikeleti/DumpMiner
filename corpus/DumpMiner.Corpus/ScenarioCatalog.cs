@@ -11,7 +11,10 @@ internal static class ScenarioCatalog
     public static IReadOnlyList<Scenario> All { get; } =
 #if NETFRAMEWORK
         // The .NET Framework build hosts only the scenarios whose code compiles there.
-        [DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, LohFragmentationScenario.Fragmented, LohFragmentationScenario.Compacted];
+        [
+            DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, LohFragmentationScenario.Fragmented, LohFragmentationScenario.Compacted,
+            UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang,
+        ];
 #else
     [
         new IdleScenario(),
@@ -41,7 +44,23 @@ internal static class ScenarioCatalog
         LohFragmentationScenario.MostlyLive,
         LohFragmentationScenario.OutOfMemory,
         new LargeHeapScenario(),
+        UiSyncOverAsyncScenario.WindowsForms,
+        UiSyncOverAsyncScenario.Wpf,
+        UiSyncOverAsyncScenario.WindowsFormsHang,
     ];
+#endif
+
+    /// <summary>
+    /// The scenarios this build runs. The generator knows every scenario, but a build for Windows (<c>net11.0-windows</c>)
+    /// runs only the ones that need a UI framework, and the other .NET builds run the rest.
+    /// </summary>
+    public static IEnumerable<Scenario> Hosted =>
+#if NETFRAMEWORK
+        All;
+#elif WINDOWS
+        All.Where(s => s.NeedsDesktop);
+#else
+        All.Where(s => !s.NeedsDesktop);
 #endif
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
@@ -52,6 +71,17 @@ internal static class ScenarioCatalog
         foreach (var scenario in All)
         {
             writer.WriteLine($"{scenario.Name,-24} {scenario.Title}");
+        }
+
+        return 0;
+    }
+
+    /// <summary>Writes the name of each scenario this build runs, one per line, for the generator.</summary>
+    public static int WriteHosted(TextWriter writer)
+    {
+        foreach (var scenario in Hosted)
+        {
+            writer.WriteLine(scenario.Name);
         }
 
         return 0;

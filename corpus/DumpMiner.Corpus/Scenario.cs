@@ -38,6 +38,9 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
+    public virtual bool NeedsDesktop => false;
+
     /// <summary>Environment variables the scenario process starts with, such as runtime GC settings.</summary>
     public virtual IReadOnlyDictionary<string, string> ProcessEnvironment => NoVariables;
 

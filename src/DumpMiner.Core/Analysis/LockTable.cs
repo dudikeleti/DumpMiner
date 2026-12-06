@@ -1,8 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers;
-using System.Buffers.Binary;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -49,9 +47,6 @@ internal sealed record Deadlock(IReadOnlyList<ClrThread> Threads, IReadOnlyList<
 internal sealed class LockTable
 {
     private const string LockTypeName = "System.Threading.Lock";
-
-    // A blocking call and its caller take a few kilobytes of stack; more than this is not a stack worth scanning.
-    private const ulong MaxScannedStackBytes = 64 << 10;
 
     private readonly ClrHeap _heap;
     private readonly Func<ClrThread, IEnumerable<ClrStackRoot>> _stackRoots;
@@ -199,62 +194,40 @@ internal sealed class LockTable
     /// exactly one lock not held by the thread itself, and another thread holds that lock. This stands in for the calling
     /// frame's stack roots, which ClrMD 4.2 can leave out on Windows with .NET 10; remove it once ClrMD reports them.
     /// </summary>
-    private Candidate? FromStackMemory(ThreadActivity activity)
-    {
-        int caller = activity.CallerIndex;
-        if (caller < 0 || caller + 1 >= activity.Frames.Count)
+    private Candidate? FromStackMemory(ThreadActivity activity) =>
+        activity.ReadCallStack(_heap.Runtime.DataTarget.DataReader, (stack, start) =>
         {
-            return null;
-        }
-
-        // The stack grows down: the calling frame ends where the frame that called it starts.
-        ulong start = ulong.MaxValue;
-        for (int i = 0; i <= caller; i++)
-        {
-            if (activity.Frames[i].StackPointer is var sp and not 0)
-            {
-                start = Math.Min(start, sp);
-            }
-        }
-
-        ulong end = activity.Frames[caller + 1].StackPointer;
-        if (end <= start || end - start > MaxScannedStackBytes)
-        {
-            return null;
-        }
-
-        IDataReader memory = _heap.Runtime.DataTarget.DataReader;
-        int length = (int)(end - start);
-        byte[] stack = ArrayPool<byte>.Shared.Rent(length);
-        try
-        {
-            int read = memory.Read(start, stack.AsSpan(0, length));
-            int callerStart = activity.Frames[caller].StackPointer is var callerSp && callerSp >= start && callerSp < end ? (int)(callerSp - start) : 0;
-            return OnlyHeldLock(stack.AsSpan(0, read), callerStart, memory.PointerSize, value => At(value) is { } c ? (c.Key, c.Owner is not null) : null) is { } value
-                ? At(value)
+            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
+                ? (int)(callerSp - start)
+                : 0;
+            int pointerSize = _heap.Runtime.DataTarget.DataReader.PointerSize;
+            return OnlyHeldLock(stack, callerStart, pointerSize, value => NotHeldBy(activity, value) is var (c, idle) ? (c.Key, c.Owner is not null, idle) : null) is { } value
+                ? NotHeldBy(activity, value)?.Candidate
                 : null;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(stack);
-        }
+        });
 
-        Candidate? At(ulong value) =>
-            _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
-            Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-                ? candidate
-                : null;
-    }
+    /// <summary>
+    /// The lock <paramref name="value"/> refers to, unless the thread of <paramref name="activity"/> holds it, and
+    /// whether it is a <c>Lock</c> that no thread holds or waits for.
+    /// </summary>
+    private (Candidate Candidate, bool Idle)? NotHeldBy(ThreadActivity activity, ulong value) =>
+        _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
+        Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
+            ? (candidate, obj.Type?.Name == LockTypeName && obj.TryReadField("_state", out uint state) && state == 0)
+            : null;
 
     /// <summary>
     /// The first of the pointer-sized little-endian values of <paramref name="stack"/> that refers to a lock, when the
     /// values refer to exactly one lock and another thread holds it. The values from <paramref name="callerStart"/> on
-    /// belong to the calling frame and decide when any of them refers to a lock. The values before it belong to the
-    /// blocking frames, which reuse the stack of the calls the calling frame made earlier, so they hold stale
-    /// references more often. A second lock, held or not, leaves the answer open. <paramref name="lockOf"/> gives the
-    /// identity of the lock a value refers to and whether another thread holds it, or null.
+    /// belong to the calling frame and decide when any of them refers to a lock; there a second lock, held or not,
+    /// leaves the answer open. The values before it belong to the blocking frames, which reuse the stack of the calls
+    /// the calling frame made earlier, so they hold stale references to locks the thread used and released, such as
+    /// the lock inside a <c>ManualResetEventSlim</c> it waited on. There an idle lock, one that no thread holds or
+    /// waits for, is skipped, and any second lock leaves the answer open. <paramref name="lockOf"/> gives the identity
+    /// of the lock a value refers to, whether another thread holds it, and whether it is idle; or null.
     /// </summary>
-    internal static ulong? OnlyHeldLock(ReadOnlySpan<byte> stack, int callerStart, int pointerSize, Func<ulong, (ulong Lock, bool Held)?> lockOf)
+    internal static ulong? OnlyHeldLock(
+        ReadOnlySpan<byte> stack, int callerStart, int pointerSize, Func<ulong, (ulong Lock, bool Held, bool Idle)?> lockOf)
     {
         if (pointerSize is not (sizeof(uint) or sizeof(ulong)))
         {
@@ -262,27 +235,29 @@ internal sealed class LockTable
         }
 
         callerStart = Math.Clamp(callerStart, 0, stack.Length);
-        if (!RefersToLock(stack[callerStart..], pointerSize, lockOf, out ulong? onlyHeld))
+        if (!RefersToLock(stack[callerStart..], pointerSize, lockOf, skipIdle: false, out ulong? onlyHeld))
         {
-            RefersToLock(stack[..callerStart], pointerSize, lockOf, out onlyHeld);
+            RefersToLock(stack[..callerStart], pointerSize, lockOf, skipIdle: true, out onlyHeld);
         }
 
         return onlyHeld;
     }
 
     /// <summary>
-    /// Whether any pointer-sized value of <paramref name="stack"/> refers to a lock; <paramref name="onlyHeld"/> is the
-    /// first value that does, when they all refer to the same lock and another thread holds it.
+    /// Whether any pointer-sized value of <paramref name="stack"/> refers to a lock, idle locks left out when
+    /// <paramref name="skipIdle"/> is set; <paramref name="onlyHeld"/> is the first value that does, when they all refer
+    /// to the same lock and another thread holds it.
     /// </summary>
-    private static bool RefersToLock(ReadOnlySpan<byte> stack, int pointerSize, Func<ulong, (ulong Lock, bool Held)?> lockOf, out ulong? onlyHeld)
+    private static bool RefersToLock(
+        ReadOnlySpan<byte> stack, int pointerSize, Func<ulong, (ulong Lock, bool Held, bool Idle)?> lockOf, bool skipIdle, out ulong? onlyHeld)
     {
         onlyHeld = null;
         ulong? first = null;
-        (ulong Lock, bool Held) firstLock = default;
+        (ulong Lock, bool Held, bool Idle) firstLock = default;
         for (; stack.Length >= pointerSize; stack = stack[pointerSize..])
         {
-            ulong value = pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(stack) : BinaryPrimitives.ReadUInt32LittleEndian(stack);
-            if (lockOf(value) is not { } found)
+            ulong value = ThreadActivity.Word(stack, pointerSize);
+            if (lockOf(value) is not { } found || (skipIdle && found.Idle))
             {
                 continue;
             }

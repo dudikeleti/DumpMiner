@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -15,6 +16,8 @@ public sealed class ThreadRuleTests
     private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007"];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    public static TheoryData<string> Variants => CorpusCase.VariantIds();
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -127,7 +130,7 @@ public sealed class ThreadRuleTests
     public void Starvation_is_found_or_ruled_out_on_counts_and_names_sync_over_async_as_its_cause(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "sync-over-async")
+        if (!BlocksPoolThreads(corpusCase))
         {
             return;
         }
@@ -154,10 +157,103 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_UI_thread_blocked_on_a_task_is_a_deadlock_only_when_its_own_queue_holds_what_the_task_needs(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        List<Finding> onThreads = [.. report.Findings.Where(f => f.RuleId == "DM0006" && f.Subjects.Any(s => s.Kind == SubjectKind.Thread))];
+        if (corpusCase.Facts["uiThread"] is not { } uiThread)
+        {
+            Assert.Empty(onThreads);
+            return;
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        int threadId = uiThread["managedThreadId"]!.GetValue<int>();
+        Finding finding = Assert.Single(onThreads, f => f.Subjects.Contains(AnalysisSubject.Thread(threadId)));
+        ObjectPathEvidence[] chains = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>()];
+        if (!corpusCase.Facts["continuationQueued"]!.GetValue<bool>())
+        {
+            // The queue holds callbacks that refer to the task without completing it: the search must run and reject
+            // them, not give up.
+            Assert.Equal(Severity.High, finding.Severity);
+            Assert.Empty(chains);
+            Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.True(finding.Severity == Severity.Critical, $"{finding.Message.Text} Stack: {string.Join(" < ", OpenDump.Frames(dump.Thread(threadId)).Take(16))}");
+
+        // The chain runs from the UI thread's Thread object, through its synchronization context and the queued
+        // continuation of the awaiting method, to the task that method completes, which the UI thread waits for.
+        ObjectPathEvidence chain = Assert.Single(chains);
+        Assert.Equal("System.Threading.Thread", chain.Steps[0].Type);
+        Assert.Equal(threadId, dump.Heap.GetObject(Address(chain.Steps[0])).ReadField<int>(dump.RuntimeMajorVersion >= 5 ? "_managedThreadId" : "m_ManagedThreadId"));
+        Assert.Contains(chain.Steps, s => s.Type == corpusCase.Facts["synchronizationContext"]!.GetValue<string>());
+        var (type, method) = OpenDump.SplitMember(corpusCase.Facts["awaitingMethod"]!.GetValue<string>());
+        Assert.Contains(chain.Steps, s => s.Type.Contains($"{type}+<{method}>d__", StringComparison.Ordinal));
+        for (int i = 1; i < chain.Steps.Count; i++)
+        {
+            Assert.True(RefersTo(dump.Heap.GetObject(Address(chain.Steps[i - 1])), chain.Steps[i].Field, Address(chain.Steps[i])), $"Step {i} of {chain.Title}");
+        }
+
+        ClrObject task = dump.Heap.GetObject(Address(chain.Steps[^1]));
+        Assert.Equal(0, task.ReadField<int>("m_stateFlags") & 0x1600000);
+        Assert.Equal("System.Threading.Tasks.Task+SetOnInvokeMres", task.ReadObjectField("m_continuationObject").Type?.Name);
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void Without_the_heap_a_blocked_UI_thread_is_reported_without_a_claim_of_deadlock(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        if (corpusCase.Facts["uiThread"] is not { } uiThread)
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(variant.Path, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
+
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0006" && f.Subjects.Contains(AnalysisSubject.Thread(uiThread["managedThreadId"]!.GetValue<int>())));
+        Assert.Equal(Severity.High, finding.Severity);
+        Assert.DoesNotContain(finding.EvidenceIds, e => report.Evidence[e] is ObjectPathEvidence);
+        Assert.Contains("was not checked, because the dump", finding.Message.Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
+    {
+        // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
+        // has begun. Task.Wait spins first, before it registers its waiter.
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "sync-over-async")
+        {
+            return;
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
+        var contexts = new SynchronizationContexts(dump.Runtime, cancellationToken);
+        string blockingMethod = corpusCase.Facts["blockingMethod"]!.GetValue<string>();
+        List<ThreadActivity> blocked =
+        [
+            .. stacks.Activities.Where(a => a is { WaitsForTask: true, Blocking: Blocking.Wait, Caller: { } caller } && ClrMapping.MethodName(caller) == blockingMethod),
+        ];
+
+        Assert.NotEmpty(blocked);
+        Assert.All(blocked, activity => Assert.NotEmpty(contexts.WaitedTasks(activity) ?? []));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Starvation_is_inconclusive_when_a_heap_walk_can_miss_objects(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "sync-over-async")
+        if (!BlocksPoolThreads(corpusCase))
         {
             return;
         }
@@ -230,7 +326,7 @@ public sealed class ThreadRuleTests
 
             if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots)
             {
-                Assert.Equal(fromRoots, fromMemory);
+                Assert.True(fromRoots == fromMemory, $"The roots name {fromRoots}, the stack memory {fromMemory ?? "nothing"}. {StackLocks(dump, activity)}");
                 recovered++;
             }
         }
@@ -330,6 +426,60 @@ public sealed class ThreadRuleTests
 
     private static string Describe(ClrStackFrame frame) =>
         frame.Method is { } method ? $"{method.Type.Name}.{method.Name}" : $"[{frame.FrameName ?? frame.Kind.ToString()}]";
+
+    /// <summary>
+    /// Whether <paramref name="from"/> refers to the object at <paramref name="to"/> through <paramref name="field"/>, a
+    /// field path such as <c>&lt;&gt;t__builder.m_task</c>; through an element when <paramref name="field"/> is null.
+    /// </summary>
+    private static bool RefersTo(ClrObject from, string? field, ulong to)
+    {
+        if (field is null)
+        {
+            ClrArray array = from.AsArray();
+            return Enumerable.Range(0, array.Length).Any(i => array.GetObjectValue(i).Address == to);
+        }
+
+        string[] path = field.Split('.');
+        if (path.Length == 1)
+        {
+            return from.ReadObjectField(field).Address == to;
+        }
+
+        ClrValueType value = from.ReadValueTypeField(path[0]);
+        foreach (string inner in path[1..^1])
+        {
+            value = value.ReadValueTypeField(inner);
+        }
+
+        return value.ReadObjectField(path[^1]).Address == to;
+    }
+
+    private static ulong Address(PathStep step) => ulong.Parse(step.Address.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    /// <summary>The frames from the blocking call to the frame after the caller, and where the stack refers to an object of type Lock.</summary>
+    private static string StackLocks(OpenDump dump, ThreadActivity activity)
+    {
+        IEnumerable<string> frames = activity.Frames.Take(activity.CallerIndex + 2).Select(f => $"{f.StackPointer:x} {Describe(f)}");
+        string[] locks = activity.ReadCallStack(dump.Runtime.DataTarget.DataReader, (stack, start) =>
+        {
+            int size = dump.Runtime.DataTarget.DataReader.PointerSize;
+            List<string> found = [];
+            for (int offset = 0; offset + size <= stack.Length; offset += size)
+            {
+                ulong value = ThreadActivity.Word(stack[offset..], size);
+                if (dump.Heap.GetObject(value) is { IsValid: true, Type.Name: "System.Threading.Lock" })
+                {
+                    found.Add($"{start + (ulong)offset:x}={value:x}");
+                }
+            }
+
+            return found.ToArray();
+        }) ?? ["no call stack"];
+        return $"Frames: {string.Join(" < ", frames)}. Lock references: {string.Join(", ", locks)}.";
+    }
+
+    /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
+    private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);

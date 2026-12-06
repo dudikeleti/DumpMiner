@@ -10,6 +10,9 @@ public sealed class ThreadActivityTests
     // A runtime frame, such as an InlinedCallFrame, has no method.
     private static readonly FrameDescription Transition = new(Type: null, Method: "", InCoreLibrary: false);
 
+    private static readonly FrameDescription ContextWait =
+        new("System.Windows.Threading.DispatcherSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true);
+
     [Fact]
     public void Monitor_enter_on_net11_is_a_lock_wait_although_it_waits_on_a_handle_inside()
     {
@@ -160,6 +163,110 @@ public sealed class ThreadActivityTests
     [InlineData("System.Threading.Monitor", "System.Threading.Monitor")]
     public void Generic_arguments_are_removed_from_type_names(string name, string expected) =>
         Assert.Equal(expected, ThreadActivity.StripGenericArguments(name));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_wait_that_the_runtime_hands_to_the_synchronization_context_is_still_a_task_wait(bool processingDisabled)
+    {
+        // WPF's context asks the runtime to call its Wait inside every wait of its thread, on .NET Framework. While the
+        // dispatcher's processing is disabled, that Wait calls the native wait itself instead of the base class.
+        FrameDescription contextWait = processingDisabled
+            ? App("MS.Win32.UnsafeNativeMethods", "WaitForMultipleObjectsEx")
+            : Core("System.Threading.SynchronizationContext", "WaitHelper");
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            contextWait,
+            ContextWait,
+            Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
+            Transition,
+            Core("System.Threading.Monitor", "ObjWait"),
+            Core("System.Threading.Monitor", "Wait"),
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "GetResultCore"),
+            Core("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"),
+            App("Portfolio.View", "RefreshPrices"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 12), result);
+    }
+
+    [Fact]
+    public void A_context_wait_that_calls_its_base_class_s_wait_is_skipped_whole()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            new("Shell.TracingSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true),
+            Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "get_Result"),
+            App("Portfolio.View", "RefreshPrices"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 10), result);
+    }
+
+    [Fact]
+    public void A_wait_reentered_inside_another_context_wait_is_classified_by_the_inner_one()
+    {
+        // A single-threaded apartment pumps messages while it waits, so code it runs can block again further up.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "GetResultCore"),
+            Core("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"),
+            App("Portfolio.View", "RefreshPrices"),
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            Transition,
+            Core("System.Threading.WaitHandle", "WaitOne"),
+            App("Portfolio.Feed", "Connect"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 9), result);
+    }
+
+    [Theory]
+    [InlineData("System.Threading.Tasks.Task", "get_Result", false, true)]
+    [InlineData("System.Threading.Tasks.Task", "GetResultCore", false, true)]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter", "GetResult", false, true)]
+    [InlineData("System.Threading.Tasks.Task", "Wait", true, true)]
+    [InlineData("System.Threading.Tasks.Task", "Wait", false, false)]
+    [InlineData("System.Threading.Tasks.Task", "WaitAny", false, false)]
+    [InlineData("System.Threading.Tasks.Task", "WaitAll", false, false)]
+    public void Only_a_wait_without_timeout_or_token_lasts_until_the_task_completes(string type, string method, bool parameterless, bool expected)
+    {
+        FrameDescription[] frames =
+        [
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWaitCore"),
+            new(type, method, InCoreLibrary: true, Parameterless: parameterless),
+            App("Orders.Screen", "RefreshTotal"),
+        ];
+
+        Assert.Equal(expected, ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
+    }
 
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 
