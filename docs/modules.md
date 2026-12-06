@@ -35,12 +35,26 @@ copied to their place in the file. A module loaded from a byte array is copied a
 it is. The file written is what the process ran, even when the file on disk has
 changed since.
 
-A loader that maps a module away from its preferred address rewrites the
-addresses in it (base relocations). DumpMiner undoes that when the header still
-holds the preferred address. The Windows loader writes the new address into the
-header, so the preferred one is lost: a module that Windows relocated keeps its
-relocated addresses and header. Its code and metadata are the original ones; only
-those address slots differ from the file on disk.
+A rebuilt module can still differ from the file on disk, where the loader or the
+module's own code wrote to its memory:
+
+- **Relocated addresses.** A loader that maps a module away from its preferred
+  address rewrites the addresses in it (base relocations). DumpMiner undoes that
+  when the header still holds the preferred address. The Windows loader writes
+  the new address into the header, so the preferred one is lost: a module that
+  Windows relocated keeps its relocated addresses and header.
+- **Converted headers.** A 64-bit .NET Framework process converts the headers of
+  a 32-bit IL-only assembly (built for AnyCPU) to the 64-bit format (PE32+) when
+  it loads it. The rebuilt file has the converted headers; its sections are the
+  original ones.
+- **Native code.** A native DLL, an NGen image or a mixed-mode assembly writes
+  its data sections and import address cells while it runs, so those parts of the
+  rebuilt file hold the process's values. When you need the original bytes of
+  such a module, take the file of the same build from the machine that ran the
+  process.
+
+An IL-only assembly differs at most in the first two ways: its code and metadata
+are the original ones.
 
 A dump often lacks some of a module's pages: heap dumps and minidumps leave out
 pages that the process never changed, because they can be read from the file.
