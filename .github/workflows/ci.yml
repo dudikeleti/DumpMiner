@@ -148,6 +148,8 @@ jobs:
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
           Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
+          # Reports kept from every version that later versions must still read.
+          Test-Output analysis-report (Get-ChildItem tests/golden -Recurse -Filter analysis-report.json).FullName
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}
