@@ -68,6 +68,13 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - name: Serve the corpus to an agent over MCP
+        run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          # Every tool's results on every corpus dump, validated against the published schemas below.
+          DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
+
       - name: Run the command-line tool on the corpus
         shell: pwsh
         run: |
@@ -159,6 +166,9 @@ jobs:
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
           Test-Output diff-report (Get-ChildItem (Join-Path $out diff) -Filter *.json).FullName
           Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
+          $mcp = @(Get-ChildItem (Join-Path $out mcp) -Directory)
+          if ($mcp.Count -eq 0) { throw 'No MCP tool result was saved.' }
+          foreach ($folder in $mcp) { Test-Output $folder.Name (Get-ChildItem $folder -Filter *.json).FullName }
           # Reports kept from every version that later versions must still read.
           Test-Output analysis-report (Get-ChildItem tests/golden -Recurse -Filter analysis-report.json).FullName
 

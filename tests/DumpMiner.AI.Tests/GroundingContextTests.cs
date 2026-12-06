@@ -39,23 +39,6 @@ public sealed class GroundingContextTests
         Assert.DoesNotContain("Program Files", json, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(@"Cannot open C:\Users\Jane Doe\x.dmp", "Cannot open <path>")]
-    [InlineData(@"Cannot open \\server\share\x.dmp", "Cannot open <path>")]
-    [InlineData("Cannot open /home/jane/x.dmp: denied", "Cannot open <path> denied")]
-    [InlineData("See https://example.com/a/b for help", "See https://example.com/a/b for help")]
-    [InlineData("read and/or write", "read and/or write")]
-    [InlineData("Shop.Orders+<Run>d__1.MoveNext", "Shop.Orders+<Run>d__1.MoveNext")]
-    [InlineData("Loaded file:///home/jdoe/app/Shop.dll", "Loaded <path>")]
-    [InlineData("Share //server/share/jdoe/x.dmp", "Share <path>")]
-    [InlineData("path:/home/jdoe/x.so", "path:<path>")]
-    [InlineData("Load ~jdoe/app/x.dll now", "Load <path> now")]
-    [InlineData(@"x_C:\Users\jdoe\a", "x_<path>")]
-    [InlineData("Cannot open /home/Jane Doe/app/x.so", "Cannot open <path>")]
-    [InlineData("// not a path", "// not a path")]
-    public void Absolute_paths_are_replaced(string text, string expected) =>
-        Assert.Equal(expected, GroundingContext.WithoutPaths(text));
-
     [Fact]
     public void Exception_messages_are_withheld_unless_asked_for()
     {

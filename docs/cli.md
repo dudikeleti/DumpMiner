@@ -13,6 +13,7 @@ dumpminer explain crash.dmp                 # a language model explains the repo
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
+dumpminer mcp                               # serve AI agents over the Model Context Protocol
 ```
 
 ## Commands
@@ -117,6 +118,16 @@ the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
 [Extracting modules](modules.md).
 
+### `mcp`
+
+Serves DumpMiner to AI agents over the Model Context Protocol on standard input
+and output, until the input ends. Each open dump is analysed in its own engine
+process, so a dump that crashes the runtime's DAC does not stop the server, and a
+call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
+and exception messages are left out of results unless
+`--include-paths` or `--include-exception-messages` is given. See
+[Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -188,10 +199,14 @@ labels of a rule's problem in that rule's recall and adds `series`.
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|diff-report|evaluation-report]`
+### `schema [<name>]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
-is installed. Default: `analysis-report`.
+is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
+`error-report`, `module-report`, `explanation`, `diff-report`,
+`evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
 
 ## Exit codes
 
@@ -237,5 +252,6 @@ program that expects JSON always gets it:
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
+| `unknown-handle`, `unknown-item`, `engine-crashed` | Only in the results of the MCP server; see [Serving AI agents over MCP](mcp.md#results). |
 
 New codes may be added; treat an unknown code as a generic failure.

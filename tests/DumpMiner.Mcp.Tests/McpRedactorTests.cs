@@ -1,0 +1,88 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Mcp;
+using DumpMiner.Modules;
+
+namespace DumpMiner.Tests.Mcp;
+
+public sealed class McpRedactorTests
+{
+    private static readonly Frame[] Frames = [.. Enumerable.Range(0, 5).Select(i => new Frame { Kind = FrameKind.Managed, Name = $"Shop.Orders.Step{i}", Module = "Shop.dll", InstructionPointer = $"0x{i:x}" })];
+
+    private static readonly ExceptionEvidence Exception = new()
+    {
+        Title = "InvalidOperationException on thread 4",
+        Exception = new ExceptionDetail
+        {
+            Address = "0x10",
+            Type = "System.InvalidOperationException",
+            Message = "Order 42 for jane@example.com failed",
+            HResult = -2146233079,
+            Frames = Frames,
+            FrameCount = Frames.Length,
+            FrameCountIsLowerBound = false,
+            InnerException = new ExceptionDetail { Address = "0x20", Type = "System.IO.IOException", Message = "Disk full", HResult = -2147024784, Frames = Frames, FrameCount = Frames.Length, FrameCountIsLowerBound = false },
+        },
+    };
+
+    [Theory]
+    [InlineData(false, "<path>")]
+    [InlineData(true, "/usr/lib/x\"O(I.dll")]
+    public void A_module_path_goes_whole_even_when_damage_puts_a_quote_in_it(bool includePaths, string expected)
+    {
+        var redactor = new McpRedactor(includePaths, includeExceptionMessages: false);
+
+        DumpModule module = redactor.Module(new DumpModule("x\"O(I.dll", "/usr/lib/x\"O(I.dll", "0x1000", 4096, InLoaderList: true, InRuntimeList: true));
+
+        Assert.Equal(expected, module.Path);
+        Assert.Equal("x\"O(I.dll", module.Name);
+    }
+
+    [Fact]
+    public void Exception_messages_are_withheld_and_stacks_cut_and_both_counted()
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+
+        var evidence = Assert.IsType<ExceptionEvidence>(redactor.Evidence(Exception, maxFrames: 2));
+
+        Assert.Null(evidence.Exception.Message);
+        Assert.Null(evidence.Exception.InnerException!.Message);
+        Assert.Equal(2, evidence.Exception.Frames.Count);
+        Assert.Equal(2, evidence.Exception.InnerException.Frames.Count);
+        Assert.Equal(new Redactions { Paths = true, ExceptionMessages = 2, Frames = 6 }, redactor.Redactions);
+    }
+
+    [Fact]
+    public void Messages_and_paths_stay_when_the_server_includes_them()
+    {
+        var redactor = new McpRedactor(includePaths: true, includeExceptionMessages: true);
+        var dump = new DumpSummary("/home/jane/dumps/crash.dmp", DumpOS.Linux, "X64", []);
+
+        var evidence = Assert.IsType<ExceptionEvidence>(redactor.Evidence(Exception, maxFrames: 200));
+
+        Assert.Equal("Order 42 for jane@example.com failed", evidence.Exception.Message);
+        Assert.Equal("/home/jane/dumps/crash.dmp", redactor.Dump(dump).Path);
+        Assert.Equal(new Redactions { Paths = false, ExceptionMessages = 0, Frames = 0 }, redactor.Redactions);
+    }
+
+    [Fact]
+    public void The_dump_path_becomes_its_file_name()
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+
+        Assert.Equal("crash.dmp", redactor.Dump(new DumpSummary(@"C:\Users\Jane\crash.dmp", DumpOS.Windows, "X64", [])).Path);
+    }
+
+    [Theory]
+    [InlineData(RuleOutcome.Failed, "System.NullReferenceException: Object at /home/jane/x", "System.NullReferenceException: (message withheld)")]
+    [InlineData(RuleOutcome.RuledOut, "No thread waits on a lock.", "No thread waits on a lock.")]
+    public void A_failed_rule_keeps_its_exception_type_but_not_its_message(RuleOutcome outcome, string message, string expected)
+    {
+        var run = new RuleRun { RuleId = "DM0003", Title = "Deadlock", Problem = "deadlock", Cost = RuleCost.Stacks, HelpUri = new Uri("https://example.com"), Outcome = outcome, Message = message, FindingIds = [], EvidenceIds = [], Subjects = [] };
+
+        Assert.Equal(expected, new McpRedactor(includePaths: false, includeExceptionMessages: false).Rule(run).Message);
+    }
+}

@@ -101,6 +101,13 @@ public sealed class ModuleExtractor
     /// <summary>Gets the names of modules the runtime lists without a PE image in memory, which cannot be extracted.</summary>
     public IReadOnlyList<string> ModulesWithoutImage { get; }
 
+    /// <summary>The modules whose file name contains any of <paramref name="names"/>, ignoring case; all of them when it is empty.</summary>
+    public IReadOnlyList<DumpModule> Select(IReadOnlyCollection<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        return names.Count == 0 ? Modules : [.. Modules.Where(m => names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+    }
+
     /// <summary>Writes <paramref name="module"/> into <paramref name="directory"/> as a file.</summary>
     /// <param name="module">One of <see cref="Modules"/>.</param>
     /// <param name="directory">Folder to write to; created when missing. An existing file of the same name is not replaced.</param>

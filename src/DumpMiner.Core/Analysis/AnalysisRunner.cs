@@ -72,12 +72,32 @@ public sealed class AnalysisRunner
     {
         ArgumentException.ThrowIfNullOrEmpty(dumpPath);
         options ??= new AnalysisOptions();
+        CheckRuleIds(options);
+        return OpenAndRun(dumpPath, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// Analyses a dump that is already open, for example one an engine keeps open between requests, and reports
+    /// progress as <see cref="Run(string, AnalysisOptions?, CancellationToken)"/> does, without its
+    /// <see cref="DumpOpened"/>. <see cref="AnalysisOptions.Dump"/> is not used, and the report's open time is 0.
+    /// Cancellation ends the analysis with a partial report.
+    /// </summary>
+    /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
+    public IEnumerable<AnalysisUpdate> Run(DumpSession session, AnalysisOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        options ??= new AnalysisOptions();
+        CheckRuleIds(options);
+        AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, cancellationToken) : null;
+        return Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, cancellationToken);
+    }
+
+    private void CheckRuleIds(AnalysisOptions options)
+    {
         if (options.RuleIds?.FirstOrDefault(id => !_rules.Any(r => r.Descriptor.Id == id)) is { } unknown)
         {
             throw new ArgumentException($"There is no rule {unknown}.", nameof(options));
         }
-
-        return OpenAndRun(dumpPath, options, cancellationToken);
     }
 
     internal IEnumerable<AnalysisUpdate> Execute(DumpSummary dump, AnalysisState? state, AnalysisOptions options, long started, double openMs, CancellationToken cancellationToken)

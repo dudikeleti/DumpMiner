@@ -13,12 +13,14 @@
     <Project Path="src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
     <Project Path="src/DumpMiner.Core/DumpMiner.Core.csproj" />
     <Project Path="src/DumpMiner.Evaluation/DumpMiner.Evaluation.csproj" />
+    <Project Path="src/DumpMiner.Mcp/DumpMiner.Mcp.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/DumpMiner.AI.Tests/DumpMiner.AI.Tests.csproj" />
     <Project Path="tests/DumpMiner.Cli.Tests/DumpMiner.Cli.Tests.csproj" />
     <Project Path="tests/DumpMiner.Core.Tests/DumpMiner.Core.Tests.csproj" />
     <Project Path="tests/DumpMiner.Evaluation.Tests/DumpMiner.Evaluation.Tests.csproj" />
+    <Project Path="tests/DumpMiner.Mcp.Tests/DumpMiner.Mcp.Tests.csproj" />
     <Project Path="tests/DumpMiner.Corpus.Tests/DumpMiner.Corpus.Tests.csproj" />
   </Folder>
 </Solution>

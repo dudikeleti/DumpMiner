@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-closed-dump.schema.json",
+  "title": "DumpMiner MCP close_dump result",
+  "description": "Result of close_dump.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "The handle, which is no longer valid.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle"
+  ]
+}

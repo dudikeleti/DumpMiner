@@ -1,0 +1,144 @@
+# Every property a DumpMiner MCP tool result can carry, as <declaring type>.<JSON name>, with where its value comes from.
+# OutputInventoryTests fails when a result gains a property that is not listed here: classify it, and make the server
+# treat it as its origin requires.
+#
+#   generated       DumpMiner's own value: an id, a code, a count, a hash, a version, a flag, a normalized enum.
+#   generated-text  DumpMiner's own sentence, which can quote dump names. Paths in it become <path>.
+#   dump-name       A name, number or address read from the dump. Sent verbatim: the server instructions and each
+#                   result's preamble say it is data written by the dumped program.
+#   dump-text       Free text the dumped program wrote. Withheld unless the server runs with --include-exception-messages.
+#   path            A file path. Reduced to its file name or replaced by <path> unless the server runs with --include-paths.
+#
+AnalysisOverview.evidence{key}           generated
+AnalysisOverview.handle                  generated
+AnalysisOverview.schemaVersion           generated
+AnalysisOverview.status                  generated
+CausalLink.from                          generated
+CausalLink.relation                      generated
+CausalLink.to                            generated
+ClosedDump.handle                        generated
+ClosedDump.schemaVersion                 generated
+CounterEvidence.name                     generated
+CounterEvidence.unit                     generated
+CounterEvidence.value                    generated
+CrashEvidence.exceptionCode              dump-name
+CrashEvidence.osThreadId                 dump-name
+CrashEvidence.signal                     dump-name
+CrashEvidence.unhandled                  generated
+DacCandidate.path                        path
+DacCandidate.source                      generated
+DacCandidate.verification                generated
+DumpModule.imageBase                     dump-name
+DumpModule.inLoaderList                  generated
+DumpModule.inRuntimeList                 generated
+DumpModule.name                          dump-name
+DumpModule.path                          path
+DumpModule.sizeBytes                     dump-name
+DumpSummary.architecture                 generated
+DumpSummary.os                           generated
+DumpSummary.path                         path
+DumpSummary.symbolNotes                  generated-text
+ErrorDetail.code                         generated
+ErrorDetail.hint                         generated-text
+ErrorDetail.message                      generated-text   # can quote the dump reader's own error text, paths in it become <path>
+ErrorReport.schemaVersion                generated
+Evidence.title                           generated-text
+EvidenceList.evidence{key}               generated
+EvidenceList.handle                      generated
+EvidenceList.schemaVersion               generated
+EvidenceSummary.kind                     generated
+EvidenceSummary.title                    generated-text
+ExceptionDetail.address                  dump-name
+ExceptionDetail.frameCount               generated
+ExceptionDetail.frameCountIsLowerBound   generated
+ExceptionDetail.hResult                  dump-name
+ExceptionDetail.message                  dump-text
+ExceptionDetail.type                     dump-name
+Finding.confidence                       generated
+Finding.evidenceIds                      generated
+Finding.id                               generated
+Finding.problem                          generated
+Finding.role                             generated
+Finding.ruleId                           generated
+Finding.severity                         generated
+FindingDetail.evidence{key}              generated
+FindingDetail.handle                     generated
+FindingDetail.schemaVersion              generated
+FindingMessage.template                  generated-text
+FindingMessage.text                      generated-text
+Frame.instructionPointer                 dump-name
+Frame.kind                               generated
+Frame.module                             dump-name
+Frame.name                               dump-name
+GcStateEvidence.heapCount                dump-name
+GcStateEvidence.isServerGC               dump-name
+GenerationSize.generation                generated
+GenerationSize.sizeBytes                 generated
+LockEntry.kind                           generated
+MessageArgument.evidenceId               generated
+MessageArgument.text                     dump-name
+ModuleList.handle                        generated
+ModuleList.modulesWithoutImage           dump-name
+ModuleList.schemaVersion                 generated
+NextCall.arguments                       generated        # echoes the agent's own arguments, such as nameContains
+NextCall.reason                          generated-text
+NextCall.tool                            generated
+NotCheckedProblem.problem                generated
+NotCheckedProblem.reasonCode             generated
+ObjectPathEvidence.signature             generated
+ObjectRef.address                        dump-name
+ObjectRef.type                           dump-name
+OpenedDump.handle                        generated
+OpenedDump.schemaVersion                 generated
+Page.nextCursor                          generated
+Page.total                               generated
+Page.truncated                           generated
+PathRoot.kind                            generated
+PathRoot.name                            dump-name
+PathStep.address                         dump-name
+PathStep.field                           dump-name
+PathStep.type                            dump-name
+Redactions.exceptionMessages             generated
+Redactions.frames                        generated
+Redactions.paths                         generated
+RuleCatalog.schemaVersion                generated
+RuleInfo.cost                            generated
+RuleInfo.description                     generated-text
+RuleInfo.heapAccess                      generated
+RuleInfo.helpUri                         generated
+RuleInfo.id                              generated
+RuleInfo.messageTemplates                generated-text
+RuleInfo.problem                         generated
+RuleInfo.title                           generated-text
+RuleRun.cost                             generated
+RuleRun.evidenceIds                      generated
+RuleRun.findingIds                       generated
+RuleRun.helpUri                          generated
+RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text
+RuleRun.outcome                          generated
+RuleRun.problem                          generated
+RuleRun.reasonCode                       generated
+RuleRun.ruleId                           generated
+RuleRun.title                            generated-text
+RuntimeSummary.dacNotes                  generated-text
+RuntimeSummary.error                     generated-text   # can quote the dump reader's own error text, paths in it become <path>
+RuntimeSummary.errorCode                 generated
+RuntimeSummary.fileVersion               dump-name
+RuntimeSummary.isServerGC                dump-name
+RuntimeSummary.kind                      generated
+RuntimeSummary.managedHeapBytes          generated
+RuntimeSummary.managedHeapCoverage       generated
+RuntimeSummary.managedHeapWalkable       generated
+RuntimeSummary.runtimeModulePath         path
+RuntimeSummary.threads                   generated
+RuntimeSummary.version                   dump-name
+Subject.id                               dump-name
+Subject.kind                             generated
+ThreadGroupEvidence.frameCount           generated
+ThreadGroupEvidence.frameCountIsLowerBound generated
+ThreadGroupEvidence.stackSignature       generated
+ThreadRef.managedThreadId                dump-name
+ThreadRef.osThreadId                     dump-name
+Verdict.findingIds                       generated
+Verdict.kind                             generated
+Verdict.text                             generated-text

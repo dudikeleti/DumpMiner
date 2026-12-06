@@ -12,6 +12,10 @@
   back as files, where the bytes come from, and what can be missing.
 - [Explanations by a language model](ai.md): `dumpminer explain`, the supported
   model providers, what is sent to a model and how its statements are checked.
+- [Serving AI agents over MCP](mcp.md): `dumpminer mcp`, setting it up in an AI
+  client, its tools, results and privacy settings.
+- [The engine protocol](engine.md): how a host runs one engine process per dump
+  and talks to it, for front ends such as the MCP server and the planned desktop app.
 - [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.

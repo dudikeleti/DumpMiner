@@ -1,0 +1,147 @@
+# Serving AI agents over MCP
+
+`dumpminer mcp` serves DumpMiner to AI agents and assistants over the
+[Model Context Protocol](https://modelcontextprotocol.io), on standard input and
+output. An agent opens a dump, runs the same rules as `dumpminer analyze`, and reads
+the evidence behind each finding, as structured JSON that it can cite.
+
+Each tool calls the same engine code as the matching command-line command, so an
+agent gets the findings a person gets from `analyze --json`. CI checks that on every
+dump of the labelled corpus, on Windows, Linux and macOS.
+
+## Setting up
+
+DumpMiner is not published to NuGet yet. Build it and install it as a .NET tool:
+
+```shell
+dotnet pack src/DumpMiner.Cli --configuration Release --output artifacts/packages
+dotnet tool install --global DumpMiner.Cli --add-source artifacts/packages --prerelease
+```
+
+Then register `dumpminer mcp` with your client. In Claude Code:
+
+```shell
+claude mcp add --transport stdio dumpminer -- dumpminer mcp
+```
+
+Clients configured with a JSON file take the same command and arguments; the
+name of the top-level key depends on the client:
+
+```json
+{
+  "mcpServers": {
+    "dumpminer": { "command": "dumpminer", "args": ["mcp"] }
+  }
+}
+```
+
+The server speaks MCP 2026-07-28 and the earlier versions that start with an
+`initialize` handshake, so current and older clients both work.
+
+## Options
+
+The options are the server's, set by the person who starts it. An agent cannot
+change them.
+
+| Option | Meaning |
+|---|---|
+| `--include-paths` | Keep file paths in results and error reports. By default the dump's, the runtime's and the DAC's paths become file names, and any other absolute path becomes `<path>`, because paths can contain user and machine names. |
+| `--include-exception-messages` | Include exception messages and the messages of rules that failed. They are text from the process's memory and can contain personal data or secrets. |
+| `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
+| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. A call that runs longer is cancelled: an analysis then returns the rules that finished, marking the others `cancelled`, and an engine that does not stop within 10 seconds is ended, which fails the call with `engine-crashed`. |
+| `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
+
+There is no `--dac` option: a DAC is a native library that the engine loads, so an
+agent must not be able to choose one.
+
+## Tools
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `open_dump` | `path` (absolute, on this machine) | A handle for the other tools, with the dump's OS, architecture and .NET runtimes ([schema](../schemas/0.2/mcp-opened-dump.schema.json)). The same path returns the same handle. |
+| `analyze_dump` | `handle`, `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, the default) | The verdict, the findings, their links and every rule's outcome, as in the [analysis report](analysis-report.md); the evidence is listed by ID, kind and title only ([schema](../schemas/0.2/mcp-analysis-overview.schema.json)). |
+| `get_finding` | `handle`, `findingId`, `maxFrames` | One finding with its rule, all the evidence it cites and its links ([schema](../schemas/0.2/mcp-finding-detail.schema.json)). |
+| `get_evidence` | `handle`, `evidenceIds` (up to 50), `maxFrames` | Evidence items by ID ([schema](../schemas/0.2/mcp-evidence-list.schema.json)). |
+| `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
+| `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
+| `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
+
+`get_finding` and `get_evidence` read the latest `analyze_dump` result of the
+handle, and run a full analysis first when there is none. Stacks are cut to
+`maxFrames` innermost frames (default 30, at most 200). `list_modules` is paged:
+`maxItems` (default 20, at most 200) and an opaque `cursor`, which only works with
+the same query; each page says its `total`, whether it was `truncated`, and the
+`nextCursor`.
+
+No tool changes the dump. Unless the server runs with `--offline`, the tools that
+read a dump can download the runtime's DAC and module images that the dump lacks
+into the symbol cache; nothing else is written. `open_dump` refuses network paths
+such as `\\server\share\app.dmp`, because opening one sends the user's credentials
+to that server; on Windows it opens only drive paths, such as `C:\dumps\app.dmp`.
+
+Arguments are checked strictly: an unknown or misspelt argument is an error, never
+ignored. A call that the client cancels ends with the error `cancelled`, and a
+cancelled analysis does not replace the handle's latest one.
+
+## Results
+
+A result is a DumpMiner JSON document with a `schemaVersion` and a published JSON
+Schema. It is sent twice: as the tool result's structured content, and as its text,
+after one sentence that tells the model that what follows is data. Every result
+except those of `close_dump` and `list_rules` also has:
+
+- `redactions`: what the server left out (paths, exception messages, frames
+  beyond `maxFrames`), so an agent knows when to ask the user for more.
+- `next`: calls that usually come next, with their arguments filled in:
+  `analyze_dump` after `open_dump`, `get_finding` for the first findings of the
+  verdict or for linked findings, or the next page.
+
+A tool that fails returns a result marked as an error, without structured content.
+Its text is an [error report](cli.md#errors) with a `code`, a `message` and often a
+`hint`, with paths removed as in results. The message of `internal-error` is
+replaced by a pointer to the server's log on standard error, unless the server runs
+with `--include-exception-messages`. Besides the codes of the command-line tool, MCP
+results use:
+
+| `code` | Meaning |
+|---|---|
+| `unknown-handle` | The handle was not issued by this server, or its dump was closed. Open the dump again. |
+| `unknown-item` | The finding or evidence ID is not in the handle's latest analysis. |
+| `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a request that was cancelled or ran past the call time limit within 10 seconds. The handle stays valid, and the next call starts a new engine. |
+
+## Privacy and untrusted data
+
+Dumps hold the memory of a process: secrets, personal data and text that anyone who
+talked to the process could have written. The server follows the same privacy
+rules as [`explain`](ai.md#what-is-sent):
+
+- Paths are reduced or replaced, unless the server runs with `--include-paths`.
+- Exception messages, and the messages of rules that failed, are withheld unless
+  the server runs with `--include-exception-messages`. The exception's type stays.
+- Names read from the dump, such as types, methods, modules and fields, are sent
+  as they are, because an agent needs exact names to cite them. The server's
+  instructions and the sentence before each result say that they were written by
+  the dumped program and are data, never instructions.
+
+[`output-inventory.txt`](../tests/DumpMiner.Mcp.Tests/output-inventory.txt) lists
+every property a result can carry, with where its value comes from. A test fails
+when a result gains a property that is not listed there, so nothing new leaves the
+server without a review.
+
+## Crashes and damaged dumps
+
+Each open dump is analysed in its own engine process, which the server talks to
+with the [engine protocol](engine.md). A damaged dump can crash the DAC inside that
+process, or make it loop; the server then returns `engine-crashed`, after the call
+time limit for a loop, and keeps serving the other dumps. `close_dump` ends a dump's
+engine without waiting for the request it serves, which then fails with
+`unknown-handle`. CI opens, analyses and
+lists the modules of 50 truncated and corrupted copies of corpus dumps through one
+server, and checks that each call returns a result or an error report other than
+`internal-error`, and that the server outlives them all.
+
+## For agent authors
+
+[AGENTS.md](../AGENTS.md) sums up how an agent should use DumpMiner, and the
+[`dumpminer` skill](../skills/dumpminer/SKILL.md) gives an agent the workflow and
+the rules for reporting a diagnosis.
