@@ -929,7 +929,7 @@
                 }
               },
               "notChecked": {
-                "description": "Problems the finding could also be that the rule did not check, and why; empty when it checked all it could. A UI thread blocked on a task, for example, is also a deadlock when the task needs a callback queued to that thread, which only the heap shows.",
+                "description": "Problems the finding could also be that the rule did not check, and why. A UI thread blocked on a task, for example, is also a deadlock when the task needs a callback queued to that thread, which only the heap shows. An empty list means the rule names no such problem; it does not rule any other problem out.",
                 "type": "array",
                 "items": {
                   "description": "A problem a finding could also be, which its rule did not check.",
@@ -944,11 +944,7 @@
                       "oneOf": [
                         {
                           "const": "heap-not-in-dump",
-                          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection. As for a rule's heap-not-in-dump, a new dump that includes the heap can decide."
-                        },
-                        {
-                          "const": "heap-contents-partial",
-                          "description": "The dump lacks the contents of some objects. As for a rule's heap-contents-partial, capturing the dump again does not help on macOS."
+                          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's heap-not-in-dump: a new dump that includes the heap can decide."
                         },
                         {
                           "const": "synchronization-context-not-found",
@@ -956,7 +952,7 @@
                         },
                         {
                           "const": "waiter-not-on-stack",
-                          "description": "The thread's stack does not show the task it waits for together with the waiter Task.Wait registers on it, as while Task.Wait still spins."
+                          "description": "The thread's stack does not show the task it waits for together with the waiter Task.Wait registers on it, as while Task.Wait still spins. A dump taken a moment later can decide."
                         },
                         {
                           "const": "unsupported-synchronization-context",

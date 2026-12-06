@@ -43,9 +43,9 @@ public sealed record Finding
     public required IReadOnlyList<string> EvidenceIds { get; init; }
 
     /// <summary>
-    /// Problems the finding could also be that the rule did not check, and why; empty when it checked all it could. A UI
-    /// thread blocked on a task, for example, is also a deadlock when the task needs a callback queued to that thread,
-    /// which only the heap shows.
+    /// Problems the finding could also be that the rule did not check, and why. A UI thread blocked on a task, for
+    /// example, is also a deadlock when the task needs a callback queued to that thread, which only the heap shows. An
+    /// empty list means the rule names no such problem; it does not rule any other problem out.
     /// </summary>
     public required IReadOnlyList<NotCheckedProblem> NotChecked { get; init; }
 }
@@ -69,23 +69,17 @@ public sealed record NotCheckedProblem
 public enum NotCheckedReason
 {
     /// <summary>
-    /// The dump does not hold the whole managed heap, or was written during a garbage collection. As for a rule's
-    /// <c>heap-not-in-dump</c>, a new dump that includes the heap can decide.
+    /// The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's
+    /// <c>heap-not-in-dump</c>: a new dump that includes the heap can decide.
     /// </summary>
     HeapNotInDump,
-
-    /// <summary>
-    /// The dump lacks the contents of some objects. As for a rule's <c>heap-contents-partial</c>, capturing the dump
-    /// again does not help on macOS.
-    /// </summary>
-    HeapContentsPartial,
 
     /// <summary>The thread's synchronization context was not found.</summary>
     SynchronizationContextNotFound,
 
     /// <summary>
     /// The thread's stack does not show the task it waits for together with the waiter <c>Task.Wait</c> registers on
-    /// it, as while <c>Task.Wait</c> still spins.
+    /// it, as while <c>Task.Wait</c> still spins. A dump taken a moment later can decide.
     /// </summary>
     WaiterNotOnStack,
 

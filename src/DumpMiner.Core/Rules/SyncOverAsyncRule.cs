@@ -116,7 +116,7 @@ internal sealed class SyncOverAsyncRule : IRule
         bool deadlock = chainId is not null && activity.WaitsUntilTaskCompletes;
         (NotCheckedReason Code, string Text)? notChecked = (shortfall, search?.Outcome) switch
         {
-            ({ } heap, _) => (Code(heap), context.HeapState.Explain(heap)),
+            ({ } heap, _) => (NotCheckedReason.HeapNotInDump, context.HeapState.Explain(heap)),
             (_, ContinuationSearch.NoContext) => (NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found"),
             (_, ContinuationSearch.TaskNotFound) => (NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that Task.Wait registers on the task"),
             (_, ContinuationSearch.UnknownQueue) =>
@@ -144,13 +144,6 @@ internal sealed class SyncOverAsyncRule : IRule
             subjects: [Subject.Method(method), Subject.Thread(activity.Thread.ManagedThreadId)],
             evidenceIds: [.. new[] { stackId, chainId }.OfType<string>()],
             notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : []);
-
-        static NotCheckedReason Code(OutcomeReason shortfall) => shortfall switch
-        {
-            OutcomeReason.HeapNotInDump => NotCheckedReason.HeapNotInDump,
-            OutcomeReason.HeapContentsPartial => NotCheckedReason.HeapContentsPartial,
-            _ => throw new UnreachableException(),
-        };
     }
 
     private static bool RunsMessageLoop(ThreadActivity activity) =>

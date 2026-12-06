@@ -44,7 +44,7 @@ public sealed class SarifReportWriterTests
     {
         JsonNode notChecked = Write(SampleReport.Create())["runs"]![0]!["results"]![1]!["properties"]!["notChecked"]![0]!;
 
-        Assert.Equal(("memory-leak", "heap-contents-partial"), (notChecked["problem"]!.GetValue<string>(), notChecked["reasonCode"]!.GetValue<string>()));
+        Assert.Equal(("memory-leak", "search-limit"), (notChecked["problem"]!.GetValue<string>(), notChecked["reasonCode"]!.GetValue<string>()));
     }
 
     [Fact]

@@ -60,7 +60,7 @@ internal static class SampleReport
                 Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
                 Subjects = [Subject.Field("Shop.Cache.Items"), Subject.Module("Shop.dll")],
                 EvidenceIds = ["E3", "E4", "E5", "E6"],
-                NotChecked = [new NotCheckedProblem { Problem = "memory-leak", ReasonCode = NotCheckedReason.HeapContentsPartial }],
+                NotChecked = [new NotCheckedProblem { Problem = "memory-leak", ReasonCode = NotCheckedReason.SearchLimit }],
             },
         ],
         Links = [new CausalLink { From = "F2", To = "F1", Relation = CausalRelation.ContributesTo }],
