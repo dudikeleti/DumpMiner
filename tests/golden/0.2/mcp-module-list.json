@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "page": {
+    "total": 3,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "modules": [
+    {
+      "name": "libcoreclr.so",
+      "path": "<path>",
+      "imageBase": "0x7f3a2b100000",
+      "sizeBytes": 7340032,
+      "inLoaderList": true,
+      "inRuntimeList": false
+    },
+    {
+      "name": "Shop.dll",
+      "path": "<path>",
+      "imageBase": "0x7f3a40000000",
+      "sizeBytes": 65536,
+      "inLoaderList": true,
+      "inRuntimeList": true
+    }
+  ],
+  "modulesWithoutImage": [
+    "libssl.so.3"
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0
+  },
+  "next": [
+    {
+      "tool": "list_modules",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More modules follow."
+    }
+  ]
+}

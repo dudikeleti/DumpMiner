@@ -1,0 +1,146 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "finding": {
+    "id": "F1",
+    "ruleId": "DM9001",
+    "problem": "deadlock",
+    "role": "cause",
+    "severity": "critical",
+    "confidence": "high",
+    "message": {
+      "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+      "template": "Threads {0} are deadlocked on two {1} locks.",
+      "arguments": [
+        {
+          "text": "4 and 5",
+          "evidenceId": "E1"
+        },
+        {
+          "text": "Shop.Account",
+          "evidenceId": "E2"
+        }
+      ]
+    },
+    "subjects": [
+      {
+        "kind": "thread",
+        "id": "4"
+      },
+      {
+        "kind": "thread",
+        "id": "5"
+      },
+      {
+        "kind": "type",
+        "id": "Shop.Account"
+      },
+      {
+        "kind": "object",
+        "id": "0x7f1000"
+      },
+      {
+        "kind": "method",
+        "id": "Shop.Ledger.Transfer"
+      }
+    ],
+    "evidenceIds": [
+      "E1",
+      "E2"
+    ],
+    "notChecked": []
+  },
+  "rule": {
+    "ruleId": "DM9001",
+    "title": "Rule DM9001",
+    "problem": "deadlock",
+    "cost": "stacks",
+    "helpUri": "https://example.com/rules/DM9001",
+    "outcome": "found",
+    "message": null,
+    "reasonCode": null,
+    "findingIds": [
+      "F1"
+    ],
+    "evidenceIds": [],
+    "subjects": []
+  },
+  "evidence": {
+    "E1": {
+      "kind": "thread-group",
+      "title": "2 threads blocked in Monitor.Enter",
+      "stackSignature": "0123456789abcdef",
+      "threads": [
+        {
+          "managedThreadId": 4,
+          "osThreadId": 1234
+        },
+        {
+          "managedThreadId": 5,
+          "osThreadId": 1235
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "HelperMethodFrame",
+          "module": null,
+          "instructionPointer": "0x0"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f00001000"
+        }
+      ],
+      "frameCount": 4096,
+      "frameCountIsLowerBound": true
+    },
+    "E2": {
+      "kind": "lock-table",
+      "title": "2 locks held",
+      "locks": [
+        {
+          "lockObject": {
+            "address": "0x7f1000",
+            "type": "Shop.Account"
+          },
+          "kind": "sync-block",
+          "owner": {
+            "managedThreadId": 4,
+            "osThreadId": 1234
+          },
+          "waiters": [
+            {
+              "managedThreadId": 5,
+              "osThreadId": 1235
+            }
+          ]
+        },
+        {
+          "lockObject": {
+            "address": "0x7f2000",
+            "type": "Shop.Account"
+          },
+          "kind": "threading-lock",
+          "owner": null,
+          "waiters": []
+        }
+      ]
+    }
+  },
+  "links": [
+    {
+      "from": "F2",
+      "to": "F1",
+      "relation": "contributes-to"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 1
+  },
+  "next": []
+}
