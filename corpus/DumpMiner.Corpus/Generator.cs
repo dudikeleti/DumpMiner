@@ -181,6 +181,12 @@ internal static class Generator
             if (scenario.Trigger == DumpTrigger.Live)
             {
                 int pid = message["pid"]!.GetValue<int>();
+                if (Environment.GetEnvironmentVariable("DUMPMINER_PROBE_HOOK") is { Length: > 0 } hook)
+                {
+                    using Process probe = Process.Start("bash", [hook, pid.ToString(System.Globalization.CultureInfo.InvariantCulture), dumpPath])!;
+                    probe.WaitForExit();
+                }
+
                 JsonObject? before = ProcessMemory.Read(pid);
                 if (host.NetFramework)
                 {

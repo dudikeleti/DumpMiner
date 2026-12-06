@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -24,7 +24,9 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
       - name: Generate
-        run: dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "${{ runner.temp }}/corpus" --scenario idle native-memory-leak parked-threads in-flight-work-set deadlock
+        env:
+          DUMPMINER_PROBE_HOOK: .github/probe/hook.sh
+        run: dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "${{ runner.temp }}/corpus" --scenario idle native-memory-leak in-flight-work-set
       - name: Measure
         shell: pwsh
         run: |
@@ -40,16 +42,6 @@ jobs:
             Write-Host "  os before: $($labels.dump.processMemory.before | ConvertTo-Json -Compress)"
             Write-Host "  os after:  $($labels.dump.processMemory.after | ConvertTo-Json -Compress)"
             & ($IsWindows ? 'python' : 'python3') .github/probe/stats.py $dump.FullName
+            python3 .github/probe/dumpstats.py $dump.FullName ($dump.FullName -replace '\.dmp$','.regions.json')
           }
           $global:LASTEXITCODE = 0
-      - name: Live vmmap
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario idle > out.txt 2>&1 &
-          pid=$!
-          for i in $(seq 1 60); do grep -q DUMPMINER-CORPUS-READY out.txt && break; sleep 1; done
-          cat out.txt
-          vmmap --summary $pid | tail -80 || true
-          vmmap $pid | grep -iE "reserved|MALLOC" | head -40 || true
-          kill $pid || true
