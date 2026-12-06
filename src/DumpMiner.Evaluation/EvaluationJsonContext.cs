@@ -12,5 +12,6 @@ namespace DumpMiner.Evaluation;
     RespectNullableAnnotations = true,
     RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(CaseLabels))]
+[JsonSerializable(typeof(SeriesLabels))]
 [JsonSerializable(typeof(EvaluationReport))]
 public sealed partial class EvaluationJsonContext : JsonSerializerContext;

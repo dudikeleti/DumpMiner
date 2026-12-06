@@ -8,6 +8,7 @@ and AI agents can call it directly.
 dumpminer analyze crash.dmp                 # Markdown report on standard output
 dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
+dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew between dumps
 dumpminer explain crash.dmp                 # a language model explains the report
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
@@ -54,6 +55,26 @@ system's code for a crash, and nothing is written to standard output.
 Reports contain absolute paths on the machine that ran the analysis (the dump,
 the runtime module, the DAC), which can include a user name. Review a report
 before you attach it to an issue or share it.
+
+### `diff <dump> <dump> [<dump>...]`
+
+Compares dumps of one process, oldest first, and says which types of live
+objects grew: rose from every dump to the next, by at least 1 MiB or 1,000
+objects in all, an equal share in every interval. Garbage is never growth. [Comparing dumps](diff.md) describes
+what is counted, the report and the limits.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be one of the dumps or the DAC. |
+| `--top <n>` | List at most this many changed types, growing ones first; `0` lists all. Default: 50. |
+| `--min-bytes <n>`, `--min-count <n>` | How much a type must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
+| `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
+
+Progress, one line per dump, goes to standard error. The exit code is 0 when
+every dump was compared and 1 when one could not be, such as a minidump; the
+report is written in both cases.
 
 ### `explain <dump or report>`
 
@@ -155,15 +176,25 @@ truth that DumpMiner finds today.
 | `--max-cost stacks\|heap` | As for `analyze`. |
 | `--no-verify-dac-signature` | As for `analyze`. |
 
-Output files cannot be in a case folder, which holds only the inputs. Progress,
-one line per case, goes to standard error. The exit code is 0 when every case was
-analysed completely, whatever the accuracy, and 1 when a case could not be
-analysed or only partly; each case's `status` and `error` say which. The `timing`
+Output files cannot be in a case or series folder, which holds only the inputs.
+Progress, one line per case, goes to standard error. The exit code is 0 when
+every case was analysed and every series compared completely, whatever the
+accuracy, and 1 when one was not; each case's and series' `status` and `error`
+say which. The `timing`
 section differs from run to run; ignore it when comparing reports.
+
+When the corpus has series cases (dumps of one process over time, see the
+[corpus](../corpus/README.md#series)), `eval` also compares each series with `diff`
+and reports, in `series`, whether every labelled type of a growth series is
+growing, where the diff ranks it among the growing types, and whether a trap shows
+any growth. A series with a dump that could not be compared (`status` `partial`)
+or whose diff failed (`failed`) is left out of these counts, as an inconclusive
+rule is left out of a rule's. Series are left out with `--max-cost stacks`,
+because a diff walks the heap, and a corpus of only series is then an error.
 
 The JSON report's `schemaVersion` follows the rules of the
 [analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
-labels of a rule's problem in that rule's recall.
+labels of a rule's problem in that rule's recall and adds `series`.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
@@ -172,17 +203,17 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
-`error-report`, `module-report`, `explanation`, `evaluation-report`, or the result
-of an [MCP tool](mcp.md#tools): `mcp-opened-dump`, `mcp-closed-dump`,
-`mcp-analysis-overview`, `mcp-finding-detail`, `mcp-evidence-list`,
-`mcp-module-list`.
+`error-report`, `module-report`, `explanation`, `diff-report`,
+`evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `eval`, a case was not analysed completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC, corpus or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -208,13 +239,13 @@ program that expects JSON always gets it:
 
 | `code` | Meaning |
 |---|---|
-| `invalid-arguments` | An unknown option, a missing argument or a malformed value. |
+| `invalid-arguments` | An unknown option, a missing argument or a malformed value, or fewer than two dumps for `diff`. |
 | `dump-not-found` | The dump file does not exist. |
 | `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. |
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `corpus-not-found` | The corpus folder given to `eval` does not exist. |
-| `corpus-invalid` | The corpus folder has no `labels.json`, or one cannot be read. |
+| `corpus-invalid` | The corpus folder has no `labels.json` or `series.json`, or one cannot be read. |
 | `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |

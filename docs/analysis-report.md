@@ -227,18 +227,21 @@ Other documents share the report's `schemaVersion` and conventions:
   ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
   ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json));
+- the module report, written by `dumpminer modules --json`
+  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json));
 - the error report, written instead of JSON output when a command cannot run
   ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
   ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
   [Explanations by a language model](ai.md#output));
-- the module report, written by `dumpminer modules --json`
-  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json));
+- the diff report, written by `dumpminer diff --json`
+  ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json), described in
+  [Comparing dumps](diff.md#the-report));
 - the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
-`dumpminer schema <name>` writes any of these schemas for the installed version.
-In .NET, `PublishedSchema` opens them.
+`dumpminer schema <name>` writes the schema of any of these documents for the
+installed version. In .NET, `PublishedSchema` opens them.
 
 ## Changes
 
@@ -272,7 +275,8 @@ In .NET, `PublishedSchema` opens them.
   with a `message`, instead of reporting the same thing again.
 - The error report's `code` can be `unknown-handle`, `unknown-item` or
   `engine-crashed`, which only the MCP server returns.
-- New documents: the results of the MCP server's tools, `mcp-*.schema.json`.
+- New documents: the diff report of `dumpminer diff`, and the results of the MCP
+  server's tools, `mcp-*.schema.json`.
 
 ### 0.1
 

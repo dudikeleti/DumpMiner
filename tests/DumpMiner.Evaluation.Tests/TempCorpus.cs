@@ -19,6 +19,24 @@ internal sealed class TempCorpus : IDisposable
         return new CorpusCase(directory, labels);
     }
 
+    public SeriesCase AddSeries(SeriesLabels labels)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(Root, labels.Case)).FullName;
+        foreach (StepLabel step in labels.AfterFix is { } afterFix ? [.. labels.Steps, afterFix] : labels.Steps)
+        {
+            File.WriteAllBytes(Path.Combine(directory, step.File), new byte[16]);
+        }
+
+        File.WriteAllText(Path.Combine(directory, LabelledCorpus.SeriesLabelsFileName), JsonSerializer.Serialize(labels, EvaluationJsonContext.Default.SeriesLabels));
+        return new SeriesCase(directory, labels);
+    }
+
+    public void WriteSeriesLabels(string caseFolder, string json)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(Root, caseFolder)).FullName;
+        File.WriteAllText(Path.Combine(directory, LabelledCorpus.SeriesLabelsFileName), json);
+    }
+
     public void WriteLabels(string caseFolder, string json)
     {
         string directory = Directory.CreateDirectory(Path.Combine(Root, caseFolder)).FullName;
