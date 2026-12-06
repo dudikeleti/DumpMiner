@@ -6,9 +6,9 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Privacy;
 
 namespace DumpMiner.AI;
 
@@ -23,7 +23,7 @@ namespace DumpMiner.AI;
 /// for them, anything that looks like an absolute path in other text becomes <c>&lt;path&gt;</c>, and exception
 /// messages, including those of failed rules, are withheld. An evidence kind without a projection is sent as its title.
 /// </remarks>
-internal sealed partial class GroundingContext
+internal sealed class GroundingContext
 {
     /// <summary>Innermost frames sent per stack; enough to show where a thread is and what called it.</summary>
     internal const int FramesPerStack = 12;
@@ -174,7 +174,7 @@ internal sealed partial class GroundingContext
         };
         if (!request.IncludePaths)
         {
-            ScrubPaths(root);
+            Redaction.RemovePaths(root);
         }
 
         return new GroundingContext(root.ToJsonString(Compact), items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames);
@@ -205,57 +205,6 @@ internal sealed partial class GroundingContext
         })]),
     };
 
-    private static void ScrubPaths(JsonNode? node)
-    {
-        switch (node)
-        {
-            case JsonObject obj:
-                foreach (string key in obj.Select(p => p.Key).ToList())
-                {
-                    if (obj[key] is JsonValue value && value.TryGetValue(out string? text))
-                    {
-                        obj[key] = WithoutPaths(text);
-                    }
-                    else
-                    {
-                        ScrubPaths(obj[key]);
-                    }
-                }
-
-                break;
-            case JsonArray array:
-                for (int i = 0; i < array.Count; i++)
-                {
-                    if (array[i] is JsonValue value && value.TryGetValue(out string? text))
-                    {
-                        array[i] = WithoutPaths(text);
-                    }
-                    else
-                    {
-                        ScrubPaths(array[i]);
-                    }
-                }
-
-                break;
-        }
-    }
-
-    /// <summary>Replaces absolute paths, which can hold user and machine names, with a placeholder.</summary>
-    internal static string WithoutPaths(string text)
-    {
-        string scrubbed = AbsolutePath().Replace(text, "<path>");
-        return Home is { } home ? scrubbed.Replace(home, "<path>", StringComparison.OrdinalIgnoreCase) : scrubbed;
-    }
-
-    // Whatever the patterns miss, the user's home directory is never sent.
-    private static readonly string? Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('/', '\\') is { Length: > 3 } home ? home : null;
-
-    // A Windows path (drive or UNC) runs to the next character that a path cannot hold, spaces included, so a user
-    // name with a space is never cut in half. A Unix path needs two segments ("/home/x"), so "and/or" and URLs stay
-    // as they are, and it goes on past a space when the next word continues it ("/home/Jane Doe/x").
-    [GeneratedRegex(@"(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|(?<![\w:/])//(?=[^\s/]+/))[^:*?""<>|\r\n]*|\bfile:/+[^\s""'<>|]*|(?<![\w.~/\\])(?:~[\w.-]*)?/(?:[^\s/""'<>|]+/)+[^\s""'<>|]*(?: +[^\s/""'<>|]+/[^\s""'<>|]*)*")]
-    private static partial Regex AbsolutePath();
-
     private sealed record Item(JsonObject Node, IReadOnlyList<string> References);
 
     /// <summary>Projects the parts that need a decision per value, and counts what it leaves out.</summary>
@@ -274,8 +223,7 @@ internal sealed partial class GroundingContext
             }
 
             WithheldMessages++;
-            int end = message.IndexOf(": ", StringComparison.Ordinal);
-            return end < 0 ? "(message withheld)" : $"{message[..end]}: (message withheld)";
+            return Redaction.WithoutExceptionMessage(message);
         }
 
         public JsonObject ThreadGroup(ThreadGroupEvidence evidence)
