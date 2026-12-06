@@ -229,7 +229,7 @@ public sealed partial record Subject
         return new() { Kind = kind, Id = id };
     }
 
-    [GeneratedRegex(@"^(.+)\+<([^<>]+)>d__\d+\.MoveNext$")]
+    [GeneratedRegex(@"^(.+)\+<([^<>]+)>d__\d+(?:<.+>)?\.MoveNext$")]
     private static partial Regex StateMachineMoveNext();
 }
 

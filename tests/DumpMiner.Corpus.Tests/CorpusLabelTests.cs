@@ -20,6 +20,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
+        "unobserved-task-exception",
     ];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -426,10 +427,69 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "unobserved-task-exception":
+                {
+                    // The kept sends: faulted, with the labelled exception, and not observed.
+                    var kept = TaskFaults(dump.StaticObject(facts["keptIn"]!.GetValue<string>()));
+                    Assert.Equal(facts["keptFaulted"]!.GetValue<int>(), kept.Count);
+                    Assert.All(kept, f => Assert.Equal((true, false, facts["exceptionType"]!.GetValue<string>()), (f.Faulted, f.Handled, f.ExceptionType)));
+                    Assert.Equal(facts["keptFaulted"]!.GetValue<int>() + facts["droppedFaulted"]!.GetValue<int>(), dump.AsyncStateMachines(facts["faultedMethod"]!.GetValue<string>()).Count());
+                    break;
+                }
+
+            case "observed-task-failures":
+                {
+                    var attempts = TaskFaults(dump.StaticObject(facts["attemptsIn"]!.GetValue<string>()));
+                    Assert.Equal(facts["observedFaulted"]!.GetValue<int>(), attempts.Count(f => f is { Faulted: true, Handled: true }));
+                    Assert.Equal(facts["canceled"]!.GetValue<int>(), attempts.Count(f => f is { Faulted: false, ExceptionType: null }));
+                    Assert.DoesNotContain(attempts, f => f is { Faulted: true, Handled: false });
+
+                    // The near misses: pending WhenAll tasks keep faulted tasks whose exceptions nothing has observed yet. One
+                    // keeps its single faulted task, one keeps its two faulted tasks in a list, and the one with results
+                    // keeps every task it waits for in an array.
+                    (bool, bool, string?) refused = (true, false, typeof(InvalidOperationException).FullName);
+                    ClrObject batch = dump.StaticObject(facts["pendingBatch"]!.GetValue<string>());
+                    ClrObject retries = dump.StaticObject(facts["pendingRetries"]!.GetValue<string>());
+                    ClrObject counts = dump.StaticObject(facts["pendingCounts"]!.GetValue<string>());
+                    Assert.All([batch, retries, counts], b => Assert.Equal(0, b.ReadField<int>("m_stateFlags") & 0x1600000));
+                    Assert.Equal(refused, TaskFault(batch.ReadObjectField("m_stateObject")));
+                    Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField("m_stateObject")));
+                    ClrArray waited = counts.ReadObjectField("m_tasks").AsArray();
+                    Assert.Equal([refused, (false, false, null)], Enumerable.Range(0, waited.Length).Select(i => TaskFault(waited.GetObjectValue(i))));
+                    Assert.Equal(4, facts["heldByPendingBatches"]!.GetValue<int>());
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
+    }
+
+    /// <summary>The state of each task in a <c>List&lt;Task&gt;</c>, as <see cref="TaskFault"/> reads it.</summary>
+    private static List<(bool Faulted, bool Handled, string? ExceptionType)> TaskFaults(ClrObject tasks)
+    {
+        ClrArray items = tasks.ReadObjectField("_items").AsArray();
+        return [.. Enumerable.Range(0, tasks.ReadField<int>("_size")).Select(i => TaskFault(items.GetObjectValue(i)))];
+    }
+
+    /// <summary>
+    /// Whether a task faulted, whether its exception holder is marked handled, and the type of the first exception it holds
+    /// (null when it holds none, as for a canceled task).
+    /// </summary>
+    private static (bool Faulted, bool Handled, string? ExceptionType) TaskFault(ClrObject task)
+    {
+        bool faulted = (task.ReadField<int>("m_stateFlags") & 0x200000) != 0;
+        ClrObject properties = task.ReadObjectField("m_contingentProperties");
+        ClrObject holder = properties.IsNull ? default : properties.ReadObjectField("m_exceptionsHolder");
+        if (holder.IsNull)
+        {
+            return (faulted, false, null);
+        }
+
+        ClrObject exceptions = holder.ReadObjectField("m_faultExceptions");
+        string? type = exceptions.IsNull ? null : exceptions.ReadObjectField("_items").AsArray().GetObjectValue(0).ReadObjectField("_exception").Type?.Name;
+        return (faulted, holder.ReadField<bool>("m_isHandled"), type);
     }
 
     /// <summary>
