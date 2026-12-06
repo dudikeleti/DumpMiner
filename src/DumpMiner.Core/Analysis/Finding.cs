@@ -76,7 +76,7 @@ public enum NotCheckedReason
 
     /// <summary>
     /// The thread's <c>Thread</c> object, which holds its synchronization context, was not found, or its fields are not
-    /// the ones DumpMiner reads.
+    /// the ones DumpMiner reads or cannot be read.
     /// </summary>
     SynchronizationContextNotFound,
 
@@ -88,7 +88,8 @@ public enum NotCheckedReason
 
     /// <summary>
     /// The thread's stack does not show the task it waits for together with the waiter that <c>Task.Wait</c> or
-    /// <c>Task.WaitAll</c> registers on it, as while the wait still spins. A dump taken a moment later can decide.
+    /// <c>Task.WaitAll</c> registers on it, as while <c>Task.Wait</c> still spins before it registers the waiter. A dump
+    /// taken a moment later can decide.
     /// </summary>
     WaiterNotOnStack,
 

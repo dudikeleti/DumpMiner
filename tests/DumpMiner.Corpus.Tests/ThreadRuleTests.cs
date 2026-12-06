@@ -259,11 +259,18 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void A_UI_thread_whose_waiter_is_not_found_is_reported_without_checking_for_a_deadlock(string id) =>
-        // Without the waiter types, the stack shows the task without its waiter, as while the wait still spins before it
-        // registers one.
+    public void A_UI_thread_whose_waiter_is_not_found_is_reported_without_checking_for_a_deadlock(string id)
+    {
+        // Without the waiter types, the stack shows the task without its waiter, as while Task.Wait still spins before
+        // it registers one. A thread without a synchronization context is not checked before the search gets that far.
+        if (CorpusCase.Load(id).Facts["deadlockCheck"]?.GetValue<string>() == "no-synchronization-context")
+        {
+            return;
+        }
+
         AssertNotCheckedWith(id, runtime => new SynchronizationContexts(runtime, runtime.EnumerateHandles(), FrozenSet<string>.Empty, TestContext.Current.CancellationToken),
             NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that the wait registers on the task");
+    }
 
     [Theory]
     [MemberData(nameof(Cases))]

@@ -948,7 +948,7 @@
                         },
                         {
                           "const": "synchronization-context-not-found",
-                          "description": "The thread's Thread object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads."
+                          "description": "The thread's Thread object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads or cannot be read."
                         },
                         {
                           "const": "no-synchronization-context",
@@ -956,7 +956,7 @@
                         },
                         {
                           "const": "waiter-not-on-stack",
-                          "description": "The thread's stack does not show the task it waits for together with the waiter that Task.Wait or Task.WaitAll registers on it, as while the wait still spins. A dump taken a moment later can decide."
+                          "description": "The thread's stack does not show the task it waits for together with the waiter that Task.Wait or Task.WaitAll registers on it, as while Task.Wait still spins before it registers the waiter. A dump taken a moment later can decide."
                         },
                         {
                           "const": "unsupported-synchronization-context",

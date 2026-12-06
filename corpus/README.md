@@ -61,8 +61,9 @@ evaluation counts it as a false positive.
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
 checked a dump of its own, except two that no process shows on demand: a
 `Thread` object that is not found, and a wait caught while it still spins. Tests
-make those happen on every UI dump by hiding the handles that lead to the
-`Thread` objects, or the waiters that the waits register.
+make those happen on the UI dumps by hiding the handles that lead to the
+`Thread` objects, or the waiters that the waits register (except on
+`winforms-no-context`, whose missing context decides first).
 
 Each scenario other than the UI ones runs once per target framework of the
 generator (currently .NET 10 and .NET 11), so every problem is captured on each

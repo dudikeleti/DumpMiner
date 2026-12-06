@@ -23,12 +23,12 @@ internal enum ContinuationSearch
     /// <summary>The thread has no synchronization context, so there is no queue to read.</summary>
     NoContext,
 
-    /// <summary>The thread's <c>Thread</c> object was not found, or its fields are not the expected ones.</summary>
+    /// <summary>The thread's <c>Thread</c> object was not found, its fields are not the expected ones, or one cannot be read.</summary>
     ContextNotFound,
 
     /// <summary>
-    /// The stack does not show the task the thread waits for together with its waiter, as while <c>Task.Wait</c> or
-    /// <c>Task.WaitAll</c> still spins before it registers the waiter.
+    /// The stack does not show the task the thread waits for together with its waiter, as while <c>Task.Wait</c> still
+    /// spins before it registers the waiter.
     /// </summary>
     TaskNotFound,
 
@@ -177,7 +177,8 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The tasks the thread waits for: incomplete tasks that its stack, from the blocking call to the end of the calling
-    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations.
+    /// frame, refers to, directly or through an array or list of tasks, together with the waiter that <c>Task.Wait</c>
+    /// or <c>Task.WaitAll</c> added to their continuations.
     /// </summary>
     internal HashSet<ulong>? WaitedTasks(ThreadActivity activity)
     {
@@ -485,7 +486,7 @@ internal sealed class SynchronizationContexts
     {
         if (type.GetFieldByName("_synchronizationContext") is { IsObjectReference: true } contextField)
         {
-            return Read(thread, contextField) switch
+            return ReadReference(thread, contextField) switch
             {
                 { IsNull: true } => [],
                 { IsValid: true } context => [new(thread, null), new(context, contextField.Name)],
@@ -494,7 +495,7 @@ internal sealed class SynchronizationContexts
         }
 
         if (type.GetFieldByName("m_ExecutionContext") is not { IsObjectReference: true } executionContextField ||
-            Read(thread, executionContextField) is not { } executionContext)
+            ReadReference(thread, executionContextField) is not { } executionContext)
         {
             return null;
         }
@@ -509,7 +510,7 @@ internal sealed class SynchronizationContexts
             return null;
         }
 
-        return Read(executionContext, frameworkField) switch
+        return ReadReference(executionContext, frameworkField) switch
         {
             { IsNull: true } => [],
             { IsValid: true } context => [new(thread, null), new(executionContext, executionContextField.Name), new(context, frameworkField.Name)],
@@ -521,7 +522,7 @@ internal sealed class SynchronizationContexts
     /// The object a reference field refers to, unlike <see cref="ClrObject.TryReadObjectField"/> telling a null
     /// reference, an object at address 0, from one that cannot be read, null.
     /// </summary>
-    private ClrObject? Read(ClrObject obj, ClrInstanceField field) =>
+    private ClrObject? ReadReference(ClrObject obj, ClrInstanceField field) =>
         _runtime.DataTarget.DataReader.ReadPointer(field.GetAddress(obj.Address), out ulong value) ? _runtime.Heap.GetObject(value) : null;
 
     /// <summary>
