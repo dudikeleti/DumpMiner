@@ -18,9 +18,10 @@ supersedes it and links back.
 | [0009](0009-desktop-app-and-ux-principles.md) | A desktop app as the primary interface, and its UX principles | Accepted |
 | [0010](0010-labelled-dump-corpus.md) | A generated, labelled dump corpus is the basis for testing and accuracy | Accepted |
 | [0011](0011-verify-dac-by-build-identity.md) | Verify the DAC by runtime build identity, not by version | Accepted |
-| [0012](0012-analysis-report-contract.md) | The analysis report is a versioned JSON contract | Accepted |
+| [0012](0012-analysis-report-contract.md) | The analysis report is a versioned JSON contract | Accepted; versioning superseded by 0015 |
 | [0013](0013-download-dacs-into-a-verified-cache.md) | Download DACs from symbol servers into a verified cache | Accepted |
 | [0014](0014-rule-out-only-what-the-dump-holds.md) | A rule rules out a problem only when the dump holds what it reads | Accepted |
+| [0015](0015-contract-1-0.md) | Version 1.0 of the JSON contract, and how it may change | Accepted |
 | [0016](0016-one-engine-process-per-dump.md) | Front ends analyse each dump in its own engine process | Proposed |
 | [0017](0017-desktop-shell-tauri-with-dotnet-host.md) | The desktop app is a Tauri shell over a .NET host | Accepted |
 
