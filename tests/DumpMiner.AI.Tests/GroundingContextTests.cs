@@ -116,7 +116,7 @@ public sealed class GroundingContextTests
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
             "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "os", "osThreadId", "outcome",
             "owner", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
-            "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "type", "unit", "value", "verdict",
+            "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "type", "unhandled", "unit", "value", "verdict",
             "version", "waiters",
         ];
         AnalysisReport sample = SampleReport.Create();

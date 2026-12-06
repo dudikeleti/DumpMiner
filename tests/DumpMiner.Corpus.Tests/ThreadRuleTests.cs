@@ -263,6 +263,39 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_runtime_marks_only_the_exception_of_a_crash_unhandled(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IReadOnlyDictionary<ulong, DispatchedException>? exceptions = ExceptionTracker.TryRead(dump.Runtime);
+        if (corpusCase.IsNetFramework || corpusCase.RuntimeMajorVersion < 11)
+        {
+            Assert.Null(exceptions);
+            return;
+        }
+
+        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash";
+        Assert.NotNull(exceptions);
+        Assert.Equal(crash ? 1 : 0, exceptions.Values.Count(e => e.Unhandled));
+        if (crash)
+        {
+            DispatchedException marked = exceptions.Values.Single(e => e.Unhandled);
+            AnalysisReport report = Analyze(corpusCase);
+            Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
+            Assert.Equal(Confidence.High, finding.Confidence);
+            List<Evidence> cited = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            CrashEvidence crashEvidence = Assert.Single(cited.OfType<CrashEvidence>());
+            Assert.True(crashEvidence.Unhandled);
+
+            // A null dereference raises an access violation; a throw statement raises the runtime's managed exception code.
+            bool nullDereference = corpusCase.Facts["exceptionType"]!.GetValue<string>() == "System.NullReferenceException";
+            Assert.Equal(nullDereference ? "0xc0000005" : "0xe0434352", crashEvidence.ExceptionCode);
+            Assert.Equal(Hex.Address(marked.Object), Assert.Single(cited.OfType<ExceptionEvidence>()).Exception.Address);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Without_stack_roots_the_stack_memory_names_the_locks_the_roots_name(string id)
     {
         // ClrMD can leave out a frame's stack roots, and the stack memory then stands in for them: it must name the

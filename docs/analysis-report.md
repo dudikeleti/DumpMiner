@@ -109,7 +109,7 @@ the title.
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps. |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
-| `crash` | What the dump file records about the crash it was written for: the OS thread, and the signal of an ELF core or the exception code of a minidump. |
+| `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, and `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11). |
 
 ## Rule outcomes
 
