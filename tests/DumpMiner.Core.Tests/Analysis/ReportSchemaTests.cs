@@ -25,6 +25,12 @@ public sealed class ReportSchemaTests
         SchemaSnapshot.AssertMatches(generated, PublishedFile(schema));
     }
 
+    [Fact]
+    public void A_heap_reason_is_spelled_the_same_for_a_finding_and_a_rule()
+    {
+        Assert.Equal(AnalysisJsonContext.Wire(OutcomeReason.HeapNotInDump), AnalysisJsonContext.Wire(NotCheckedReason.HeapNotInDump));
+    }
+
     [Theory]
     [MemberData(nameof(Schemas))]
     public void Embedded_schema_is_the_published_file(string name)

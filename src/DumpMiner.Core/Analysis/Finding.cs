@@ -41,6 +41,53 @@ public sealed record Finding
 
     /// <summary>Evidence that supports the finding.</summary>
     public required IReadOnlyList<string> EvidenceIds { get; init; }
+
+    /// <summary>
+    /// Problems the finding could also be that the rule did not check, and why. A UI thread blocked on a task, for
+    /// example, is also a deadlock when the task needs a callback queued to that thread, which only the heap shows. An
+    /// empty list means the rule names no such problem; it does not rule any other problem out.
+    /// </summary>
+    public required IReadOnlyList<NotCheckedProblem> NotChecked { get; init; }
+}
+
+/// <summary>A problem a finding could also be, which its rule did not check.</summary>
+public sealed record NotCheckedProblem
+{
+    /// <summary>The problem, named as a finding's own problem is, such as <c>deadlock</c>.</summary>
+    public required string Problem
+    {
+        get;
+        init => field = RuleDescriptor.KebabCase().IsMatch(value) ? value : throw new ArgumentException($"'{value}' is not a kebab-case problem name.", nameof(value));
+    }
+
+    /// <summary>Why the rule did not check it.</summary>
+    public required NotCheckedReason ReasonCode { get; init; }
+}
+
+/// <summary>Why a rule did not check a problem a finding could also be.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<NotCheckedReason>))]
+public enum NotCheckedReason
+{
+    /// <summary>
+    /// The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's
+    /// <c>heap-not-in-dump</c>: a new dump that includes the heap can decide.
+    /// </summary>
+    HeapNotInDump,
+
+    /// <summary>The thread's synchronization context was not found.</summary>
+    SynchronizationContextNotFound,
+
+    /// <summary>
+    /// The thread's stack does not show the task it waits for together with the waiter <c>Task.Wait</c> registers on
+    /// it, as while <c>Task.Wait</c> still spins. A dump taken a moment later can decide.
+    /// </summary>
+    WaiterNotOnStack,
+
+    /// <summary>DumpMiner does not read the queue of the thread's kind of synchronization context.</summary>
+    UnsupportedSynchronizationContext,
+
+    /// <summary>What the check must read is larger than DumpMiner reads.</summary>
+    SearchLimit,
 }
 
 /// <summary>The part a finding plays in the story of a failure.</summary>

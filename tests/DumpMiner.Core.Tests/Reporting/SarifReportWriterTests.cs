@@ -36,6 +36,15 @@ public sealed class SarifReportWriterTests
         Assert.Equal(("F1", "cause", "high"), (result["properties"]!["findingId"]!.GetValue<string>(), result["properties"]!["role"]!.GetValue<string>(), result["properties"]!["confidence"]!.GetValue<string>()));
         Assert.Equal("object", result["properties"]!["subjects"]![3]!["kind"]!.GetValue<string>());
         Assert.Equal("Shop.Ledger.Transfer", result["stacks"]![0]!["frames"]![2]!["location"]!["logicalLocations"]![0]!["fullyQualifiedName"]!.GetValue<string>());
+        Assert.Empty(result["properties"]!["notChecked"]!.AsArray());
+    }
+
+    [Fact]
+    public void Finding_keeps_the_problems_its_rule_did_not_check()
+    {
+        JsonNode notChecked = Write(SampleReport.Create())["runs"]![0]!["results"]![1]!["properties"]!["notChecked"]![0]!;
+
+        Assert.Equal(("memory-leak", "search-limit"), (notChecked["problem"]!.GetValue<string>(), notChecked["reasonCode"]!.GetValue<string>()));
     }
 
     [Fact]

@@ -37,9 +37,9 @@ The JSON report is described in [The analysis report](analysis-report.md). The
 SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
 not-applicable and inconclusive rules are `pass`, `notApplicable` and `open`
 results; and rules that failed, were skipped or were cancelled are tool
-notifications. The role, confidence and subjects of a finding are in its
-`properties`, and so is the `reasonCode` of a rule that was skipped or
-inconclusive.
+notifications. The role, confidence, subjects and `notChecked` of a finding
+are in its `properties`, and so is the `reasonCode` of a rule that was skipped
+or inconclusive.
 
 Ctrl+C cancels the analysis. The report is still written: the rules that did not
 finish are marked `cancelled`, and the exit code is 1. If the dump is still being

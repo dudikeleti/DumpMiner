@@ -48,5 +48,5 @@ public sealed partial record RuleDescriptor
     private static partial Regex RuleId();
 
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
-    private static partial Regex KebabCase();
+    internal static partial Regex KebabCase();
 }
