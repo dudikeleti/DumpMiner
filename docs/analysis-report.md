@@ -93,10 +93,13 @@ Three independent scales describe a finding:
 | `severity` | `critical`, `high`, `medium`, `low`, `info` | How much harm the problem does. |
 | `confidence` | `high`, `medium`, `low` | How strongly the evidence supports it. `high` means the evidence proves it, such as a cycle in the lock wait-for graph. `medium` means strong indicators with at least one alternative not excluded. `low` is a heuristic match. |
 
-`message.text` is the finding as a sentence, rendered from the rule's template.
-`message.arguments` are the values inserted into the template, each with the
-evidence that shows it, so a viewer can make every noun in the sentence open its
-evidence.
+`message.text` is the finding as a sentence, rendered from `message.template`,
+one of the rule's templates (`messageTemplates` in the rule catalog). In the
+template, `{0}`, `{1}`, ... stand for `message.arguments` in order, and `{{` and
+`}}` for literal braces. Each argument is a value with the evidence that shows
+it, so a viewer can split the text by the template and make every noun in the
+sentence open its evidence. A rule whose wording depends on what it found uses
+another template for it, never a longer argument.
 
 `subjects` name what the finding is about in a form a program can compare:
 
@@ -241,6 +244,9 @@ version. In .NET, `PublishedSchema` opens them.
   its version.
 - Each enum is open or closed, and the schemas mark open ones with
   `x-dumpminer-open`.
+- Each finding gives `message.template`, the template its text was rendered
+  from. The rule catalog lists every template of a rule in `messageTemplates`,
+  which replaces `messageTemplate`.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.

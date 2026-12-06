@@ -166,7 +166,14 @@ public sealed record FindingMessage
     /// <summary>The rendered sentence.</summary>
     public required string Text { get; init; }
 
-    /// <summary>The values inserted into the rule's message template, in template order.</summary>
+    /// <summary>
+    /// The template the text was rendered from, one of the rule's message templates: <c>{0}</c>, <c>{1}</c>, ... stand
+    /// for the arguments in order, and <c>{{</c> and <c>}}</c> for literal braces. A viewer finds where each argument
+    /// sits in the text from it.
+    /// </summary>
+    public required string Template { get; init; }
+
+    /// <summary>The values inserted into the template, in argument order.</summary>
     public required IReadOnlyList<MessageArgument> Arguments { get; init; }
 }
 

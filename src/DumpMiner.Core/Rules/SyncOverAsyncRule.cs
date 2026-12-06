@@ -36,7 +36,20 @@ internal sealed class SyncOverAsyncRule : IRule
             + "has no timeout or cancellation token, says it is a deadlock. Any other thread that blocks on a task, "
             + "such as the main thread of a console app, is not reported.",
         MessageFormat = CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}."),
+        OtherMessageFormats = [Deadlock, DeadlockUnlessTimedOut, CanEndOtherwise, QueueNotChecked],
     };
+
+    private static readonly CompositeFormat Deadlock =
+        CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}, which must run a callback queued to it before the task can complete: a deadlock.");
+
+    private static readonly CompositeFormat DeadlockUnlessTimedOut =
+        CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled.");
+
+    private static readonly CompositeFormat CanEndOtherwise =
+        CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}; the task it waits for can also complete through another task, a timeout or a cancellation.");
+
+    private static readonly CompositeFormat QueueNotChecked =
+        CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}; whether the task waits for a callback queued to this thread was not checked, because {2}.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -127,24 +140,26 @@ internal sealed class SyncOverAsyncRule : IRule
             (_, ContinuationSearch.Found or ContinuationSearch.NotQueued or ContinuationSearch.CanEndOtherwise) => null,
             _ => throw new UnreachableException(),
         };
-        string where = notChecked is { Text: var reason }
-            ? $"{thread}; whether the task waits for a callback queued to this thread was not checked, because {reason}"
-            : search?.Outcome == ContinuationSearch.CanEndOtherwise ? $"{thread}; the task it waits for can also complete through another task, a timeout or a cancellation"
-            : chainId is null ? thread
-            : deadlock ? $"{thread}, which must run a callback queued to it before the task can complete: a deadlock"
-            : $"{thread}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled";
+        CompositeFormat? message = notChecked is not null ? QueueNotChecked
+            : search?.Outcome == ContinuationSearch.CanEndOtherwise ? CanEndOtherwise
+            : chainId is null ? null
+            : deadlock ? Deadlock
+            : DeadlockUnlessTimedOut;
+        MessageArgument[] arguments =
+        [
+            new MessageArgument { Text = method, EvidenceId = stackId },
+            new MessageArgument { Text = thread, EvidenceId = chainId ?? stackId },
+            .. notChecked is { Text: var reason } ? [new MessageArgument { Text = reason }] : Array.Empty<MessageArgument>(),
+        ];
         return context.CreateFinding(
             FindingRole.Cause,
             deadlock ? Severity.Critical : Severity.High,
             Confidence.High,
-            arguments:
-            [
-                new MessageArgument { Text = method, EvidenceId = stackId },
-                new MessageArgument { Text = where, EvidenceId = chainId ?? stackId },
-            ],
+            arguments,
             subjects: [Subject.Method(method), Subject.Thread(activity.Thread.ManagedThreadId)],
             evidenceIds: [.. new[] { stackId, chainId }.OfType<string>()],
-            notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : []);
+            notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : [],
+            messageFormat: message);
     }
 
     private static bool RunsMessageLoop(ThreadActivity activity) =>

@@ -43,6 +43,7 @@ internal static class SampleReport
                 Message = new FindingMessage
                 {
                     Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+                    Template = "Threads {0} are deadlocked on two {1} locks.",
                     Arguments = [new() { Text = "4 and 5", EvidenceId = "E1" }, new() { Text = "Shop.Account", EvidenceId = "E2" }],
                 },
                 Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer")],
@@ -57,7 +58,7 @@ internal static class SampleReport
                 Role = FindingRole.Contributing,
                 Severity = Severity.Medium,
                 Confidence = Confidence.Low,
-                Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
+                Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Template = "{0} holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
                 Subjects = [Subject.Field("Shop.Cache.Items"), Subject.Module("Shop.dll")],
                 EvidenceIds = ["E3", "E4", "E5", "E6"],
                 NotChecked = [new NotCheckedProblem { Problem = "memory-leak", ReasonCode = NotCheckedReason.SearchLimit }],

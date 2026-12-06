@@ -359,7 +359,34 @@ public sealed class AnalysisRunnerTests
         Analyze([rule]);
 
         Assert.Equal("Problem with thread 4.", created!.Message.Text);
+        Assert.Equal("Problem with {0}.", created.Message.Template);
         Assert.Equal(("DM0001", "fake-problem"), (created.RuleId, created.Problem));
+    }
+
+    [Fact]
+    public void A_finding_can_use_another_template_its_rule_declares_and_says_which()
+    {
+        CompositeFormat declared = CompositeFormat.Parse("{0} waits for {1}.");
+        Finding? created = null;
+        var rule = new FakeRule(
+            "DM0001",
+            RuleCost.Stacks,
+            (context, _) =>
+            {
+                MessageArgument[] two = [new() { Text = "Thread 4" }, new() { Text = "lock {x}" }];
+                Assert.Throws<ArgumentException>(() => context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, two, [], [], messageFormat: CompositeFormat.Parse("{0} is {1}.")));
+                Assert.Throws<ArgumentException>(() => context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, [two[0]], [], [], messageFormat: declared));
+                created = context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, two, [], [], messageFormat: CompositeFormat.Parse(declared.Format));
+                return new Detected([created]);
+            },
+            otherMessageFormats: [declared]);
+
+        AnalysisReport report = Analyze([rule]);
+
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules).Outcome);
+        Assert.Equal("Thread 4 waits for lock {x}.", created!.Message.Text);
+        Assert.Equal("{0} waits for {1}.", created.Message.Template);
+        Assert.Equal(["Problem with {0}.", "{0} waits for {1}."], RuleCatalog.Create([rule.Descriptor]).Rules[0].MessageTemplates);
     }
 
     [Theory]

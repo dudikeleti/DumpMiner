@@ -27,7 +27,7 @@ public sealed record RuleCatalog
                 Cost = r.Cost,
                 HeapAccess = r.HeapAccess,
                 Description = r.Description,
-                MessageTemplate = r.MessageFormat.Format,
+                MessageTemplates = [.. r.MessageFormats.Select(f => f.Format)],
                 HelpUri = r.HelpUri,
             })],
         };
@@ -56,10 +56,10 @@ public sealed record RuleInfo
     public required string Description { get; init; }
 
     /// <summary>
-    /// Template of the finding sentence. <c>{0}</c>, <c>{1}</c>, ... stand for the finding's message arguments,
-    /// in order.
+    /// Templates of the finding sentence, the main one first; a finding names the one it used. <c>{0}</c>,
+    /// <c>{1}</c>, ... stand for the finding's message arguments, in order.
     /// </summary>
-    public required string MessageTemplate { get; init; }
+    public required IReadOnlyList<string> MessageTemplates { get; init; }
 
     /// <summary>Documentation of the rule.</summary>
     public required Uri HelpUri { get; init; }
