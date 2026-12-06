@@ -12,6 +12,7 @@ dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew 
 dumpminer explain crash.dmp                 # a language model explains the report
 dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
+dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -164,6 +165,24 @@ report, when the heap was measured but another runtime in the dump could not be
 opened. A heap too large to index, or a temporary folder without room for the
 reference graph, fails with `resource-limit` and exit code 2.
 
+### `whatif <dump> --cut <cut>`
+
+Shows what the garbage collector would free if some references were gone, and
+what would keep the rest alive. See [What if](whatif-report.md).
+
+| Option | Meaning |
+|---|---|
+| `--cut <cut>` | References to remove: `root:<name>`, `field:<Type>.<field>` or `owner:<signature>`. Required; repeat to remove several together. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`whatif-report.schema.json`](../schemas/0.2/whatif-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many freed types and owners; 0 lists all. Default: 50. |
+| `--min-bytes <n>` | List only freed types and owners of at least this many bytes. Default: 1048576. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. A cut that matches no reference in the dump fails with
+`invalid-arguments` and exit code 2.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -240,7 +259,7 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`retained-report`, `whatif-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
 
@@ -249,7 +268,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -286,7 +305,7 @@ program that expects JSON always gets it:
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
-| `resource-limit` | `retained` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
+| `resource-limit` | `retained` or `whatif` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
 | `unknown-handle`, `unknown-item`, `engine-crashed` | Only in the results of the MCP server; see [Serving AI agents over MCP](mcp.md#results). |
