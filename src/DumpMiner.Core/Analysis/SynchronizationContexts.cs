@@ -29,8 +29,8 @@ internal enum ContinuationSearch
     TaskNotFound,
 
     /// <summary>
-    /// The task the thread waits for can complete without the thread: another task, a timeout or a cancellation can
-    /// complete it, as for <c>WaitAny</c> and <c>WaitAsync</c>.
+    /// The task the thread waits for can complete without the task it continues: another task, a timeout or a
+    /// cancellation can complete it, as for <c>WaitAny</c> and <c>WaitAsync</c>.
     /// </summary>
     CanEndOtherwise,
 
@@ -61,10 +61,12 @@ internal sealed class SynchronizationContexts
     private const int MaxVisited = 4096;
     private const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
 
-    // RanToCompletion, Faulted and Canceled in Task.m_stateFlags.
+    // Started, and RanToCompletion, Faulted and Canceled, in Task.m_stateFlags.
+    private const int Started = 0x10000;
     private const int CompletedStates = 0x1000000 | 0x200000 | 0x400000;
 
-    // Callbacks that the task library posts to a context, kept in static fields; on .NET Framework, static methods.
+    // Callbacks that the task library posts to a context, kept in static fields. Some are static methods, whose
+    // delegates have no target to tell them by.
     private static readonly (string Type, string Field)[] PostedCallbacks =
     [
         ("System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation", "s_postCallback"),
@@ -509,14 +511,16 @@ internal sealed class SynchronizationContexts
     /// <summary>
     /// Whether a task can complete without the task whose continuation it is: the promises of <c>WhenAny</c> and
     /// <c>WaitAny</c>, which any of several tasks completes, the promise of <c>WaitAsync</c>, which a timeout or a
-    /// token ends, and a continuation that a cancellation token can cancel.
+    /// token ends, and a continuation that a cancellation token can cancel before it starts. Once started, a task
+    /// scheduled on the context runs there even when canceled.
     /// </summary>
     private static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
         task.Type?.Name is { } name &&
         (name.StartsWith("System.Threading.Tasks.Task+TwoTaskWhenAnyPromise<", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.TaskFactory+CompleteOnInvokePromise", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.Task+CancellationPromise<", StringComparison.Ordinal) ||
-            (Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_cancellationRegistration") is not null));
+            (task.TryReadField("m_stateFlags", out int state) && (state & Started) == 0 &&
+                Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_cancellationRegistration") is not null));
 
     private sealed record CallbackQueue(List<QueuedCallback> Callbacks, bool Complete);
 

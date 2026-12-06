@@ -201,16 +201,19 @@ internal sealed class LockTable
                 ? (int)(callerSp - start)
                 : 0;
             int pointerSize = _heap.Runtime.DataTarget.DataReader.PointerSize;
-            return OnlyHeldLock(stack, callerStart, pointerSize, value => NotHeldBy(activity, value) is { } c ? (c.Key, c.Owner is not null) : null) is { } value
-                ? NotHeldBy(activity, value)
+            return OnlyHeldLock(stack, callerStart, pointerSize, value => NotHeldBy(activity, value) is var (c, idle) ? (c.Key, c.Owner is not null, idle) : null) is { } value
+                ? NotHeldBy(activity, value)?.Candidate
                 : null;
         });
 
-    /// <summary>The lock <paramref name="value"/> refers to, unless the thread of <paramref name="activity"/> holds it.</summary>
-    private Candidate? NotHeldBy(ThreadActivity activity, ulong value) =>
+    /// <summary>
+    /// The lock <paramref name="value"/> refers to, unless the thread of <paramref name="activity"/> holds it, and
+    /// whether it is a <c>Lock</c> that no thread holds or waits for.
+    /// </summary>
+    private (Candidate Candidate, bool Idle)? NotHeldBy(ThreadActivity activity, ulong value) =>
         _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
         Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-            ? candidate
+            ? (candidate, obj.Type?.Name == LockTypeName && obj.TryReadField("_state", out uint state) && state == 0)
             : null;
 
     /// <summary>
@@ -219,11 +222,12 @@ internal sealed class LockTable
     /// belong to the calling frame and decide when any of them refers to a lock; there a second lock, held or not,
     /// leaves the answer open. The values before it belong to the blocking frames, which reuse the stack of the calls
     /// the calling frame made earlier, so they hold stale references to locks the thread used and released, such as
-    /// the lock inside a <c>ManualResetEventSlim</c> it waited on. There a free lock is skipped, and a second held lock
-    /// leaves the answer open. <paramref name="lockOf"/> gives the identity of the lock a value refers to and whether
-    /// another thread holds it, or null.
+    /// the lock inside a <c>ManualResetEventSlim</c> it waited on. There an idle lock, one that no thread holds or
+    /// waits for, is skipped, and any second lock leaves the answer open. <paramref name="lockOf"/> gives the identity
+    /// of the lock a value refers to, whether another thread holds it, and whether it is idle; or null.
     /// </summary>
-    internal static ulong? OnlyHeldLock(ReadOnlySpan<byte> stack, int callerStart, int pointerSize, Func<ulong, (ulong Lock, bool Held)?> lockOf)
+    internal static ulong? OnlyHeldLock(
+        ReadOnlySpan<byte> stack, int callerStart, int pointerSize, Func<ulong, (ulong Lock, bool Held, bool Idle)?> lockOf)
     {
         if (pointerSize is not (sizeof(uint) or sizeof(ulong)))
         {
@@ -231,29 +235,29 @@ internal sealed class LockTable
         }
 
         callerStart = Math.Clamp(callerStart, 0, stack.Length);
-        if (!RefersToLock(stack[callerStart..], pointerSize, lockOf, skipFree: false, out ulong? onlyHeld))
+        if (!RefersToLock(stack[callerStart..], pointerSize, lockOf, skipIdle: false, out ulong? onlyHeld))
         {
-            RefersToLock(stack[..callerStart], pointerSize, lockOf, skipFree: true, out onlyHeld);
+            RefersToLock(stack[..callerStart], pointerSize, lockOf, skipIdle: true, out onlyHeld);
         }
 
         return onlyHeld;
     }
 
     /// <summary>
-    /// Whether any pointer-sized value of <paramref name="stack"/> refers to a lock, free locks left out when
-    /// <paramref name="skipFree"/> is set; <paramref name="onlyHeld"/> is the first value that does, when they all refer
+    /// Whether any pointer-sized value of <paramref name="stack"/> refers to a lock, idle locks left out when
+    /// <paramref name="skipIdle"/> is set; <paramref name="onlyHeld"/> is the first value that does, when they all refer
     /// to the same lock and another thread holds it.
     /// </summary>
     private static bool RefersToLock(
-        ReadOnlySpan<byte> stack, int pointerSize, Func<ulong, (ulong Lock, bool Held)?> lockOf, bool skipFree, out ulong? onlyHeld)
+        ReadOnlySpan<byte> stack, int pointerSize, Func<ulong, (ulong Lock, bool Held, bool Idle)?> lockOf, bool skipIdle, out ulong? onlyHeld)
     {
         onlyHeld = null;
         ulong? first = null;
-        (ulong Lock, bool Held) firstLock = default;
+        (ulong Lock, bool Held, bool Idle) firstLock = default;
         for (; stack.Length >= pointerSize; stack = stack[pointerSize..])
         {
             ulong value = ThreadActivity.Word(stack, pointerSize);
-            if (lockOf(value) is not { } found || (skipFree && !found.Held))
+            if (lockOf(value) is not { } found || (skipIdle && found.Idle))
             {
                 continue;
             }

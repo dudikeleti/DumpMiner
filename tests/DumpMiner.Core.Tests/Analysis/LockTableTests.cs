@@ -61,13 +61,22 @@ public sealed class LockTableTests
     }
 
     [Fact]
-    public void A_free_lock_in_the_blocking_frames_is_a_stale_reference()
+    public void An_idle_lock_in_the_blocking_frames_is_a_stale_reference()
     {
-        // As in a .NET 11 deadlock dump, where the frames of Lock.TryEnterSlow also referred to the free lock of a
+        // As in a .NET 11 deadlock dump, where the frames of Lock.TryEnterSlow also referred to the idle lock of a
         // ManualResetEventSlim that the thread had waited on before.
         byte[] stack = [.. Slots(8, 0x10, 0x50, 0x30), .. Slots(8, 0x20)];
 
         Assert.Equal(0x10UL, LockTable.OnlyHeldLock(stack, 24, 8, Locks));
+    }
+
+    [Fact]
+    public void A_released_lock_with_waiters_in_the_blocking_frames_leaves_the_answer_open()
+    {
+        // The lock the thread waits for may have just been released; a stale held lock must not stand in for it.
+        byte[] stack = [.. Slots(8, 0x60, 0x40), .. Slots(8, 0x20)];
+
+        Assert.Null(LockTable.OnlyHeldLock(stack, 16, 8, Locks));
     }
 
     [Fact]
@@ -132,12 +141,14 @@ public sealed class LockTableTests
         Assert.Equal(0x10UL, LockTable.OnlyHeldLock(Slots(8, 0x20, 0x10), 64, 8, Locks));
     }
 
-    // 0x10 and 0x30 refer to held lock 1, 0x40 to held lock 2, 0x50 to free lock 3.
-    private static (ulong Lock, bool Held)? Locks(ulong value) => value switch
+    // 0x10 and 0x30 refer to held lock 1, 0x40 to held lock 2, 0x50 to idle lock 3, 0x60 to lock 4, which is free
+    // but has waiters.
+    private static (ulong Lock, bool Held, bool Idle)? Locks(ulong value) => value switch
     {
-        0x10 or 0x30 => (1, true),
-        0x40 => (2, true),
-        0x50 => (3, false),
+        0x10 or 0x30 => (1, true, false),
+        0x40 => (2, true, false),
+        0x50 => (3, false, true),
+        0x60 => (4, false, false),
         _ => null,
     };
 

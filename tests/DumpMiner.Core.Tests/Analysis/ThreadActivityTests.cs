@@ -196,6 +196,28 @@ public sealed class ThreadActivityTests
     }
 
     [Fact]
+    public void A_context_wait_that_calls_its_base_class_s_wait_is_skipped_whole()
+    {
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            new("Shell.TracingSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true),
+            Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "get_Result"),
+            App("Portfolio.View", "RefreshPrices"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 10), result);
+    }
+
+    [Fact]
     public void A_wait_reentered_inside_another_context_wait_is_classified_by_the_inner_one()
     {
         // A single-threaded apartment pumps messages while it waits, so code it runs can block again further up.

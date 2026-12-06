@@ -53,6 +53,8 @@ internal static class PortfolioView
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static decimal RefreshPrices(Task<decimal[]> quotes, Task refreshed)
     {
+        // Queued ahead of the continuation, so the dispatcher's queue must be followed past its first item.
+        SynchronizationContext.Current!.Post(static _ => { }, null);
         var bestPrice = PriceFeed.GetBestPriceAsync(quotes);
         Screen.BlockingOn = bestPrice;
 

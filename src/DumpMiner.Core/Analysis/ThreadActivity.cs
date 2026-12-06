@@ -162,7 +162,13 @@ internal sealed record ThreadActivity(
         {
             if (frames[i].WaitsForContext)
             {
+                // An override that calls a base class's override leaves both on the stack.
                 start = i + 1;
+                while (start < frames.Length && frames[start].WaitsForContext)
+                {
+                    start++;
+                }
+
                 break;
             }
         }
