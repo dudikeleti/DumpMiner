@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -31,7 +32,7 @@ public sealed class HeapRuleTests
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
         Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.All(report.Rules, run => Assert.Equal(report.Findings.Any(f => f.RuleId == run.RuleId) ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
-        AssertHeapMeasurements(corpusCase.Facts, report);
+        AssertHeapMeasurements(corpusCase, report);
     }
 
     [Theory]
@@ -115,8 +116,9 @@ public sealed class HeapRuleTests
 
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
     // numbers are checked against what each scenario built.
-    private static void AssertHeapMeasurements(JsonObject facts, AnalysisReport report)
+    private static void AssertHeapMeasurements(CorpusCase corpusCase, AnalysisReport report)
     {
+        JsonObject facts = corpusCase.Facts;
         double Counter(Finding finding, string name) =>
             finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == name).Value;
         Finding Single(string ruleId, string subject) =>
@@ -158,17 +160,9 @@ public sealed class HeapRuleTests
             Assert.Equal(Fact("documents"), Counter(fragmentation, "loh-holes"));
             Assert.Equal(Fact("documents"), Counter(fragmentation, "objects-between-holes"));
             Assert.True(Counter(fragmentation, "loh-free-bytes") >= Fact("uploadBytes"));
-            // Only that scenario pins its thumbnails. The runtime can pin objects of its own on the large object heap,
-            // as .NET Framework does, so elsewhere the count only has to fall short of one per thumbnail.
             double pinned = fragmentation.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().SingleOrDefault(c => c.Name == "pinned-objects-between-holes")?.Value ?? 0;
-            if (Has("heapHardLimit"))
-            {
-                Assert.Equal(Fact("documents"), pinned);
-            }
-            else
-            {
-                Assert.True(pinned < Fact("documents"), $"{pinned} pinned objects next to a hole");
-            }
+            long thumbnails = Has("heapHardLimit") ? Fact("documents") : 0;
+            Assert.InRange(pinned, thumbnails, thumbnails + RuntimeLargeObjectPins(corpusCase));
 
             Assert.Equal(Has("heapHardLimit") ? Confidence.High : Confidence.Medium, fragmentation.Confidence);
         }
@@ -179,6 +173,27 @@ public sealed class HeapRuleTests
         }
     }
 
+
+    /// <summary>
+    /// .NET Framework keeps the references of static fields in object arrays on the large object heap, pinned by a
+    /// handle, and the scenario's own setup can put one next to a hole. .NET puts them on the pinned object heap.
+    /// </summary>
+    private static int RuntimeLargeObjectPins(CorpusCase corpusCase)
+    {
+        if (!corpusCase.IsNetFramework)
+        {
+            return 0;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        var pins = session.Runtime.EnumerateHandles()
+            .Where(h => h.IsPinned && heap.GetSegmentByAddress(h.Object.Address) is { Kind: GCSegmentKind.Large } && h.Object.Type?.Name != "System.Byte[]")
+            .Select(h => h.Object.Type?.Name)
+            .ToList();
+        Assert.All(pins, type => Assert.Equal("System.Object[]", type));
+        return pins.Count;
+    }
     private sealed class BlockedFinalizerStub : IRule
     {
         public const string Id = "DM0005";
