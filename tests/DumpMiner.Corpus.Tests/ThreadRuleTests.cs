@@ -286,7 +286,7 @@ public sealed class ThreadRuleTests
 
             if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots)
             {
-                Assert.Equal(fromRoots, fromMemory);
+                Assert.True(fromRoots == fromMemory, $"The roots name {fromRoots}, the stack memory {fromMemory ?? "nothing"}. {StackLocks(dump, activity)}");
                 recovered++;
             }
         }
@@ -415,6 +415,28 @@ public sealed class ThreadRuleTests
     }
 
     private static ulong Address(PathStep step) => ulong.Parse(step.Address.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    /// <summary>The frames from the blocking call to the frame after the caller, and where the stack refers to an object of type Lock.</summary>
+    private static string StackLocks(OpenDump dump, ThreadActivity activity)
+    {
+        IEnumerable<string> frames = activity.Frames.Take(activity.CallerIndex + 2).Select(f => $"{f.StackPointer:x} {Describe(f)}");
+        string[] locks = activity.ReadCallStack(dump.Runtime.DataTarget.DataReader, (stack, start) =>
+        {
+            int size = dump.Runtime.DataTarget.DataReader.PointerSize;
+            List<string> found = [];
+            for (int offset = 0; offset + size <= stack.Length; offset += size)
+            {
+                ulong value = ThreadActivity.Word(stack[offset..], size);
+                if (dump.Heap.GetObject(value) is { IsValid: true, Type.Name: "System.Threading.Lock" })
+                {
+                    found.Add($"{start + (ulong)offset:x}={value:x}");
+                }
+            }
+
+            return found.ToArray();
+        }) ?? ["no call stack"];
+        return $"Frames: {string.Join(" < ", frames)}. Lock references: {string.Join(", ", locks)}.";
+    }
 
     /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
     private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
