@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DumpMiner.Diff;
 using DumpMiner.Modules;
 
 namespace DumpMiner.Analysis;
@@ -20,6 +21,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(ErrorReport))]
 [JsonSerializable(typeof(ModuleReport))]
 [JsonSerializable(typeof(Explanation))]
+[JsonSerializable(typeof(DiffReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
     /// <summary>The spelling of <paramref name="value"/> in DumpMiner's JSON documents.</summary>

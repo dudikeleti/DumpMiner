@@ -103,6 +103,54 @@ public sealed class EvalCommandTests : IDisposable
     }
 
     [Fact]
+    public void Output_cannot_be_written_into_a_series_folder()
+    {
+        string step = AddSeries("steady-state.net11.0");
+
+        var (exitCode, output, _) = Run("eval", _corpus, "--json", "--output", step);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.OutputNotWritable, ErrorIn(output));
+        Assert.Equal(NotADump, File.ReadAllText(step));
+    }
+
+    [Fact]
+    public void A_corpus_of_only_series_cannot_be_evaluated_without_the_heap()
+    {
+        AddSeries("steady-state.net11.0");
+
+        var (exitCode, output, _) = Run("eval", _corpus, "--json", "--max-cost", "stacks");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.InvalidArguments, ErrorIn(output));
+    }
+
+    [Fact]
+    public void Series_are_left_out_without_the_heap_and_said_so()
+    {
+        AddCase("idle.net11.0");
+        AddSeries("steady-state.net11.0");
+
+        var (_, output, error) = Run("eval", _corpus, "--json", "--max-cost", "stacks");
+
+        Assert.Null(ReportIn(output).Series);
+        Assert.Contains("1 series left out", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_series_whose_dumps_cannot_be_read_fails_and_makes_the_run_incomplete()
+    {
+        AddSeries("steady-state.net11.0");
+
+        var (exitCode, output, _) = Run("eval", _corpus, "--json");
+
+        Assert.Equal(CliApp.Incomplete, exitCode);
+        SeriesResult result = Assert.Single(Assert.IsType<SeriesEvaluation>(ReportIn(output).Series).Results);
+        Assert.Equal(AnalysisStatus.Failed, result.Status);
+        Assert.Contains("step1.dmp", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Output_and_markdown_output_must_be_different_files()
     {
         AddCase("idle.net11.0");
@@ -130,6 +178,19 @@ public sealed class EvalCommandTests : IDisposable
         Assert.Equal((cases, cases), (report.Corpus.Cases, report.Corpus.Analyzed));
         Counts dm0001 = Assert.Single(report.Rules, r => r.RuleId == "DM0001").Accuracy.Counts;
         Assert.Equal((0, 0), (dm0001.FalsePositives, dm0001.Failures));
+
+        // The diff gate at the type level: every labelled type of a growth series grows, and no trap shows growth.
+        int seriesCases = Directory.GetFiles(root, LabelledCorpus.SeriesLabelsFileName, SearchOption.AllDirectories).Length;
+        if (seriesCases == 0)
+        {
+            Assert.Null(report.Series);
+            return;
+        }
+
+        SeriesEvaluation series = Assert.IsType<SeriesEvaluation>(report.Series);
+        Assert.Equal((seriesCases, seriesCases), (series.Cases, series.Compared));
+        Assert.Equal(series.GrowthSeries, series.GrowthFound);
+        Assert.Equal(0, series.TrapsWithGrowth);
     }
 
     private string AddCase(string id, string? labels = null)
@@ -149,6 +210,27 @@ public sealed class EvalCommandTests : IDisposable
             }
             """);
         return dump;
+    }
+
+    // A series whose step dumps are not dumps; returns the first step.
+    private string AddSeries(string id)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(_corpus, id)).FullName;
+        File.WriteAllText(Path.Combine(directory, "step1.dmp"), NotADump);
+        File.WriteAllText(Path.Combine(directory, "step2.dmp"), NotADump);
+        File.WriteAllText(Path.Combine(directory, LabelledCorpus.SeriesLabelsFileName), $$"""
+            {
+              "schemaVersion": 1,
+              "case": "{{id}}",
+              "series": { "name": "steady-state", "title": "t", "description": "d", "problem": "none" },
+              "steps": [ { "file": "step1.dmp", "facts": {} }, { "file": "step2.dmp", "facts": {} } ],
+              "afterFix": null,
+              "grown": [],
+              "dump": { "trigger": "live", "type": "heap", "os": "linux", "architecture": "x64" },
+              "runtime": { "targetFramework": "net11.0", "version": "11.0.0" }
+            }
+            """);
+        return Path.Combine(directory, "step1.dmp");
     }
 
     private static ErrorCode ErrorIn(string output) => JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code;

@@ -75,6 +75,29 @@ every OS compiles but which host nothing else. `generate` asks each build which
 scenarios it hosts, and fails when a scenario named with `--scenario` runs on
 none of the selected builds.
 
+## Series
+
+A series runs one process in steps and dumps it after each step, so a comparison
+of the dumps ([`dumpminer diff`](../docs/diff.md)) can be checked against what the
+program is known to have kept. Each series has at least three steps, which is what
+tells growth from warm-up.
+
+| Series | What grows | Steps |
+|---|---|---|
+| `event-subscriber-growth` | `memory-leak`: every step closes 2,000 more `TileWidget`s that stay subscribed to the static `ThemeManager.ThemeChanged` event, next to 200 open ones. After the third step the fix removes the closed tiles from the event, and the process is dumped once more (`after-fix.dmp`) | 3 and a fix |
+| `static-collection-growth` | `memory-growth`: every step records 3,000 more `AuditEntry` objects in the static dictionary `AuditTrail.Entries` | 3 |
+| `singleton-cache-growth` | `memory-growth`: every step caches 2,500 more `ProductImage` objects in the instance field `CatalogService._images` of the singleton `CatalogService.Instance` | 3 |
+| `bounded-cache-warmup` | trap: a cache of 40 thumbnails of 256 KiB is half full after the first step and full after the second; the third replaces entries | 3 |
+| `steady-state` | trap: every step handles 20,000 requests that leave a summary in a ring of 1,000 and garbage behind | 3 |
+| `allocation-churn` | trap: in a no-GC region, every step allocates about 9 MiB of arrays and keeps none, so the dead arrays pile up | 3 |
+
+A diff of a growth series must report each labelled type as growing; a diff of a
+trap must report no growing type. `bounded-cache-warmup` grows between the first
+two dumps only, which a comparison of two dumps cannot tell from a leak, and
+`allocation-churn` grows only in dead objects, which a heap walk that does not
+check liveness counts. A series runs on every .NET build, like the other cases,
+and never on .NET Framework or the Windows UI builds.
+
 ## Generating
 
 Requirements: the .NET SDK from [`global.json`](../global.json) and the .NET 10
@@ -85,12 +108,14 @@ dotnet build corpus/DumpMiner.Corpus -c Release
 dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/corpus
 ```
 
-Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 52 heap dumps, about 6 GB on Linux,
-and a minidump of about 8 MB for each of the 46 live cases. On Windows it also
-writes twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
-two large object heap cases and the eight UI cases) and sixteen UI cases of about
-13 MB from the Windows builds, each with its minidump.
+Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
+(`--scenario` also takes series); `list` prints the scenarios and the series. A
+full run writes 52 heap dumps, about 6 GB on Linux, a minidump of about 8 MB for
+each of the 46 live cases, and 38 series dumps (19 for each .NET build), about
+3.4 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
+MB (the two deadlocks, the two large object heap cases and the eight UI cases)
+and sixteen UI cases of about 13 MB from the Windows builds, each with its
+minidump.
 
 ### Large dumps
 
@@ -180,6 +205,21 @@ Problem categories:
 | `finalizer-backlog` | many objects wait in the finalization queue |
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 
+A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
+`after-fix.dmp` for a series with a fix, and `series.json` instead of
+`labels.json`, so tools that read single-dump cases skip it. `series.json`
+(series labels version 1):
+
+| Field | Meaning |
+|---|---|
+| `case` | `<series>.<target framework>` |
+| `series` | `name`, `title`, `description`, and `problem` (`none` for traps) |
+| `steps` | one entry per step, oldest first: the dump `file` and the `facts` the program reported after the step |
+| `afterFix` | the dump taken after the fix, in the same form, or `null` |
+| `grown` | what a correct diff of the steps reports as growing, as `expected` entries of `labels.json`: the `problem`, the type that grows and the field that holds it; empty for traps |
+| `dump` | `trigger` (`live`), `type` (`heap`), `os` and `architecture` |
+| `runtime`, `generator` | as in `labels.json` |
+
 ## Checking the labels
 
 The labels are only useful if they are true. `tests/DumpMiner.Corpus.Tests`
@@ -208,7 +248,9 @@ dotnet run --project src/DumpMiner.Cli -c Release -- eval artifacts/corpus
 ```
 
 CI runs it on the corpus it generates on each OS; the tables are in the job
-summary and in the `rule-accuracy-<os>` artifact.
+summary and in the `rule-accuracy-<os>` artifact. On series cases, `eval` runs
+`diff` and reports whether the labelled growth was found and whether a trap
+showed any.
 
 ## Adding a scenario
 
@@ -222,3 +264,7 @@ summary and in the `rule-accuracy-<os>` artifact.
 3. Register it in `ScenarioCatalog`.
 4. Add a check for its facts in `CorpusLabelTests`. A scenario without a check
    fails the tests.
+
+A series derives from `Series` instead: `Step` runs one step and returns its
+facts, `Fix` applies the fix when `HasFix` is true, and `Grown` names what grows.
+Register it in `SeriesCatalog` and check its facts in `SeriesTests`.
