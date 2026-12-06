@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out retained), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
@@ -100,6 +100,7 @@ jobs:
             $written = @($extractions | Where-Object dataWrittenByProcess).Count
             Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"
             if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
+            Invoke-DumpMiner 0 (Join-Path $out retained "$name.json") @('retained', $dump.FullName, '--json')
             # No model runs in CI: a dry run builds everything that would be sent.
             Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
@@ -114,6 +115,9 @@ jobs:
           }
           Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $dumps[0].FullName, '--json')
           Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
+          # A minidump lacks the heap: a failed report, still valid against the schema.
+          $mini = Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.mini.dmp | Select-Object -First 1
+          Invoke-DumpMiner 1 (Join-Path $out retained "$($mini.Directory.Name).mini.json") @('retained', $mini.FullName, '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
@@ -154,6 +158,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Validation against the SARIF schema failed' }
           Test-Output dump-info (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
           Test-Output module-report (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
+          Test-Output retained-report (Get-ChildItem (Join-Path $out retained) -Filter *.json).FullName
           Test-Output rule-catalog (Join-Path $out rules.json)
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName

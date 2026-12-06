@@ -1,0 +1,133 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.CommandLine;
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Reporting;
+
+namespace DumpMiner.Cli;
+
+/// <summary>The <c>retained</c> command: what keeps the live objects alive, by root and by owner.</summary>
+internal sealed partial class CliApp
+{
+    private RetainedCommand CreateRetained(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    {
+        var format = new Option<string>("--format")
+        {
+            Description = "Report format: markdown for people, json for programs (schema: dumpminer schema retained-report).",
+            DefaultValueFactory = _ => Markdown,
+        };
+        format.AcceptOnlyFromAmong(Markdown, JsonFormat);
+        var json = new Option<bool>("--json") { Description = "Same as --format json." };
+        var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
+        var top = NonNegative("--top", "List at most this many roots and owners; 0 lists all.", RetainedOptions.DefaultTop);
+        var minBytes = NonNegative("--min-bytes", "List only roots and owners that retain at least this many bytes.", RetainedOptions.DefaultMinBytes);
+
+        var command = new Command("retained", "Show what keeps the live objects of a dump alive: the bytes each root and each owner (a root and a chain of types) would free.")
+        {
+            dump,
+            format,
+            json,
+            output,
+            top,
+            minBytes,
+        };
+        foreach (Option option in dumpOptions)
+        {
+            command.Options.Add(option);
+        }
+
+        command.SetAction(parse => Retained(
+            parse.GetRequiredValue(dump),
+            parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
+            parse.GetValue(output),
+            new RetainedOptions { Top = parse.GetValue(top), MinBytes = parse.GetValue(minBytes) },
+            openOptions(parse)));
+        return new RetainedCommand(command, json, format);
+    }
+
+    private int Retained(FileInfo dump, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions)
+    {
+        if (CheckInputs(dump, openOptions, json) is { } failed)
+        {
+            return failed;
+        }
+
+        if (output is not null && (string.Equals(output.FullName, dump.FullName, PathComparison) || string.Equals(output.FullName, openOptions.DacPath, PathComparison)))
+        {
+            return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input.", "Choose another --output file.", json);
+        }
+
+        DumpSession session;
+        try
+        {
+            session = DumpSession.Open(dump.FullName, openOptions, _cancellationToken);
+        }
+        catch (Exception ex) when (IsOpenFailure(ex))
+        {
+            return OpenFailed(dump, ex, json);
+        }
+
+        RetainedReport report;
+        using (session)
+        {
+            try
+            {
+                report = RetainedAnalysis.Measure(session, options, _cancellationToken);
+            }
+            catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+            {
+                return Fail(ErrorCode.Cancelled, "Cancelled while the heap was being measured.", null, json, Incomplete);
+            }
+            catch (NotSupportedException ex)
+            {
+                return Fail(ErrorCode.ResourceLimit, ex.Message, null, json);
+            }
+            catch (IOException ex)
+            {
+                return Fail(ErrorCode.ResourceLimit, ex.Message, "Free space in the temporary folder, or point TMPDIR (TEMP on Windows) to a larger disk.", json);
+            }
+        }
+
+        string text = json ? JsonSerializer.Serialize(report, Json.RetainedReport) : ToMarkdown(report, MarkdownRetainedWriter.Write);
+        if (output is null)
+        {
+            _output.WriteLine(text);
+        }
+        else
+        {
+            if (Save(output, text, json) is { } notWritten)
+            {
+                return notWritten;
+            }
+
+            _error.WriteLine($"Report written to {output.FullName}.");
+        }
+
+        return report.Status == AnalysisStatus.Complete ? Success : Incomplete;
+    }
+
+    private static Option<T> NonNegative<T>(string name, string description, T defaultValue)
+        where T : struct, IBinaryInteger<T>, IMinMaxValue<T> => new(name)
+        {
+            Description = description,
+            DefaultValueFactory = _ => defaultValue,
+            CustomParser = result =>
+            {
+                string text = result.Tokens is [var token] ? token.Value : "";
+                if (T.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out T value))
+                {
+                    return value;
+                }
+
+                result.AddError(string.Create(CultureInfo.InvariantCulture, $"{name} must be a whole number from 0 to {T.MaxValue}, not '{text}'."));
+                return default;
+            },
+        };
+
+    private sealed record RetainedCommand(Command Command, Option<bool> Json, Option<string> Format);
+}

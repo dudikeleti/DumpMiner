@@ -80,6 +80,10 @@
             {
               "const": "corpus-invalid",
               "description": "The corpus folder has no cases, or a labels file in it cannot be read."
+            },
+            {
+              "const": "resource-limit",
+              "description": "The dump is beyond what this version can measure, such as more references than an index can number, or the temporary folder has no room for the reference graph."
             }
           ],
           "x-dumpminer-open": true

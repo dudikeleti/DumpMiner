@@ -90,4 +90,10 @@ public enum ErrorCode
 
     /// <summary>The corpus folder has no cases, or a labels file in it cannot be read.</summary>
     CorpusInvalid,
+
+    /// <summary>
+    /// The dump is beyond what this version can measure, such as more references than an index can number, or the
+    /// temporary folder has no room for the reference graph.
+    /// </summary>
+    ResourceLimit,
 }
