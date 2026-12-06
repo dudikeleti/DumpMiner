@@ -702,7 +702,7 @@ internal sealed partial class CliApp
         foreach (var runtime in summary.Runtimes)
         {
             _output.WriteLine();
-            _output.WriteLine(string.Create(c, $"Runtime:       {runtime.Kind} {runtime.Version ?? "(version unknown)"}"));
+            _output.WriteLine(string.Create(c, $"Runtime:       {runtime.Kind} {MarkdownReportWriter.VersionText(runtime)}"));
             _output.WriteLine(string.Create(c, $"Module:        {runtime.RuntimeModulePath}"));
             _output.WriteLine(string.Create(c, $"DAC:           {DescribeDac(runtime.Dac)}"));
             if (runtime.Error is not null)
