@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/EngineProgress.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/Graphs/*.cs" LinkBase="Shared/Graphs" />
   </ItemGroup>
 
 </Project>

@@ -104,4 +104,43 @@ public sealed class ObjectMarksTests
         marks.AddReference(Second + 0x10);
         Assert.Equal(8 * sizeof(ulong), marks.AllocatedBytes);
     }
+
+    [Fact]
+    public void The_index_numbers_reached_objects_in_address_order_and_finds_them_again()
+    {
+        ObjectMarks marks = new([new MemoryRange(Second, Second + 0x10000), new MemoryRange(First + 8, First + 0x10008), new MemoryRange(0x3000_0000, 0x3000_1000)], pointerSize: 8);
+
+        // Objects are 8-byte aligned, so they can start in either half of a 16-byte slot, here relative to a segment
+        // that does not start on 16 bytes. The third segment has none and a whole word of the second has none.
+        ulong[] objects = [First + 8, First + 0x20, First + 0x38, First + 0x2000, Second + 0x18, Second + 0x400, Second + 0xFFE8];
+        foreach (ulong address in objects.Reverse())
+        {
+            marks.AddReference(address);
+        }
+
+        marks.BuildIndex();
+
+        Assert.Equal(objects.Length, marks.ReachedCount);
+        Assert.Equal(objects, marks.Reached());
+        Assert.Equal(objects, Enumerable.Range(0, objects.Length).Select(marks.AddressOf));
+        Assert.Equal(Enumerable.Range(0, objects.Length), objects.Select(marks.IndexOf));
+        Assert.Equal(-1, marks.IndexOf(First + 0x50));
+        Assert.Equal(-1, marks.IndexOf(0x4000_0000));
+    }
+
+    [Fact]
+    public void The_index_numbers_32_bit_objects_in_either_half_of_their_slot()
+    {
+        ObjectMarks marks = new([new MemoryRange(First, First + 0x1000)], pointerSize: 4);
+        ulong[] objects = [First + 4, First + 0x10, First + 0x24];
+        foreach (ulong address in objects)
+        {
+            marks.AddReference(address);
+        }
+
+        marks.BuildIndex();
+
+        Assert.Equal(objects, marks.Reached());
+        Assert.Equal(objects, Enumerable.Range(0, objects.Length).Select(marks.AddressOf));
+    }
 }

@@ -104,6 +104,12 @@ public enum ErrorCode
     EngineCrashed,
 
     /// <summary>
+    /// The dump is beyond what this version can measure, such as more references than an index can number, or the
+    /// temporary folder has no room for the reference graph.
+    /// </summary>
+    ResourceLimit,
+
+    /// <summary>
     /// The command or request ran out of the time it was allowed before it had a result, for example while the dump was
     /// opened. A larger limit may help; a dump that runs past a generous limit may be damaged.
     /// </summary>

@@ -10,6 +10,7 @@ dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew between dumps
 dumpminer explain crash.dmp                 # a language model explains the report
+dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -55,8 +56,8 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `diff` and the series cases of `eval`, which compare
-dumps, still read dumps in their own process and have no time limit.
+command. `info`, `modules`, `diff`, `retained` and the series cases of `eval`,
+which compare dumps, still read dumps in their own process and have no time limit.
 
 - When the analysis runs past `--time-limit`, the rule that is running is asked
   to stop. A rule stuck in the DAC does not stop, so 5 seconds later DumpMiner
@@ -149,6 +150,28 @@ and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
+### `retained <dump>`
+
+Shows what keeps the live objects alive: the bytes that each root, and each
+owner (a root and a chain of types), would free if it let go. Owners nest, and
+each has a signature that is the same for the same ownership in another dump.
+See [Retained size and owners](retained-report.md).
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many roots and owners; 0 lists all. Default: 50. |
+| `--min-bytes <n>` | List only roots and owners that retain at least this many bytes. Default: 1048576. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
+`failed` report that has no heap, when no runtime could be opened or the dump
+does not hold the whole heap (`reasonCode` says which); and 1, with a `partial`
+report, when the heap was measured but another runtime in the dump could not be
+opened. A heap too large to index, or a temporary folder without room for the
+reference graph, fails with `resource-limit` and exit code 2.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -226,7 +249,7 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `diff-report`,
-`evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`retained-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
 
@@ -235,8 +258,8 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
-| 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC, corpus or output file that cannot be used. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` measures, a rule could not decide because the dump lacks part of the heap, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
+| 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
 ## Errors
@@ -272,6 +295,7 @@ program that expects JSON always gets it:
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
+| `resource-limit` | `retained` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `time-limit` | Opening the dump took longer than `--time-limit`. Exit code 1. |
 | `engine-crashed` | The engine process crashed while it opened the dump, usually because the DAC crashed on a damaged dump. Exit code 2. |
