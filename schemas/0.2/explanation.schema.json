@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/explanation.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/explanation.schema.json",
   "title": "DumpMiner explanation",
-  "description": "A language model's explanation of an analysis report, checked against the report's evidence. Published as a JSON Schema (schemas/explanation.schema.json); see docs/ai.md.",
+  "description": "A language model's explanation of an analysis report, checked against the report's evidence. Published as a JSON Schema (schemas/{version}/explanation.schema.json); see docs/ai.md.",
   "type": "object",
   "properties": {
     "schemaVersion": {

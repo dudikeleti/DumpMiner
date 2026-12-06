@@ -7,8 +7,6 @@ namespace DumpMiner.Tests.Evaluation;
 
 public sealed class EvaluationSchemaTests
 {
-    private const string PublishedFile = "schemas/evaluation-report.schema.json";
-
     [Fact]
     public void Published_schema_matches_the_report_types()
     {
@@ -19,9 +17,9 @@ public sealed class EvaluationSchemaTests
             schema.Root,
             schema.Id.ToString(),
             schema.Title,
-            EvaluationReport.CurrentSchemaVersion);
+            schema.Version);
 
-        SchemaSnapshot.AssertMatches(generated, PublishedFile);
+        SchemaSnapshot.AssertMatches(generated, schema.RepositoryPath);
     }
 
     [Fact]
@@ -29,6 +27,6 @@ public sealed class EvaluationSchemaTests
     {
         using var reader = new StreamReader(EvaluationReport.Schema.Open());
 
-        Assert.Equal(RepositoryFiles.ReadText(PublishedFile), reader.ReadToEnd().ReplaceLineEndings("\n"));
+        Assert.Equal(RepositoryFiles.ReadText(EvaluationReport.Schema.RepositoryPath), reader.ReadToEnd().ReplaceLineEndings("\n"));
     }
 }

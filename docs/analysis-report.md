@@ -3,7 +3,7 @@
 Every DumpMiner front end reads the same report: the command-line tool's JSON
 output, the in-process .NET API, and later the MCP server and the desktop app.
 It is a public contract, published as a JSON Schema in
-[`schemas/analysis-report.schema.json`](../schemas/analysis-report.schema.json).
+[`schemas/0.2/analysis-report.schema.json`](../schemas/0.2/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
 their documentation, and a test fails if the two drift apart.
 
@@ -20,6 +20,14 @@ A consumer must:
 - treat an enum value it does not know as opaque, in particular new evidence
   kinds, subject kinds and lock kinds;
 - treat `problem` as an open set of names.
+
+Each version of each schema is published once, as
+`schemas/<schemaVersion>/<name>.schema.json`, and its `$id` is that file's URL,
+for example
+`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/analysis-report.schema.json`.
+So a document's `schemaVersion` names the schema that describes it, and an old
+document never points at a newer schema. Until 1.0 only the current version is
+kept; from 1.0 on, the file of a released version never changes.
 
 The .NET types in `DumpMiner.Core`, read with `AnalysisJsonContext`, accept
 only reports of the version they were built with: they reject enum values they
@@ -203,13 +211,13 @@ The verdict is built from the findings by fixed templates, never by a model.
 Four other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
-  ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json));
+  ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
-  ([`dump-info.schema.json`](../schemas/dump-info.schema.json));
+  ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json));
 - the error report, written instead of JSON output when a command cannot run
-  ([`error-report.schema.json`](../schemas/error-report.schema.json));
+  ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
-  ([`explanation.schema.json`](../schemas/explanation.schema.json), described in
+  ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
   [Explanations by a language model](ai.md#output)).
 
 `dumpminer schema <name>` writes any of the five schemas for the installed
@@ -219,6 +227,8 @@ version. In .NET, `PublishedSchema` opens them.
 
 ### 0.2
 
+- Schemas are published per version, in `schemas/0.2/`, and each `$id` names
+  its version.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.
