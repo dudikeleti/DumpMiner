@@ -14,6 +14,9 @@ internal enum InstanceKind
 
     /// <summary>A <c>TaskExceptionHolder</c>: the exceptions of a faulted or canceled task.</summary>
     TaskExceptionHolder,
+
+    /// <summary>A <c>System.Threading.Timer</c>: what code holds to change or dispose a timer.</summary>
+    ThreadingTimer,
 }
 
 /// <summary>
@@ -61,6 +64,7 @@ internal sealed class HeapInstances
     private static InstanceKind? KindOf(ClrType type) => type.Name switch
     {
         "System.Threading.Tasks.TaskExceptionHolder" => InstanceKind.TaskExceptionHolder,
+        "System.Threading.Timer" => InstanceKind.ThreadingTimer,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ => null,
     };

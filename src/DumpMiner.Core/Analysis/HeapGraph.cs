@@ -233,6 +233,47 @@ internal sealed class HeapGraph
     internal long RetainedBytes(ulong address) => _subtreeBytes.TryGetValue(address, out long bytes) ? bytes : Retained(address).Bytes;
 
     /// <summary>
+    /// True when the object, or an object that only it keeps alive (one that <see cref="Retained"/> counts), references
+    /// <paramref name="target"/>; false when none of the first <paramref name="maxReferences"/> references read from them,
+    /// closest objects first, does.
+    /// </summary>
+    internal bool OwnsReferenceTo(ulong owner, ulong target, int maxReferences)
+    {
+        HashSet<ulong> seen = [owner];
+        Queue<ulong> pending = new([owner]);
+        int read = 0;
+        while (pending.TryDequeue(out ulong current))
+        {
+            ClrObject obj = _heap.GetObject(current);
+            if (obj.Type is not { ContainsPointers: true })
+            {
+                continue;
+            }
+
+            foreach (ulong child in obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true))
+            {
+                ThrowIfCancellationDue();
+                if (child == target)
+                {
+                    return true;
+                }
+
+                if (++read == maxReferences)
+                {
+                    return false;
+                }
+
+                if (_marks.IsSingle(child) && seen.Add(child))
+                {
+                    pending.Enqueue(child);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// A shortest chain of references from <paramref name="from"/> to <paramref name="to"/>, both included; null when
     /// none is found among the first million objects searched.
     /// </summary>
