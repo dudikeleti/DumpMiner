@@ -45,9 +45,9 @@ internal sealed class UiSyncOverAsyncScenario(
         "wpf-sync-over-async",
         "UI thread deadlocked on GetAwaiter().GetResult() (WPF)",
         "The WPF dispatcher thread runs PortfolioView.RefreshPrices, which blocks on " +
-        "PriceFeed.GetBestPriceAsync(...).GetAwaiter().GetResult(). GetBestPriceAsync awaits the quotes on the " +
-        "dispatcher's synchronization context, so its continuation is queued to the dispatcher, whose thread is the " +
-        "one that waits. Neither can go on.",
+        "PriceFeed.GetBestPriceAsync(...).GetAwaiter().GetResult(). GetBestPriceAsync starts with await Task.Yield(), " +
+        "which queues its continuation to the dispatcher's synchronization context, whose thread is the one that " +
+        "waits. Neither can go on.",
         UiFramework.Wpf,
         PortfolioView.RefreshPrices,
         deadlock: true,
@@ -60,9 +60,9 @@ internal sealed class UiSyncOverAsyncScenario(
         "UI thread blocked on Task.Result for data that never arrives (Windows Forms)",
         "The Windows Forms UI thread runs InvoiceScreen.RefreshBalance, which reads " +
         "InvoiceService.LoadBalanceAsync(...).Result. LoadBalanceAsync awaits the invoice entries with " +
-        "ConfigureAwait(false), so it does not need the UI thread, but the entries never arrive. The continuation of " +
-        "ShowStatusAsync, queued to the UI thread, refers to the balance but does not complete it. The UI thread hangs; " +
-        "it is not a deadlock.",
+        "ConfigureAwait(false), so it does not need the UI thread, but the entries never arrive. Two callbacks queued to " +
+        "the UI thread, the continuation of ShowStatusAsync and one the screen posts itself, refer to the balance but " +
+        "do not complete it. The UI thread hangs; it is not a deadlock.",
         UiFramework.WindowsForms,
         InvoiceScreen.RefreshBalance,
         deadlock: false,

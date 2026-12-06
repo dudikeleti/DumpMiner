@@ -40,7 +40,12 @@ internal static class OrderScreen
 
 internal static class PriceFeed
 {
-    public static async Task<decimal> GetBestPriceAsync(Task<decimal[]> quotes) => (await quotes).Min();
+    /// <summary>Yields first, which queues its continuation to the caller's synchronization context at once.</summary>
+    public static async Task<decimal> GetBestPriceAsync(Task<decimal[]> quotes)
+    {
+        await Task.Yield();
+        return (await quotes).Min();
+    }
 }
 
 internal static class PortfolioView
@@ -69,8 +74,10 @@ internal static class InvoiceScreen
     {
         var balance = InvoiceService.LoadBalanceAsync(entries);
 
-        // Its continuation is queued to the UI thread and refers to the balance, but does not complete it.
+        // Two callbacks queued to the UI thread refer to the balance without completing it: the continuation of
+        // ShowStatusAsync, and one the screen posts itself.
         _ = ShowStatusAsync(balance, refreshed);
+        SynchronizationContext.Current!.Post(static state => Console.Error.WriteLine(((Task)state!).Status), balance);
         Screen.BlockingOn = balance;
 
         // The UI thread hangs until the entries arrive, but nothing it would run is needed to get them.

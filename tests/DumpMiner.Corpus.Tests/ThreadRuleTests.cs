@@ -176,8 +176,8 @@ public sealed class ThreadRuleTests
         ObjectPathEvidence[] chains = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>()];
         if (!corpusCase.Facts["continuationQueued"]!.GetValue<bool>())
         {
-            // The queue holds a continuation that refers to the task without completing it: the search must run and
-            // reject it, not give up.
+            // The queue holds callbacks that refer to the task without completing it: the search must run and reject
+            // them, not give up.
             Assert.Equal(Severity.High, finding.Severity);
             Assert.Empty(chains);
             Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
@@ -227,7 +227,7 @@ public sealed class ThreadRuleTests
     public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
     {
         // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
-        // has begun. Task.Wait spins first, sleeping between spins, before it registers its waiter.
+        // has begun. Task.Wait spins first, before it registers its waiter.
         var corpusCase = CorpusCase.Load(id);
         if (corpusCase.Problem != "sync-over-async")
         {

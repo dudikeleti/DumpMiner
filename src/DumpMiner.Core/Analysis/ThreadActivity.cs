@@ -149,9 +149,9 @@ internal sealed record ThreadActivity(
     /// the outermost of them that blocks says how, because it is the API the caller used: <c>Monitor.Enter</c> waits
     /// on a wait handle inside, and <c>Task.Wait</c> on an event. A task frame counts only above a frame that blocks,
     /// because a faulted task rethrows through the same frames without waiting. Frames without a method, such as
-    /// runtime transition frames, are skipped. A synchronization context's <c>Wait</c>, which the runtime calls inside
-    /// the wait when the context asks for it, as WPF's does on .NET Framework, is skipped with the frames above it,
-    /// which are the context's own way of waiting.
+    /// runtime transition frames, are skipped. The innermost synchronization context's <c>Wait</c>, which the runtime
+    /// calls inside the wait when the context asks for it, as WPF's does on .NET Framework, is skipped with the frames
+    /// above it, which are the context's own way of waiting.
     /// </summary>
     internal static (Blocking Blocking, bool WaitsForTask, int CallerIndex) Classify(ReadOnlySpan<FrameDescription> frames)
     {
@@ -163,6 +163,7 @@ internal sealed record ThreadActivity(
             if (frames[i].WaitsForContext)
             {
                 start = i + 1;
+                break;
             }
         }
 

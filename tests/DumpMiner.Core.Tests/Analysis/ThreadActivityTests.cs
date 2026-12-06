@@ -10,6 +10,9 @@ public sealed class ThreadActivityTests
     // A runtime frame, such as an InlinedCallFrame, has no method.
     private static readonly FrameDescription Transition = new(Type: null, Method: "", InCoreLibrary: false);
 
+    private static readonly FrameDescription ContextWait =
+        new("System.Windows.Threading.DispatcherSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true);
+
     [Fact]
     public void Monitor_enter_on_net11_is_a_lock_wait_although_it_waits_on_a_handle_inside()
     {
@@ -175,7 +178,7 @@ public sealed class ThreadActivityTests
         [
             Transition,
             contextWait,
-            new("System.Windows.Threading.DispatcherSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true),
+            ContextWait,
             Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
             Transition,
             Core("System.Threading.Monitor", "ObjWait"),
@@ -190,6 +193,34 @@ public sealed class ThreadActivityTests
         ]);
 
         Assert.Equal((Blocking.Wait, true, 12), result);
+    }
+
+    [Fact]
+    public void A_wait_reentered_inside_another_context_wait_is_classified_by_the_inner_one()
+    {
+        // A single-threaded apartment pumps messages while it waits, so code it runs can block again further up.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "GetResultCore"),
+            Core("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"),
+            App("Portfolio.View", "RefreshPrices"),
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            ContextWait,
+            Transition,
+            Core("System.Threading.WaitHandle", "WaitOne"),
+            App("Portfolio.Feed", "Connect"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 9), result);
     }
 
     [Theory]

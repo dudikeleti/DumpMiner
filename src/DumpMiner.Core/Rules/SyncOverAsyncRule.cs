@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
@@ -120,10 +121,12 @@ internal sealed class SyncOverAsyncRule : IRule
             (_, ContinuationSearch.TaskNotFound) => "its stack does not show the waiter that Task.Wait registers on the task",
             (_, ContinuationSearch.UnknownQueue) => $"DumpMiner does not read the queue of {search?.ContextType ?? "its synchronization context"}",
             (_, ContinuationSearch.Truncated) => "the queue of its synchronization context, or what the queued callbacks lead to, is larger than DumpMiner reads",
-            _ => null,
+            (_, ContinuationSearch.Found or ContinuationSearch.NotQueued or ContinuationSearch.CanEndOtherwise) => null,
+            _ => throw new UnreachableException(),
         };
         string where = notChecked is not null
             ? $"{thread}; whether the task waits for a callback queued to this thread was not checked, because {notChecked}"
+            : search?.Outcome == ContinuationSearch.CanEndOtherwise ? $"{thread}; the task it waits for can also complete through another task, a timeout or a cancellation"
             : chainId is null ? thread
             : deadlock ? $"{thread}, which must run a callback queued to it before the task can complete: a deadlock"
             : $"{thread}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled";

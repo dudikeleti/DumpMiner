@@ -28,6 +28,12 @@ internal enum ContinuationSearch
     /// </summary>
     TaskNotFound,
 
+    /// <summary>
+    /// The task the thread waits for can complete without the thread: another task, a timeout or a cancellation can
+    /// complete it, as for <c>WaitAny</c> and <c>WaitAsync</c>.
+    /// </summary>
+    CanEndOtherwise,
+
     /// <summary>The synchronization context is not one whose queue DumpMiner reads.</summary>
     UnknownQueue,
 
@@ -53,16 +59,40 @@ internal sealed class SynchronizationContexts
 {
     private const int MaxQueued = 1024;
     private const int MaxVisited = 4096;
+    private const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
 
     // RanToCompletion, Faulted and Canceled in Task.m_stateFlags.
     private const int CompletedStates = 0x1000000 | 0x200000 | 0x400000;
 
+    // Callbacks that the task library posts to a context, kept in static fields; on .NET Framework, static methods.
+    private static readonly (string Type, string Field)[] PostedCallbacks =
+    [
+        ("System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation", "s_postCallback"),
+        ("System.Threading.Tasks.SynchronizationContextTaskScheduler", "s_postCallback"),
+        ("System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter", "s_sendOrPostCallbackRunAction"),
+    ];
+
     private readonly ClrRuntime _runtime;
     private readonly Dictionary<ulong, ChainLink[]> _contexts = [];
+    private readonly HashSet<ulong> _postedCallbacks = [];
 
     public SynchronizationContexts(ClrRuntime runtime, CancellationToken cancellationToken)
     {
         _runtime = runtime;
+        foreach (var (typeName, fieldName) in PostedCallbacks)
+        {
+            if (runtime.BaseClassLibrary.GetTypeByName(typeName)?.GetStaticFieldByName(fieldName) is { } field)
+            {
+                foreach (ClrAppDomain domain in runtime.AppDomains)
+                {
+                    if (field.ReadObject(domain) is { IsValid: true } callback)
+                    {
+                        _postedCallbacks.Add(callback.Address);
+                    }
+                }
+            }
+        }
+
         IDataReader memory = runtime.DataTarget.DataReader;
         foreach (ClrHandle handle in runtime.EnumerateHandles())
         {
@@ -92,6 +122,12 @@ internal sealed class SynchronizationContexts
             return new(ContinuationSearch.TaskNotFound, ContextType: contextType);
         }
 
+        waited.RemoveWhere(task => CanCompleteWithoutItsAntecedent(_runtime.Heap.GetObject(task)));
+        if (waited.Count == 0)
+        {
+            return new(ContinuationSearch.CanEndOtherwise, ContextType: contextType);
+        }
+
         if (Queue(context) is not { } queue)
         {
             return new(ContinuationSearch.UnknownQueue, ContextType: contextType);
@@ -116,8 +152,7 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The tasks the thread waits for: incomplete tasks that its stack, from the blocking call to the end of the calling
-    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations. A task that can
-    /// complete without the task it continues is left out (see <see cref="CanCompleteWithoutItsAntecedent"/>).
+    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations.
     /// </summary>
     internal HashSet<ulong>? WaitedTasks(ThreadActivity activity)
     {
@@ -148,8 +183,7 @@ internal sealed class SynchronizationContexts
         foreach (ulong value in stack)
         {
             if (heap.GetSegmentByAddress(value) is not null && heap.GetObject(value) is { IsValid: true, Type: { } type } task &&
-                IsTask(type) && !CanCompleteWithoutItsAntecedent(task) &&
-                task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
+                IsTask(type) && task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
                 HasWaiterIn(task, stack))
             {
                 tasks.Add(value);
@@ -206,8 +240,8 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task, the
-    /// target of a callback, the state machine a .NET Framework runner resumes, the task a state machine completes, and
-    /// the action or task of a continuation.
+    /// target of a callback, the state machine a .NET Framework runner resumes, the continuation that a wrapper for
+    /// tracing runs, the task a state machine completes, and the action or task of a continuation.
     /// </summary>
     private static IEnumerable<ChainLink> Resumes(ClrObject obj)
     {
@@ -225,9 +259,11 @@ internal sealed class SynchronizationContexts
         }
         else if (ClrDelegates.IsDelegate(type))
         {
-            // The action that resumes an async method: its boxed state machine on .NET, a runner on .NET Framework.
+            // The action that resumes an async method: its boxed state machine on .NET, a runner on .NET Framework,
+            // wrapped while the task library traces it, as for an event listener or a debugger.
             if (ClrDelegates.Target(obj) is { Type.Name: { } name } target &&
-                (name.Contains("AsyncStateMachineBox<", StringComparison.Ordinal) || name.EndsWith("+MoveNextRunner", StringComparison.Ordinal)))
+                (name.Contains("AsyncStateMachineBox<", StringComparison.Ordinal) || name.EndsWith("+MoveNextRunner", StringComparison.Ordinal) ||
+                    name == ContinuationWrapper))
             {
                 yield return new(target, "_target");
             }
@@ -237,6 +273,13 @@ internal sealed class SynchronizationContexts
             if (Reference(obj, "m_stateMachine") is { } stateMachine)
             {
                 yield return stateMachine;
+            }
+        }
+        else if (type.Name == ContinuationWrapper)
+        {
+            if (Reference(obj, "_continuation", "m_continuation") is { } continuation)
+            {
+                yield return continuation;
             }
         }
         else if (BuilderTask(obj) is { } builderTask)
@@ -453,12 +496,15 @@ internal sealed class SynchronizationContexts
     private static bool IsTask(ClrType type) => type.Name == "System.Threading.Tasks.Task" || ClrMapping.DerivesFrom(type, "System.Threading.Tasks.Task");
 
     /// <summary>
-    /// Whether a callback that the task library posts runs the state: the continuation of an <c>await</c>, or a task
-    /// scheduled on the context. Any other callback, such as one an application posts, may or may not complete a task.
+    /// Whether a callback that the task library posts runs the state: the continuation of an <c>await</c> or of
+    /// <c>Task.Yield</c>, or a task scheduled on the context. Any other callback, such as one an application posts, may
+    /// or may not complete a task.
     /// </summary>
-    private static bool ResumesWork(ClrObject callback) =>
+    private bool ResumesWork(ClrObject callback) =>
+        _postedCallbacks.Contains(callback.Address) ||
         ClrDelegates.Target(callback)?.Type?.Name is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
-            or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c";
+            or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c"
+            or "System.Runtime.CompilerServices.YieldAwaitable+YieldAwaiter+<>c";
 
     /// <summary>
     /// Whether a task can complete without the task whose continuation it is: the promises of <c>WhenAny</c> and
@@ -467,8 +513,9 @@ internal sealed class SynchronizationContexts
     /// </summary>
     private static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
         task.Type?.Name is { } name &&
-        (name.Contains("WhenAny", StringComparison.Ordinal) || name.Contains("CompleteOnInvokePromise", StringComparison.Ordinal) ||
-            name.Contains("+CancellationPromise<", StringComparison.Ordinal) ||
+        (name.StartsWith("System.Threading.Tasks.Task+TwoTaskWhenAnyPromise<", StringComparison.Ordinal) ||
+            name.StartsWith("System.Threading.Tasks.TaskFactory+CompleteOnInvokePromise", StringComparison.Ordinal) ||
+            name.StartsWith("System.Threading.Tasks.Task+CancellationPromise<", StringComparison.Ordinal) ||
             (Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_cancellationRegistration") is not null));
 
     private sealed record CallbackQueue(List<QueuedCallback> Callbacks, bool Complete);
