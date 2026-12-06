@@ -262,7 +262,7 @@ public enum GcGeneration
     Frozen,
 }
 
-/// <summary>The crash the dump file says it was written for.</summary>
+/// <summary>The crash the dump was written for, from the dump file's crash record or the runtime's own exception state.</summary>
 public sealed record CrashEvidence : Evidence
 {
     /// <summary>OS ID of the thread the dump was written for.</summary>
@@ -271,8 +271,17 @@ public sealed record CrashEvidence : Evidence
     /// <summary>The signal that ended the process, from an ELF core; null for a minidump.</summary>
     public int? Signal { get; init; }
 
-    /// <summary>The code of the minidump's exception record, in hex, such as "0xe0434352"; null for an ELF core.</summary>
+    /// <summary>
+    /// The exception code in hex, such as "0xe0434352": from the minidump's exception record, or else from the
+    /// runtime's record of the thread's exception; null when neither has one.
+    /// </summary>
     public string? ExceptionCode { get; init; }
+
+    /// <summary>
+    /// Whether the runtime marked the thread's exception unhandled, which it does when dispatch finds no handler;
+    /// null when the runtime does not publish the mark (before .NET 11) or the thread is not dispatching an exception.
+    /// </summary>
+    public bool? Unhandled { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

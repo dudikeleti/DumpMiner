@@ -151,6 +151,33 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_runtime_marks_only_the_exception_of_a_crash_unhandled(string id)
+    {
+        // From .NET 11 the runtime publishes the mark, so a crash is diagnosed with high confidence on every OS,
+        // whatever the dump records about the crash.
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IReadOnlyDictionary<ulong, RuntimeException>? exceptions = ExceptionTracker.TryRead(dump.Runtime);
+        if (corpusCase.IsNetFramework || corpusCase.RuntimeMajorVersion < 11)
+        {
+            Assert.Null(exceptions);
+            return;
+        }
+
+        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash";
+        Assert.NotNull(exceptions);
+        Assert.Equal(crash ? 1 : 0, exceptions.Values.Count(e => e.Unhandled));
+        if (crash)
+        {
+            AnalysisReport report = Analyze(corpusCase);
+            Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
+            Assert.Equal(Confidence.High, finding.Confidence);
+            Assert.Contains(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CrashEvidence>(), c => c.Unhandled == true);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Without_stack_roots_the_stack_memory_names_the_locks_the_roots_name(string id)
     {
         // ClrMD can leave out a frame's stack roots, and the stack memory then stands in for them: it must name the
