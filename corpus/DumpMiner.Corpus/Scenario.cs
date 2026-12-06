@@ -38,6 +38,9 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
+    public virtual bool NeedsDesktop => false;
+
     /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
     /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported

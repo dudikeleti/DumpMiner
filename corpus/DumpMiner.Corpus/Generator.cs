@@ -60,11 +60,11 @@ internal static class Generator
         foreach (string framework in selected)
         {
             var host = available[framework];
-            var hosted = host.NetFramework ? HostedScenarios(host, timeout) : null;
+            var hosted = HostedScenarios(host, timeout);
             foreach (var scenario in scenarios)
             {
                 string caseId = $"{scenario.Name}.{framework}";
-                if (hosted?.Contains(scenario.Name) == false)
+                if (!hosted.Contains(scenario.Name))
                 {
                     if (scenarioNames.Length > 0)
                     {
@@ -265,6 +265,11 @@ internal static class Generator
         var builds = new Dictionary<string, HostBuild>(StringComparer.Ordinal);
         foreach (string directory in Directory.EnumerateDirectories(parent, "net*"))
         {
+            if (directory.EndsWith("-windows", StringComparison.Ordinal) && !OperatingSystem.IsWindows())
+            {
+                continue;
+            }
+
             string dll = Path.Combine(directory, assemblyName + ".dll");
             string exe = Path.Combine(directory, assemblyName + ".exe");
             if (File.Exists(dll))
