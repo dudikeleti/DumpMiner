@@ -346,11 +346,11 @@
       "type": "object",
       "properties": {
         "top": {
-          "description": "Most roots and most owners listed; 0 for all.",
+          "description": "Most items listed in each list; 0 for all.",
           "type": "integer"
         },
         "minBytes": {
-          "description": "Fewest retained bytes for a root or an owner to be listed.",
+          "description": "Fewest bytes for an item to be listed: retained bytes for a root or an owner, freed bytes for a type.",
           "type": "integer"
         }
       },

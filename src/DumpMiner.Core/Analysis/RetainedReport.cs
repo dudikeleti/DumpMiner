@@ -46,9 +46,9 @@ public sealed record RetainedReport
     public required RetainedTiming Timing { get; init; }
 }
 
-/// <summary>Which roots and owners a retained report lists.</summary>
-/// <param name="Top">Most roots and most owners listed; 0 for all.</param>
-/// <param name="MinBytes">Fewest retained bytes for a root or an owner to be listed.</param>
+/// <summary>Which roots, owners or freed types a report lists.</summary>
+/// <param name="Top">Most items listed in each list; 0 for all.</param>
+/// <param name="MinBytes">Fewest bytes for an item to be listed: retained bytes for a root or an owner, freed bytes for a type.</param>
 public sealed record RetainedThresholds(int Top, long MinBytes);
 
 /// <summary>The live objects of a heap: those that a static field, a GC handle, a thread's stack or the finalization queue keeps alive.</summary>

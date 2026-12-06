@@ -1,0 +1,674 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/whatif-report.schema.json",
+  "title": "DumpMiner what-if report",
+  "description": "What the GC would free if some references were gone, and who would keep the rest alive, as dumpminer whatif --json writes it. See docs/whatif-report.md.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the report.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "dump": {
+      "description": "The dump.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Full path of the dump.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system the dump was taken on.",
+          "oneOf": [
+            {
+              "const": "windows",
+              "description": "Windows."
+            },
+            {
+              "const": "linux",
+              "description": "Linux."
+            },
+            {
+              "const": "macos",
+              "description": "macOS."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "architecture": {
+          "description": "Processor architecture of the dumped process.",
+          "type": "string"
+        },
+        "runtimes": {
+          "description": "CLR instances found in the dump; empty for a process without .NET.",
+          "type": "array",
+          "items": {
+            "description": "Summary of one CLR instance in a dump.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Kind of runtime.",
+                "oneOf": [
+                  {
+                    "const": "core",
+                    "description": ".NET (Core), .NET 5 and later."
+                  },
+                  {
+                    "const": "framework",
+                    "description": ".NET Framework."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "version": {
+                "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runtimeModulePath": {
+                "description": "Path of the runtime library as recorded in the dump.",
+                "type": "string"
+              },
+              "dac": {
+                "description": "The DAC used, or null when none could be loaded.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Where it was found.",
+                    "oneOf": [
+                      {
+                        "const": "user-specified",
+                        "description": "Path given by the user."
+                      },
+                      {
+                        "const": "runtime-directory",
+                        "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                      },
+                      {
+                        "const": "installed-runtime",
+                        "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                      },
+                      {
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "path",
+                  "source",
+                  "verification"
+                ]
+              },
+              "dacNotes": {
+                "description": "How the DAC was searched for.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "threads": {
+                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapBytes": {
+                "description": "Total size of the managed heap segments, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and no reference is in the bytes the dump lacks: each missing range is inside the contents of an object that holds no references, such as the never-written part of a large byte array, or is memory the process never touched at the end of an object, such as the unused end of a collection's array. macOS dumps leave such memory out, and it reads as zeros. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC, or null.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "error": {
+                "description": "Why the runtime could not be opened, or null on success.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "fileVersion",
+              "runtimeModulePath",
+              "dac",
+              "dacNotes",
+              "threads",
+              "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
+              "isServerGC",
+              "error",
+              "errorCode"
+            ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "os",
+        "architecture",
+        "runtimes",
+        "symbolNotes"
+      ]
+    },
+    "status": {
+      "description": "Complete when the heap was measured and every runtime in the dump was opened; partial when the heap was measured but another runtime could not be opened; failed when the heap was not measured, with ReasonCode saying why.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "reasonCode": {
+      "description": "Why the heap was not measured; null when it was.",
+      "oneOf": [
+        {
+          "const": "cost-limit",
+          "description": "The rule's cost is above the limit the caller set."
+        },
+        {
+          "const": "no-runtime",
+          "description": "No .NET runtime in the dump could be opened."
+        },
+        {
+          "const": "heap-not-in-dump",
+          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+        },
+        {
+          "const": "heap-contents-partial",
+          "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "memory-map-not-in-dump",
+          "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+        },
+        {
+          "const": "memory-not-in-dump",
+          "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "thresholds": {
+      "description": "Which freed types and owners are listed.",
+      "type": "object",
+      "properties": {
+        "top": {
+          "description": "Most items listed in each list; 0 for all.",
+          "type": "integer"
+        },
+        "minBytes": {
+          "description": "Fewest bytes for an item to be listed: retained bytes for a root or an owner, freed bytes for a type.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "top",
+        "minBytes"
+      ]
+    },
+    "cuts": {
+      "description": "The cuts, in the order given.",
+      "type": "array",
+      "items": {
+        "description": "A cut and what it matched.",
+        "type": "object",
+        "properties": {
+          "cut": {
+            "description": "The cut, as root:, field: or owner: text.",
+            "type": "string"
+          },
+          "matchedReferences": {
+            "description": "Number of references it names: for a root cut, the roots of that name. A reference that several cuts name counts in each and is removed once. Null when the heap was not measured.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cut",
+          "matchedReferences"
+        ]
+      }
+    },
+    "before": {
+      "description": "The live heap as the dump has it; null when the heap was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "liveObjects": {
+          "description": "Number of live objects.",
+          "type": "integer"
+        },
+        "liveBytes": {
+          "description": "Bytes of the live objects.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "liveObjects",
+        "liveBytes"
+      ]
+    },
+    "after": {
+      "description": "The live heap without the cut references; null when the heap was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "liveObjects": {
+          "description": "Number of live objects.",
+          "type": "integer"
+        },
+        "liveBytes": {
+          "description": "Bytes of the live objects.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "liveObjects",
+        "liveBytes"
+      ]
+    },
+    "freed": {
+      "description": "The objects that only the cut references kept alive; null when the heap was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "objects": {
+          "description": "Number of objects.",
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "Their bytes: the live bytes before less the live bytes after.",
+          "type": "integer"
+        },
+        "types": {
+          "description": "The types with the most freed bytes.",
+          "type": "object",
+          "properties": {
+            "total": {
+              "description": "Number of types with at least the minimum of freed bytes.",
+              "type": "integer"
+            },
+            "truncated": {
+              "description": "Whether Items holds fewer than Total.",
+              "type": "boolean"
+            },
+            "items": {
+              "description": "The types.",
+              "type": "array",
+              "items": {
+                "description": "The freed objects of one type.",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "description": "The type, as the dump names it.",
+                    "type": "string"
+                  },
+                  "objects": {
+                    "description": "Number of freed objects of the type.",
+                    "type": "integer"
+                  },
+                  "bytes": {
+                    "description": "Their bytes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "type",
+                  "objects",
+                  "bytes"
+                ]
+              }
+            }
+          },
+          "required": [
+            "total",
+            "truncated",
+            "items"
+          ]
+        }
+      },
+      "required": [
+        "objects",
+        "bytes",
+        "types"
+      ]
+    },
+    "owners": {
+      "description": "The owners of the live heap without the cut references, as in a retained report; null when the heap was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "signatureVersion": {
+          "description": "How the signatures were computed. Signatures of two reports can be compared only when this is the same.",
+          "type": "string"
+        },
+        "total": {
+          "description": "Number of owners that retain at least the minimum.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether Items holds fewer than Total.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "The owners. An owner's parent may be missing when the list is truncated.",
+          "type": "array",
+          "items": {
+            "description": "A root and a chain of types by which it keeps objects alive, found by grouping the dominator tree of the heap by path. Owners nest: the bytes of an owner include those of the owners below it.",
+            "type": "object",
+            "properties": {
+              "signature": {
+                "description": "Address-free key of the owner, 16 hex digits: the same for the same ownership in another dump of the same program, as long as SignatureVersion is the same.",
+                "type": "string"
+              },
+              "parent": {
+                "description": "The signature of the owner one step up; null for an owner a root holds directly.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "root": {
+                "description": "The root the chain starts from.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "description": "The kind of root; multiple when several roots keep the objects alive and none of them alone does.",
+                    "oneOf": [
+                      {
+                        "const": "stack",
+                        "description": "A local variable or argument on a thread's stack."
+                      },
+                      {
+                        "const": "static-field",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "handle",
+                        "description": "A GC handle, such as a strong or pinned handle."
+                      },
+                      {
+                        "const": "finalizer-queue",
+                        "description": "The finalization queue."
+                      },
+                      {
+                        "const": "other",
+                        "description": "Any other root."
+                      },
+                      {
+                        "const": "multiple",
+                        "description": "More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "name": {
+                    "description": "The root's name; null for a stack (the owner spans threads) and for several roots.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              "steps": {
+                "description": "The chain of types from the root to this owner, one step per owner.",
+                "type": "array",
+                "items": {
+                  "description": "One step of an owner's chain.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "description": "The type of the step's first object, as the dump names it.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "The field of the previous step's object that references it; null for the first step, an array element, or an object the previous step reaches only through others.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "field"
+                  ]
+                }
+              },
+              "retainedBytes": {
+                "description": "Bytes that this owner keeps alive: its own objects and those of the owners below it.",
+                "type": "integer"
+              },
+              "shallowBytes": {
+                "description": "Bytes of this owner's own objects.",
+                "type": "integer"
+              },
+              "objectCount": {
+                "description": "Number of this owner's own objects.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "signature",
+              "parent",
+              "root",
+              "steps",
+              "retainedBytes",
+              "shallowBytes",
+              "objectCount"
+            ]
+          }
+        }
+      },
+      "required": [
+        "signatureVersion",
+        "total",
+        "truncated",
+        "items"
+      ]
+    },
+    "timing": {
+      "description": "How long it took. Not deterministic: ignore it when comparing reports.",
+      "type": "object",
+      "properties": {
+        "totalMs": {
+          "description": "From opening the heap to the report.",
+          "type": "number"
+        },
+        "graphMs": {
+          "description": "Walking the heap, building the reference graph and computing its dominators; null when the heap was not measured.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "whatIfMs": {
+          "description": "Matching the cuts and computing the heap without them; null when the heap was not measured.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "totalMs",
+        "graphMs",
+        "whatIfMs"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "dump",
+    "status",
+    "reasonCode",
+    "thresholds",
+    "cuts",
+    "before",
+    "after",
+    "freed",
+    "owners",
+    "timing"
+  ]
+}

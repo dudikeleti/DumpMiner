@@ -21,7 +21,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception",
+        "native-memory", "unobserved-task-exception", "timer-leak",
     ];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -508,6 +508,48 @@ public sealed class CorpusLabelTests
                     ClrArray waited = counts.ReadObjectField("m_tasks").AsArray();
                     Assert.Equal([refused, (false, false, null)], Enumerable.Range(0, waited.Length).Select(i => TaskFault(waited.GetObjectValue(i))));
                     Assert.Equal(4, facts["heldByPendingBatches"]!.GetValue<int>());
+                    break;
+                }
+
+            case "timer-leak":
+            case "timer-leak-callbacks":
+                {
+                    // A full garbage collection ran before the dump, so only the timers keep these objects alive.
+                    foreach (string group in facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Callback", StringComparison.Ordinal)).Select(static key => key[..^"Callback".Length]))
+                    {
+                        Assert.Equal(facts[$"{group}s"]!.GetValue<int>(), dump.Objects(facts[$"{group}Type"]!.GetValue<string>()).Count());
+                    }
+
+                    break;
+                }
+
+            case "timers-in-use":
+                {
+                    // The pinned watchers are all the watchers left: the ones closed after use were collected.
+                    int pinned = facts["pinned"]!.GetValue<int>();
+                    Assert.Equal(pinned, dump.StaticObject(facts["pinnedIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(pinned, dump.Objects(facts["watcherType"]!.GetValue<string>()).Count());
+                    Assert.Equal(facts["reminders"]!.GetValue<int>(), dump.Objects(facts["reminderType"]!.GetValue<string>()).Count());
+                    Assert.Equal(facts["janitors"]!.GetValue<int>(), dump.StaticObject(facts["janitorsIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(facts["connections"]!.GetValue<int>(), dump.StaticObject(facts["connectionsIn"]!.GetValue<string>()).ReadField<int>("_size"));
+
+                    // The schedulers keep the timers; the jobs and folders are still alive through their callbacks.
+                    int jobs = facts["jobs"]!.GetValue<int>();
+                    Assert.Equal(jobs, dump.StaticObject(facts["jobTimersIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(jobs, dump.Objects(facts["jobType"]!.GetValue<string>()).Count());
+                    int syncs = facts["syncs"]!.GetValue<int>();
+                    Assert.Equal(syncs, dump.StaticObject(facts["syncTimersIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(syncs, dump.Objects(facts["syncType"]!.GetValue<string>()).Count());
+                    Assert.Single(dump.Objects(facts["feedReaderType"]!.GetValue<string>()));
+
+                    // Dropped, but the registry keeps the jobs' timers and the bus the relays' callbacks.
+                    int cleanups = facts["cleanups"]!.GetValue<int>();
+                    Assert.Equal(cleanups, dump.StaticObject(facts["cleanupTimersIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(cleanups, dump.Objects(facts["cleanupType"]!.GetValue<string>()).Count());
+                    int relays = facts["relays"]!.GetValue<int>();
+                    Assert.Equal(relays, dump.StaticObject(facts["relayCallbacksIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(relays, dump.Objects(facts["relayType"]!.GetValue<string>()).Count());
+                    Assert.True(dump.StaticObject(facts["tailerIn"]!.GetValue<string>()).IsValid);
                     break;
                 }
 

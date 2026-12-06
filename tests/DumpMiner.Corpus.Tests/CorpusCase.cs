@@ -346,11 +346,29 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
     }
 
-    /// <summary>Splits <c>Namespace.Type.Member</c> into the type and the member name.</summary>
+    /// <summary>
+    /// Splits <c>Namespace.Type.Member</c> into the type and the member name, at the last dot outside angle brackets, so
+    /// that a lambda in a constructor, <c>&lt;.ctor&gt;b__0</c>, stays one member.
+    /// </summary>
     public static (string Type, string Member) SplitMember(string id)
     {
-        int dot = id.LastIndexOf('.');
-        return (id[..dot], id[(dot + 1)..]);
+        int depth = 0;
+        for (int i = id.Length - 1; i >= 0; i--)
+        {
+            switch (id[i])
+            {
+                case '>':
+                    depth++;
+                    break;
+                case '<':
+                    depth--;
+                    break;
+                case '.' when depth == 0:
+                    return (id[..i], id[(i + 1)..]);
+            }
+        }
+
+        throw new FormatException($"'{id}' names no member of a type.");
     }
 
     [GeneratedRegex(@"^(?<type>.+)\+<(?<method>[^>]+)>d__\d+$")]

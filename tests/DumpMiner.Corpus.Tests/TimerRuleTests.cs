@@ -1,0 +1,84 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>DM0105 on the corpus: timers that keep dropped objects alive, and timers whose objects are in use.</summary>
+public sealed class TimerRuleTests
+{
+    // The facts of the trap that count its periodic timers that something holds.
+    private static readonly string[] PeriodicTimersInUse = ["pinned", "janitors", "connections", "jobs", "syncs", "feeds", "cleanups", "relays", "follows"];
+
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Timer_rules_report_only_labelled_problems(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        AnalysisReport report = Analyze(corpusCase);
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        RuleRun run = Assert.Single(report.Rules);
+        var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == run.Problem).ToList();
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
+        Assert.All(corpusCase.Expected.Where(f => f.Problem == run.Problem), label => Assert.Contains(report.Findings, label.IsMatchedBy));
+        Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Each_dropped_object_is_counted_once_with_the_memory_it_keeps(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        string[] groups = [.. corpusCase.Facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Callback", StringComparison.Ordinal)).Select(static key => key[..^"Callback".Length])];
+        if (groups.Length == 0)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Assert.Equal(groups.Length, report.Findings.Count);
+        foreach (string group in groups)
+        {
+            string method = corpusCase.Facts[$"{group}Callback"]!.GetValue<string>();
+            int count = corpusCase.Facts[$"{group}s"]!.GetValue<int>();
+            Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(method)));
+            Assert.Contains(Subject.Type(corpusCase.Facts[$"{group}Type"]!.GetValue<string>()), finding.Subjects);
+            Assert.Equal($"{count} objects that nothing else references stay alive only because periodic timers that call {method} hold them.", finding.Message.Text);
+            CounterEvidence[] counters = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()];
+            Assert.Equal(count, Assert.Single(counters, c => c.Name == "objects-kept-alive-by-timers").Value);
+
+            // Each object keeps at least itself, the smallest object of a 64-bit process, and nothing large.
+            double bytes = Assert.Single(counters, c => c.Name == "bytes-kept-alive-by-timers").Value;
+            Assert.InRange(bytes, count * 24.0, count * 4096.0);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Timers_that_the_program_can_still_stop_or_that_fire_once_are_ruled_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["feeds"] is null)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        int periodic = PeriodicTimersInUse.Sum(fact => corpusCase.Facts[fact]!.GetValue<int>());
+        Assert.Equal($"No periodic timer keeps alive an object that nothing else references and whose timer nothing else can stop; {periodic:N0} periodic timers checked.", run.Message);
+    }
+
+    private static AnalysisReport Analyze(CorpusCase corpusCase) =>
+        AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0105" }, Dump = corpusCase.OpenOptions },
+            TestContext.Current.CancellationToken);
+}
