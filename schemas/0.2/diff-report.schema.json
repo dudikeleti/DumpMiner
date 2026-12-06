@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/diff-report.schema.json",
+  "title": "DumpMiner diff report",
+  "description": "What grew between dumps of one process: the live objects of each type in every dump, and which types grew over the whole series. Only live objects count, so garbage the collector has not freed yet is never growth.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the report.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "status": {
+      "description": "Whether every dump was compared.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every dump was compared."
+        },
+        {
+          "const": "partial",
+          "description": "A dump could not be compared; dumps[].reasonCode says why. The other dumps were compared, unless fewer than two could be, and the verdict says what that leaves open."
+        }
+      ]
+    },
+    "verdict": {
+      "description": "One-sentence conclusion built by fixed templates, never by a model.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What the diff concluded.",
+          "oneOf": [
+            {
+              "const": "growth",
+              "description": "At least one type grew by the thresholds over the compared dumps."
+            },
+            {
+              "const": "no-growth",
+              "description": "Every dump was compared and no type grew by the thresholds."
+            },
+            {
+              "const": "inconclusive",
+              "description": "No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
+            }
+          ]
+        },
+        "text": {
+          "description": "The conclusion as a sentence, with the evidence it rests on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "sameProcess": {
+      "description": "Whether every dump is of the same process, by process ID; null when a dump does not record it. Growth between dumps of different processes can be a difference between the processes.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "thresholds": {
+      "description": "How much a type must grow to count as growing.",
+      "type": "object",
+      "properties": {
+        "minBytes": {
+          "description": "Bytes of live objects a type must gain over the series, its share in every interval.",
+          "type": "integer"
+        },
+        "minCount": {
+          "description": "Live objects a type must gain over the series, its share in every interval.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "minBytes",
+        "minCount"
+      ]
+    },
+    "dumps": {
+      "description": "The dumps, in the order given, which is taken as the order they were written in.",
+      "type": "array",
+      "items": {
+        "description": "One dump of a diff.",
+        "type": "object",
+        "properties": {
+          "dump": {
+            "description": "The dump, as the dump property of the analysis report describes it.",
+            "type": "object",
+            "properties": {
+              "path": {
+                "description": "Full path of the dump.",
+                "type": "string"
+              },
+              "os": {
+                "description": "Operating system the dump was taken on.",
+                "oneOf": [
+                  {
+                    "const": "windows",
+                    "description": "Windows."
+                  },
+                  {
+                    "const": "linux",
+                    "description": "Linux."
+                  },
+                  {
+                    "const": "macos",
+                    "description": "macOS."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "architecture": {
+                "description": "Processor architecture of the dumped process.",
+                "type": "string"
+              },
+              "runtimes": {
+                "description": "CLR instances found in the dump; empty for a process without .NET.",
+                "type": "array",
+                "items": {
+                  "description": "Summary of one CLR instance in a dump.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "description": "Kind of runtime.",
+                      "oneOf": [
+                        {
+                          "const": "core",
+                          "description": ".NET (Core), .NET 5 and later."
+                        },
+                        {
+                          "const": "framework",
+                          "description": ".NET Framework."
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    },
+                    "version": {
+                      "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fileVersion": {
+                      "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runtimeModulePath": {
+                      "description": "Path of the runtime library as recorded in the dump.",
+                      "type": "string"
+                    },
+                    "dac": {
+                      "description": "The DAC used, or null when none could be loaded.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "path": {
+                          "description": "Full path of the DAC library.",
+                          "type": "string"
+                        },
+                        "source": {
+                          "description": "Where it was found.",
+                          "oneOf": [
+                            {
+                              "const": "user-specified",
+                              "description": "Path given by the user."
+                            },
+                            {
+                              "const": "runtime-directory",
+                              "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                            },
+                            {
+                              "const": "installed-runtime",
+                              "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                            },
+                            {
+                              "const": "symbol-cache",
+                              "description": "The symbol cache, from an earlier download or copied there by the user."
+                            },
+                            {
+                              "const": "symbol-server",
+                              "description": "Downloaded from a symbol server during this lookup."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "verification": {
+                          "description": "How it was matched to the dumped runtime.",
+                          "oneOf": [
+                            {
+                              "const": "none",
+                              "description": "Not verified: the user chose the DAC."
+                            },
+                            {
+                              "const": "build-identity",
+                              "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                            },
+                            {
+                              "const": "same-version-and-commit",
+                              "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                            },
+                            {
+                              "const": "symbol-server-index",
+                              "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "source",
+                        "verification"
+                      ]
+                    },
+                    "dacNotes": {
+                      "description": "How the DAC was searched for.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "threads": {
+                      "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "managedHeapBytes": {
+                      "description": "Total size of the managed heap segments, or null.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "managedHeapCoverage": {
+                      "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "managedHeapWalkable": {
+                      "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and no reference is in the bytes the dump lacks: each missing range is inside the contents of an object that holds no references, such as the never-written part of a large byte array, or is memory the process never touched at the end of an object, such as the unused end of a collection's array. macOS dumps leave such memory out, and it reads as zeros. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "isServerGC": {
+                      "description": "Whether the process used server GC, or null.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "description": "Why the runtime could not be opened, or null on success.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "errorCode": {
+                      "description": "The kind of error, for programs; null on success.",
+                      "oneOf": [
+                        {
+                          "const": "cross-platform",
+                          "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                        },
+                        {
+                          "const": "cross-architecture",
+                          "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                        },
+                        {
+                          "const": "dac-not-found",
+                          "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                        },
+                        {
+                          "const": "dac-unavailable-offline",
+                          "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                        },
+                        {
+                          "const": "dac-fetch-failed",
+                          "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                        },
+                        {
+                          "const": "dac-signature-rejected",
+                          "description": "The DAC failed the Windows signature check."
+                        },
+                        {
+                          "const": "dac-load-failed",
+                          "description": "A DAC was found but the runtime could not be opened with it."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "version",
+                    "fileVersion",
+                    "runtimeModulePath",
+                    "dac",
+                    "dacNotes",
+                    "threads",
+                    "managedHeapBytes",
+                    "managedHeapCoverage",
+                    "managedHeapWalkable",
+                    "isServerGC",
+                    "error",
+                    "errorCode"
+                  ]
+                }
+              },
+              "symbolNotes": {
+                "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "path",
+              "os",
+              "architecture",
+              "runtimes",
+              "symbolNotes"
+            ]
+          },
+          "processId": {
+            "description": "The ID of the dumped process; null when the dump does not record it.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "compared": {
+            "description": "Whether the live objects of this dump were counted and compared.",
+            "type": "boolean"
+          },
+          "liveObjects": {
+            "description": "Number of live objects; null when the dump was not compared.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "liveBytes": {
+            "description": "Bytes of the live objects; null when the dump was not compared.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unscannedStacks": {
+            "description": "Threads whose stacks are not in the dump, so objects only they hold were not counted; null when the dump was not compared.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reasonCode": {
+            "description": "Why the dump was not compared; null when it was.",
+            "oneOf": [
+              {
+                "const": "no-runtime",
+                "description": "No .NET runtime in the dump could be opened."
+              },
+              {
+                "const": "heap-not-in-dump",
+                "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects."
+              },
+              {
+                "const": "heap-walk-failed",
+                "description": "The heap walk failed; the note gives the error."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "note": {
+            "description": "Why the dump was not compared and how to get one that can be, or what its count misses, as sentences; null when there is nothing to say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "dump",
+          "processId",
+          "compared",
+          "liveObjects",
+          "liveBytes",
+          "unscannedStacks",
+          "reasonCode",
+          "note"
+        ]
+      }
+    },
+    "types": {
+      "description": "The types whose live objects changed between the compared dumps.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Number of types whose live count or bytes changed between the compared dumps.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items holds fewer than total types.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "The changed types: growing ones first, by bytes gained, then objects gained, largest first; then the others by the size of the change in bytes, then in objects, largest first; ties by name.",
+          "type": "array",
+          "items": {
+            "description": "How the live objects of one type changed over the dumps.",
+            "type": "object",
+            "properties": {
+              "type": {
+                "description": "Full type name. Types of the same name from several modules are counted together.",
+                "type": "string"
+              },
+              "counts": {
+                "description": "Live objects of the type in each dump, in the order of dumps; null for a dump that was not compared.",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "bytes": {
+                "description": "Bytes of those objects in each dump; null for a dump that was not compared.",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "countDelta": {
+                "description": "Objects gained from the first compared dump to the last; negative when they fell.",
+                "type": "integer"
+              },
+              "bytesDelta": {
+                "description": "Bytes gained from the first compared dump to the last; negative when they fell.",
+                "type": "integer"
+              },
+              "bytesTrend": {
+                "description": "How the bytes moved from each compared dump to the next.",
+                "oneOf": [
+                  {
+                    "const": "grew",
+                    "description": "It rose from every dump to the next."
+                  },
+                  {
+                    "const": "shrank",
+                    "description": "It fell from every dump to the next."
+                  },
+                  {
+                    "const": "unchanged",
+                    "description": "It is the same in every dump."
+                  },
+                  {
+                    "const": "mixed",
+                    "description": "It did not move the same way in every interval."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "countTrend": {
+                "description": "How the count moved from each compared dump to the next.",
+                "oneOf": [
+                  {
+                    "const": "grew",
+                    "description": "It rose from every dump to the next."
+                  },
+                  {
+                    "const": "shrank",
+                    "description": "It fell from every dump to the next."
+                  },
+                  {
+                    "const": "unchanged",
+                    "description": "It is the same in every dump."
+                  },
+                  {
+                    "const": "mixed",
+                    "description": "It did not move the same way in every interval."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "growing": {
+                "description": "Whether the type grew: its bytes rose in every interval by at least thresholds.minBytes divided by the number of intervals, or its count did so by thresholds.minCount.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "counts",
+              "bytes",
+              "countDelta",
+              "bytesDelta",
+              "bytesTrend",
+              "countTrend",
+              "growing"
+            ]
+          }
+        }
+      },
+      "required": [
+        "total",
+        "truncated",
+        "items"
+      ]
+    },
+    "timing": {
+      "description": "How long the comparison took.",
+      "type": "object",
+      "properties": {
+        "totalMs": {
+          "description": "Milliseconds from start to the finished report.",
+          "type": "integer"
+        },
+        "dumpMs": {
+          "description": "Milliseconds spent opening and counting each dump, in the order of dumps.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "totalMs",
+        "dumpMs"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "status",
+    "verdict",
+    "sameProcess",
+    "thresholds",
+    "dumps",
+    "types",
+    "timing"
+  ]
+}

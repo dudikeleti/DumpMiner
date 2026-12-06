@@ -6,8 +6,8 @@ using DumpMiner.Analysis;
 namespace DumpMiner.Evaluation;
 
 /// <summary>
-/// The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case.
-/// Published as a JSON Schema (<c>schemas/{version}/evaluation-report.schema.json</c>).
+/// The accuracy of DumpMiner's rules on a labelled corpus, per rule, per problem, per OS and runtime, and per case, and
+/// of its dump diff on the corpus's series. Published as a JSON Schema (<c>schemas/{version}/evaluation-report.schema.json</c>).
 /// </summary>
 public sealed record EvaluationReport
 {
@@ -37,6 +37,9 @@ public sealed record EvaluationReport
 
     /// <summary>Every case with each finding's verdict, ordered by case ID.</summary>
     public required IReadOnlyList<CaseResult> Cases { get; init; }
+
+    /// <summary>How the diff did on the series cases: dumps of one process over time; null when the corpus has none or they were not evaluated.</summary>
+    public required SeriesEvaluation? Series { get; init; }
 
     /// <summary>How long the analyses took. Not deterministic: ignore it when comparing reports.</summary>
     public required EvaluationTiming Timing { get; init; }

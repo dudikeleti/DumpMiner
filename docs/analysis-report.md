@@ -221,20 +221,25 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 ## Other JSON documents
 
-Four other documents share the report's `schemaVersion` and conventions:
+Six other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
   ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
   ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json));
+- the module report, written by `dumpminer modules --json`
+  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json));
 - the error report, written instead of JSON output when a command cannot run
   ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
   ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
-  [Explanations by a language model](ai.md#output)).
+  [Explanations by a language model](ai.md#output));
+- the diff report, written by `dumpminer diff --json`
+  ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json), described in
+  [Comparing dumps](diff.md#the-report)).
 
-`dumpminer schema <name>` writes any of the five schemas for the installed
-version. In .NET, `PublishedSchema` opens them.
+`dumpminer schema <name>` writes the schema of any of these documents for the
+installed version. In .NET, `PublishedSchema` opens them.
 
 ## Changes
 
@@ -266,6 +271,7 @@ version. In .NET, `PublishedSchema` opens them.
   did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
+- New document: the diff report of `dumpminer diff`.
 
 ### 0.1
 
