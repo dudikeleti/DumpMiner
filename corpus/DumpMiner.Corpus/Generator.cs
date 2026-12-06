@@ -114,6 +114,11 @@ internal static class Generator
         start.ArgumentList.Add("scenario");
         start.ArgumentList.Add(scenario.Name);
         start.Environment[LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture);
+        foreach ((string name, string value) in scenario.ProcessEnvironment)
+        {
+            start.Environment[name] = value;
+        }
+
         if (scenario.Trigger == DumpTrigger.Crash)
         {
             // Ask the runtime to write a dump (with heap) when the process crashes.
