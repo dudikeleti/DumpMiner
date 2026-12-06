@@ -17,6 +17,21 @@ internal enum InstanceKind
 
     /// <summary>A <c>System.Threading.Timer</c>: what code holds to change or dispose a timer.</summary>
     ThreadingTimer,
+
+    /// <summary>A <c>System.Net.Http.HttpConnectionPool</c>: the connections one HTTP handler keeps to one origin.</summary>
+    HttpConnectionPool,
+
+    /// <summary>
+    /// A <c>Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry</c>: a handler that <c>IHttpClientFactory</c> rotated
+    /// out, which it keeps until no client uses the handler, and then disposes.
+    /// </summary>
+    ExpiredHttpClientFactoryHandler,
+
+    /// <summary>
+    /// The last stage of a <c>SocketsHttpHandler</c>, which holds its pool manager: <c>System.Net.Http.HttpConnectionHandler</c>,
+    /// or before .NET 10 also <c>HttpAuthenticatedConnectionHandler</c>.
+    /// </summary>
+    HttpConnectionHandler,
 }
 
 /// <summary>
@@ -65,6 +80,9 @@ internal sealed class HeapInstances
     {
         "System.Threading.Tasks.TaskExceptionHolder" => InstanceKind.TaskExceptionHolder,
         "System.Threading.Timer" => InstanceKind.ThreadingTimer,
+        "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
+        "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
+        ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ => null,
     };

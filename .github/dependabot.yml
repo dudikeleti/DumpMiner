@@ -7,6 +7,10 @@ updates:
     groups:
       test-dependencies:
         patterns: ["xunit*"]
+    ignore:
+      # Each runtime's build uses the version of its own major release (see Directory.Packages.props).
+      - dependency-name: "Microsoft.Extensions.Http"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

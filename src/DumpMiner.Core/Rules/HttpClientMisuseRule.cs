@@ -1,0 +1,527 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+using static DumpMiner.Rules.HeapFindings;
+
+namespace DumpMiner.Rules;
+
+/// <summary>DM0106: many dropped HttpClient handlers had connection pools of their own to one origin, so none shared its connections.</summary>
+internal sealed class HttpClientMisuseRule : IRule
+{
+    // A few dropped handlers per origin are normal: a program that replaces its handler now and then drops the old one,
+    // and each part of a program may have a client of its own. This many are handlers made per use.
+    private const int MinHandlers = 20;
+
+    private const int MaxMethods = 3;
+
+    // Running calls of one method that hold this many different handlers to one origin make a handler for each call.
+    private const int MinHandlersPerMethod = 2;
+
+    // A running method holds its client through the call of System.Net.Http it awaits, which is followed: a release build
+    // does not keep a local in the state machine when the method does not use it after the await.
+    private const string HttpNamespace = "System.Net.Http.";
+
+    // The objects read, at most, to find the clients that the awaited calls of System.Net.Http hold.
+    private const int MaxAwaitedObjects = 256;
+
+    // The field of a state machine that holds the object an instance method runs for.
+    private const string CapturedThis = "<>4__this";
+
+    public RuleDescriptor Descriptor { get; } = new()
+    {
+        Id = "DM0106",
+        Title = "HttpClient created per use",
+        Problem = "http-client-misuse",
+        Cost = RuleCost.Heap,
+        HeapAccess = HeapAccess.Objects,
+        Description =
+            $"Reports an origin to which {MinHandlers} or more HttpClient handlers that the program dropped each have a "
+            + "connection pool of their own: the sign of a new HttpClient, or a new handler, for each use. A handler's "
+            + "connections serve only its own requests, so each new handler opens new connections: every request pays for a "
+            + "new TCP connection and TLS handshake, and the connections left behind hold sockets, and ports in TIME_WAIT, "
+            + "until the process runs out of them. A handler counts as dropped when nothing references its last stage, the "
+            + "HttpConnectionHandler, any more and that stage is still in generation 0 or 1, or when only its idle "
+            + "connections keep it, or its pool manager, live, which they do until they have been idle for the pool's idle "
+            + "timeout. A handler in use may be shared, and so may one whose connection serves a request, such as a "
+            + "response the program still reads; a dropped one in generation 2 lived long before it was dropped, as a "
+            + "handler replaced now and then does. Handlers that IHttpClientFactory rotated out do not count, nor do "
+            + "handlers that never reuse a connection, as ClientWebSocket's; handlers that connect as different users, with "
+            + "credentials or client certificates of their own, are kept apart on purpose and are counted only with "
+            + "handlers that connect the same way. A garbage collection frees the dropped handlers, so a dump taken right "
+            + $"after one can miss the problem. At most {MaxFindings} findings, largest first; each also counts the handlers "
+            + "to that origin still in use, and names the program's async methods whose running calls, or the "
+            + "System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient "
+            + "pools connections in another way, is not checked.",
+        MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
+    };
+
+    public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+    {
+        // A pool in memory the dump lacks would be missed.
+        if (context.HeapShortfall(HeapAccess.Objects) is { } shortfall)
+        {
+            return shortfall;
+        }
+
+        if (context.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop)
+        {
+            return new NotApplicable(".NET Framework's HttpClient keeps its connections in service points, which this rule does not read.");
+        }
+
+        HttpPools found = ClrHttp.Pools(context.Instances);
+        if (found.Pools.Count == 0 && found.Unreadable > 0)
+        {
+            throw new InvalidOperationException($"None of the {Count(found.Unreadable)} HTTP connection pools has the fields this version reads.");
+        }
+
+        if (found.Pools.Count == 0)
+        {
+            return new RuledOut("No HTTP connection pool is in the heap.");
+        }
+
+        // Without its stages, every handler would look dropped or freed, also the ones in use.
+        HttpStages stages = ClrHttp.Stages(context.Instances);
+        if (stages.ByManager.Count == 0 && stages.Unreadable > 0)
+        {
+            throw new InvalidOperationException($"None of the {Count(stages.Unreadable)} HTTP handler stages has the fields this version reads.");
+        }
+
+        if (stages.ByManager.Count == 0 && !ClrHttp.StageTypeLoaded(context.Runtime))
+        {
+            throw new InvalidOperationException("The heap has HTTP connection pools, but the runtime has none of the handler stages this version reads.");
+        }
+
+        HeapGraph heap = context.Heap;
+        ClrHeap clrHeap = context.Runtime.Heap;
+        RotatedHandlers rotated = ClrHttp.RotatedFactoryManagers(context.Instances);
+        // A pool without the connection counts this version reads, as an older runtime's may lack, leaves its handler
+        // to the generation of its stage.
+        Dictionary<ulong, ConnectionUse> uses = [];
+        int uncounted = 0;
+        foreach (HttpPool pool in found.Pools)
+        {
+            ref ConnectionUse use = ref CollectionsMarshal.GetValueRefOrAddDefault(uses, pool.Manager.Address, out _);
+            ConnectionUse? poolUse = ClrHttp.Use(pool.Pool);
+            uncounted += poolUse is null ? 1 : 0;
+            use = (ConnectionUse)Math.Max((int)use, (int)(poolUse ?? ConnectionUse.Unknown));
+        }
+
+        Dictionary<ulong, Handler> handlers = [];
+        Dictionary<(string Origin, string Identity), Group> groups = [];
+        foreach (HttpPool pool in found.Pools)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ref Handler handler = ref CollectionsMarshal.GetValueRefOrAddDefault(handlers, pool.Manager.Address, out bool seen);
+            if (!seen)
+            {
+                handler = Classify(pool.Manager, uses[pool.Manager.Address], rotated.Managers, stages, heap, clrHeap);
+            }
+
+            if (handler.State is State.Dropped or State.InUse)
+            {
+                Group group = CollectionsMarshal.GetValueRefOrAddDefault(groups, (pool.Origin, handler.Identity), out _) ??= new();
+                (handler.State == State.Dropped ? group.Dropped : group.InUse).Add(pool.Manager.Address);
+            }
+        }
+
+        if (handlers.Values.All(static h => h.State == State.Unreadable))
+        {
+            throw new InvalidOperationException($"None of the {Count(handlers.Count)} HTTP handlers has the settings this version reads.");
+        }
+
+        var ranked = groups.Where(static g => g.Value.Dropped.Count > 0)
+            .Select(static g => (g.Key.Origin, g.Key.Identity, g.Value))
+            .OrderByDescending(static g => g.Value.Dropped.Count)
+            .ThenBy(static g => g.Origin, StringComparer.Ordinal)
+            .ThenBy(static g => g.Identity, StringComparer.Ordinal)
+            .ToList();
+        var reported = ranked.TakeWhile(static g => g.Value.Dropped.Count >= MinHandlers).Take(MaxFindings).ToList();
+        var unreadable = new Unreadable(found.Unreadable + uncounted, stages.Unreadable, handlers.Values.Count(static h => h.State == State.Unreadable), rotated.Unreadable);
+        if (reported.Count == 0)
+        {
+            return new RuledOut(NotFound(ranked.Count == 0 ? null : (ranked[0].Origin, ranked[0].Value.Dropped.Count), handlers.Values, unreadable));
+        }
+
+        Dictionary<ulong, List<int>> groupsOf = [];
+        for (int i = 0; i < reported.Count; i++)
+        {
+            foreach (ulong manager in reported[i].Value.InUse)
+            {
+                (CollectionsMarshal.GetValueRefOrAddDefault(groupsOf, manager, out _) ??= []).Add(i);
+            }
+        }
+
+        Dictionary<int, Dictionary<string, HashSet<ulong>>> methods = RunningMethods(context, groupsOf, cancellationToken);
+        List<string> caveatIds = [.. StackGapEvidence(context, heap)];
+
+        // A handler that cannot be read is missed, and a rotated one whose record cannot be read is counted as dropped.
+        if (unreadable.Total > 0)
+        {
+            caveatIds.Add(context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones",
+                Name = "unreadable-http-objects",
+                Value = unreadable.Total,
+                Unit = CounterUnit.Count,
+            }));
+        }
+
+        Confidence confidence = GivenStackGaps(unreadable.Total > 0 ? Confidence.Medium : Confidence.High, heap.UnscannedThreads.Count);
+        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence))]);
+    }
+
+    /// <summary>Whether a handler counts, from its pool manager, its connections and the last stage of its handler, and who it connects as.</summary>
+    private static Handler Classify(ClrObject manager, ConnectionUse use, IReadOnlySet<ulong> rotated, HttpStages stages, HeapGraph heap, ClrHeap clrHeap)
+    {
+        if (rotated.Contains(manager.Address))
+        {
+            return new Handler(State.Rotated, string.Empty);
+        }
+
+        if (ClrHttp.Settings(manager) is not { } settings || ClrHttp.NeverReuses(settings) is not { } neverReuses)
+        {
+            return new Handler(State.Unreadable, string.Empty);
+        }
+
+        if (neverReuses)
+        {
+            return new Handler(State.NeverReuses, string.Empty);
+        }
+
+        // Nothing on the side of the connections references a stage, so a stage that is gone went with the program's
+        // handler, unless it is one that could not be read.
+        bool managerLive = heap.IsLive(manager.Address);
+        if (!stages.ByManager.TryGetValue(manager.Address, out List<ClrObject>? own))
+        {
+            if (stages.Unreadable > 0)
+            {
+                return new Handler(State.StageUnreadable, string.Empty);
+            }
+
+            if (!managerLive)
+            {
+                return new Handler(State.Freed, string.Empty);
+            }
+
+            own = [];
+        }
+
+        if (ClrHttp.Identity(settings) is not { } identity)
+        {
+            return new Handler(State.Unreadable, string.Empty);
+        }
+
+        // HttpClientHandler's own certificate callback, in the manager's settings, leads back to the program's handler: a
+        // handler whose only reference is that callback is live only because its connections are.
+        if (own.Exists(stage => heap.IsLive(stage.Address)) &&
+            !(ClrHttp.OwnClientHandler(settings) is { } front && heap.HasSingleReferrer(front.Address)))
+        {
+            return new Handler(State.InUse, identity);
+        }
+
+        // Only connections keep a live manager whose handler is dropped. One that serves a request, such as a response the
+        // program still reads, is the handler in use. Idle ones close once they have been idle for the pool's idle timeout,
+        // so the program dropped the handler within that time, whatever its generation.
+        if (managerLive && use is ConnectionUse.Serving or ConnectionUse.Idle)
+        {
+            return new Handler(use == ConnectionUse.Serving ? State.InUse : State.Dropped, identity);
+        }
+
+        // A garbage collection frees the dead objects of the generations it collects, so a dead object in generation 2
+        // was alive at the collection that promoted it there: the handler lived long before it was dropped.
+        return own.Count == 0 ? new Handler(State.Freed, string.Empty)
+            : own.Exists(stage => clrHeap.GetSegmentByAddress(stage.Address)?.GetGeneration(stage.Address) is Generation.Generation0 or Generation.Generation1)
+                ? new Handler(State.Dropped, identity)
+                : new Handler(State.LivedLong, string.Empty);
+    }
+
+    private static string NotFound((string Origin, int Dropped)? most, IEnumerable<Handler> handlers, Unreadable unreadable)
+    {
+        StringBuilder message = new(most is var (origin, dropped)
+            ? $"At most {Count(dropped)} dropped HttpClient {(dropped == 1 ? "handler that connects" : "handlers that connect")} the same way {(dropped == 1 ? "has" : "have")} a connection pool to one origin, {origin}; a finding needs {MinHandlers}."
+            : "No dropped HttpClient handler has a connection pool in the heap.");
+        Dictionary<State, int> states = handlers.CountBy(static h => h.State).ToDictionary();
+        int withIdentity = handlers.Count(static h => h is { State: State.Dropped, Identity.Length: > 0 });
+        if (withIdentity > 0)
+        {
+            message.Append(CultureInfo.InvariantCulture, $" {Count(withIdentity)} of the dropped handlers connect as a user or with a client certificate, and are counted only with handlers that connect the same way.");
+        }
+
+        Append(State.InUse, "in use", "since a handler in use may be shared");
+        Append(State.LivedLong, "dropped in generation 2", "since they lived long before they were dropped, as a handler replaced now and then does");
+        Append(State.Freed, "that a garbage collection already freed", null);
+        Append(State.NeverReuses, "that never reuse a connection, as ClientWebSocket's,", null);
+        Append(State.Rotated, "that IHttpClientFactory rotated out", null);
+        AppendUnreadable(unreadable.Handlers, "handler's settings", "handlers' settings");
+        AppendUnreadable(unreadable.Pools, "connection pool", "connection pools");
+        AppendUnreadable(unreadable.Stages, "handler stage", "handler stages");
+        AppendUnreadable(unreadable.RotatedRecords, "record of a handler that IHttpClientFactory rotated out", "records of handlers that IHttpClientFactory rotated out");
+        return message.ToString();
+
+        void Append(State state, string which, string? why)
+        {
+            if (states.GetValueOrDefault(state) is var count and > 0)
+            {
+                message.Append(CultureInfo.InvariantCulture, $" {Count(count)} {(count == 1 ? "handler" : "handlers")} {which} {(count == 1 ? "was" : "were")} not counted{(why is null ? "." : $", {why}.")}");
+            }
+        }
+
+        void AppendUnreadable(int count, string one, string many)
+        {
+            if (count > 0)
+            {
+                message.Append(CultureInfo.InvariantCulture, $" {Count(count)} {(count == 1 ? one : many)} could not be read.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// For each reported group, by its index, the async methods still running that hold an <c>HttpClient</c>, or a
+    /// handler, in use in the group, with the handlers their calls hold. A method holds a client when its state machine
+    /// references it, or when the call of <c>System.Net.Http</c> it awaits does: a client that the method does not use
+    /// after the await is not kept in its own state machine.
+    /// </summary>
+    private static Dictionary<int, Dictionary<string, HashSet<ulong>>> RunningMethods(RuleContext context, Dictionary<ulong, List<int>> groupsOf, CancellationToken cancellationToken)
+    {
+        Dictionary<int, Dictionary<string, HashSet<ulong>>> methods = [];
+        Dictionary<ClrType, TypeKind> kinds = [];
+        HeapGraph heap = context.Heap;
+        HashSet<ulong> seen = [];
+        Queue<ClrObject> pending = [];
+        HashSet<ulong> owned = [];
+        foreach (ClrObject task in context.Instances.Of(InstanceKind.Task))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // .NET's own methods, such as System.Net.Http.Json's, which holds the client it reads with, are not named: the
+            // method to name is the program's. A completed call keeps its result, such as a client it returned, but runs no more.
+            if (!heap.IsLive(task.Address) || task.Type is not { } taskType || KindOf(taskType).AsyncMethod is not { } method ||
+                method.StartsWith("System.", StringComparison.Ordinal) || method.StartsWith("Microsoft.", StringComparison.Ordinal) ||
+                ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
+            {
+                continue;
+            }
+
+            // The handlers of the object a method runs for belong to that object when something else references it too, as
+            // a route of a reverse proxy keeps a handler for its cluster; an object that only the call references was made for it.
+            owned.Clear();
+            if (Instance(task) is { IsValid: true } instance && !heap.HasSingleReferrer(instance.Address))
+            {
+                foreach (ClrObject handler in instance.EnumerateReferences(carefully: true).Prepend(instance))
+                {
+                    if (handler.Type is { } type && KindOf(type).LeadsToManager && ClrHttp.Manager(handler) is { } manager)
+                    {
+                        owned.Add(manager.Address);
+                    }
+                }
+            }
+
+            foreach (ClrObject handler in Held(task))
+            {
+                if (ClrHttp.Manager(handler) is not { } manager || owned.Contains(manager.Address) || !groupsOf.TryGetValue(manager.Address, out List<int>? groups))
+                {
+                    continue;
+                }
+
+                foreach (int group in groups)
+                {
+                    Dictionary<string, HashSet<ulong>> held = CollectionsMarshal.GetValueRefOrAddDefault(methods, group, out _) ??= new(StringComparer.Ordinal);
+                    (CollectionsMarshal.GetValueRefOrAddDefault(held, method, out _) ??= []).Add(manager.Address);
+                }
+            }
+        }
+
+        return methods;
+
+        TypeKind KindOf(ClrType type)
+        {
+            ref TypeKind kind = ref CollectionsMarshal.GetValueRefOrAddDefault(kinds, type, out bool known);
+            if (!known)
+            {
+                kind = new TypeKind(type.Name is { } name ? ClrTasks.AsyncMethod(name) : null, ClrHttp.IsInvokerOrHandler(type), ClrTasks.IsRuntimeAsync(type));
+            }
+
+            return kind;
+        }
+
+        // The clients and handlers a running method holds, itself or through the calls of System.Net.Http it awaits.
+        IEnumerable<ClrObject> Held(ClrObject box)
+        {
+            seen.Clear();
+            pending.Clear();
+            seen.Add(box.Address);
+            Enqueue(box);
+            for (int read = 0; read < MaxAwaitedObjects && pending.TryDequeue(out ClrObject next); read++)
+            {
+                if (!seen.Add(next.Address) || next.Type is not { } type)
+                {
+                    continue;
+                }
+
+                TypeKind kind = KindOf(type);
+                if (kind.LeadsToManager)
+                {
+                    yield return next;
+                }
+                else if (kind.AsyncMethod is { } awaited ? awaited.StartsWith(HttpNamespace, StringComparison.Ordinal) : kind.RuntimeAsync)
+                {
+                    Enqueue(next);
+                }
+            }
+        }
+
+        // A task's continuation is its caller, which is not followed: a method of the program that System.Net.Http awaits,
+        // such as an HttpContent's SerializeToStreamAsync, would hold the client of the request through it. In a debug
+        // build the state machine is a class of its own, which holds the locals.
+        void Enqueue(ClrObject box)
+        {
+            ulong caller = box.TryReadObjectField("m_continuationObject", out ClrObject continuation) ? continuation.Address : 0;
+            IEnumerable<ClrObject> references = box.TryReadObjectField("StateMachine", out ClrObject stateMachine) && stateMachine.IsValid
+                ? box.EnumerateReferences(carefully: true).Concat(stateMachine.EnumerateReferences(carefully: true))
+                : box.EnumerateReferences(carefully: true);
+            foreach (ClrObject reference in references)
+            {
+                if (reference.Address != caller)
+                {
+                    pending.Enqueue(reference);
+                }
+            }
+        }
+    }
+
+    /// <summary>The object an async instance method runs for, from its state machine's <c>&lt;&gt;4__this</c>; null for a static method.</summary>
+    private static ClrObject? Instance(ClrObject box)
+    {
+        if (box.Type?.GetFieldByName("StateMachine") is not { } field)
+        {
+            return null;
+        }
+
+        if (field.IsObjectReference)
+        {
+            return box.TryReadObjectField("StateMachine", out ClrObject stateMachine) && stateMachine.IsValid &&
+                stateMachine.TryReadObjectField(CapturedThis, out ClrObject instance) ? instance : null;
+        }
+
+        ClrValueType value = box.ReadValueTypeField(field);
+        return value.Type?.GetFieldByName(CapturedThis) is { IsObjectReference: true } ? value.ReadObjectField(CapturedThis) : null;
+    }
+
+    private static Finding Report(RuleContext context, string origin, string identity, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence)
+    {
+        string count = Count(group.Dropped.Count);
+        string countId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"{count} HttpClient handlers{SameWay(identity)} with a connection pool to {origin} were dropped",
+            Name = "dropped-handlers",
+            Value = group.Dropped.Count,
+            Unit = CounterUnit.Count,
+        });
+        List<string> evidenceIds = [countId];
+        if (group.InUse.Count is var inUse and > 0)
+        {
+            evidenceIds.Add(context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{Count(inUse)} more HttpClient {(inUse == 1 ? "handler" : "handlers")}{SameWay(identity)} with a connection pool to {origin} {(inUse == 1 ? "is" : "are")} in use",
+                Name = "handlers-in-use",
+                Value = inUse,
+                Unit = CounterUnit.Count,
+            }));
+        }
+
+        // A method whose running calls hold different handlers makes one for each call; calls that share one handler do not.
+        var running = (methods ?? []).Where(static m => m.Value.Count >= MinHandlersPerMethod)
+            .OrderByDescending(static m => m.Value.Count)
+            .ThenBy(static m => m.Key, StringComparer.Ordinal)
+            .Take(MaxMethods)
+            .ToList();
+        foreach ((string method, HashSet<ulong> held) in running)
+        {
+            evidenceIds.Add(context.AddEvidence(new CounterEvidence
+            {
+                Title = $"Running calls of {method} hold {Count(held.Count)} different HttpClient handlers in use with a connection pool to {origin}",
+                Name = "handlers-held-by-running-method",
+                Value = held.Count,
+                Unit = CounterUnit.Count,
+            }));
+        }
+
+        evidenceIds.AddRange(caveatIds);
+        return context.CreateFinding(
+            FindingRole.Cause,
+            Severity.Medium,
+            confidence,
+            arguments:
+            [
+                new MessageArgument { Text = count, EvidenceId = countId },
+                new MessageArgument { Text = identity.Length == 0 ? origin : $"{origin} (as one user or with one client certificate)", EvidenceId = countId },
+            ],
+            subjects: [Subject.Type(ClrHttp.HttpClientType), .. running.Select(static m => Subject.Method(m.Key))],
+            evidenceIds: evidenceIds);
+    }
+
+    // Handlers that connect as a user or with a client certificate are counted only with those that connect the same way.
+    private static string SameWay(string identity) => identity.Length == 0 ? string.Empty : " that connect the same way";
+
+    /// <summary>Why a handler counts or not.</summary>
+    private enum State
+    {
+        Dropped,
+        InUse,
+        LivedLong,
+        Freed,
+        NeverReuses,
+        Rotated,
+        Unreadable,
+
+        // No stage of the handler was read, while some stage could not be read: the stage counts as unreadable.
+        StageUnreadable,
+    }
+
+    /// <summary>A handler, by its pool manager: its state, and who it connects as when it is dropped or in use.</summary>
+    private readonly record struct Handler(State State, string Identity);
+
+    /// <summary>What a type is to the search for the clients a running method holds.</summary>
+    /// <param name="AsyncMethod">The async method of a state machine box, as a method subject names it; null for any other type.</param>
+    /// <param name="LeadsToManager">Whether the type is a client or a handler, whose chain leads to a pool manager.</param>
+    /// <param name="RuntimeAsync">Whether the type belongs to a call that runtime async runs.</param>
+    private readonly record struct TypeKind(string? AsyncMethod, bool LeadsToManager, bool RuntimeAsync);
+
+    /// <summary>How many objects of each kind the rule could not read.</summary>
+    private readonly record struct Unreadable(int Pools, int Stages, int Handlers, int RotatedRecords)
+    {
+        public int Total => Pools + Stages + Handlers + RotatedRecords;
+
+        /// <summary>Each kind that has any, such as "2 HTTP connection pools and 1 handler stage".</summary>
+        public override string ToString()
+        {
+            List<string> parts = [];
+            Add(Pools, "HTTP connection pool", "HTTP connection pools");
+            Add(Stages, "handler stage", "handler stages");
+            Add(Handlers, "handler's settings", "handlers' settings");
+            Add(RotatedRecords, "record of a handler that IHttpClientFactory rotated out", "records of handlers that IHttpClientFactory rotated out");
+            return RuleSupport.List(parts);
+
+            void Add(int count, string one, string many)
+            {
+                if (count > 0)
+                {
+                    parts.Add(RuleSupport.Count(count, one, many));
+                }
+            }
+        }
+    }
+
+    /// <summary>The handlers with a pool to one origin that connect the same way.</summary>
+    private sealed class Group
+    {
+        public HashSet<ulong> Dropped { get; } = [];
+
+        public HashSet<ulong> InUse { get; } = [];
+    }
+}

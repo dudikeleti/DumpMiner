@@ -14,6 +14,12 @@ internal static partial class ClrTasks
 {
     public const string TaskType = "System.Threading.Tasks.Task";
 
+    // Runtime async: the task of a call, the continuation that resumes a call awaiting a ValueTask, and the base type of
+    // the continuations the runtime generates for each frame (named such as Continuation_48_0_6, with no namespace).
+    private const string RuntimeAsyncTask = "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask";
+    private const string RuntimeAsyncValueTaskContinuation = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
+    private const string RuntimeAsyncContinuation = "System.Runtime.CompilerServices.Continuation";
+
     public const int Started = 0x10000;
     public const int Faulted = 0x200000;
     public const int Canceled = 0x400000;
@@ -21,6 +27,14 @@ internal static partial class ClrTasks
     public const int Completed = RanToCompletion | Faulted | Canceled;
 
     public static bool IsTask(ClrType type) => type.Name == TaskType || ClrMapping.DerivesFrom(type, TaskType);
+
+    /// <summary>
+    /// Whether an object belongs to a call that runtime async runs, as .NET 11's own libraries are built: its task, or a
+    /// continuation, which keeps the locals of one of its frames until it resumes. Such a call has no state machine box.
+    /// </summary>
+    public static bool IsRuntimeAsync(ClrType type) =>
+        type.Name?.StartsWith(RuntimeAsyncTask, StringComparison.Ordinal) == true || type.Name == RuntimeAsyncValueTaskContinuation ||
+        ClrMapping.DerivesFrom(type, RuntimeAsyncContinuation);
 
     /// <summary>
     /// The tasks <paramref name="obj"/> stands for: itself when it is a task, else the tasks in it when it is an array of
