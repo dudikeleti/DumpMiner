@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DumpMiner.Diff;
 using DumpMiner.Modules;
 using DumpMiner.Serialization;
 
@@ -21,6 +22,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(ErrorReport))]
 [JsonSerializable(typeof(ModuleReport))]
 [JsonSerializable(typeof(Explanation))]
+[JsonSerializable(typeof(DiffReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
     /// <summary>Reads these documents when written by another minor version of their format; see <see cref="TolerantJson"/>.</summary>

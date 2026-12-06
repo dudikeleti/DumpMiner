@@ -37,7 +37,7 @@ internal static class ScenarioHost
         return 0;
     }
 
-    private static JsonObject Envelope(JsonObject facts) => new()
+    internal static JsonObject Envelope(JsonObject facts) => new()
     {
         ["pid"] = ProcessId(),
         ["runtimeVersion"] = RuntimeVersion(),
@@ -64,7 +64,7 @@ internal static class ScenarioHost
     private static string RuntimeVersion() => Environment.Version.ToString();
 #endif
 
-    private static void Send(string marker, JsonObject payload)
+    internal static void Send(string marker, JsonObject payload)
     {
         Console.Out.WriteLine(marker + payload.ToJsonString(JsonSerializerOptions.Default));
         Console.Out.Flush();

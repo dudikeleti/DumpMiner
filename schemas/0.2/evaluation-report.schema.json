@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/evaluation-report.schema.json",
   "title": "DumpMiner evaluation report",
-  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/{version}/evaluation-report.schema.json).",
+  "description": "The accuracy of DumpMiner's rules on a labelled corpus, per rule, per problem, per OS and runtime, and per case, and of its dump diff on the corpus's series. Published as a JSON Schema (schemas/{version}/evaluation-report.schema.json).",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -698,6 +698,195 @@
         ]
       }
     },
+    "series": {
+      "description": "How the diff did on the series cases: dumps of one process over time; null when the corpus has none or they were not evaluated.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "cases": {
+          "description": "Number of series cases.",
+          "type": "integer"
+        },
+        "compared": {
+          "description": "Series cases whose every dump was compared.",
+          "type": "integer"
+        },
+        "partial": {
+          "description": "Series cases with a dump that could not be compared, so the diff could not rule growth out; they are left out of every count below.",
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Series cases whose diff failed; they are left out of every count below.",
+          "type": "integer"
+        },
+        "growthSeries": {
+          "description": "Compared series in which something grows (problem other than none).",
+          "type": "integer"
+        },
+        "growthFound": {
+          "description": "Growth series in which every labelled type is growing.",
+          "type": "integer"
+        },
+        "labelledFirst": {
+          "description": "Growth series in which every labelled type is the first growing type.",
+          "type": "integer"
+        },
+        "trapSeries": {
+          "description": "Compared traps: series in which nothing grows.",
+          "type": "integer"
+        },
+        "trapsWithGrowth": {
+          "description": "Traps in which the diff reported at least one growing type: false positives.",
+          "type": "integer"
+        },
+        "results": {
+          "description": "Each series case, by case ID.",
+          "type": "array",
+          "items": {
+            "description": "How the diff of one series case compares with its labels.",
+            "type": "object",
+            "properties": {
+              "case": {
+                "description": "Case ID.",
+                "type": "string"
+              },
+              "series": {
+                "description": "Series name.",
+                "type": "string"
+              },
+              "problem": {
+                "description": "What grows in the series; none for traps.",
+                "type": "string"
+              },
+              "os": {
+                "description": "Operating system the dumps were taken on.",
+                "type": "string"
+              },
+              "targetFramework": {
+                "description": "Target framework of the series.",
+                "type": "string"
+              },
+              "status": {
+                "description": "complete when every dump was compared, partial when a dump could not be, failed when the diff failed and error says why.",
+                "oneOf": [
+                  {
+                    "const": "complete",
+                    "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+                  },
+                  {
+                    "const": "partial",
+                    "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+                  },
+                  {
+                    "const": "failed",
+                    "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+                  }
+                ]
+              },
+              "verdict": {
+                "description": "The diff's verdict; null when the diff failed.",
+                "oneOf": [
+                  {
+                    "const": "growth",
+                    "description": "At least one type grew by the thresholds over the compared dumps."
+                  },
+                  {
+                    "const": "no-growth",
+                    "description": "Every dump was compared and no type grew by the thresholds."
+                  },
+                  {
+                    "const": "inconclusive",
+                    "description": "No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "growingTypes": {
+                "description": "The growing types the diff reported, in its order: the type that gained the most first.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expected": {
+                "description": "Each labelled growth with where the diff ranked it.",
+                "type": "array",
+                "items": {
+                  "description": "A labelled growth and where the diff ranked it.",
+                  "type": "object",
+                  "properties": {
+                    "problem": {
+                      "description": "What grows, such as memory-leak.",
+                      "type": "string"
+                    },
+                    "subjects": {
+                      "description": "The labelled subjects: the types that grow and the field that holds them.",
+                      "type": "array",
+                      "items": {
+                        "description": "A machine-readable reference to something a finding is about.",
+                        "$ref": "#/properties/cases/items/properties/findings/items/properties/subjects/items"
+                      }
+                    },
+                    "rank": {
+                      "description": "Position of the labelled type among the growing types, from 1, the lowest of several; null when one is not growing. Only type subjects are checked: the diff compares types, not the fields that hold them.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "found": {
+                      "description": "Whether every labelled type is growing; false when the growth names no type.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "problem",
+                    "subjects",
+                    "rank",
+                    "found"
+                  ]
+                }
+              },
+              "error": {
+                "description": "Why the diff failed; null when it did not.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "case",
+              "series",
+              "problem",
+              "os",
+              "targetFramework",
+              "status",
+              "verdict",
+              "growingTypes",
+              "expected",
+              "error"
+            ]
+          }
+        }
+      },
+      "required": [
+        "cases",
+        "compared",
+        "partial",
+        "failed",
+        "growthSeries",
+        "growthFound",
+        "labelledFirst",
+        "trapSeries",
+        "trapsWithGrowth",
+        "results"
+      ]
+    },
     "timing": {
       "description": "How long the analyses took. Not deterministic: ignore it when comparing reports.",
       "type": "object",
@@ -825,6 +1014,7 @@
     "rules",
     "problems",
     "cases",
+    "series",
     "timing"
   ]
 }

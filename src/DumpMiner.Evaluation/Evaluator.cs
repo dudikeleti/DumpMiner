@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics.CodeAnalysis;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 
 namespace DumpMiner.Evaluation;
 
@@ -17,8 +19,30 @@ public static class Evaluator
         IReadOnlyList<CorpusCase> cases,
         Func<CorpusCase, CancellationToken, AnalysisReport> analyze,
         ToolInfo tool,
+        CancellationToken cancellationToken = default) => Evaluate(cases, analyze, [], (_, _) => throw new InvalidOperationException(), tool, cancellationToken);
+
+    /// <summary>
+    /// Analyses each case with <paramref name="analyze"/>, compares the dumps of each series case with
+    /// <paramref name="diff"/>, and builds the evaluation report.
+    /// </summary>
+    /// <param name="cases">The single-dump cases, as <see cref="LabelledCorpus.Read"/> returns them.</param>
+    /// <param name="analyze">Analyses one dump. An exception fails only that case.</param>
+    /// <param name="series">The series cases, as <see cref="LabelledCorpus.ReadSeries"/> returns them.</param>
+    /// <param name="diff">Compares the step dumps of one series case. An exception fails only that case.</param>
+    /// <param name="tool">The tool to name in the report.</param>
+    /// <param name="cancellationToken">Stops before the next case.</param>
+    public static EvaluationReport Evaluate(
+        IReadOnlyList<CorpusCase> cases,
+        Func<CorpusCase, CancellationToken, AnalysisReport> analyze,
+        IReadOnlyList<SeriesCase> series,
+        Func<SeriesCase, CancellationToken, DiffReport> diff,
+        ToolInfo tool,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(cases);
+        ArgumentNullException.ThrowIfNull(analyze);
+        ArgumentNullException.ThrowIfNull(series);
+        ArgumentNullException.ThrowIfNull(diff);
         var results = new List<CaseResult>(cases.Count);
         var timings = new List<CaseTiming>(cases.Count);
         foreach (var corpusCase in cases)
@@ -32,10 +56,17 @@ public static class Evaluator
             }
         }
 
-        return Summarize(results, timings, tool);
+        var seriesResults = new List<SeriesResult>(series.Count);
+        foreach (var seriesCase in series)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            seriesResults.Add(EvaluateSeries(seriesCase, diff, cancellationToken));
+        }
+
+        return Summarize(results, timings, tool, series.Count == 0 ? null : SeriesScorer.Summarize(seriesResults));
     }
 
-    internal static EvaluationReport Summarize(IReadOnlyList<CaseResult> results, IReadOnlyList<CaseTiming> timings, ToolInfo tool)
+    internal static EvaluationReport Summarize(IReadOnlyList<CaseResult> results, IReadOnlyList<CaseTiming> timings, ToolInfo tool, SeriesEvaluation? series = null)
     {
         var analyzed = results.Where(r => r.Error is null).ToList();
         var problems = Problems(analyzed);
@@ -55,6 +86,7 @@ public static class Evaluator
             Rules = Rules(analyzed),
             Problems = problems,
             Cases = results,
+            Series = series,
             Timing = new EvaluationTiming
             {
                 FirstVerdictMs = Distribution.Of(timings.Select(t => t.Timing.FirstVerdictMs).OfType<double>()),
@@ -69,15 +101,9 @@ public static class Evaluator
         Func<CorpusCase, CancellationToken, AnalysisReport> analyze,
         CancellationToken cancellationToken)
     {
-        AnalysisReport report;
-        try
+        if (!TryRun(() => analyze(corpusCase, cancellationToken), out AnalysisReport? report, out string? error))
         {
-            report = analyze(corpusCase, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // One unreadable dump must not stop the evaluation of the rest; the case reports the error.
-            return (CaseScorer.Failed(corpusCase.Labels, $"{ex.GetType().Name}: {ex.Message}"), null);
+            return (CaseScorer.Failed(corpusCase.Labels, error), null);
         }
 
         if (report.Status == AnalysisStatus.Failed)
@@ -92,6 +118,30 @@ public static class Evaluator
             Timing = report.Timing,
         };
         return (CaseScorer.Score(corpusCase.Labels, report), timing);
+    }
+
+    private static SeriesResult EvaluateSeries(SeriesCase seriesCase, Func<SeriesCase, CancellationToken, DiffReport> diff, CancellationToken cancellationToken) =>
+        TryRun(() => diff(seriesCase, cancellationToken), out DiffReport? report, out string? error)
+            ? SeriesScorer.Score(seriesCase.Labels, report)
+            : SeriesScorer.Failed(seriesCase.Labels, error);
+
+    // One unreadable dump must not stop the evaluation of the rest; the case reports the error.
+    private static bool TryRun<T>(Func<T> run, [NotNullWhen(true)] out T? result, [NotNullWhen(false)] out string? error)
+        where T : class
+    {
+        try
+        {
+            result = run();
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string file = ex is FileNotFoundException { FileName: { } name } && !ex.Message.Contains(name, StringComparison.Ordinal) ? $" {name}" : string.Empty;
+            result = null;
+            error = $"{ex.GetType().Name}: {ex.Message}{file}";
+            return false;
+        }
     }
 
     private static List<RuleAccuracy> Rules(List<CaseResult> analyzed) =>

@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
@@ -103,6 +103,16 @@ jobs:
             # No model runs in CI: a dry run builds everything that would be sent.
             Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
+          foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
+            $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json
+            $steps = @($series.steps | ForEach-Object { Join-Path $labels.DirectoryName $_.file })
+            Invoke-DumpMiner 0 '' (@('diff') + $steps + @('--json', '--top', '0', '--output', (Join-Path $out diff "$($series.case).json")))
+            if ($series.afterFix) {
+              $afterFix = Join-Path $labels.DirectoryName $series.afterFix.file
+              Invoke-DumpMiner 0 '' @('diff', $steps[-1], $afterFix, '--json', '--output', (Join-Path $out diff "$($series.case).after-fix.json"))
+            }
+          }
+          Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $dumps[0].FullName, '--json')
           Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
@@ -147,6 +157,7 @@ jobs:
           Test-Output rule-catalog (Join-Path $out rules.json)
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
+          Test-Output diff-report (Get-ChildItem (Join-Path $out diff) -Filter *.json).FullName
           Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
           # Reports kept from every version that later versions must still read.
           Test-Output analysis-report (Get-ChildItem tests/golden -Recurse -Filter analysis-report.json).FullName
