@@ -43,7 +43,8 @@
           "const": "not-sent",
           "description": "A dry run: the content was prepared but not sent."
         }
-      ]
+      ],
+      "x-dumpminer-open": true
     },
     "model": {
       "description": "The model that was asked, or would be asked in a dry run.",
