@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 
 namespace DumpMiner.Corpus;
 
@@ -66,16 +67,50 @@ internal static partial class ProcessMemory
         return counters;
     }
 
+    /// <summary>
+    /// The process's counters (private bytes is the commit charge, which also counts copy-on-write pages of images),
+    /// and the address space as VirtualQueryEx walks it: committed regions, the private ones among them, and reserved ones.
+    /// </summary>
     private static JsonObject Windows(int pid)
     {
         using var process = Process.GetProcessById(pid);
-        return new JsonObject
+        var counters = new JsonObject
         {
             ["privateBytes"] = process.PrivateMemorySize64,
             ["workingSetBytes"] = process.WorkingSet64,
             ["virtualBytes"] = process.VirtualMemorySize64,
             ["pagedBytes"] = process.PagedMemorySize64,
         };
+
+        const uint Commit = 0x1000, Reserve = 0x2000, Private = 0x2_0000;
+        long committed = 0, committedPrivate = 0, reserved = 0;
+        nuint address = 0;
+        while (VirtualQueryEx(process.SafeHandle, address, out MemoryBasicInformation region, (nuint)Marshal.SizeOf<MemoryBasicInformation>()) != 0)
+        {
+            long size = (long)region.RegionSize;
+            if (region.State == Commit)
+            {
+                committed += size;
+                committedPrivate += region.Type == Private ? size : 0;
+            }
+            else if (region.State == Reserve)
+            {
+                reserved += size;
+            }
+
+            nuint next = region.BaseAddress + region.RegionSize;
+            if (next <= address)
+            {
+                break;
+            }
+
+            address = next;
+        }
+
+        counters["committedBytes"] = committed;
+        counters["committedPrivateBytes"] = committedPrivate;
+        counters["reservedBytes"] = reserved;
+        return counters;
     }
 
     /// <summary>The task's resident size and physical footprint (Activity Monitor's "Memory"), from proc_pid_rusage.</summary>
@@ -100,6 +135,23 @@ internal static partial class ProcessMemory
         return counters;
     }
 
+    [LibraryImport("kernel32", SetLastError = true)]
+    private static partial nuint VirtualQueryEx(SafeProcessHandle process, nuint address, out MemoryBasicInformation buffer, nuint length);
+
     [LibraryImport("libproc", EntryPoint = "proc_pid_rusage")]
     private static partial int ProcPidRusage(int pid, int flavor, ref ulong buffer);
+
+    /// <summary>MEMORY_BASIC_INFORMATION of a 64-bit process.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryBasicInformation
+    {
+        public nuint BaseAddress;
+        public nuint AllocationBase;
+        public uint AllocationProtect;
+        public ushort PartitionId;
+        public nuint RegionSize;
+        public uint State;
+        public uint Protect;
+        public uint Type;
+    }
 }
