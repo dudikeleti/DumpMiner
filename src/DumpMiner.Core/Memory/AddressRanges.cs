@@ -50,8 +50,6 @@ internal sealed class AddressRanges
         return new(merged);
     }
 
-    public AddressRanges Union(AddressRanges other) => From(_ranges.Concat(other._ranges));
-
     public AddressRanges Intersect(AddressRanges other)
     {
         var result = new List<AddressRange>();

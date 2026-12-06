@@ -35,15 +35,6 @@ public sealed class AddressRangesTests
     }
 
     [Fact]
-    public void Union_keeps_the_addresses_in_either()
-    {
-        var a = AddressRanges.From([new(0x10, 0x20)]);
-        var b = AddressRanges.From([new(0x20, 0x30), new(0x40, 0x50)]);
-
-        Assert.Equal([new AddressRange(0x10, 0x30), new AddressRange(0x40, 0x50)], a.Union(b).Ranges);
-    }
-
-    [Fact]
     public void Ranges_in_ascending_order_share_one_cursor()
     {
         var set = AddressRanges.From([new(0x10, 0x20), new(0x30, 0x40)]);

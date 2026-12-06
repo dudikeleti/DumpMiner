@@ -23,17 +23,16 @@ public sealed record MemoryOptions
     public bool MeasureFreeSpace { get; init; } = true;
 }
 
-/// <summary>
-/// A contiguous block of native memory that no category claims, and how many of its bytes are in pages that hold
-/// data (a non-zero byte); null when the dump lacks some of its pages.
-/// </summary>
-internal readonly record struct NativeBlock(AddressRange Range, ulong? WrittenBytes);
+/// <summary>A contiguous block of native memory that no category claims.</summary>
+/// <param name="Range">The addresses.</param>
+/// <param name="WrittenBytes">Bytes in pages of it that the dump holds and that hold a non-zero byte.</param>
+/// <param name="MissingBytes">Bytes in pages of it that the dump lacks, which may or may not hold data.</param>
+internal readonly record struct NativeBlock(AddressRange Range, ulong WrittenBytes, ulong MissingBytes);
 
 /// <summary>Splits the committed memory a dump describes into categories that each count a byte once.</summary>
 public static class MemoryComposition
 {
     private const int CancellationInterval = 4096;
-    private const ulong PageSize = 0x1000;
     private const int ScanBytes = 1024 * 1024;
     private const uint MaxLoadCommandBytes = 1024 * 1024;
     private const uint DylibInSharedCache = 0x8000_0000; // MH_DYLIB_IN_CACHE
@@ -88,6 +87,7 @@ public static class MemoryComposition
         private readonly HeapState _heap;
         private readonly CancellationToken _cancellationToken;
         private readonly List<MachOImage> _machOImages;
+        private readonly AddressRange? _sharedCache;
         private readonly AddressRanges _committed;
         private AddressRanges _unclaimed;
         private List<ClrNativeHeapInfo>? _nativeHeaps;
@@ -101,10 +101,11 @@ public static class MemoryComposition
             _cancellationToken = cancellationToken;
             Source = map?.Source ?? MemoryMapKind.None;
             _machOImages = MachOImages();
+            _sharedCache = SharedCache(_machOImages);
 
             // A Mach-O core holds only the pages of an image that the dump writer needed, so an image's own segments
             // count in full, except in the dyld shared cache: every process maps the whole cache, and it counts only
-            // where the core holds the process's own copy of a page.
+            // where the core holds a page of it.
             IEnumerable<AddressRange> images = _machOImages.Where(static i => !i.InSharedCache).SelectMany(static i => i.Segments);
             _committed = AddressRanges.From([.. Committed(backing: null).Select(static r => r.Range), .. images]);
             _unclaimed = _committed;
@@ -132,7 +133,7 @@ public static class MemoryComposition
         public MemoryTotals Totals => new()
         {
             CommittedBytes = Described ? _committed.Length : null,
-            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. _machOImages.SelectMany(static i => i.Segments)])).Length : null,
+            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. MachOImageRanges()])).Length : null,
             ReservedBytes = _map is { KnowsReserved: true } ? _map.Regions.Where(static r => !r.Committed).Aggregate(0UL, static (sum, r) => sum + r.Range.Length) : null,
             ResidentBytes = _map?.Counters?.WorkingSetBytes,
         };
@@ -141,30 +142,19 @@ public static class MemoryComposition
         {
             MemoryCategoryNode managed = ManagedHeap(measureFreeSpace, out long walkMs);
             List<MemoryCategoryNode> categories = [managed, Runtime(), Stacks(), Images(), Leaf(MemoryCategory.MappedFiles, Described ? Claim(Ranges(RegionBacking.Mapped)) : null)];
-            List<NativeBlock>? unclaimed = null;
-            if (Complete)
+            if (!Complete)
             {
-                unclaimed = [.. _unclaimed.Ranges.Select(r => new NativeBlock(r, WrittenBytes(r)))];
+                categories.Add(Leaf(MemoryCategory.NativeUnclaimed, null));
+                return (Sorted(categories), null, walkMs);
             }
 
-            categories.Add(Leaf(MemoryCategory.NativeUnclaimed, Complete ? _unclaimed.Length : null) with { WrittenBytes = Sum(unclaimed) });
+            List<NativeBlock> unclaimed = [.. _unclaimed.Ranges.Select(Scan)];
+            categories.Add(Leaf(MemoryCategory.NativeUnclaimed, _unclaimed.Length) with
+            {
+                WrittenBytes = unclaimed.Aggregate(0UL, static (sum, b) => sum + b.WrittenBytes),
+                MissingBytes = unclaimed.Aggregate(0UL, static (sum, b) => sum + b.MissingBytes),
+            });
             return (Sorted(categories), unclaimed, walkMs);
-        }
-
-        private static ulong? Sum(List<NativeBlock>? blocks)
-        {
-            ulong total = 0;
-            foreach (NativeBlock block in blocks ?? [])
-            {
-                if (block.WrittenBytes is not { } written)
-                {
-                    return null;
-                }
-
-                total += written;
-            }
-
-            return blocks is null ? null : total;
         }
 
         private (OutcomeReason?, string?) Completeness()
@@ -178,12 +168,19 @@ public static class MemoryComposition
             if (_map.Source == MemoryMapKind.MinidumpSavedMemory)
             {
                 return (OutcomeReason.MemoryMapNotInDump,
-                    $"The dump does not describe the process's address space, only the memory it saved. To measure it, {CaptureWithHeap}.");
+                    $"The dump's list of the process's memory regions is missing or damaged, so only the memory it saved is known. To measure it, {CaptureWithHeap}.");
             }
 
             if (_runtime is null)
             {
                 return (OutcomeReason.NoRuntime, "No .NET runtime in the dump could be opened, so the memory of the GC and the runtime cannot be told apart from other native memory.");
+            }
+
+            // A running process always has some GC memory; without the GC's records, its memory would pass for native.
+            if (_runtime.Heap.Segments.IsEmpty)
+            {
+                return (OutcomeReason.MemoryNotInDump,
+                    $"The dump lacks the GC's records of its heap, so the managed heap cannot be told apart from native memory. To measure it, {CaptureWithHeap}.");
             }
 
             // Windows dumps list every region whether or not they saved it. ELF and Mach-O cores describe what they
@@ -213,8 +210,7 @@ public static class MemoryComposition
                 _cancellationToken.ThrowIfCancellationRequested();
                 foreach (var (category, range) in Spaces(segment))
                 {
-                    CollectionsMarshal.GetValueRefOrAddDefault(spaces, category, out _) ??= [];
-                    spaces[category].Add(range);
+                    (CollectionsMarshal.GetValueRefOrAddDefault(spaces, category, out _) ??= []).Add(range);
                 }
 
                 unused.AddRange(AddressRanges.From([Range(segment.CommittedMemory)]).Subtract(AddressRanges.From([Range(segment.ObjectRange)])).Ranges);
@@ -284,7 +280,8 @@ public static class MemoryComposition
                         continue;
                     }
 
-                    ulong described = _committed.Overlap(new(obj.Address, obj.Address + obj.Size), ref cursor);
+                    // Without a description of the address space, the runtime's records are all there is, as for the generations.
+                    ulong described = Described ? _committed.Overlap(new(obj.Address, obj.Address + obj.Size), ref cursor) : obj.Size;
                     foreach (var (category, range) in spaces)
                     {
                         if (described > 0 && obj.Address >= range.Start && obj.Address < range.End)
@@ -352,7 +349,7 @@ public static class MemoryComposition
                 }
                 else if (_map.ThreadPointers.TryGetValue(id, out ulong pointer) && pointer > stackPointer && pointer < region.Range.End)
                 {
-                    stacks.Add(region.Range with { End = Math.Min(region.Range.End, (pointer | (PageSize - 1)) + 1) });
+                    stacks.Add(region.Range with { End = Math.Min(region.Range.End, NextPage(pointer, _map.PageSize)) });
                 }
                 else
                 {
@@ -401,6 +398,11 @@ public static class MemoryComposition
                 (image.Managed ? managedSeen : nativeSeen).Add(Hex.Address(image.Base));
             }
 
+            if (_sharedCache is { } cache)
+            {
+                native.Add(cache);
+            }
+
             return Node(MemoryCategory.Images,
             [
                 Leaf(MemoryCategory.ManagedImages, Claim(managed)) with { Count = managedSeen.Count },
@@ -425,7 +427,7 @@ public static class MemoryComposition
             {
                 if (module.Kind == ModuleKind.MachO && module.ImageBase != 0)
                 {
-                    MachOImage? image = LoadCommandSegments(module.ImageBase);
+                    MachOImage? image = LoadedSegments(module.ImageBase);
                     if (image is null && module.ImageSize > 0)
                     {
                         image = new(module.ImageBase, [new(module.ImageBase, module.ImageBase + (ulong)module.ImageSize)], InSharedCache: false, Managed: false);
@@ -451,70 +453,42 @@ public static class MemoryComposition
 
         /// <summary>
         /// Reads a Mach-O image's header and load commands at <paramref name="imageBase"/> and returns where its
-        /// segments are loaded: each segment's address plus the image's slide, which is how far the image's first
-        /// segment (the one that maps the start of the file) lies from the address it was linked at.
+        /// segments are loaded: each segment's address plus the image's slide, which is how far the header, at the
+        /// start of __TEXT, lies from the address __TEXT was linked at. An image in the shared cache does not start
+        /// its file, so the segment that maps the start of the file only stands in when there is no __TEXT.
         /// </summary>
-        private MachOImage? LoadCommandSegments(ulong imageBase)
+        private MachOImage? LoadedSegments(ulong imageBase)
         {
             IDataReader reader = _target.DataReader;
-            Span<byte> header = stackalloc byte[32];
+            Span<byte> header = stackalloc byte[DumpFormat.MachOHeaderSize];
             if (reader.Read(imageBase, header) != header.Length || BinaryPrimitives.ReadUInt32LittleEndian(header) != DumpFormat.MachOMagic64)
             {
                 return null;
             }
 
-            uint commands = BinaryPrimitives.ReadUInt32LittleEndian(header[16..]);
             uint commandBytes = BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
-            byte[] buffer = new byte[Math.Min(commandBytes, MaxLoadCommandBytes)];
-            if (commandBytes > MaxLoadCommandBytes || reader.Read(imageBase + 32, buffer) != buffer.Length)
+            if (commandBytes > MaxLoadCommandBytes)
             {
                 return null;
             }
 
-            var segments = new List<(ulong Address, ulong Size)>();
-            ulong? linkedAt = null;
-            ReadOnlySpan<byte> rest = buffer;
-            for (uint i = 0; i < commands && rest.Length >= 8; i++)
-            {
-                uint length = BinaryPrimitives.ReadUInt32LittleEndian(rest[4..]);
-                if (length < 8 || length > rest.Length)
-                {
-                    return null;
-                }
-
-                // segment_command_64: cmd, cmdsize, segname[16], vmaddr, vmsize, fileoff, filesize, maxprot, initprot, ...
-                if (BinaryPrimitives.ReadUInt32LittleEndian(rest) == DumpFormat.MachOSegment64 && length >= 72)
-                {
-                    ulong address = BinaryPrimitives.ReadUInt64LittleEndian(rest[24..]);
-                    ulong size = BinaryPrimitives.ReadUInt64LittleEndian(rest[32..]);
-                    if (BinaryPrimitives.ReadUInt64LittleEndian(rest[40..]) == 0 && BinaryPrimitives.ReadUInt64LittleEndian(rest[48..]) > 0)
-                    {
-                        linkedAt ??= address;
-                    }
-
-                    // __PAGEZERO has no access at all; it only keeps the low addresses unmapped.
-                    if (size > 0 && BinaryPrimitives.ReadUInt32LittleEndian(rest[56..]) != 0)
-                    {
-                        segments.Add((address, size));
-                    }
-                }
-
-                rest = rest[(int)length..];
-            }
-
-            if (linkedAt is not { } linked)
+            byte[] commands = new byte[commandBytes];
+            if (reader.Read(imageBase + DumpFormat.MachOHeaderSize, commands) != commands.Length
+                || DumpFormat.MachOSegments(commands, BinaryPrimitives.ReadUInt32LittleEndian(header[16..])) is not { } segments
+                || (segments.Find(static s => s.Name == "__TEXT") is { Size: > 0 } text ? text : segments.Find(static s => s.FileOffset == 0 && s.FileSize > 0)) is not { Size: > 0 } first)
             {
                 return null;
             }
 
-            ulong slide = unchecked(imageBase - linked);
+            ulong slide = unchecked(imageBase - first.Address);
             List<AddressRange> ranges = [];
-            foreach (var (address, size) in segments)
+            foreach (MachOSegment segment in segments)
             {
-                ulong start = unchecked(address + slide);
-                if (size <= ulong.MaxValue - start)
+                // __PAGEZERO has no access at all; it only keeps the low addresses unmapped.
+                ulong start = unchecked(segment.Address + slide);
+                if (segment.Size > 0 && segment.MaxProtection != 0 && segment.Size <= ulong.MaxValue - start)
                 {
-                    ranges.Add(new(start, start + size));
+                    ranges.Add(new(start, start + segment.Size));
                 }
             }
 
@@ -522,29 +496,54 @@ public static class MemoryComposition
         }
 
         /// <summary>
-        /// Bytes of <paramref name="range"/> in pages that hold a non-zero byte, or null when the dump lacks any of it.
-        /// Linux and macOS back a page with memory only once the process writes it, so a page that is still all zero
-        /// cost nothing there; a page the process wrote only zeros to counts as unwritten.
+        /// The span of the dyld shared cache, from its lowest segment of a loaded image to its highest. The kernel
+        /// maps the cache as one region that nothing else is mapped into, and the cache also holds images the process
+        /// did not load, whose pages lie between those of the loaded ones.
         /// </summary>
-        private ulong? WrittenBytes(AddressRange range)
+        private static AddressRange? SharedCache(List<MachOImage> images)
         {
+            List<AddressRange> segments = [.. images.Where(static i => i.InSharedCache).SelectMany(static i => i.Segments)];
+            return segments.Count == 0 ? null : new(segments.Min(static s => s.Start), segments.Max(static s => s.End));
+        }
+
+        private IEnumerable<AddressRange> MachOImageRanges() =>
+            _sharedCache is { } cache ? [.. _machOImages.SelectMany(static i => i.Segments), cache] : _machOImages.SelectMany(static i => i.Segments);
+
+        /// <summary>
+        /// Measures a block of native memory: the bytes in pages that hold a non-zero byte, and those in pages the dump
+        /// lacks. Linux and macOS back a page with memory only once the process writes it, so a page that is still all
+        /// zero cost nothing there; a page the process wrote only zeros to counts as unwritten.
+        /// </summary>
+        private NativeBlock Scan(AddressRange range)
+        {
+            ulong pageSize = _map!.PageSize;
+            IDataReader reader = _target.DataReader;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(ScanBytes);
             try
             {
-                ulong written = 0;
+                ulong written = 0, missing = 0;
                 for (ulong address = range.Start; address < range.End;)
                 {
                     _cancellationToken.ThrowIfCancellationRequested();
                     Span<byte> chunk = buffer.AsSpan(0, (int)Math.Min(ScanBytes, range.End - address));
-                    if (_target.DataReader.Read(address, chunk) != chunk.Length)
+                    int read = reader.Read(address, chunk);
+                    if (read <= 0)
                     {
-                        return null;
+                        // A reader can return nothing for a read that runs past what the dump holds, so try one page.
+                        chunk = chunk[..(int)(Math.Min(range.End, NextPage(address, pageSize)) - address)];
+                        read = reader.Read(address, chunk);
+                        if (read <= 0)
+                        {
+                            missing += (ulong)chunk.Length;
+                            address += (ulong)chunk.Length;
+                            continue;
+                        }
                     }
 
-                    // Page boundaries are absolute addresses; a chunk starts at one unless the range does not.
-                    for (int offset = 0; offset < chunk.Length;)
+                    // Page boundaries are absolute addresses; a read can start or end inside a page.
+                    for (int offset = 0; offset < read;)
                     {
-                        int page = (int)Math.Min(PageSize - ((address + (ulong)offset) & (PageSize - 1)), (ulong)(chunk.Length - offset));
+                        int page = (int)Math.Min(NextPage(address + (ulong)offset, pageSize) - (address + (ulong)offset), (ulong)(read - offset));
                         if (chunk.Slice(offset, page).ContainsAnyExcept((byte)0))
                         {
                             written += (ulong)page;
@@ -553,16 +552,19 @@ public static class MemoryComposition
                         offset += page;
                     }
 
-                    address += (ulong)chunk.Length;
+                    address += (ulong)read;
                 }
 
-                return written;
+                return new(range, written, missing);
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
+
+        /// <summary>The start of the page after the one <paramref name="address"/> is in; the last address when there is none.</summary>
+        private static ulong NextPage(ulong address, ulong pageSize) => (address | (pageSize - 1)) is var last && last == ulong.MaxValue ? last : last + 1;
 
         private MapRegion? RegionAt(ulong address)
         {
@@ -633,13 +635,13 @@ public static class MemoryComposition
         private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
 
         private static MemoryCategoryNode Leaf(MemoryCategory category, ulong? bytes, ulong? freeBytes = null) =>
-            new() { Category = category, Bytes = bytes, Count = null, FreeBytes = freeBytes, Children = [] };
+            new() { Category = category, Bytes = bytes, Count = null, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = [] };
 
         /// <summary>A category whose size is the sum of its children, or null when any child is unknown.</summary>
         private static MemoryCategoryNode Node(MemoryCategory category, List<MemoryCategoryNode> children)
         {
             ulong? bytes = children.Count == 0 || children.Any(static c => c.Bytes is null) ? null : children.Aggregate(0UL, static (sum, c) => sum + c.Bytes!.Value);
-            return new() { Category = category, Bytes = bytes, Count = null, FreeBytes = null, Children = Sorted(children) };
+            return new() { Category = category, Bytes = bytes, Count = null, FreeBytes = null, WrittenBytes = null, MissingBytes = null, Children = Sorted(children) };
         }
 
         /// <summary>Largest first, unknown last, then in declaration order so equal sizes keep a stable order.</summary>

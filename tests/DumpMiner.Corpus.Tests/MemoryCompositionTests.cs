@@ -48,18 +48,18 @@ public sealed class MemoryCompositionTests
     public void The_committed_total_matches_what_the_operating_system_reported(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipWhen(corpusCase.Labels["dump"]!["processMemory"] is not JsonObject, "The dump was written by the crashing process, which no counters were read for.");
-        JsonObject before = corpusCase.Labels["dump"]!["processMemory"]!["before"]!.AsObject();
-        JsonObject after = corpusCase.Labels["dump"]!["processMemory"]!["after"]!.AsObject();
+        JsonNode? memory = corpusCase.Labels["dump"]!["processMemory"];
+        Assert.SkipWhen(memory is null, "The dump was written by the crashing process, which no counters were read for.");
 
         MemoryReport report = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report;
 
-        // The process can change while it is dumped, so a total must lie within the counter read before and after.
+        // The process can change while it is dumped, so a total must lie within the counter read before and after. The
+        // generator leaves out a reading it could not complete.
         (ulong Low, ulong High) Counter(string name)
         {
-            Assert.SkipWhen(before[name] is null || after[name] is null, $"The generator did not record {name}.");
-            ulong first = before[name]!.GetValue<ulong>(), second = after[name]!.GetValue<ulong>();
-            return (Math.Min(first, second), Math.Max(first, second));
+            ulong[] readings = [.. new[] { memory?["before"]?[name], memory?["after"]?[name] }.OfType<JsonNode>().Select(static n => n.GetValue<ulong>())];
+            Assert.SkipWhen(readings.Length == 0, $"The generator did not record {name}.");
+            return (readings.Min(), readings.Max());
         }
 
         if (OperatingSystem.IsLinux())
@@ -146,7 +146,7 @@ public sealed class MemoryCompositionTests
         Assert.True(native.Bytes >= (ulong)leaked, $"{native.Bytes:N0} bytes of native memory");
 
         // The scenario fills every buffer, so every page of it holds data.
-        Assert.True(native.WrittenBytes >= (ulong)leaked, $"{native.WrittenBytes:N0} bytes of written native memory");
+        Assert.True(native.WrittenBytes >= (ulong)leaked, $"{native.WrittenBytes:N0} bytes of written native memory, {native.MissingBytes:N0} in pages the dump lacks");
         AddressRanges unclaimed = AddressRanges.From(blocks!.Select(static b => b.Range));
         int cursor = 0;
         foreach (ulong buffer in corpusCase.Facts["leakedBuffers"]!.AsArray()

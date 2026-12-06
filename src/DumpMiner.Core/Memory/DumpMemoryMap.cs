@@ -58,19 +58,23 @@ internal sealed class DumpMemoryMap
     private const int StatusThreadPointer = 112 + (21 * 8);
 
     private const int MaxIndexBytes = 256 * 1024 * 1024;
+    private const ulong DefaultPageSize = 0x1000;
+    private const ulong MachOArm64PageSize = 0x4000;
 
     private DumpMemoryMap(
         MemoryMapKind source,
         List<MapRegion> regions,
         IReadOnlyList<(ulong Start, ulong End)>? savedRanges,
         ProcessMemoryCounters? counters = null,
-        IReadOnlyDictionary<uint, ulong>? threadPointers = null)
+        IReadOnlyDictionary<uint, ulong>? threadPointers = null,
+        ulong pageSize = DefaultPageSize)
     {
         Source = source;
         Regions = Disjoint(regions);
         SavedRanges = savedRanges;
         Counters = counters;
         ThreadPointers = threadPointers ?? ReadOnlyDictionary<uint, ulong>.Empty;
+        PageSize = pageSize;
     }
 
     public MemoryMapKind Source { get; }
@@ -94,6 +98,12 @@ internal sealed class DumpMemoryMap
     /// the stack with the memory above it.
     /// </summary>
     public IReadOnlyDictionary<uint, ulong> ThreadPointers { get; }
+
+    /// <summary>
+    /// The size of the process's memory pages: what an ELF core's auxiliary vector records, 16 KiB for an arm64 Mach-O
+    /// core, otherwise 4 KiB.
+    /// </summary>
+    public ulong PageSize { get; }
 
     /// <summary>Whether the description includes reserved (uncommitted) regions.</summary>
     public bool KnowsReserved => Source == MemoryMapKind.MinidumpMemoryInfo;
@@ -269,6 +279,7 @@ internal sealed class DumpMemoryMap
         var loads = new List<(AddressRange Range, bool Accessible)>();
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
+        ulong? pageSize = null;
         for (int offset = 0; offset < table.Length; offset += entryBytes)
         {
             // Elf64_Phdr: p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align.
@@ -283,7 +294,7 @@ internal sealed class DumpMemoryMap
             else if (type == DumpFormat.ElfNote)
             {
                 byte[] notes = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[8..])), Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[32..])));
-                Notes(notes, files, threadPointers);
+                pageSize ??= Notes(notes, files, threadPointers);
             }
         }
 
@@ -311,20 +322,32 @@ internal sealed class DumpMemoryMap
             }
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers);
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize);
     }
 
     /// <summary>
-    /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names) and, for x64,
-    /// each thread's NT_PRSTATUS.
+    /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), for x64
+    /// each thread's NT_PRSTATUS, and returns the page size NT_AUXV records, if a valid one.
     /// </summary>
-    private static void Notes(ReadOnlySpan<byte> notes, List<(AddressRange Range, string Name)> files, Dictionary<uint, ulong>? threadPointers)
+    private static ulong? Notes(ReadOnlySpan<byte> notes, List<(AddressRange Range, string Name)> files, Dictionary<uint, ulong>? threadPointers)
     {
+        ulong? pageSize = null;
         var reader = new ElfNoteReader(notes);
         while (reader.MoveNext())
         {
             ReadOnlySpan<byte> d = reader.Description;
-            if (reader.Type == DumpFormat.NoteProcessStatus && threadPointers is not null && d.Length >= StatusThreadPointer + 8)
+            if (reader.Type == DumpFormat.NoteAuxiliaryVector)
+            {
+                for (int offset = 0; offset + 16 <= d.Length; offset += 16)
+                {
+                    ulong value = BinaryPrimitives.ReadUInt64LittleEndian(d[(offset + 8)..]);
+                    if (BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]) == DumpFormat.AuxiliaryPageSize && value >= DefaultPageSize && ulong.IsPow2(value))
+                    {
+                        pageSize = value;
+                    }
+                }
+            }
+            else if (reader.Type == DumpFormat.NoteProcessStatus && threadPointers is not null && d.Length >= StatusThreadPointer + 8)
             {
                 threadPointers[BinaryPrimitives.ReadUInt32LittleEndian(d[DumpFormat.StatusThreadId..])] = BinaryPrimitives.ReadUInt64LittleEndian(d[StatusThreadPointer..]);
             }
@@ -351,42 +374,30 @@ internal sealed class DumpMemoryMap
         }
 
         Require(!reader.Damaged);
+        return pageSize;
     }
 
     private static DumpMemoryMap MachO(SafeFileHandle file, ReadOnlySpan<byte> header)
     {
-        uint commands = BinaryPrimitives.ReadUInt32LittleEndian(header[16..]);
-        byte[] buffer = ReadBytes(file, 32, BinaryPrimitives.ReadUInt32LittleEndian(header[20..]));
+        byte[] commands = ReadBytes(file, DumpFormat.MachOHeaderSize, BinaryPrimitives.ReadUInt32LittleEndian(header[20..]));
+        List<MachOSegment> segments = DumpFormat.MachOSegments(commands, BinaryPrimitives.ReadUInt32LittleEndian(header[16..])) ?? throw Damaged();
         var regions = new List<MapRegion>();
         var saved = new List<(ulong Start, ulong End)>();
-        ReadOnlySpan<byte> rest = buffer;
-        for (uint i = 0; i < commands; i++)
+        foreach (MachOSegment segment in segments)
         {
-            Require(rest.Length >= 8);
-            uint length = BinaryPrimitives.ReadUInt32LittleEndian(rest[4..]);
-            Require(length >= 8 && length <= rest.Length);
-
-            // segment_command_64: cmd, cmdsize, segname[16], vmaddr, vmsize, fileoff, filesize, maxprot, initprot, ...
-            if (BinaryPrimitives.ReadUInt32LittleEndian(rest) == DumpFormat.MachOSegment64 && length >= 72)
+            // The part of a segment past filesize is not in the file.
+            if (segment.Size > 0 && segment.Size <= ulong.MaxValue - segment.Address)
             {
-                // The part of a segment past filesize is not in the file.
-                ulong address = BinaryPrimitives.ReadUInt64LittleEndian(rest[24..]);
-                ulong size = BinaryPrimitives.ReadUInt64LittleEndian(rest[32..]);
-                ulong fileSize = Math.Min(size, BinaryPrimitives.ReadUInt64LittleEndian(rest[48..]));
-                if (size > 0 && size <= ulong.MaxValue - address)
+                regions.Add(new(new(segment.Address, segment.Address + segment.Size), Committed: segment.InitialProtection != 0, RegionBacking.Private, segment.Address, null));
+                if (Math.Min(segment.Size, segment.FileSize) is > 0 and var fileSize)
                 {
-                    regions.Add(new(new(address, address + size), Committed: BinaryPrimitives.ReadUInt32LittleEndian(rest[60..]) != 0, RegionBacking.Private, address, null));
-                    if (fileSize > 0)
-                    {
-                        saved.Add((address, address + fileSize));
-                    }
+                    saved.Add((segment.Address, segment.Address + fileSize));
                 }
             }
-
-            rest = rest[(int)length..];
         }
 
-        return new DumpMemoryMap(MemoryMapKind.MachOCore, regions, saved);
+        ulong pageSize = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) == DumpFormat.MachOArm64 ? MachOArm64PageSize : DefaultPageSize;
+        return new DumpMemoryMap(MemoryMapKind.MachOCore, regions, saved, pageSize: pageSize);
     }
 
     /// <summary>Sorts regions and clips those that overlap a region starting at a lower address, so no address is described twice.</summary>
@@ -426,9 +437,11 @@ internal sealed class DumpMemoryMap
     {
         if (!condition)
         {
-            throw new InvalidDataException("The dump's index is damaged.");
+            throw Damaged();
         }
     }
+
+    private static InvalidDataException Damaged() => new("The dump's index is damaged.");
 
     private static bool TryRead(SafeFileHandle file, long offset, Span<byte> buffer)
     {

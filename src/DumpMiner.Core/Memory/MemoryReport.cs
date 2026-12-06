@@ -30,7 +30,8 @@ public sealed record MemoryReport
     /// <summary>
     /// <c>complete</c> when every category could be measured; <c>partial</c> when the dump lacks something, which
     /// <see cref="ReasonCode"/> names. A partial report has no total and leaves unknown categories null, so it never
-    /// shows a composition that silently omits memory.
+    /// shows a composition that silently omits memory. Never <c>failed</c>: a dump that cannot be read gives an
+    /// error report instead.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
@@ -117,10 +118,18 @@ public sealed record MemoryCategoryNode
     /// <summary>
     /// For <c>native-unclaimed</c>: bytes in pages that hold data (a non-zero byte), included in <see cref="Bytes"/>.
     /// Linux and macOS back a page with memory only once the process writes it, so there this is the part that costs
-    /// memory; a page the process wrote only zeros to counts as unwritten. Null for other categories, and when the
-    /// dump lacks some of the memory.
+    /// memory; a page the process wrote only zeros to counts as unwritten. Pages the dump lacks are not counted, so
+    /// with <see cref="MissingBytes"/> above zero it is a lower bound. Null for other categories, and when the
+    /// category's bytes are unknown.
     /// </summary>
-    public ulong? WrittenBytes { get; init; }
+    public required ulong? WrittenBytes { get; init; }
+
+    /// <summary>
+    /// For <c>native-unclaimed</c>: bytes in pages the dump lacks, included in <see cref="Bytes"/>; whether they hold
+    /// data is unknown. A dump can leave out committed pages, such as those the process cannot read or, in a dump of
+    /// only the read-write memory, read-only ones. Null for other categories, and when the category's bytes are unknown.
+    /// </summary>
+    public required ulong? MissingBytes { get; init; }
 
     /// <summary>The parts of the category, largest first; their bytes add up to this category's when known. Empty when it has no parts.</summary>
     public required IReadOnlyList<MemoryCategoryNode> Children { get; init; }

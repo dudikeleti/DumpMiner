@@ -1,7 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using System.Text;
+using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using static DumpMiner.Tests.TestSupport.DumpFiles;
 
@@ -206,6 +208,45 @@ public sealed class DumpMemoryMapTests : IDisposable
         Assert.Null(DumpMemoryMap.Read(_file));
     }
 
+    [Theory]
+    [InlineData(Arm64, 0x4000UL)]
+    [InlineData(X64, 0x1000UL)]
+    public void A_mach_o_core_has_the_page_size_of_its_architecture(uint cpu, ulong pageSize)
+    {
+        Write(MachO(cpu, Segment(address: 0x1_0000_0000, vmSize: 0x4000, fileSize: 0x4000)));
+
+        Assert.Equal(pageSize, DumpMemoryMap.Read(_file)!.PageSize);
+    }
+
+    [Theory]
+    [InlineData(0x10000UL, 0x10000UL)]
+    [InlineData(0x1234UL, 0x1000UL)]
+    [InlineData(null, 0x1000UL)]
+    public void An_elf_core_has_the_page_size_its_auxiliary_vector_records(ulong? recorded, ulong pageSize)
+    {
+        // Pairs of type and value: AT_PHDR, then AT_PAGESZ when recorded, then AT_NULL.
+        ulong[] vector = recorded is { } size ? [3, 0x40_0000, 6, size, 0, 0] : [3, 0x40_0000, 0, 0];
+        Write(ElfCore([(Start: 0x1000, Size: 0x1000, Flags: 4)], Note(6, MemoryMarshal.AsBytes(vector.AsSpan()).ToArray())));
+
+        Assert.Equal(pageSize, DumpMemoryMap.Read(_file)!.PageSize);
+    }
+
+    [Fact]
+    public void The_load_commands_of_a_mach_o_file_give_its_segments_by_name()
+    {
+        byte[] commands = [.. Segment(address: 0, vmSize: 0x1_0000_0000, fileSize: 0, name: "__PAGEZERO", maxProtection: 0),
+            .. Command(cmd: 4, length: 16),
+            .. Segment(address: 0x1_0000_0000, vmSize: 0x8000, fileSize: 0x8000, protection: 5, name: "__TEXT", fileOffset: 0x2000)];
+
+        List<MachOSegment>? segments = DumpFormat.MachOSegments(commands, 3);
+
+        Assert.Equal(
+            [new("__PAGEZERO", 0, 0x1_0000_0000, 0, 0, 0, 1), new("__TEXT", 0x1_0000_0000, 0x8000, 0x2000, 0x8000, 7, 5)],
+            segments);
+        Assert.Null(DumpFormat.MachOSegments(commands, 4));
+        Assert.Null(DumpFormat.MachOSegments(commands.AsSpan(0, 100), 3));
+    }
+
     [Fact]
     public void A_mach_o_segment_without_access_is_reserved()
     {
@@ -395,12 +436,14 @@ public sealed class DumpMemoryMapTests : IDisposable
         return stream.ToArray();
     }
 
-    private static byte[] MachO(params byte[][] commands)
+    private static byte[] MachO(params byte[][] commands) => MachO(Arm64, commands);
+
+    private static byte[] MachO(uint cpu, params byte[][] commands)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
         writer.Write(0xFEEDFACFu);
-        writer.Write(0x0100000Cu);
+        writer.Write(cpu);
         writer.Write(0u);
         writer.Write(4u);
         writer.Write((uint)commands.Length);
@@ -415,15 +458,21 @@ public sealed class DumpMemoryMapTests : IDisposable
         return stream.ToArray();
     }
 
-    private static byte[] Segment(ulong address, ulong vmSize, ulong fileSize, uint protection = 1)
+    private static byte[] Segment(ulong address, ulong vmSize, ulong fileSize, uint protection = 1, string name = "", ulong fileOffset = 0, uint maxProtection = 7)
     {
         byte[] command = Command(cmd: 0x19, length: 72);
+        Encoding.ASCII.GetBytes(name).CopyTo(command.AsSpan(8, 16));
         BitConverter.TryWriteBytes(command.AsSpan(24), address);
         BitConverter.TryWriteBytes(command.AsSpan(32), vmSize);
+        BitConverter.TryWriteBytes(command.AsSpan(40), fileOffset);
         BitConverter.TryWriteBytes(command.AsSpan(48), fileSize);
+        BitConverter.TryWriteBytes(command.AsSpan(56), maxProtection);
         BitConverter.TryWriteBytes(command.AsSpan(60), protection);
         return command;
     }
+
+    private const uint Arm64 = 0x0100_000C;
+    private const uint X64 = 0x0100_0007;
 
     private static byte[] Command(uint cmd, int length, int? declared = null)
     {

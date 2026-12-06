@@ -284,7 +284,7 @@
       ]
     },
     "status": {
-      "description": "complete when every category could be measured; partial when the dump lacks something, which ReasonCode names. A partial report has no total and leaves unknown categories null, so it never shows a composition that silently omits memory.",
+      "description": "complete when every category could be measured; partial when the dump lacks something, which ReasonCode names. A partial report has no total and leaves unknown categories null, so it never shows a composition that silently omits memory. Never failed: a dump that cannot be read gives an error report instead.",
       "oneOf": [
         {
           "const": "complete",
@@ -564,7 +564,14 @@
             ]
           },
           "writtenBytes": {
-            "description": "For native-unclaimed: bytes in pages that hold data (a non-zero byte), included in Bytes. Linux and macOS back a page with memory only once the process writes it, so there this is the part that costs memory; a page the process wrote only zeros to counts as unwritten. Null for other categories, and when the dump lacks some of the memory.",
+            "description": "For native-unclaimed: bytes in pages that hold data (a non-zero byte), included in Bytes. Linux and macOS back a page with memory only once the process writes it, so there this is the part that costs memory; a page the process wrote only zeros to counts as unwritten. Pages the dump lacks are not counted, so with MissingBytes above zero it is a lower bound. Null for other categories, and when the category's bytes are unknown.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "missingBytes": {
+            "description": "For native-unclaimed: bytes in pages the dump lacks, included in Bytes; whether they hold data is unknown. A dump can leave out committed pages, such as those the process cannot read or, in a dump of only the read-write memory, read-only ones. Null for other categories, and when the category's bytes are unknown.",
             "type": [
               "integer",
               "null"
@@ -585,6 +592,7 @@
           "count",
           "freeBytes",
           "writtenBytes",
+          "missingBytes",
           "children"
         ]
       }

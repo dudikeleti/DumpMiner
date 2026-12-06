@@ -94,8 +94,9 @@ none of these accounts for, each byte counted once. `--json` writes the result
 ([`memory-report.schema.json`](../schemas/0.2/memory-report.schema.json)), and
 `--no-free-space` skips the heap walk that measures free space between objects.
 It takes the same DAC and symbol options as `analyze`. The exit code is 1 when
-the dump does not describe all of the process's memory, such as a minidump
-written without the heap. See [Memory composition](memory.md).
+some categories could not be measured: the dump does not describe all of the
+process's memory, such as a minidump written without the heap, or no runtime in
+it could be opened. See [Memory composition](memory.md).
 
 ### `modules <dump>`
 

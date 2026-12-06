@@ -19,6 +19,7 @@ internal sealed class AnalysisState
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
     private readonly Lazy<(MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed)> _memory;
+    private readonly Lazy<DumpMemoryMap?> _memoryMap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
@@ -39,14 +40,16 @@ internal sealed class AnalysisState
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
 
+        _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
+
         // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
-        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap ?? DumpMemoryMap.Read(dump.Path), runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
+        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }
 
-    /// <summary>The dump's memory map when the caller has read it; otherwise it is read when a rule needs it.</summary>
-    internal DumpMemoryMap? MemoryMap { get; init; }
+    /// <summary>The dump's memory map, null when the file has none: as the caller read it, or read when a rule needs it.</summary>
+    internal DumpMemoryMap? MemoryMap { get => _memoryMap.Value; init => _memoryMap = new(value); }
 
     public HeapState HeapState { get; }
 

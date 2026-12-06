@@ -72,6 +72,11 @@ public static class MarkdownMemoryWriter
             notes.Add($"{Bytes((long)written)} in pages that hold data");
         }
 
+        if (node.MissingBytes is > 0 and var missing)
+        {
+            notes.Add($"{Bytes((long)missing)} in pages the dump lacks");
+        }
+
         writer.WriteLine($"| {name} | {Size(node.Bytes)} | {share} | {string.Join("; ", notes)} |");
         foreach (MemoryCategoryNode child in node.Children)
         {

@@ -33,7 +33,8 @@ internal sealed class NativeMemoryRule : IRule
             "Reports native memory that no managed heap, runtime heap, thread stack, loaded image or mapped file holds, "
             + "when it is at least 64 MiB and a quarter of the process's private memory. On Windows it counts committed "
             + "memory, which the system charges whether or not it was written; on Linux and macOS it counts the pages "
-            + "that hold data, because those systems back a page with memory only once it is written. Native code the "
+            + "that hold data, because those systems back a page with memory only once it is written, and leaves the "
+            + "native pages that hold none out of the private memory as well. Native code the "
             + "process calls allocated it: a C or C++ library, P/Invoke, NativeMemory.Alloc or Marshal.AllocHGlobal. "
             + "One dump cannot tell a leak from a large native cache, so compare it with a later dump. Severity is high "
             + "when it is at least half of the private memory.",
@@ -43,28 +44,31 @@ internal sealed class NativeMemoryRule : IRule
     /// <summary>Whether <paramref name="native"/> bytes of native memory in <paramref name="privateBytes"/> of private memory make a finding.</summary>
     internal static bool Qualifies(ulong native, ulong privateBytes) => native >= Math.Max(MinBytes, privateBytes * MinPercent / 100);
 
-    public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether native memory that nothing claims makes a finding: true or false, or null when that depends on whether
+    /// the <paramref name="missing"/> bytes of it that the dump lacks hold data.
+    /// </summary>
+    internal static bool? Decide(ulong native, ulong missing, ulong privateBytes) =>
+        Qualifies(native, privateBytes) ? true : Qualifies(native + missing, privateBytes + missing) ? null : false;
+
+    /// <summary>
+    /// Sums the native memory nothing claims and the private memory it is a share of. Windows charges every committed
+    /// page against the commit limit, so there both are committed bytes. Linux and macOS back a page only once it is
+    /// written, so there the native memory is its written pages, and the private memory leaves out the native pages
+    /// that hold no data; pages the dump lacks count as unwritten, which <see cref="Decide"/> then allows for.
+    /// </summary>
+    internal static (ulong Native, ulong Missing, ulong PrivateBytes, AddressRange Largest, ulong LargestBytes) Measure(
+        IReadOnlyList<NativeBlock> blocks, ulong reportedPrivate, bool chargedWhenCommitted)
     {
-        if (context.MemoryShortfall() is { } shortfall)
-        {
-            return shortfall;
-        }
-
-        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = context.Memory;
-        if (blocks is null || report.Totals.PrivateBytes is not { } privateBytes)
-        {
-            throw new UnreachableException("A memory report with no shortfall measures native memory and private memory.");
-        }
-
-        // Windows charges every committed page against the commit limit; Linux and macOS back a page only once it is written.
-        bool chargedWhenCommitted = report.Source == MemoryMapKind.MinidumpMemoryInfo;
-        ulong native = 0, largestBytes = 0;
+        ulong native = 0, missing = 0, unwritten = 0, largestBytes = 0;
         AddressRange largest = default;
         foreach (NativeBlock block in blocks)
         {
-            if ((chargedWhenCommitted ? block.Range.Length : block.WrittenBytes) is not { } bytes)
+            ulong bytes = chargedWhenCommitted ? block.Range.Length : block.WrittenBytes;
+            if (!chargedWhenCommitted)
             {
-                return new Inconclusive(OutcomeReason.MemoryNotInDump, "The dump lacks some pages of the native memory, so it cannot tell which of them hold data.");
+                missing += block.MissingBytes;
+                unwritten += block.Range.Length - block.WrittenBytes - block.MissingBytes;
             }
 
             native += bytes;
@@ -74,19 +78,45 @@ internal sealed class NativeMemoryRule : IRule
             }
         }
 
-        string measure = chargedWhenCommitted ? "committed" : "written";
-        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent((long)native, (long)privateBytes)}%");
-        if (!Qualifies(native, privateBytes))
+        return (native, missing, Math.Max(native, reportedPrivate - Math.Min(reportedPrivate, unwritten + missing)), largest, largestBytes);
+    }
+
+    public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+    {
+        if (context.MemoryShortfall() is { } shortfall)
         {
-            return new RuledOut(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{Capitalized(measure)} native memory that nothing else holds is {Bytes((long)native)}, {share} of the {Bytes((long)privateBytes)} private memory; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it."));
+            return shortfall;
         }
 
+        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = context.Memory;
+        if (blocks is null || report.Totals.PrivateBytes is not { } reportedPrivate)
+        {
+            throw new UnreachableException("A memory report with no shortfall measures native memory and private memory.");
+        }
+
+        bool chargedWhenCommitted = report.Source == MemoryMapKind.MinidumpMemoryInfo;
+        (ulong native, ulong missing, ulong privateBytes, AddressRange largest, ulong largestBytes) = Measure(blocks, reportedPrivate, chargedWhenCommitted);
+        string measure = chargedWhenCommitted ? "committed" : "written";
+        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent((long)native, (long)privateBytes)}%");
+        switch (Decide(native, missing, privateBytes))
+        {
+            case null:
+                return new Inconclusive(OutcomeReason.MemoryNotInDump, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Written native memory that nothing else holds is {Bytes((long)native)}, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if those pages hold data, they make a finding."));
+            case false:
+                string notCounted = missing > 0 ? $", not counting {Bytes((long)missing)} of it that the dump lacks" : "";
+                string evenIf = missing > 0 ? ", even if those pages hold data" : "";
+                return new RuledOut(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{(chargedWhenCommitted ? "Committed" : "Written")} native memory that nothing else holds is {Bytes((long)native)}, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
+        }
+
+        string lacking = missing > 0 ? $"; the dump lacks {Bytes((long)missing)} more of it, which may hold data" : "";
         long managed = (long)(report.Categories.FirstOrDefault(static c => c.Category == MemoryCategory.ManagedHeap)?.Bytes ?? 0);
         string nativeId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file",
+            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{lacking}",
             Name = "unclaimed-native-bytes",
             Value = (long)native,
             Unit = CounterUnit.Bytes,
@@ -129,6 +159,4 @@ internal sealed class NativeMemoryRule : IRule
             evidenceIds: [nativeId, shareId, managedId, largestId]);
         return new Detected([finding]);
     }
-
-    private static string Capitalized(string word) => string.Concat(char.ToUpperInvariant(word[0]).ToString(), word.AsSpan(1));
 }

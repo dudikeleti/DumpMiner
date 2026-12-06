@@ -82,11 +82,15 @@ internal static partial class ProcessMemory
             ["pagedBytes"] = process.PagedMemorySize64,
         };
 
+        // The walk ends where VirtualQueryEx fails with ERROR_INVALID_PARAMETER, past the last user address; any other
+        // failure leaves it incomplete, and its sums are left out.
         const uint Commit = 0x1000, Reserve = 0x2000, Private = 0x2_0000;
-        long committed = 0, committedPrivate = 0, reserved = 0;
+        const int InvalidParameter = 87;
+        long committed = 0, committedPrivate = 0, reserved = 0, regions = 0;
         nuint address = 0;
         while (VirtualQueryEx(process.SafeHandle, address, out MemoryBasicInformation region, (nuint)Marshal.SizeOf<MemoryBasicInformation>()) != 0)
         {
+            regions++;
             long size = (long)region.RegionSize;
             if (region.State == Commit)
             {
@@ -107,9 +111,13 @@ internal static partial class ProcessMemory
             address = next;
         }
 
-        counters["committedBytes"] = committed;
-        counters["committedPrivateBytes"] = committedPrivate;
-        counters["reservedBytes"] = reserved;
+        if (regions > 0 && Marshal.GetLastPInvokeError() == InvalidParameter)
+        {
+            counters["committedBytes"] = committed;
+            counters["committedPrivateBytes"] = committedPrivate;
+            counters["reservedBytes"] = reserved;
+        }
+
         return counters;
     }
 
@@ -137,12 +145,15 @@ internal static partial class ProcessMemory
             counters["physFootprintBytes"] = (long)usage[9];
         }
 
-        const int RegionInfoFlavor = 7, Write = 2, SharePrivate = 2, SharePrivateAliased = 6;
-        long privateWritable = 0, aliasedWritable = 0;
+        // The walk ends where proc_pidinfo fails with EINVAL, past the last region; any other failure leaves it
+        // incomplete, and its sums are left out.
+        const int RegionInfoFlavor = 7, Write = 2, SharePrivate = 2, SharePrivateAliased = 6, InvalidArgument = 22;
+        long privateWritable = 0, aliasedWritable = 0, regions = 0;
         int size = Marshal.SizeOf<RegionInfo>();
         ulong address = 0;
         while (ProcPidInfo(pid, RegionInfoFlavor, address, out RegionInfo region, size) == size)
         {
+            regions++;
             if ((region.Protection & Write) != 0)
             {
                 privateWritable += region.ShareMode == SharePrivate ? (long)region.Size : 0;
@@ -158,8 +169,12 @@ internal static partial class ProcessMemory
             address = next;
         }
 
-        counters["privateWritableBytes"] = privateWritable;
-        counters["aliasedWritableBytes"] = aliasedWritable;
+        if (regions > 0 && Marshal.GetLastPInvokeError() == InvalidArgument)
+        {
+            counters["privateWritableBytes"] = privateWritable;
+            counters["aliasedWritableBytes"] = aliasedWritable;
+        }
+
         return counters;
     }
 
@@ -169,7 +184,7 @@ internal static partial class ProcessMemory
     [LibraryImport("libproc", EntryPoint = "proc_pid_rusage")]
     private static partial int ProcPidRusage(int pid, int flavor, ref ulong buffer);
 
-    [LibraryImport("libproc", EntryPoint = "proc_pidinfo")]
+    [LibraryImport("libproc", EntryPoint = "proc_pidinfo", SetLastError = true)]
     private static partial int ProcPidInfo(int pid, int flavor, ulong argument, out RegionInfo buffer, int size);
 
     /// <summary>MEMORY_BASIC_INFORMATION of a 64-bit process.</summary>
