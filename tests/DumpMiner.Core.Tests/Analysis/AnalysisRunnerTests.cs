@@ -135,6 +135,32 @@ public sealed class AnalysisRunnerTests
     }
 
     [Fact]
+    public void Later_rule_can_cite_an_earlier_finding_instead_of_reporting_it_again()
+    {
+        var citing = new FakeRule("DM0002", RuleCost.Stacks, (context, _) =>
+            new Detected([]) { ReportedBy = [context.PriorFindings[0].Id], Note = "F1 already reports it." });
+
+        var report = Analyze([FakeRule.Finding("DM0001"), citing]);
+
+        Assert.Single(report.Findings);
+        RuleRun run = report.Rules[1];
+        Assert.Equal((RuleOutcome.Found, "F1 already reports it."), (run.Outcome, run.Message));
+        Assert.Equal(["F1"], run.FindingIds);
+    }
+
+    [Fact]
+    public void Citing_the_same_earlier_finding_twice_fails_the_rule()
+    {
+        var citing = new FakeRule("DM0002", RuleCost.Stacks, (context, _) =>
+            new Detected([]) { ReportedBy = [context.PriorFindings[0].Id, context.PriorFindings[0].Id], Note = "Twice." });
+
+        var report = Analyze([FakeRule.Finding("DM0001"), citing]);
+
+        Assert.Equal(RuleOutcome.Failed, report.Rules[1].Outcome);
+        Assert.EndsWith("ReportedBy names F1 twice.", report.Rules[1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Ids_of_a_failed_rule_are_reused_so_the_sequence_has_no_gaps()
     {
         var failing = new FakeRule("DM0001", RuleCost.Stacks, (context, _) =>
@@ -157,6 +183,18 @@ public sealed class AnalysisRunnerTests
         { "null findings", _ => new Detected(null!) },
         { "null links", context => new Detected([NewFinding(context)]) { Links = null! } },
         { "null link", context => new Detected([NewFinding(context)]) { Links = [null!] } },
+        { "null reported-by list", context => new Detected([NewFinding(context)]) { ReportedBy = null! } },
+        { "reported by an unknown finding", _ => new Detected([]) { ReportedBy = ["F42"], Note = "F42 reports it." } },
+        {
+            "reported by its own finding",
+            context =>
+            {
+                Finding finding = NewFinding(context);
+                return new Detected([finding]) { ReportedBy = [finding.Id], Note = "It reports it." };
+            }
+        },
+        { "reported by without a note", _ => new Detected([]) { ReportedBy = ["F42"] } },
+        { "note without reported by", context => new Detected([NewFinding(context)]) { Note = "Nothing cited." } },
         { "null evidence list", _ => new RuledOut("nothing") { EvidenceIds = null! } },
         { "null subject", _ => new RuledOut("nothing") { Subjects = [null!] } },
         {

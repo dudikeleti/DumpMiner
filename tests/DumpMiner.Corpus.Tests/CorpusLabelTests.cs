@@ -19,7 +19,7 @@ public sealed class CorpusLabelTests
     private static readonly HashSet<string> KnownProblems =
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
-        "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog",
+        "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
     ];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -372,6 +372,40 @@ public sealed class CorpusLabelTests
                     Assert.Equal(capacity, cache.ReadObjectField("_entries").ReadField<int>("_size"));
                     Assert.Equal(facts["evicted"]!.GetValue<int>(), cache.ReadField<int>("_evicted"));
                     Assert.Equal(capacity, LargeArrays(dump, facts).Count);
+                    break;
+                }
+
+            case "loh-fragmentation" or "loh-fragmentation-oom" or "loh-compacted" or "loh-few-holes" or "loh-mostly-live":
+                {
+                    int documents = facts["documents"]!.GetValue<int>();
+                    ClrObject thumbnailList = dump.StaticObject(facts["thumbnailsHeldBy"]!.GetValue<string>());
+                    Assert.Equal(documents, thumbnailList.ReadField<int>("_size"));
+                    ClrArray items = thumbnailList.ReadObjectField("_items").AsArray();
+                    var thumbnails = Enumerable.Range(0, documents).Select(i => items.GetObjectValue(i)).ToList();
+                    Assert.All(thumbnails, t => Assert.Equal(facts["thumbnailBytes"]!.GetValue<int>(), t.AsArray().Length));
+
+                    // Free blocks of the large object heap that a large object fits in: one per freed upload buffer, unless
+                    // the heap was compacted.
+                    var lohObjects = dump.Heap.Segments.Where(s => s.Kind == GCSegmentKind.Large).SelectMany(s => s.EnumerateObjects()).ToList();
+                    var holes = lohObjects.Where(o => o.IsFree && o.Size >= 85_000).ToList();
+                    if (corpusCase.Scenario == "loh-compacted")
+                    {
+                        Assert.Empty(holes);
+                    }
+                    else
+                    {
+                        Assert.Equal(documents, holes.Count);
+                        long freed = holes.Sum(h => (long)h.Size);
+                        Assert.True(freed >= facts["uploadBytes"]!.GetValue<long>(), $"only {freed:N0} bytes of holes");
+                    }
+
+                    if (corpusCase.Scenario == "loh-fragmentation-oom")
+                    {
+                        AssertException(dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()).CurrentException, facts);
+                        var pinned = dump.Runtime.EnumerateHandles().Where(h => h.IsPinned).Select(h => h.Object.Address).ToHashSet();
+                        Assert.All(thumbnails, t => Assert.Contains(t.Address, pinned));
+                    }
+
                     break;
                 }
 

@@ -29,8 +29,8 @@ internal sealed class LargeRetentionRule : IRule
             + "alive, and the field inside it that holds most of that memory. Only what that root alone keeps alive is "
             + "counted, so the size is a lower bound, and memory that several roots share is not attributed to any of "
             + "them. A large cache can be intended, so the finding is information, not a diagnosis. Memory that a "
-            + "memory-leak or memory-growth finding already names by the field that holds it is not reported again. At "
-            + "most 5 findings, largest first.",
+            + "memory-leak or memory-growth finding already names by the field that holds it is not reported again: the "
+            + "rule cites that finding instead. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} keeps at least {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
     };
 
@@ -43,11 +43,14 @@ internal sealed class LargeRetentionRule : IRule
 
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
-        HashSet<string> explained = [.. context.PriorFindings
-            .Where(static f => f.Problem is MemoryLeak or MemoryGrowth)
-            .SelectMany(static f => f.Subjects)
-            .Where(static s => s.Kind == SubjectKind.Field)
-            .Select(static s => s.Id)];
+        Dictionary<string, string> reportedBy = new(StringComparer.Ordinal);
+        foreach (Finding prior in context.PriorFindings.Where(static f => f.Problem is MemoryLeak or MemoryGrowth))
+        {
+            foreach (Subject field in prior.Subjects.Where(static s => s.Kind == SubjectKind.Field))
+            {
+                reportedBy.TryAdd(field.Id, prior.Id);
+            }
+        }
 
         List<(HeapRoot Root, long Bytes)> large = [];
         foreach (HeapRoot root in heap.Roots)
@@ -63,24 +66,28 @@ internal sealed class LargeRetentionRule : IRule
         }
 
         List<Finding> findings = [];
-        foreach ((HeapRoot root, _) in large.OrderByDescending(static l => l.Bytes))
+        List<string> notes = [];
+        List<string> cited = [];
+        foreach ((HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
         {
             Holder holder = FindHolder(heap, root);
-            if ((holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is not { } holdingField || !explained.Contains(holdingField))
+            if ((holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
+            {
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps at least {Bytes(bytes)} alive by itself through {holdingField}, which {findingId} already reports."));
+                if (!cited.Contains(findingId))
+                {
+                    cited.Add(findingId);
+                }
+            }
+            else if (findings.Count < MaxFindings)
             {
                 findings.Add(Report(context, heap, root, holder));
-                if (findings.Count == MaxFindings)
-                {
-                    break;
-                }
             }
         }
 
-        return findings.Count > 0
-            ? new Detected(findings)
-            : new RuledOut(large.Count > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"{Count(large.Count)} {(large.Count == 1 ? "root keeps" : "roots keep")} {Bytes(threshold)} or more alive by itself, through fields that memory-leak or memory-growth findings already name.")
-                : $"No static field or GC handle keeps {Bytes(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes)}).");
+        return findings.Count > 0 || cited.Count > 0
+            ? new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null }
+            : new RuledOut($"No static field or GC handle keeps {Bytes(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes)}).");
     }
 
     // Follows the references that keep most of the root's memory alive, down to the first collection, array or

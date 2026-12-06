@@ -23,12 +23,6 @@ internal sealed class SubscribedWidgetsScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
-    [
-        new("large-retention", [Subject.Field(facts["subscribedTo"]!.GetValue<string>())]),
-        new("large-retention", [Subject.Field(facts["heldBy"]!.GetValue<string>())]),
-    ];
-
     public override JsonObject Arrange(ScenarioContext context)
     {
         for (int i = 0; i < Widgets; i++)

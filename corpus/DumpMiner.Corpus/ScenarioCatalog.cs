@@ -11,7 +11,10 @@ internal static class ScenarioCatalog
     public static IReadOnlyList<Scenario> All { get; } =
 #if NETFRAMEWORK
         // The .NET Framework build hosts only the scenarios whose code compiles there.
-        [DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang];
+        [
+            DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, LohFragmentationScenario.Fragmented, LohFragmentationScenario.Compacted,
+            UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang,
+        ];
 #else
     [
         new IdleScenario(),
@@ -35,6 +38,11 @@ internal static class ScenarioCatalog
         new AwaitingRequestsScenario(),
         new SubscribedWidgetsScenario(),
         new BatchInProgressScenario(),
+        LohFragmentationScenario.Fragmented,
+        LohFragmentationScenario.Compacted,
+        LohFragmentationScenario.FewHoles,
+        LohFragmentationScenario.MostlyLive,
+        LohFragmentationScenario.OutOfMemory,
         new LargeHeapScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
         UiSyncOverAsyncScenario.Wpf,

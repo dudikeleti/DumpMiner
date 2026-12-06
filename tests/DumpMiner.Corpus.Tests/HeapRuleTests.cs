@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -19,7 +20,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
@@ -30,8 +31,8 @@ public sealed class HeapRuleTests
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => problems.Contains(f.Problem)).ToList();
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
         Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
-        Assert.All(report.Rules, run => Assert.Equal(report.Findings.Any(f => f.RuleId == run.RuleId) ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
-        AssertHeapMeasurements(corpusCase.Facts, report);
+        Assert.All(report.Rules, run => Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
+        AssertHeapMeasurements(corpusCase, report);
     }
 
     [Theory]
@@ -51,6 +52,25 @@ public sealed class HeapRuleTests
         Assert.Equal(FindingRole.Mechanism, backlog.Role);
         CausalLink link = Assert.Single(report.Links);
         Assert.Equal((blocked.Id, backlog.Id, CausalRelation.Causes), (link.From, link.To, link.Relation));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_out_of_memory_crash_is_linked_to_the_fragmentation_that_contributed_to_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!corpusCase.Facts.ContainsKey("heapHardLimit"))
+        {
+            return;
+        }
+
+        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0002", "DM0104" } }, TestContext.Current.CancellationToken);
+
+        Finding crash = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
+        Finding fragmentation = Assert.Single(report.Findings, f => f.RuleId == "DM0104");
+        Assert.Equal(Severity.High, fragmentation.Severity);
+        CausalLink link = Assert.Single(report.Links);
+        Assert.Equal((fragmentation.Id, crash.Id, CausalRelation.ContributesTo), (link.From, link.To, link.Relation));
     }
 
     [Theory]
@@ -96,13 +116,15 @@ public sealed class HeapRuleTests
 
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
     // numbers are checked against what each scenario built.
-    private static void AssertHeapMeasurements(JsonObject facts, AnalysisReport report)
+    private static void AssertHeapMeasurements(CorpusCase corpusCase, AnalysisReport report)
     {
+        JsonObject facts = corpusCase.Facts;
         double Counter(Finding finding, string name) =>
             finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == name).Value;
         Finding Single(string ruleId, string subject) =>
             Assert.Single(report.Findings, f => f.RuleId == ruleId && f.Subjects.Any(s => s.Id == subject));
         long Fact(string name) => facts[name]!.GetValue<long>();
+        IReadOnlyList<string> Cited(string ruleId) => report.Rules.Single(r => r.RuleId == ruleId).FindingIds;
         bool Has(params string[] names) => names.All(facts.ContainsKey);
 
         if (Has("leakedType", "leakedCount", "bytesPerInstanceAtLeast"))
@@ -113,6 +135,7 @@ public sealed class HeapRuleTests
             long leaked = Fact("leakedCount");
             Assert.InRange(Counter(leak, "subscribers-referenced-only-by-event"), leaked - leaked / 200, leaked);
             Assert.True(Counter(leak, "retained-bytes") >= leaked * Fact("bytesPerInstanceAtLeast"));
+            Assert.Equal([leak.Id], Cited("DM0102"));
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))
@@ -120,7 +143,7 @@ public sealed class HeapRuleTests
             Finding growth = Single("DM0101", facts["retainedBy"]!.GetValue<string>());
             Assert.True(Counter(growth, "collection-items") >= Fact("minimumCount"));
             Assert.True(Counter(growth, "retained-bytes") >= Fact("minimumCount") * Fact("arrayBytes"));
-            Assert.DoesNotContain(report.Findings, f => f.RuleId == "DM0102");
+            Assert.Equal([growth.Id], Cited("DM0102"));
         }
 
         if (Has("retainedBy", "entryCount"))
@@ -134,12 +157,45 @@ public sealed class HeapRuleTests
             Assert.True(Counter(retention, "retained-bytes") >= Fact("capacity") * Fact("arrayBytes"));
         }
 
+        if (Has("documents", "uploadBytes") && report.Findings.SingleOrDefault(f => f.RuleId == "DM0104") is { } fragmentation)
+        {
+            Assert.Equal(Fact("documents"), Counter(fragmentation, "loh-holes"));
+            Assert.Equal(Fact("documents"), Counter(fragmentation, "objects-between-holes"));
+            Assert.True(Counter(fragmentation, "loh-free-bytes") >= Fact("uploadBytes"));
+            double pinned = fragmentation.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().SingleOrDefault(c => c.Name == "pinned-objects-between-holes")?.Value ?? 0;
+            long thumbnails = Has("heapHardLimit") ? Fact("documents") : 0;
+            Assert.InRange(pinned, thumbnails, thumbnails + RuntimeLargeObjectPins(corpusCase));
+
+            Assert.Equal(Has("heapHardLimit") ? Confidence.High : Confidence.Medium, fragmentation.Confidence);
+        }
+
         if (Has("minimumQueued"))
         {
             Assert.True(Counter(Assert.Single(report.Findings, f => f.RuleId == "DM0103"), "finalization-queue-length") >= Fact("minimumQueued"));
         }
     }
 
+
+    /// <summary>
+    /// .NET Framework keeps the references of static fields in object arrays on the large object heap, pinned by a
+    /// handle, and the scenario's own setup can put one next to a hole. .NET puts them on the pinned object heap.
+    /// </summary>
+    private static int RuntimeLargeObjectPins(CorpusCase corpusCase)
+    {
+        if (!corpusCase.IsNetFramework)
+        {
+            return 0;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        var pins = session.Runtime.EnumerateHandles()
+            .Where(h => h.IsPinned && heap.GetSegmentByAddress(h.Object.Address) is { Kind: GCSegmentKind.Large } && h.Object.Type?.Name != "System.Byte[]")
+            .Select(h => h.Object.Type?.Name)
+            .ToList();
+        Assert.All(pins, type => Assert.Equal("System.Object[]", type));
+        return pins.Count;
+    }
     private sealed class BlockedFinalizerStub : IRule
     {
         public const string Id = "DM0005";

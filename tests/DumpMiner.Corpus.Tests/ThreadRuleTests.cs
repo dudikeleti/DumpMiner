@@ -102,6 +102,29 @@ public sealed class ThreadRuleTests
         Assert.Contains(AnalysisSubject.Method(corpusCase.Facts["throwingMethod"]!.GetValue<string>()), crash.Subjects);
     }
 
+    // Only Linux dumps carry a crash record, so the stack path that Windows and macOS rely on is run on every OS.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Without_a_crash_record_the_stacks_find_the_thread_that_crashed(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var crashes = corpusCase.Expected.Where(l => l.Problem == "unhandled-exception").ToList();
+        if (crashes.Count == 0)
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var rule = new UnhandledExceptionRule();
+        var context = new RuleContext(new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken), rule.Descriptor);
+
+        RuleResult result = UnhandledExceptionRule.FromStacks(context, TestContext.Current.CancellationToken);
+
+        var findings = Assert.IsType<Detected>(result.Value).Findings;
+        Assert.All(findings, finding => Assert.Contains(crashes, label => label.IsMatchedBy(finding)));
+        Assert.All(crashes, label => Assert.Contains(findings, label.IsMatchedBy));
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Starvation_is_found_or_ruled_out_on_counts_and_names_sync_over_async_as_its_cause(string id)

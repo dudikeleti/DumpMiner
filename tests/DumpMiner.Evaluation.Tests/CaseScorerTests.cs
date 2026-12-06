@@ -80,6 +80,25 @@ public sealed class CaseScorerTests
     }
 
     [Fact]
+    public void Rule_that_cites_an_earlier_finding_finds_the_labels_of_its_problem_that_the_finding_names()
+    {
+        var leak = Labels(
+            "event-leak.net11.0",
+            [Expect("memory-leak", Subject.Type("Shop.Widget"), Subject.Field("Shop.Feed.Changed"))],
+            [Expect("large-retention", Subject.Field("Shop.Feed.Changed")), Expect("large-retention", Subject.Field("Shop.Feed.Instance"))]);
+        var report = Report(
+            [Rule("DM0100", "memory-leak") with { FindingIds = ["F1"] }, Rule("DM0102", "large-retention") with { FindingIds = ["F1"] }],
+            [Finding("F1", "DM0100", "memory-leak", Subject.Type("Shop.Widget"), Subject.Field("Shop.Feed.Changed"))]);
+
+        var result = CaseScorer.Score(leak, report);
+
+        Assert.Equal(FindingVerdict.Hit, Assert.Single(result.Findings).Verdict);
+        Assert.Equal(["DM0100"], Assert.Single(result.Expected).FoundBy);
+        Assert.Equal(new Counts { TruePositives = 1 }, result.Rules[0].Counts);
+        Assert.Equal(new Counts { ToleratedLabelsFound = 1, ToleratedLabelsMissed = 1 }, result.Rules[1].Counts);
+    }
+
+    [Fact]
     public void Second_matching_finding_of_the_same_rule_is_a_duplicate_not_a_false_positive()
     {
         var subjects = new[] { Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account") };
