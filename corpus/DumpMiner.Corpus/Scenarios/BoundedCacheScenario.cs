@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime;
 using System.Text.Json.Nodes;
 
 namespace DumpMiner.Corpus.Scenarios;
@@ -34,7 +35,10 @@ internal sealed class BoundedCacheScenario : Scenario
             Reporting.ReportArchive.Recent.Add(new byte[EntryBytes]);
         }
 
-        // Collect the evicted reports so the dump holds exactly what the cache keeps.
+        // Collect the evicted reports so the dump holds exactly what the cache keeps. Compacting the large object heap
+        // closes the holes they leave: where those fall depends on when collections ran, and on macOS they were once
+        // more than half of it, so the loh-fragmentation rule fired on a trap that is about growth.
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect();
 
         return new JsonObject
