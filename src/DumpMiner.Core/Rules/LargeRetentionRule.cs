@@ -26,12 +26,13 @@ internal sealed class LargeRetentionRule : IRule
         HeapAccess = HeapAccess.Objects,
         Description =
             "Reports a static field or GC handle that by itself keeps at least 16 MiB and 10% of the live managed heap "
-            + "alive, and the field inside it that holds most of that memory. Only what that root alone keeps alive is "
-            + "counted, so the size is a lower bound, and memory that several roots share is not attributed to any of "
-            + "them. A large cache can be intended, so the finding is information, not a diagnosis. Memory that a "
-            + "memory-leak or memory-growth finding already names by the field that holds it is not reported again: the "
-            + "rule cites that finding instead. At most 5 findings, largest first.",
-        MessageFormat = CompositeFormat.Parse("{0} keeps at least {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
+            + "alive, and the field inside it that holds most of that memory. The size is the root's retained size: "
+            + "exactly the bytes that only this root keeps alive, from the heap's dominator tree. Memory that several "
+            + "roots share is not attributed to any of them. A large cache can be intended, so the finding is "
+            + "information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the "
+            + "field that holds it is not reported again: the rule cites that finding instead. At most 5 findings, "
+            + "largest first.",
+        MessageFormat = CompositeFormat.Parse("{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -52,28 +53,29 @@ internal sealed class LargeRetentionRule : IRule
             }
         }
 
-        List<(HeapRoot Root, long Bytes)> large = [];
-        foreach (HeapRoot root in heap.Roots)
+        HeapDominators dominators = context.Dominators;
+        ReferenceGraph graph = dominators.Graph;
+        List<(int Node, HeapRoot Root, long Bytes)> large = [];
+        for (int node = ReferenceGraph.VirtualRoot + 1; node < graph.FirstObject; node++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (root.Kind is RootKind.StaticField or RootKind.Handle
+            if (graph.Root(node) is { Kind: RootKind.StaticField or RootKind.Handle } root
                 && !heap.IsStaticStorage(root.Object)
-                && heap.HasSingleReferrer(root.Object)
-                && heap.RetainedBytes(root.Object) is var bytes && bytes >= threshold)
+                && dominators.Retained(node) is var bytes && bytes >= threshold)
             {
-                large.Add((root, bytes));
+                large.Add((node, new HeapRoot(root.Kind, root.Name, root.Object), bytes));
             }
         }
 
         List<Finding> findings = [];
         List<string> notes = [];
         List<string> cited = [];
-        foreach ((HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
+        foreach ((int node, HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
         {
-            Holder holder = FindHolder(heap, root);
+            Holder holder = FindHolder(heap, dominators, node, bytes);
             if ((holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
             {
-                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps at least {Bytes(bytes)} alive by itself through {holdingField}, which {findingId} already reports."));
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself through {holdingField}, which {findingId} already reports."));
                 if (!cited.Contains(findingId))
                 {
                     cited.Add(findingId);
@@ -81,7 +83,7 @@ internal sealed class LargeRetentionRule : IRule
             }
             else if (findings.Count < MaxFindings)
             {
-                findings.Add(Report(context, heap, root, holder));
+                findings.Add(Report(context, heap, dominators, node, root, bytes, holder));
             }
         }
 
@@ -90,58 +92,82 @@ internal sealed class LargeRetentionRule : IRule
             : new RuledOut($"No static field or GC handle keeps {Bytes(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes)}).");
     }
 
-    // Follows the references that keep most of the root's memory alive, down to the first collection, array or
-    // delegate, or to where the memory splits between several children.
-    private static Holder FindHolder(HeapGraph heap, HeapRoot root)
+    // Descends the dominator tree from the root's object, through the field that holds most of the root's memory, down
+    // to the first collection, array or delegate, or to where the memory splits between several children.
+    private static Holder FindHolder(HeapGraph heap, HeapDominators dominators, int rootNode, long rootBytes)
     {
-        long rootBytes = heap.RetainedBytes(root.Object);
-        List<ulong> path = [root.Object];
+        ReferenceGraph graph = dominators.Graph;
+        int current = graph.Graph.Successors(rootNode)[0];
+        List<ulong> path = [graph.Address(current)];
         string? field = null;
-        ulong current = root.Object;
+        bool rootIsContainer = graph.Type(current) is { } rootType && heap.IsContainer(rootType);
         for (int depth = 0; depth < MaxDescent; depth++)
         {
-            ClrObject obj = heap.GetObject(current);
-            if (obj.Type is not { ContainsPointers: true } type || heap.IsContainer(type))
+            if (graph.Type(current) is not { ContainsPointers: true } type || heap.IsContainer(type))
             {
                 break;
             }
 
-            (ulong Address, long Bytes) largest = default;
-            foreach (ulong child in obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true))
+            (int Node, long Bytes) largest = default;
+            foreach (int child in dominators.Index.DominatedSuccessors(current))
             {
-                if (child != current && heap.HasSingleReferrer(child) && heap.RetainedBytes(child) is var bytes && bytes > largest.Bytes)
+                if (dominators.Retained(child) is var bytes && bytes > largest.Bytes)
                 {
                     largest = (child, bytes);
                 }
             }
 
-            if (largest.Bytes * 100 < rootBytes * HolderPercent || heap.FieldId(current, largest.Address) is not { } childField)
+            if (largest.Bytes * 100 < rootBytes * HolderPercent || heap.FieldId(graph.Address(current), graph.Address(largest.Node)) is not { } childField)
             {
                 break;
             }
 
             field = childField;
-            current = largest.Address;
-            path.Add(current);
+            current = largest.Node;
+            path.Add(graph.Address(current));
         }
 
-        return new Holder(field, path, heap.GetObject(root.Object).Type is { } rootType && heap.IsContainer(rootType));
+        return new Holder(field, path, rootIsContainer);
     }
 
-    private static Finding Report(RuleContext context, HeapGraph heap, HeapRoot root, Holder holder)
+    // The type with the most bytes among the objects the root alone keeps alive.
+    private static ClrType? DominantType(HeapDominators dominators, int rootNode)
     {
-        HeapRetention retention = heap.Retained(root.Object);
+        ReferenceGraph graph = dominators.Graph;
+        long[] bytes = new long[graph.Types.Count];
+        dominators.Index.VisitDominated(rootNode, node =>
+        {
+            if (graph.TypeNumber(node) is >= 0 and var type)
+            {
+                bytes[type] += graph.Size(node);
+            }
+        });
+
+        int dominant = -1;
+        for (int type = 0; type < bytes.Length; type++)
+        {
+            if (bytes[type] > (dominant < 0 ? 0 : bytes[dominant]))
+            {
+                dominant = type;
+            }
+        }
+
+        return dominant >= 0 ? graph.Types[dominant] : null;
+    }
+
+    private static Finding Report(RuleContext context, HeapGraph heap, HeapDominators dominators, int rootNode, HeapRoot root, long bytes, Holder holder)
+    {
         string through = holder.Field ?? heap.GetObject(root.Object).Type?.Name ?? HeapGraph.UnknownType;
-        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent(retention.Bytes, heap.LiveBytes)}%");
-        string? dominant = retention.DominantType?.Name;
+        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent(bytes, heap.LiveBytes)}%");
+        string? dominant = DominantType(dominators, rootNode)?.Name;
 
         string pathId = context.AddEvidence(heap.DescribePath(root, holder.Path, $"Where {root.Name} keeps its memory"));
-        string bytesId = context.AddEvidence(RetainedBytes(retention.Bytes, root.Name));
+        string bytesId = context.AddEvidence(RetainedBytes(bytes, root.Name, exact: true));
         string shareId = context.AddEvidence(new CounterEvidence
         {
             Title = $"{share} of the {Bytes(heap.LiveBytes)} live managed heap",
             Name = "share-of-live-heap",
-            Value = Percent(retention.Bytes, heap.LiveBytes),
+            Value = Percent(bytes, heap.LiveBytes),
             Unit = CounterUnit.Percent,
         });
 
@@ -152,7 +178,7 @@ internal sealed class LargeRetentionRule : IRule
             arguments:
             [
                 new MessageArgument { Text = root.Name, EvidenceId = pathId },
-                new MessageArgument { Text = Bytes(retention.Bytes), EvidenceId = bytesId },
+                new MessageArgument { Text = Bytes(bytes), EvidenceId = bytesId },
                 new MessageArgument { Text = share, EvidenceId = shareId },
                 new MessageArgument { Text = through, EvidenceId = pathId },
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },

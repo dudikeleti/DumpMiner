@@ -66,9 +66,10 @@ internal static class HeapFindings
         ]
         : [];
 
-    public static CounterEvidence RetainedBytes(long bytes, string owner) => new()
+    /// <summary>The bytes <paramref name="owner"/> keeps alive by itself: a lower bound unless <paramref name="exact"/>.</summary>
+    public static CounterEvidence RetainedBytes(long bytes, string owner, bool exact = false) => new()
     {
-        Title = $"At least {Bytes(bytes)} kept alive by {owner}",
+        Title = exact ? $"{Bytes(bytes)} kept alive by {owner} alone" : $"At least {Bytes(bytes)} kept alive by {owner}",
         Name = "retained-bytes",
         Value = bytes,
         Unit = CounterUnit.Bytes,
