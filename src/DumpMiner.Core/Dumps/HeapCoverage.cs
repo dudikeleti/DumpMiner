@@ -17,8 +17,8 @@ internal readonly record struct HeapObject(ulong Address, ulong Size, bool Refer
 /// <summary>What a dump holds of the managed heap.</summary>
 /// <param name="Coverage">Share of the heap's object bytes in the dump; 1 only when it holds them all.</param>
 /// <param name="Walkable">
-/// Whether the heap was consistent when the dump was written and every missing byte is inside the contents of an object
-/// that holds no references.
+/// Whether the heap was consistent when the dump was written and no reference is in a missing byte: each missing range is
+/// inside the contents of an object that holds no references, or reads as zeros and runs to the end of an object.
 /// </param>
 internal readonly record struct HeapCoverageResult(double Coverage, bool Walkable);
 
@@ -29,6 +29,9 @@ internal readonly record struct HeapCoverageResult(double Coverage, bool Walkabl
 internal static class HeapCoverage
 {
     private const ulong PageSize = 0x1000;
+
+    // Objects start on 8-byte boundaries, so less than this much padding follows the last byte of one.
+    private const ulong ObjectAlignment = 8;
 
     /// <summary>
     /// Measures the heap's object ranges against <paramref name="fileRanges"/>, the ranges the dump file's own index lists,
@@ -48,9 +51,10 @@ internal static class HeapCoverage
             ?? (reader is IMemoryRegionReader regions && reader.TargetPlatform == OSPlatform.Linux
                 ? regions.EnumerateMemoryRegions().Select(r => (r.BaseAddress, r.BaseAddress + r.Size))
                 : null);
+        var unlisted = new List<(ulong Start, ulong End)>();
         List<(ulong Start, ulong End)> missing = held is null
             ? MissingByProbing(reader.Read, objects, cancellationToken)
-            : MissingFromRegions(reader.Read, held, objects, cancellationToken);
+            : MissingFromRegions(reader.Read, held, objects, cancellationToken, unlisted);
 
         ObjectBefore objectBefore = address => heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o
             ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false)
@@ -58,15 +62,19 @@ internal static class HeapCoverage
         ulong total = Length(objects);
         return new HeapCoverageResult(
             Ratio(total - Length(missing), total),
-            Walkable(heap.CanWalkHeap, missing, objectBefore, (ulong)reader.PointerSize));
+            Walkable(heap.CanWalkHeap, missing, objectBefore, (ulong)reader.PointerSize, reader.TargetPlatform == OSPlatform.OSX ? unlisted : []));
     }
 
     /// <summary>
     /// Whether a heap walk sees every object and reference. A dump written in the middle of a garbage collection can hold
-    /// every byte and still have objects the walk cannot step over, so it never counts as walkable.
+    /// every byte and still have objects the walk cannot step over, so it never counts as walkable. <c>zeroFilled</c> are
+    /// the missing ranges known to read as zeros in the process. On macOS, createdump, which dotnet-dump and the runtime
+    /// use, leaves out exactly the memory regions the process never touched, so the ranges a dump's index does not list
+    /// are such ranges; a range it lists but cannot read was lost, as in a truncated file.
     /// </summary>
-    internal static bool Walkable(bool canWalkHeap, IEnumerable<(ulong Start, ulong End)> missing, ObjectBefore objectBefore, ulong pointerSize) =>
-        canWalkHeap && missing.All(range => InsideContents(range, objectBefore, pointerSize));
+    internal static bool Walkable(bool canWalkHeap, IEnumerable<(ulong Start, ulong End)> missing, ObjectBefore objectBefore, ulong pointerSize, IReadOnlyCollection<(ulong Start, ulong End)> zeroFilled) =>
+        canWalkHeap && missing.All(range => InsideContents(range, objectBefore, pointerSize)
+            || (zeroFilled.Contains(range) && EndOfObject(range, objectBefore, pointerSize)));
 
     /// <summary>The address ranges of the heap's segments that hold objects.</summary>
     internal static (ulong Start, ulong End)[] ObjectRanges(ClrHeap heap) =>
@@ -87,10 +95,22 @@ internal static class HeapCoverage
         && missing.End <= o.Address + o.Size;
 
     /// <summary>
+    /// Whether <paramref name="missing"/> runs from past an object's header to its end. When it reads as zeros, it holds
+    /// only null references, and a walk, which stops reading an object where the dump stops, loses none after it. A
+    /// collection's array grown into memory the process never touched has such an end.
+    /// </summary>
+    internal static bool EndOfObject((ulong Start, ulong End) missing, ObjectBefore objectBefore, ulong pointerSize) =>
+        objectBefore(missing.Start) is { } o
+        && missing.Start >= o.Address + (2 * pointerSize)
+        && missing.End >= o.Address + o.Size
+        && missing.End - (o.Address + o.Size) < ObjectAlignment;
+
+    /// <summary>
     /// Returns the parts of <paramref name="objects"/> outside <paramref name="regions"/>. A truncated dump still lists the
     /// regions it lost, so an overlap counts as held only when its first and last bytes can be read; otherwise it is probed.
+    /// The parts no region lists also go to <paramref name="unlisted"/>, when given.
     /// </summary>
-    internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken)
+    internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken, List<(ulong Start, ulong End)>? unlisted = null)
     {
         IReadOnlyList<AddressRange> merged = AddressRanges.From(regions.Select(static r => new AddressRange(r.Start, r.End))).Ranges;
         var missing = new List<(ulong Start, ulong End)>();
@@ -108,7 +128,7 @@ internal static class HeapCoverage
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ulong from = Math.Max(start, merged[i].Start), to = Math.Min(end, merged[i].End);
-                Add(missing, next, from);
+                AddUnlisted(next, from);
                 if (!Readable(read, from) || !Readable(read, to - 1))
                 {
                     foreach (var (a, b) in MissingByProbing(read, [(from, to)], cancellationToken))
@@ -120,10 +140,19 @@ internal static class HeapCoverage
                 next = to;
             }
 
-            Add(missing, next, end);
+            AddUnlisted(next, end);
         }
 
         return missing;
+
+        void AddUnlisted(ulong start, ulong end)
+        {
+            Add(missing, start, end);
+            if (unlisted is not null)
+            {
+                Add(unlisted, start, end);
+            }
+        }
     }
 
     /// <summary>Returns the parts of <paramref name="objects"/> on pages the dump cannot read.</summary>

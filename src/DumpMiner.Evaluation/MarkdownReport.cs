@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 
 namespace DumpMiner.Evaluation;
 
@@ -97,12 +98,39 @@ public static class MarkdownReport
             Table(output, ["Case", "Error"], report.Cases.Where(c => c.Error is not null).Select(c => (string[])[c.Case, c.Error!]));
         }
 
+        if (report.Series is { } series)
+        {
+            WriteSeries(output, series);
+        }
+
         output.WriteLine("## Time per dump");
         output.WriteLine();
         Table(
             output,
             ["", "Median", "Max"],
             [["First verdict", .. Durations(report.Timing.FirstVerdictMs)], ["Whole analysis", .. Durations(report.Timing.TotalMs)]]);
+    }
+
+    private static void WriteSeries(TextWriter output, SeriesEvaluation series)
+    {
+        output.WriteLine("## Dump diff on series");
+        output.WriteLine();
+        output.WriteLine(string.Create(C,
+            $"{series.Cases} series of dumps of one process: {series.Partial} with a dump that could not be compared and {series.Failed} failed, both left out below. Growth found in {series.GrowthFound} of {series.GrowthSeries} " +
+            $"growth series (every labelled type growing; first growing type in {series.LabelledFirst}); growth reported in " +
+            $"{series.TrapsWithGrowth} of {series.TrapSeries} traps."));
+        output.WriteLine();
+        Table(
+            output,
+            ["Case", "Problem", "Verdict", "Growing types", "Labelled type rank"],
+            series.Results.Select(r => (string[])
+            [
+                r.Case,
+                r.Problem,
+                r.Verdict is { } verdict ? Verdict(verdict) : $"failed: {r.Error}",
+                r.GrowingTypes.Count == 0 ? "none" : string.Join(", ", r.GrowingTypes.Take(3)) + (r.GrowingTypes.Count > 3 ? string.Create(C, $" and {r.GrowingTypes.Count - 3} more") : string.Empty),
+                r.Expected.Count == 0 ? "-" : string.Join(", ", r.Expected.Select(e => e.Rank is { } rank ? Number(rank) : "not growing")),
+            ]));
     }
 
     private static string[] Scores(Accuracy accuracy) =>
@@ -127,6 +155,12 @@ public static class MarkdownReport
 
     // A thread ID is a bare number; type and method names speak for themselves.
     private static string Describe(Subject subject) => subject.Kind == SubjectKind.Thread ? $"thread {subject.Id}" : subject.Id;
+
+    private static string Verdict(DiffVerdictKind verdict) => verdict switch
+    {
+        DiffVerdictKind.NoGrowth => "no growth",
+        _ => verdict.ToString().ToLowerInvariant(),
+    };
 
     private static string Verdict(FindingVerdict verdict) => verdict switch
     {
@@ -161,5 +195,12 @@ public static class MarkdownReport
 
     private static string Row(string[] cells) => $"| {string.Join(" | ", cells.Select(Escape))} |";
 
-    private static string Escape(string cell) => cell.Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
+    // Cells hold the report's own emphasis, so only what breaks the table or reads as HTML is escaped: type names from
+    // dumps, such as List<T>, would otherwise vanish as a tag.
+    private static string Escape(string cell) => cell
+        .Replace("|", "\\|", StringComparison.Ordinal)
+        .Replace("<", "\\<", StringComparison.Ordinal)
+        .Replace(">", "\\>", StringComparison.Ordinal)
+        .ReplaceLineEndings(" ");
+
 }

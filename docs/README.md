@@ -4,6 +4,8 @@
 - [The analysis report](analysis-report.md): the JSON format every DumpMiner front
   end reads, its versioning rules and the meaning of each field.
 - [Analysis rules](rules/README.md): what each rule detects and when it can be wrong.
+- [Comparing dumps](diff.md): `dumpminer diff`, what counts as growth, the diff
+  report and its limits.
 - [Opening dumps](dump-access.md): how DumpMiner finds the DAC for a dump, the
   symbol server and cache options, offline use, and error codes.
 - [Memory composition](memory.md): where a dumped process's memory goes, each

@@ -18,7 +18,10 @@ internal static class Generator
     public const string LabelsFileName = "labels.json";
     public const string DumpFileName = "dump.dmp";
     public const string MiniDumpFileName = "dump.mini.dmp";
+    public const string SeriesLabelsFileName = "series.json";
+    public const string AfterFixDumpFileName = "after-fix.dmp";
     private const int SchemaVersion = 2;
+    private const int SeriesSchemaVersion = 1;
 
     private static readonly JsonSerializerOptions Indented = new()
     {
@@ -35,17 +38,25 @@ internal static class Generator
         TextWriter log,
         TextWriter error)
     {
-        var scenarios = new List<Scenario>();
-        foreach (string name in scenarioNames.Length == 0 ? ScenarioCatalog.All.Where(s => !s.OnDemand).Select(s => s.Name) : scenarioNames)
+        // A case is a scenario or a series; scenarios come first.
+        var cases = new List<(string Name, Scenario? Scenario, Series? Series)>();
+        IEnumerable<string> names = scenarioNames.Length > 0
+            ? scenarioNames
+            : ScenarioCatalog.All.Where(s => !s.OnDemand).Select(s => s.Name).Concat(SeriesCatalog.All.Select(s => s.Name));
+        foreach (string name in names)
         {
-            if (ScenarioCatalog.Find(name) is not { } scenario)
+            var scenario = ScenarioCatalog.Find(name);
+            var series = scenario is null ? SeriesCatalog.Find(name) : null;
+            if (scenario is null && series is null)
             {
                 error.WriteLine($"Unknown scenario: {name}. Run 'list' to see them.");
                 return 2;
             }
 
-            scenarios.Add(scenario);
+            cases.Add((name, scenario, series));
         }
+
+        cases.Sort(static (a, b) => (a.Scenario is null).CompareTo(b.Scenario is null));
 
         var available = AvailableFrameworks();
         var selected = frameworks.Length == 0 ? available.Keys.Order(StringComparer.Ordinal).ToList() : [.. frameworks];
@@ -73,10 +84,10 @@ internal static class Generator
                 continue;
             }
 
-            foreach (var scenario in scenarios)
+            foreach (var (name, scenario, series) in cases)
             {
-                string caseId = $"{scenario.Name}.{framework}";
-                if (!hosted.Contains(scenario.Name))
+                string caseId = $"{name}.{framework}";
+                if (!hosted.Contains(name))
                 {
                     if (scenarioNames.Length > 0)
                     {
@@ -86,7 +97,7 @@ internal static class Generator
                     continue;
                 }
 
-                generated.Add(scenario.Name);
+                generated.Add(name);
                 var directory = new DirectoryInfo(Path.Combine(output.FullName, caseId));
                 if (directory.Exists)
                 {
@@ -97,10 +108,12 @@ internal static class Generator
                 var stopwatch = Stopwatch.StartNew();
                 try
                 {
-                    var labels = Generate(scenario, framework, host, directory, heapGigabytes, timeout);
+                    (JsonObject labels, string file) = scenario is not null
+                        ? (Generate(scenario, framework, host, directory, heapGigabytes, timeout), LabelsFileName)
+                        : (GenerateSeries(series!, framework, host, directory, timeout), SeriesLabelsFileName);
                     labels["case"] = caseId;
-                    File.WriteAllText(Path.Combine(directory.FullName, LabelsFileName), labels.ToJsonString(Indented) + Environment.NewLine);
-                    long size = new FileInfo(Path.Combine(directory.FullName, DumpFileName)).Length;
+                    File.WriteAllText(Path.Combine(directory.FullName, file), labels.ToJsonString(Indented) + Environment.NewLine);
+                    long size = directory.EnumerateFiles("*.dmp").Sum(f => f.Length);
                     log.WriteLine($"ok    {caseId,-36} {size / (1024 * 1024),6} MB  {stopwatch.Elapsed.TotalSeconds,5:F1} s");
                 }
                 catch (CorpusException ex)
@@ -214,6 +227,91 @@ internal static class Generator
         }
     }
 
+    /// <summary>The file name of the dump taken after step <paramref name="step"/> (from 1) of a series.</summary>
+    public static string StepDumpFileName(int step) => string.Create(CultureInfo.InvariantCulture, $"step{step}.dmp");
+
+    /// <summary>Runs a series in one process and dumps it after each step, and after the fix when the series has one.</summary>
+    private static JsonObject GenerateSeries(Series series, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout)
+    {
+        var start = host.StartInfo();
+        start.RedirectStandardInput = true;
+        start.ArgumentList.Add("series");
+        start.ArgumentList.Add(series.Name);
+        using var process = Process.Start(start) ?? throw new CorpusException("Could not start the series process.");
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            JsonArray steps = [];
+            JsonObject? afterFix = null;
+            JsonObject? last = null;
+            int dumps = series.Steps + (series.HasFix ? 1 : 0);
+            for (int dump = 1; dump <= dumps; dump++)
+            {
+                JsonObject message = WaitForMessage(process, ScenarioHost.ReadyMarker, timeout, stderr);
+                string file = dump <= series.Steps ? StepDumpFileName(dump) : AfterFixDumpFileName;
+                TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(directory.FullName, file), timeout);
+                var entry = new JsonObject { ["file"] = file, ["facts"] = message["facts"]?.DeepClone() };
+                if (dump <= series.Steps)
+                {
+                    steps.Add(entry);
+                    last = message;
+                }
+                else
+                {
+                    afterFix = entry;
+                }
+
+                try
+                {
+                    process.StandardInput.WriteLine(SeriesHost.NextCommand);
+                }
+                catch (IOException ex)
+                {
+                    string output = stderr.Wait(TimeSpan.FromSeconds(5)) ? stderr.Result : string.Empty;
+                    throw new CorpusException($"The series process stopped after {file} was taken: {ex.Message} {output}");
+                }
+            }
+
+            var facts = last!["facts"]?.AsObject() ?? [];
+            return new JsonObject
+            {
+                ["schemaVersion"] = SeriesSchemaVersion,
+                ["case"] = null,
+                ["series"] = new JsonObject
+                {
+                    ["name"] = series.Name,
+                    ["title"] = series.Title,
+                    ["description"] = series.Description,
+                    ["problem"] = series.Problem,
+                },
+                ["steps"] = steps,
+                ["afterFix"] = afterFix,
+                ["grown"] = new JsonArray([.. series.Grown(facts).Select(g => g.ToJson())]),
+                ["dump"] = new JsonObject
+                {
+                    ["trigger"] = "live",
+                    ["type"] = "heap",
+                    ["os"] = OSName(),
+                    ["architecture"] = last["architecture"]?.GetValue<string>(),
+                },
+                ["runtime"] = new JsonObject
+                {
+                    ["targetFramework"] = framework,
+                    ["version"] = last["runtimeVersion"]?.GetValue<string>(),
+                },
+                ["generator"] = GeneratorLabel(),
+            };
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit();
+            }
+        }
+    }
+
     private static JsonObject WaitForMessage(Process process, string marker, TimeSpan timeout, Task<string> stderr)
     {
         var read = Task.Run(() =>
@@ -302,12 +400,14 @@ internal static class Generator
                 ["version"] = message["runtimeVersion"]?.GetValue<string>(),
             },
             ["facts"] = facts,
-            ["generator"] = new JsonObject
-            {
-                ["version"] = typeof(Generator).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
-            },
+            ["generator"] = GeneratorLabel(),
         };
     }
+
+    private static JsonObject GeneratorLabel() => new()
+    {
+        ["version"] = typeof(Generator).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+    };
 
     /// <summary>Maps each target framework this tool was built for, and can run here, to its build.</summary>
     private static Dictionary<string, HostBuild> AvailableFrameworks()

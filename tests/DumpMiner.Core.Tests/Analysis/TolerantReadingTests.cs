@@ -19,8 +19,10 @@ public sealed class TolerantReadingTests
     [
         nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DumpOS),
         nameof(ErrorCode), nameof(ExplanationStatus), nameof(FrameKind), nameof(LockKind),
-        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(ModelProvider), nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(OutcomeReason),
-        nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError), nameof(SubjectKind),
+        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(ModelProvider),
+        nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
+        nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
+        nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

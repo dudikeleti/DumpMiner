@@ -145,25 +145,7 @@ public sealed class CorpusCase
     public OpenDump Open() => Open(DumpPath);
 
     /// <summary>Opens another dump of this case, such as a variant, the same way.</summary>
-    public OpenDump Open(string path)
-    {
-        var target = DataTarget.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature });
-        try
-        {
-            ClrInfo clr = Assert.Single(target.ClrVersions);
-            var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
-            var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
-            var kind = IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
-            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
-            ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
-            return new OpenDump(target, runtime, RuntimeMajorVersion);
-        }
-        catch
-        {
-            target.Dispose();
-            throw;
-        }
-    }
+    public OpenDump Open(string path) => OpenDump.Load(path, IsNetFramework, VerifyDacSignature, RuntimeMajorVersion);
 
     public override string ToString() => Id;
 
@@ -193,6 +175,27 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
 {
     private Dictionary<ulong, int>? _monitorOwners;
 
+    /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
+    public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
+    {
+        var target = DataTarget.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature });
+        try
+        {
+            ClrInfo clr = Assert.Single(target.ClrVersions);
+            var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
+            var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
+            var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
+            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
+            ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
+            return new OpenDump(target, runtime, runtimeMajorVersion);
+        }
+        catch
+        {
+            target.Dispose();
+            throw;
+        }
+    }
+
     public ClrRuntime Runtime { get; } = runtime;
 
     public int RuntimeMajorVersion { get; } = runtimeMajorVersion;
@@ -200,6 +203,9 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public ClrHeap Heap => Runtime.Heap;
 
     public int ProcessId => target.DataReader.ProcessId;
+
+    /// <summary>Where the runtime module is loaded, which address space layout randomization changes for every process.</summary>
+    public ulong RuntimeBase => Runtime.ClrInfo.ModuleInfo.ImageBase;
 
     public void Dispose()
     {

@@ -110,8 +110,8 @@ public enum OutcomeReason
     HeapNotInDump,
 
     /// <summary>
-    /// The heap walk sees every object and reference, but the dump lacks the contents of some objects without
-    /// references, such as parts of large arrays that were never written, which macOS dumps leave out.
+    /// The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of
+    /// large arrays that were never written, which macOS dumps leave out.
     /// </summary>
     HeapContentsPartial,
 

@@ -57,14 +57,19 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
+    private readonly Dictionary<ulong, TypeTally>? _census;
     private readonly CancellationToken _cancellationToken;
     private ClrType? _lastType;
     private Shape _lastShape;
     private long _steps;
 
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken)
+    /// <param name="runtime">The runtime whose heap to follow.</param>
+    /// <param name="cancellationToken">Cancels the walk and later queries.</param>
+    /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false)
     {
         _heap = runtime.Heap;
+        _census = takeCensus ? [] : null;
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -83,6 +88,12 @@ internal sealed class HeapGraph
 
     /// <summary>Bytes of the live objects.</summary>
     public long LiveBytes { get; private set; }
+
+    /// <summary>Number of live objects.</summary>
+    internal long LiveObjects { get; private set; }
+
+    /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
+    internal IEnumerable<TypeTally>? Census => _census?.Values;
 
     /// <summary>
     /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
@@ -375,6 +386,13 @@ internal sealed class HeapGraph
 
                 ulong size = obj.Size;
                 LiveBytes += (long)size;
+                LiveObjects++;
+                if (_census is not null)
+                {
+                    ref TypeTally tally = ref CollectionsMarshal.GetValueRefOrAddDefault(_census, type.MethodTable, out bool known);
+                    tally = known ? tally with { Count = tally.Count + 1, Bytes = tally.Bytes + (long)size } : new TypeTally(type, 1, (long)size);
+                }
+
                 Record(obj, size, type, root, frame.Referrer);
                 if (!type.ContainsPointers)
                 {
@@ -666,6 +684,9 @@ internal readonly record struct HeapDelegate(ulong Address, DelegateLayout Layou
 /// <c>Referrer</c> is 0 when the root references it.
 /// </summary>
 internal readonly record struct HeapCollection(ulong Address, CollectionLayout Layout, CollectionHistory History, HeapRoot Root, ulong Referrer);
+
+/// <summary>The live objects of one type.</summary>
+internal readonly record struct TypeTally(ClrType Type, long Count, long Bytes);
 
 /// <summary>What an object keeps alive by itself.</summary>
 /// <param name="Bytes">Size of the object and of everything only it keeps alive.</param>

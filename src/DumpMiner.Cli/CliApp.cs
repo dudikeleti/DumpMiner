@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
 using DumpMiner.Modules;
@@ -229,11 +230,13 @@ internal sealed partial class CliApp
         Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
         FormattedCommand explain = CreateExplain(dumpOptions, OpenOptions);
         FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
+        FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, memory.Command, modules, rules, schema, eval };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, rules, schema, eval };
         ParseResult parsed = root.Parse(args);
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption) || Given(parsed, memory.Json)
-            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, memory.Format);
+        FormattedCommand[] formatted = [explain, memory, diff];
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
+            || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
@@ -471,18 +474,32 @@ internal sealed partial class CliApp
         }
 
         IReadOnlyList<CorpusCase> cases;
+        IReadOnlyList<SeriesCase> allSeries;
         try
         {
             cases = LabelledCorpus.Read(corpus.FullName);
+            allSeries = LabelledCorpus.ReadSeries(corpus.FullName);
         }
         catch (Exception ex) when (ex is CorpusFormatException or IOException or UnauthorizedAccessException)
         {
             return Fail(ErrorCode.CorpusInvalid, ex.Message, null, json);
         }
 
-        if (cases.Count == 0)
+        if (cases.Count == 0 && allSeries.Count == 0)
         {
-            return Fail(ErrorCode.CorpusInvalid, $"There is no {LabelledCorpus.LabelsFileName} below {corpus.FullName}.", "Generate a corpus as corpus/README.md describes.", json);
+            return Fail(ErrorCode.CorpusInvalid, $"There is no {LabelledCorpus.LabelsFileName} or {LabelledCorpus.SeriesLabelsFileName} below {corpus.FullName}.", "Generate a corpus as corpus/README.md describes.", json);
+        }
+
+        // A diff walks the heap, so series are left out when only rules that read stacks may run.
+        IReadOnlyList<SeriesCase> series = maxCost == RuleCost.Heap ? allSeries : [];
+        if (cases.Count == 0 && series.Count == 0)
+        {
+            return Fail(ErrorCode.InvalidArguments, "The corpus holds only series, and comparing them walks the heap, which --max-cost stacks rules out.", "Run without --max-cost stacks.", json);
+        }
+
+        if (series.Count < allSeries.Count)
+        {
+            _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{allSeries.Count} series left out: comparing them walks the heap, which --max-cost stacks rules out."));
         }
 
         if (output is not null && markdownOutput is not null && string.Equals(output.FullName, markdownOutput.FullName, PathComparison))
@@ -492,16 +509,18 @@ internal sealed partial class CliApp
 
         // A case folder holds only inputs: the dumps and their labels.
         FileInfo?[] outputs = [output, markdownOutput];
+        IEnumerable<(string Directory, string Case)> folders = cases.Select(c => (c.Directory, c.Labels.Case)).Concat(allSeries.Select(s => (s.Directory, s.Labels.Case)));
         foreach (FileInfo file in outputs.OfType<FileInfo>())
         {
-            if (cases.FirstOrDefault(c => string.Equals(file.DirectoryName, c.Directory, PathComparison)) is { } inside)
+            if (folders.FirstOrDefault(c => string.Equals(file.DirectoryName, c.Directory, PathComparison)) is { Case: { } inside })
             {
-                return Fail(ErrorCode.OutputNotWritable, $"Refusing to write {file.FullName}: it is in the folder of the corpus case {inside.Labels.Case}.", "Choose an output file outside the case folders.", json);
+                return Fail(ErrorCode.OutputNotWritable, $"Refusing to write {file.FullName}: it is in the folder of the corpus case {inside}.", "Choose an output file outside the case folders.", json);
             }
         }
 
         AnalysisOptions analysis = Options(options, ruleIds, maxCost);
         int analysed = 0;
+        int total = cases.Count + series.Count;
         EvaluationReport report;
         try
         {
@@ -509,8 +528,22 @@ internal sealed partial class CliApp
                 cases,
                 (corpusCase, cancellationToken) =>
                 {
-                    _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{cases.Count}] {corpusCase.Labels.Case}"));
+                    _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{total}] {corpusCase.Labels.Case}"));
                     return RunAnalysis(corpusCase.DumpPath, analysis, $"{corpusCase.Labels.Case}: ", cancellationToken);
+                },
+                series,
+                (seriesCase, cancellationToken) =>
+                {
+                    _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{total}] {seriesCase.Labels.Case}"));
+                    int current = 0;
+                    try
+                    {
+                        return DumpDiff.Compare(seriesCase.StepPaths, new DiffOptions { Dump = options, Top = 0 }, index => current = index, cancellationToken);
+                    }
+                    catch (Exception ex) when (IsUnreadableDump(ex))
+                    {
+                        throw new IOException($"Cannot read {seriesCase.StepPaths[current]}: {ex.Message}", ex);
+                    }
                 },
                 ToolInfo.Current,
                 _cancellationToken);
@@ -536,8 +569,10 @@ internal sealed partial class CliApp
             return failed;
         }
 
-        _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed."));
-        return report.Cases.All(c => c.Status == AnalysisStatus.Complete) ? Success : Incomplete;
+        _error.WriteLine(series.Count == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed.")
+            : string.Create(CultureInfo.InvariantCulture, $"{report.Corpus.Analyzed} of {report.Corpus.Cases} cases analysed, {report.Series?.Compared ?? 0} of {series.Count} series compared in full."));
+        return report.Cases.All(c => c.Status == AnalysisStatus.Complete) && (report.Series?.Results.All(r => r.Status == AnalysisStatus.Complete) ?? true) ? Success : Incomplete;
     }
 
     private int? Save(FileInfo file, string text, bool json) =>
