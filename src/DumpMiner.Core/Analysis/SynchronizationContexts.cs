@@ -19,8 +19,11 @@ internal enum ContinuationSearch
     /// <summary>The thread's queue was read whole, and none of its callbacks leads to the task.</summary>
     NotQueued,
 
-    /// <summary>The thread's <c>Thread</c> object or its synchronization context was not found.</summary>
+    /// <summary>The thread has no synchronization context, so the awaits that ran on it queued no continuation to it.</summary>
     NoContext,
+
+    /// <summary>The thread's <c>Thread</c> object was not found, or its fields are not the expected ones.</summary>
+    ContextNotFound,
 
     /// <summary>
     /// The stack does not show the task the thread waits for together with its waiter, as while <c>Task.Wait</c> still
@@ -75,10 +78,20 @@ internal sealed class SynchronizationContexts
     ];
 
     private readonly ClrRuntime _runtime;
+
+    // Empty for a thread without a synchronization context.
     private readonly Dictionary<ulong, ChainLink[]> _contexts = [];
     private readonly HashSet<ulong> _postedCallbacks = [];
 
     public SynchronizationContexts(ClrRuntime runtime, CancellationToken cancellationToken)
+        : this(runtime, runtime.EnumerateHandles(), cancellationToken)
+    {
+    }
+
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="handles">The handles that lead to the <c>Thread</c> objects: all of the runtime's, or fewer in a test.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    internal SynchronizationContexts(ClrRuntime runtime, IEnumerable<ClrHandle> handles, CancellationToken cancellationToken)
     {
         _runtime = runtime;
         foreach (var (typeName, fieldName) in PostedCallbacks)
@@ -96,7 +109,7 @@ internal sealed class SynchronizationContexts
         }
 
         IDataReader memory = runtime.DataTarget.DataReader;
-        foreach (ClrHandle handle in runtime.EnumerateHandles())
+        foreach (ClrHandle handle in handles)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (handle.HandleKind == ClrHandleKind.Strong &&
@@ -113,6 +126,11 @@ internal sealed class SynchronizationContexts
     public QueuedContinuation Find(ThreadActivity activity)
     {
         if (!_contexts.TryGetValue(activity.Thread.Address, out ChainLink[]? toContext))
+        {
+            return new(ContinuationSearch.ContextNotFound);
+        }
+
+        if (toContext.Length == 0)
         {
             return new(ContinuationSearch.NoContext);
         }
@@ -442,18 +460,33 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The references from a <c>Thread</c> object to its synchronization context: <c>_synchronizationContext</c> on
-    /// .NET, <c>m_ExecutionContext._syncContext</c> on .NET Framework; null when it has none.
+    /// .NET, <c>m_ExecutionContext._syncContext</c> on .NET Framework, which creates the execution context when the
+    /// thread first sets one. Empty when the thread has no synchronization context, null when the fields are not these.
     /// </summary>
     private static ChainLink[]? ContextOf(ClrObject thread)
     {
-        if (Reference(thread, "_synchronizationContext") is { } context)
+        ClrType type = thread.Type!;
+        if (type.GetFieldByName("_synchronizationContext") is not null)
         {
-            return [new(thread, null), context];
+            return Reference(thread, "_synchronizationContext") is { } context ? [new(thread, null), context] : [];
         }
 
-        return Reference(thread, "m_ExecutionContext") is { } executionContext && Reference(executionContext.Object, "_syncContext") is { } frameworkContext
-            ? [new(thread, null), executionContext, frameworkContext]
-            : null;
+        if (type.GetFieldByName("m_ExecutionContext") is null)
+        {
+            return null;
+        }
+
+        if (Reference(thread, "m_ExecutionContext") is not { } executionContext)
+        {
+            return [];
+        }
+
+        if (executionContext.Object.Type?.GetFieldByName("_syncContext") is null)
+        {
+            return null;
+        }
+
+        return Reference(executionContext.Object, "_syncContext") is { } frameworkContext ? [new(thread, null), executionContext, frameworkContext] : [];
     }
 
     /// <summary>

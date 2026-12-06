@@ -25,6 +25,11 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Wait()` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: a WPF dispatcher thread blocks on `GetAwaiter().GetResult()` of an async method that starts with `await Task.Yield()`, whose continuation is queued to that same thread behind another callback: a deadlock | live |
 | `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`. Two callbacks queued to the thread, an `await` continuation and one the application posts, refer to that task but do not complete it: the thread hangs, but it is not a deadlock | live |
+| `winforms-application-context` | Windows only: the `winforms-sync-over-async` deadlock on a UI thread whose synchronization context is the application's own, which forwards to the one Windows Forms installs. DumpMiner does not read such a context's queue, so it reports the deadlock as not checked (`unsupported-synchronization-context`) | live |
+| `winforms-flooded-queue` | Windows only: a Windows Forms UI thread reports progress 1,100 times through `Progress<int>`, then blocks on `Task.Wait()` of an async method whose continuation is queued behind those updates: a deadlock that DumpMiner reports as not checked, because the queue is longer than it reads (`search-limit`) | live |
+| `winforms-wait-all` | Windows only: a Windows Forms UI thread blocks on `Task.WaitAll` of two async methods, one of whose continuations is queued to that same thread: a deadlock that DumpMiner reports as not checked, because it does not read the waiter `Task.WaitAll` registers (`waiter-not-on-stack`) | live |
+| `wpf-wait-with-timeout` | Windows only: a WPF dispatcher thread blocks on the result of `Task.WhenAny` of an async method, whose continuation is queued to that same thread, and a ten-minute `Task.Delay`. The thread stops responding until the delay ends the wait, so it is not a deadlock | live |
+| `winforms-no-context` | Windows only: a Windows Forms UI thread without a synchronization context (`WindowsFormsSynchronizationContext.AutoInstall` is off) blocks on `Task.Result` of an async method that awaits data that never arrives. Nothing is queued to the thread: it hangs, but it is not a deadlock | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
@@ -76,8 +81,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
 `list` prints the scenarios. A full run writes 52 heap dumps, about 6 GB on Linux,
 and a minidump of about 8 MB for each of the 46 live cases. On Windows it also
-writes seven .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
-two large object heap cases and the three UI cases) and six UI cases of about
+writes twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
+two large object heap cases and the eight UI cases) and sixteen UI cases of about
 13 MB from the Windows builds, each with its minidump.
 
 ### Large dumps

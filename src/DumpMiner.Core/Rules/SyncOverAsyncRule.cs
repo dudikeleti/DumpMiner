@@ -117,17 +117,18 @@ internal sealed class SyncOverAsyncRule : IRule
         (NotCheckedReason Code, string Text)? notChecked = (shortfall, search?.Outcome) switch
         {
             ({ } heap, _) => (NotCheckedReason.HeapNotInDump, context.HeapState.Explain(heap)),
-            (_, ContinuationSearch.NoContext) => (NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found"),
+            (_, ContinuationSearch.ContextNotFound) => (NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found"),
             (_, ContinuationSearch.TaskNotFound) => (NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that Task.Wait registers on the task"),
             (_, ContinuationSearch.UnknownQueue) =>
                 (NotCheckedReason.UnsupportedSynchronizationContext, $"DumpMiner does not read the queue of {search?.ContextType ?? "its synchronization context"}"),
             (_, ContinuationSearch.Truncated) =>
                 (NotCheckedReason.SearchLimit, "the queue of its synchronization context, or what the queued callbacks lead to, is larger than DumpMiner reads"),
-            (_, ContinuationSearch.Found or ContinuationSearch.NotQueued or ContinuationSearch.CanEndOtherwise) => null,
+            (_, ContinuationSearch.Found or ContinuationSearch.NotQueued or ContinuationSearch.NoContext or ContinuationSearch.CanEndOtherwise) => null,
             _ => throw new UnreachableException(),
         };
         string where = notChecked is { Text: var reason }
             ? $"{thread}; whether the task waits for a callback queued to this thread was not checked, because {reason}"
+            : search?.Outcome == ContinuationSearch.NoContext ? $"{thread}, which has no synchronization context, so the awaits that ran on it queued no continuation to it"
             : search?.Outcome == ContinuationSearch.CanEndOtherwise ? $"{thread}; the task it waits for can also complete through another task, a timeout or a cancellation"
             : chainId is null ? thread
             : deadlock ? $"{thread}, which must run a callback queued to it before the task can complete: a deadlock"

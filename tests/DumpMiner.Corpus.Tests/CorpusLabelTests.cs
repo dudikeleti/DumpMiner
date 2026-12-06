@@ -217,15 +217,31 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "winforms-sync-over-async" or "wpf-sync-over-async" or "winforms-blocked-on-task":
+            case "winforms-sync-over-async" or "wpf-sync-over-async" or "winforms-blocked-on-task" or "winforms-application-context"
+                or "winforms-flooded-queue" or "winforms-wait-all" or "wpf-wait-with-timeout" or "winforms-no-context":
                 {
-                    var thread = dump.Thread(facts["uiThread"]!["managedThreadId"]!.GetValue<int>());
-                    Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(thread));
-                    Assert.NotEmpty(dump.Objects(facts["synchronizationContext"]!.GetValue<string>()));
+                    int threadId = facts["uiThread"]!["managedThreadId"]!.GetValue<int>();
+                    Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(threadId)));
+                    ClrObject? context = SynchronizationContextOf(dump, threadId);
+                    Assert.Equal(facts["synchronizationContext"]?.GetValue<string>(), context?.Type?.Name);
+                    Assert.NotEmpty(dump.Objects(facts["waiterType"]!.GetValue<string>()));
 
-                    // One call of the awaiting method, still suspended: in a deadlock its continuation waits in the
-                    // UI thread's queue, otherwise for data that never arrives.
+                    // One call of the awaiting method, still suspended: when its continuation is queued, it waits in
+                    // the UI thread's queue, otherwise for data that never arrives.
                     Assert.Single(dump.AsyncStateMachines(facts["awaitingMethod"]!.GetValue<string>()));
+
+                    // The callbacks the thread queued to itself before it blocked are still ahead of those queued after.
+                    int queuedAhead = facts["queuedAhead"]!.GetValue<int>();
+                    if (queuedAhead > 0)
+                    {
+                        Assert.InRange(QueuedToWindowsForms(context!.Value), queuedAhead + 1, int.MaxValue);
+                    }
+
+                    if (facts["waitCanEndOtherwise"]!.GetValue<bool>())
+                    {
+                        Assert.Contains(dump.Heap.EnumerateObjects(), o => o.Type?.Name?.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) == true);
+                    }
+
                     break;
                 }
 
@@ -416,6 +432,31 @@ public sealed class CorpusLabelTests
     }
 
     /// <summary>Asserts that the labelled threads wait for each other's locks in the labelled order, each for the next.</summary>
+    /// <summary>
+    /// The synchronization context of a thread, from its <c>Thread</c> object: <c>_synchronizationContext</c> on .NET,
+    /// <c>m_ExecutionContext._syncContext</c> on .NET Framework; null when it has none.
+    /// </summary>
+    private static ClrObject? SynchronizationContextOf(OpenDump dump, int managedThreadId)
+    {
+        bool framework = dump.RuntimeMajorVersion < 5;
+        ClrObject thread = Assert.Single(dump.Objects("System.Threading.Thread"), t => t.ReadField<int>(framework ? "m_ManagedThreadId" : "_managedThreadId") == managedThreadId);
+        ClrObject context = framework
+            ? thread.ReadObjectField("m_ExecutionContext") is { IsNull: false } executionContext ? executionContext.ReadObjectField("_syncContext") : default
+            : thread.ReadObjectField("_synchronizationContext");
+        return context.IsNull ? null : context;
+    }
+
+    /// <summary>The number of callbacks queued to a Windows Forms synchronization context, on its marshaling control.</summary>
+    private static int QueuedToWindowsForms(ClrObject context)
+    {
+        ClrObject control = ReadObjectField(context, "_controlToSendTo", "controlToSendTo");
+        return ReadObjectField(control, "_threadCallbackList", "threadCallbackList").ReadField<int>("_size");
+
+        // The fields have no underscore on .NET Framework.
+        static ClrObject ReadObjectField(ClrObject obj, string name, string frameworkName) =>
+            obj.ReadObjectField(obj.Type!.GetFieldByName(name) is not null ? name : frameworkName);
+    }
+
     private static void AssertDeadlock(OpenDump dump, JsonObject facts)
     {
         string lockType = facts["lockType"]!.GetValue<string>();
