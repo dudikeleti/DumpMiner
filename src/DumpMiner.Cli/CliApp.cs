@@ -227,16 +227,17 @@ internal sealed partial class CliApp
             };
         }
 
-        ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
-        DiffCommand diff = CreateDiff([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
-        RetainedCommand retained = CreateRetained(dumpArgument, [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        ReportCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        ReportCommand diff = CreateDiff([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        ReportCommand retained = CreateRetained(dumpArgument, [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        ReportCommand whatIf = CreateWhatIf(dumpArgument, [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, modules, retained.Command, rules, schema, eval };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, modules, retained.Command, whatIf.Command, rules, schema, eval };
         ParseResult parsed = root.Parse(args);
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption) || Given(parsed, diff.Json)
-            || Given(parsed, retained.Json)
+            || Given(parsed, retained.Json) || Given(parsed, whatIf.Json)
             || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, diff.Format)
-            || GivenMachineFormat(parsed, retained.Format);
+            || GivenMachineFormat(parsed, retained.Format) || GivenMachineFormat(parsed, whatIf.Format);
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
@@ -815,4 +816,7 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
         _ => null,
     };
+
+    /// <summary>A command that writes a report, and the options that ask for it as JSON.</summary>
+    private sealed record ReportCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

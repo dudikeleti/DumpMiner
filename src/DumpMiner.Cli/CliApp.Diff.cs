@@ -14,7 +14,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>diff</c> command: compares the live objects of dumps of one process to find what grew.</summary>
 internal sealed partial class CliApp
 {
-    private DiffCommand CreateDiff(Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    private ReportCommand CreateDiff(Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var dumps = new Argument<FileInfo[]>("dumps") { Description = "Two or more dumps of one process, oldest first.", Arity = ArgumentArity.OneOrMore };
         var format = new Option<string>("--format")
@@ -67,7 +67,7 @@ internal sealed partial class CliApp
                 MinBytes = parse.GetValue(minBytes),
                 MinCount = parse.GetValue(minCount),
             }));
-        return new DiffCommand(command, json, format);
+        return new ReportCommand(command, json, format);
     }
 
     private int Diff(FileInfo[] dumps, bool json, FileInfo? output, DiffOptions options)
@@ -133,6 +133,4 @@ internal sealed partial class CliApp
 
         return report.Status == DiffStatus.Complete ? Success : Incomplete;
     }
-
-    private sealed record DiffCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

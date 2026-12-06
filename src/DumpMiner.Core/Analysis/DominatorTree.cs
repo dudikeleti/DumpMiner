@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Numerics;
+
 namespace DumpMiner.Analysis;
 
 /// <summary>
@@ -319,6 +321,47 @@ internal sealed class CompressedGraph : IDisposable
     {
         ReadOnlySpan<int> offsets = Offsets;
         return Targets[offsets[node]..offsets[node + 1]];
+    }
+
+    /// <summary>Number of edges whose bit is set in <paramref name="removed"/>: bit <c>i</c> stands for edge <c>i</c> of <see cref="Targets"/>.</summary>
+    public static int CountRemoved(ReadOnlySpan<ulong> removed)
+    {
+        int count = 0;
+        foreach (ulong word in removed)
+        {
+            count += BitOperations.PopCount(word);
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Copies the graph without the edges whose bit is set in <paramref name="removed"/> into
+    /// <paramref name="offsets"/> (one more than the nodes) and <paramref name="targets"/> (the edges that are left).
+    /// </summary>
+    public void CopyWithout(ReadOnlySpan<ulong> removed, Span<int> offsets, Span<int> targets, CancellationToken cancellationToken)
+    {
+        ReadOnlySpan<int> sourceOffsets = Offsets;
+        ReadOnlySpan<int> sourceTargets = Targets;
+        int count = 0;
+        for (int node = 0; node < NodeCount; node++)
+        {
+            if ((node & 0xFFFF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            offsets[node] = count;
+            for (int edge = sourceOffsets[node]; edge < sourceOffsets[node + 1]; edge++)
+            {
+                if ((removed[edge >> 6] & (1UL << (edge & 63))) == 0)
+                {
+                    targets[count++] = sourceTargets[edge];
+                }
+            }
+        }
+
+        offsets[NodeCount] = count;
     }
 
     /// <summary>Builds a graph from an edge list, keeping the order of each node's edges.</summary>
