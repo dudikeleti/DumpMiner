@@ -47,14 +47,15 @@ module's own code wrote to its memory:
   a 32-bit IL-only assembly (built for AnyCPU) to the 64-bit format (PE32+) when
   it loads it. The rebuilt file has the converted headers; its sections are the
   original ones.
-- **Native code.** A native DLL, an NGen image or a mixed-mode assembly writes
-  its data sections and import address cells while it runs, so those parts of the
-  rebuilt file hold the process's values. When you need the original bytes of
-  such a module, take the file of the same build from the machine that ran the
-  process.
+- **Native code.** A native DLL, a mixed-mode assembly, or an assembly compiled
+  ahead of time (NGen, or ReadyToRun, as most assemblies of .NET itself are)
+  writes its data sections and import cells while it runs, so those parts of the
+  rebuilt file hold the process's values. In a ReadyToRun image only the data
+  section differs: its IL and metadata are the original ones. When you need the
+  original bytes of such a module, take the file of the same build from the
+  machine that ran the process.
 
-An IL-only assembly differs at most in the first two ways: its code and metadata
-are the original ones.
+An assembly with no native code differs at most in the first two ways.
 
 A dump often lacks some of a module's pages: heap dumps and minidumps leave out
 pages that the process never changed, because they can be read from the file.
