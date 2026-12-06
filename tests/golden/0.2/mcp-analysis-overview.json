@@ -1,0 +1,268 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "verdict": {
+    "kind": "diagnosed",
+    "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+    "findingIds": [
+      "F1"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "ruleId": "DM9001",
+      "problem": "deadlock",
+      "role": "cause",
+      "severity": "critical",
+      "confidence": "high",
+      "message": {
+        "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+        "template": "Threads {0} are deadlocked on two {1} locks.",
+        "arguments": [
+          {
+            "text": "4 and 5",
+            "evidenceId": "E1"
+          },
+          {
+            "text": "Shop.Account",
+            "evidenceId": "E2"
+          }
+        ]
+      },
+      "subjects": [
+        {
+          "kind": "thread",
+          "id": "4"
+        },
+        {
+          "kind": "thread",
+          "id": "5"
+        },
+        {
+          "kind": "type",
+          "id": "Shop.Account"
+        },
+        {
+          "kind": "object",
+          "id": "0x7f1000"
+        },
+        {
+          "kind": "method",
+          "id": "Shop.Ledger.Transfer"
+        }
+      ],
+      "evidenceIds": [
+        "E1",
+        "E2"
+      ],
+      "notChecked": []
+    },
+    {
+      "id": "F2",
+      "ruleId": "DM9002",
+      "problem": "memory-growth",
+      "role": "contributing",
+      "severity": "medium",
+      "confidence": "low",
+      "message": {
+        "text": "Shop.Cache holds 64 MB.",
+        "template": "{0} holds 64 MB.",
+        "arguments": [
+          {
+            "text": "Shop.Cache",
+            "evidenceId": null
+          }
+        ]
+      },
+      "subjects": [
+        {
+          "kind": "field",
+          "id": "Shop.Cache.Items"
+        },
+        {
+          "kind": "module",
+          "id": "Shop.dll"
+        }
+      ],
+      "evidenceIds": [
+        "E3",
+        "E4",
+        "E5",
+        "E6"
+      ],
+      "notChecked": [
+        {
+          "problem": "memory-leak",
+          "reasonCode": "search-limit"
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "F2",
+      "to": "F1",
+      "relation": "contributes-to"
+    }
+  ],
+  "rules": [
+    {
+      "ruleId": "DM9001",
+      "title": "Rule DM9001",
+      "problem": "deadlock",
+      "cost": "stacks",
+      "helpUri": "https://example.com/rules/DM9001",
+      "outcome": "found",
+      "message": null,
+      "reasonCode": null,
+      "findingIds": [
+        "F1"
+      ],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9002",
+      "title": "Rule DM9002",
+      "problem": "memory-growth",
+      "cost": "heap",
+      "helpUri": "https://example.com/rules/DM9002",
+      "outcome": "found",
+      "message": null,
+      "reasonCode": null,
+      "findingIds": [
+        "F2"
+      ],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9003",
+      "title": "Rule DM9003",
+      "problem": "blocked-finalizer",
+      "cost": "stacks",
+      "helpUri": "https://example.com/rules/DM9003",
+      "outcome": "ruled-out",
+      "message": "The finalizer thread is idle.",
+      "reasonCode": null,
+      "findingIds": [],
+      "evidenceIds": [
+        "E1"
+      ],
+      "subjects": [
+        {
+          "kind": "thread",
+          "id": "2"
+        }
+      ]
+    },
+    {
+      "ruleId": "DM9004",
+      "title": "Rule DM9004",
+      "problem": "large-object-cache",
+      "cost": "heap",
+      "helpUri": "https://example.com/rules/DM9004",
+      "outcome": "not-applicable",
+      "message": "The process has no cache type.",
+      "reasonCode": null,
+      "findingIds": [],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9005",
+      "title": "Rule DM9005",
+      "problem": "sync-over-async",
+      "cost": "stacks",
+      "helpUri": "https://example.com/rules/DM9005",
+      "outcome": "failed",
+      "message": "InvalidOperationException: (message withheld)",
+      "reasonCode": null,
+      "findingIds": [],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9006",
+      "title": "Rule DM9006",
+      "problem": "event-handler-leak",
+      "cost": "heap",
+      "helpUri": "https://example.com/rules/DM9006",
+      "outcome": "skipped",
+      "message": "Excluded by the cost limit.",
+      "reasonCode": "cost-limit",
+      "findingIds": [],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9007",
+      "title": "Rule DM9007",
+      "problem": "lock-contention",
+      "cost": "heap",
+      "helpUri": "https://example.com/rules/DM9007",
+      "outcome": "cancelled",
+      "message": "The analysis was cancelled.",
+      "reasonCode": null,
+      "findingIds": [],
+      "evidenceIds": [],
+      "subjects": []
+    },
+    {
+      "ruleId": "DM9008",
+      "title": "Rule DM9008",
+      "problem": "duplicate-strings",
+      "cost": "heap",
+      "helpUri": "https://example.com/rules/DM9008",
+      "outcome": "inconclusive",
+      "message": "The dump lacks the contents of some objects.",
+      "reasonCode": "heap-contents-partial",
+      "findingIds": [],
+      "evidenceIds": [],
+      "subjects": []
+    }
+  ],
+  "evidence": {
+    "E1": {
+      "kind": "thread-group",
+      "title": "2 threads blocked in Monitor.Enter"
+    },
+    "E2": {
+      "kind": "lock-table",
+      "title": "2 locks held"
+    },
+    "E3": {
+      "kind": "object-path",
+      "title": "Shop.Cache.Items keeps 64 arrays alive"
+    },
+    "E4": {
+      "kind": "counter",
+      "title": "64 MB in Shop.Cache"
+    },
+    "E5": {
+      "kind": "gc-state",
+      "title": "Workstation GC, LOH 64 MB"
+    },
+    "E6": {
+      "kind": "exception",
+      "title": "System.InvalidOperationException on thread 4"
+    }
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 1,
+    "frames": 0
+  },
+  "next": [
+    {
+      "tool": "get_finding",
+      "arguments": {
+        "handle": "abcd-1",
+        "findingId": "F1"
+      },
+      "reason": "See the evidence behind F1 before explaining it."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "dump": {
+    "path": "shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "libcoreclr.so",
+        "dac": {
+          "path": "libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [],
+        "threads": 12,
+        "managedHeapBytes": 1048576,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0
+  },
+  "next": [
+    {
+      "tool": "analyze_dump",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "Find the problems in the dump, with evidence."
+    }
+  ]
+}
