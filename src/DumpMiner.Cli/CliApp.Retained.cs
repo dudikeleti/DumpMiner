@@ -14,7 +14,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>retained</c> command: what keeps the live objects alive, by root and by owner.</summary>
 internal sealed partial class CliApp
 {
-    private RetainedCommand CreateRetained(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    private FormattedCommand CreateRetained(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var format = new Option<string>("--format")
         {
@@ -47,7 +47,7 @@ internal sealed partial class CliApp
             parse.GetValue(output),
             new RetainedOptions { Top = parse.GetValue(top), MinBytes = parse.GetValue(minBytes) },
             openOptions(parse)));
-        return new RetainedCommand(command, json, format);
+        return new FormattedCommand(command, json, format);
     }
 
     private int Retained(FileInfo dump, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions)
@@ -128,6 +128,4 @@ internal sealed partial class CliApp
                 return default;
             },
         };
-
-    private sealed record RetainedCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

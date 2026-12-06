@@ -1780,6 +1780,14 @@
                     "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
                   },
                   {
+                    "const": "memory-map-not-in-dump",
+                    "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+                  },
+                  {
+                    "const": "memory-not-in-dump",
+                    "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+                  },
+                  {
                     "type": "null"
                   }
                 ],

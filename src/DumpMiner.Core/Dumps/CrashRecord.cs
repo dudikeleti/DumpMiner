@@ -33,13 +33,7 @@ internal enum CrashRecordKind
 /// <param name="Code">The signal number or the exception code; 0 when there is none.</param>
 internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, uint Code = 0)
 {
-    private const uint ElfMagic = 0x464C457F;
-    private const uint MinidumpMagic = 0x504D444D;
-    private const ushort ElfCore = 4;
-    private const uint ProgramNotes = 4;
-    private const uint ProcessStatusNote = 1;
     private const uint ExceptionStream = 6;
-    private const int ProgramHeaderSize = 56;
 
     // Bounds for damaged or hostile files: a core's notes take a few kilobytes per thread, and a minidump has a few
     // dozen streams.
@@ -61,8 +55,8 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
             file.Position = 0;
             return BinaryPrimitives.ReadUInt32LittleEndian(magic) switch
             {
-                ElfMagic => ReadElf(file),
-                MinidumpMagic => ReadMinidump(file),
+                DumpFormat.ElfMagic => ReadElf(file),
+                DumpFormat.MinidumpSignature => ReadMinidump(file),
                 _ => Unknown,
             };
         }
@@ -80,19 +74,19 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
     {
         Span<byte> header = stackalloc byte[64];
         file.ReadExactly(header);
-        if (header[4] != 2 || header[5] != 1 || BinaryPrimitives.ReadUInt16LittleEndian(header[16..]) != ElfCore ||
-            BinaryPrimitives.ReadUInt16LittleEndian(header[0x36..]) != ProgramHeaderSize)
+        if (header[4] != 2 || header[5] != 1 || BinaryPrimitives.ReadUInt16LittleEndian(header[16..]) != DumpFormat.ElfCore ||
+            BinaryPrimitives.ReadUInt16LittleEndian(header[0x36..]) != DumpFormat.ElfProgramHeaderSize)
         {
             return Unknown;
         }
 
         int headerCount = BinaryPrimitives.ReadUInt16LittleEndian(header[0x38..]);
-        byte[] headers = Read(file, BinaryPrimitives.ReadUInt64LittleEndian(header[0x20..]), ProgramHeaderSize * headerCount);
+        byte[] headers = Read(file, BinaryPrimitives.ReadUInt64LittleEndian(header[0x20..]), DumpFormat.ElfProgramHeaderSize * headerCount);
         int statusNotes = 0;
         for (int i = 0; i < headerCount; i++)
         {
-            ReadOnlySpan<byte> programHeader = headers.AsSpan(i * ProgramHeaderSize, ProgramHeaderSize);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(programHeader) != ProgramNotes)
+            ReadOnlySpan<byte> programHeader = headers.AsSpan(i * DumpFormat.ElfProgramHeaderSize, DumpFormat.ElfProgramHeaderSize);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(programHeader) != DumpFormat.ElfNote)
             {
                 continue;
             }
@@ -143,38 +137,25 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
     /// <summary>Walks a note segment; false when a note runs past its end.</summary>
     private static bool TryFindSignalledThread(ReadOnlySpan<byte> notes, ref int statusNotes, out CrashRecord? record)
     {
-        // elf_prstatus on 64-bit: pr_cursig is a short at 12, pr_pid (the thread's ID) an int at 32.
+        // elf_prstatus on 64-bit: pr_cursig is a short at 12.
         record = null;
-        while (notes.Length >= 12)
+        var reader = new ElfNoteReader(notes);
+        while (reader.MoveNext())
         {
-            uint nameSize = BinaryPrimitives.ReadUInt32LittleEndian(notes);
-            uint descriptionSize = BinaryPrimitives.ReadUInt32LittleEndian(notes[4..]);
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(notes[8..]);
-            ulong descriptionStart = 12 + Align4(nameSize);
-            if (descriptionStart + descriptionSize > (ulong)notes.Length)
-            {
-                return false;
-            }
-
-            ReadOnlySpan<byte> description = notes.Slice((int)descriptionStart, (int)descriptionSize);
-            if (type == ProcessStatusNote && description.Length >= 36)
+            ReadOnlySpan<byte> description = reader.Description;
+            if (reader.Type == DumpFormat.NoteProcessStatus && description.Length >= DumpFormat.StatusThreadId + 4)
             {
                 statusNotes++;
                 if (BinaryPrimitives.ReadInt16LittleEndian(description[12..]) is var signal and > 0)
                 {
-                    record = new CrashRecord(CrashRecordKind.Signal, BinaryPrimitives.ReadUInt32LittleEndian(description[32..]), (uint)signal);
+                    record = new CrashRecord(CrashRecordKind.Signal, BinaryPrimitives.ReadUInt32LittleEndian(description[DumpFormat.StatusThreadId..]), (uint)signal);
                     return true;
                 }
             }
-
-            ulong next = descriptionStart + Align4(descriptionSize);
-            notes = next < (ulong)notes.Length ? notes[(int)next..] : [];
         }
 
-        return true;
+        return !reader.Damaged;
     }
-
-    private static ulong Align4(uint size) => (size + 3UL) & ~3UL;
 
     private static byte[] Read(Stream file, ulong offset, int count)
     {

@@ -8,6 +8,8 @@
   report and its limits.
 - [Opening dumps](dump-access.md): how DumpMiner finds the DAC for a dump, the
   symbol server and cache options, offline use, and error codes.
+- [Memory composition](memory.md): where a dumped process's memory goes, each
+  byte counted once, and what each kind of dump can tell.
 - [Retained size and owners](retained-report.md): `dumpminer retained`, what
   keeps the heap alive by root and by owner, and the owner signatures that
   compare dumps.

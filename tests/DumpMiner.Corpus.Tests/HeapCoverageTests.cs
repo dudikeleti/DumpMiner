@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Symbols;
 
 namespace DumpMiner.Tests.Corpus;
@@ -29,7 +30,7 @@ public sealed class HeapCoverageTests : IDisposable
 
         // Minidumps and Mach-O cores are measured against the file's own index, ELF cores against ClrMD's regions;
         // reading every page must give the same answer.
-        Assert.Equal(OperatingSystem.IsLinux(), DumpFileRanges.Read(corpusCase.DumpPath) is null);
+        Assert.Equal(OperatingSystem.IsLinux(), DumpMemoryMap.Read(corpusCase.DumpPath)?.SavedRanges is null);
         using OpenDump dump = corpusCase.Open();
         (ulong Start, ulong End)[] objects = HeapCoverage.ObjectRanges(dump.Heap);
         var missing = HeapCoverage.MissingByProbing(dump.Runtime.DataTarget.DataReader.Read, objects, TestContext.Current.CancellationToken);

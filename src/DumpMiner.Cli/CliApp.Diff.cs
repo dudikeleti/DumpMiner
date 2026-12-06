@@ -14,7 +14,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>diff</c> command: compares the live objects of dumps of one process to find what grew.</summary>
 internal sealed partial class CliApp
 {
-    private DiffCommand CreateDiff(Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    private FormattedCommand CreateDiff(Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var dumps = new Argument<FileInfo[]>("dumps") { Description = "Two or more dumps of one process, oldest first.", Arity = ArgumentArity.OneOrMore };
         var format = new Option<string>("--format")
@@ -67,7 +67,7 @@ internal sealed partial class CliApp
                 MinBytes = parse.GetValue(minBytes),
                 MinCount = parse.GetValue(minCount),
             }));
-        return new DiffCommand(command, json, format);
+        return new FormattedCommand(command, json, format);
     }
 
     private int Diff(FileInfo[] dumps, bool json, FileInfo? output, DiffOptions options)
@@ -90,7 +90,7 @@ internal sealed partial class CliApp
             }
         }
 
-        if (output is not null && (dumps.Any(d => string.Equals(output.FullName, d.FullName, PathComparison)) || string.Equals(output.FullName, options.Dump.DacPath, PathComparison)))
+        if (output is not null && dumps.Any(d => IsInput(output, d, options.Dump)))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the diff.", "Choose another --output file.", json);
         }
@@ -133,6 +133,4 @@ internal sealed partial class CliApp
 
         return report.Status == DiffStatus.Complete ? Success : Incomplete;
     }
-
-    private sealed record DiffCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

@@ -186,7 +186,7 @@ public sealed class AnalysisRunner
         double openMs = Elapsed(started);
         yield return new DumpOpened(session.Summary);
 
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, cancellationToken) : null;
+        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, cancellationToken) { MemoryMap = session.MemoryMap } : null;
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, cancellationToken))
         {
             yield return update;

@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DumpMiner.Diff;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 using DumpMiner.Serialization;
 
@@ -22,6 +23,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(ErrorReport))]
 [JsonSerializable(typeof(ModuleReport))]
 [JsonSerializable(typeof(Explanation))]
+[JsonSerializable(typeof(MemoryReport))]
 [JsonSerializable(typeof(DiffReport))]
 [JsonSerializable(typeof(RetainedReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext

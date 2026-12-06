@@ -61,12 +61,16 @@ internal static class VerdictBuilder
                 return null;
             }
 
-            // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall.
-            OutcomeReason shortfall = runs.First(r => r.Outcome == RuleOutcome.Inconclusive).ReasonCode
-                ?? throw new UnreachableException("The runner gives every inconclusive rule a reason.");
+            // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
+            // that read the process's memory map can add a second one.
+            List<OutcomeReason> shortfalls = [.. runs
+                .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
+                .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
+                .Distinct()];
+            string remedy = string.Join(" ", shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
             return new(
-                string.Create(CultureInfo.InvariantCulture, $"{count} of {runs.Count} problems could not be ruled out, because {heap.Explain(shortfall)}"),
-                heap.Remedy(shortfall) is { } sentence ? $" {sentence}" : string.Empty);
+                string.Create(CultureInfo.InvariantCulture, $"{count} of {runs.Count} problems could not be ruled out, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"),
+                remedy.Length > 0 ? $" {remedy}" : string.Empty);
         }
     }
 }
