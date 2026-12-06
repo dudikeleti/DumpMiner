@@ -194,7 +194,12 @@ public static class MarkdownReportWriter
         writer.WriteLine("|---|---|---|---|");
         foreach (RuleRun run in report.Rules)
         {
-            string detail = run.Outcome == RuleOutcome.Found ? string.Join(", ", run.FindingIds) : Escape(run.Message ?? "");
+            string detail = (run.Outcome, run.Message) switch
+            {
+                (RuleOutcome.Found, { } note) => $"{string.Join(", ", run.FindingIds)}: {Escape(note)}",
+                (RuleOutcome.Found, null) => string.Join(", ", run.FindingIds),
+                (_, var message) => Escape(message ?? ""),
+            };
             writer.WriteLine($"| [{run.RuleId}]({run.HelpUri}) {Escape(run.Title)} | {run.Problem} | {Words(run.Outcome)} | {detail} |");
         }
     }

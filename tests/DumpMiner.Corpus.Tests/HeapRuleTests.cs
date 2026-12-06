@@ -31,7 +31,7 @@ public sealed class HeapRuleTests
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => problems.Contains(f.Problem)).ToList();
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
         Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
-        Assert.All(report.Rules, run => Assert.Equal(report.Findings.Any(f => f.RuleId == run.RuleId) ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
+        Assert.All(report.Rules, run => Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
         AssertHeapMeasurements(corpusCase, report);
     }
 
@@ -124,6 +124,7 @@ public sealed class HeapRuleTests
         Finding Single(string ruleId, string subject) =>
             Assert.Single(report.Findings, f => f.RuleId == ruleId && f.Subjects.Any(s => s.Id == subject));
         long Fact(string name) => facts[name]!.GetValue<long>();
+        IReadOnlyList<string> Cited(string ruleId) => report.Rules.Single(r => r.RuleId == ruleId).FindingIds;
         bool Has(params string[] names) => names.All(facts.ContainsKey);
 
         if (Has("leakedType", "leakedCount", "bytesPerInstanceAtLeast"))
@@ -134,6 +135,7 @@ public sealed class HeapRuleTests
             long leaked = Fact("leakedCount");
             Assert.InRange(Counter(leak, "subscribers-referenced-only-by-event"), leaked - leaked / 200, leaked);
             Assert.True(Counter(leak, "retained-bytes") >= leaked * Fact("bytesPerInstanceAtLeast"));
+            Assert.Equal([leak.Id], Cited("DM0102"));
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))
@@ -141,7 +143,7 @@ public sealed class HeapRuleTests
             Finding growth = Single("DM0101", facts["retainedBy"]!.GetValue<string>());
             Assert.True(Counter(growth, "collection-items") >= Fact("minimumCount"));
             Assert.True(Counter(growth, "retained-bytes") >= Fact("minimumCount") * Fact("arrayBytes"));
-            Assert.DoesNotContain(report.Findings, f => f.RuleId == "DM0102");
+            Assert.Equal([growth.Id], Cited("DM0102"));
         }
 
         if (Has("retainedBy", "entryCount"))

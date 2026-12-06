@@ -29,14 +29,18 @@ public sealed record RuleRun
 
     /// <summary>
     /// Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped
-    /// or was cancelled; null when the rule found its problem.
+    /// or was cancelled. When the rule found its problem: what findings of earlier rules already report of it, or
+    /// null.
     /// </summary>
     public string? Message { get; init; }
 
     /// <summary>Why the rule was skipped or could not decide, for programs; null for the other outcomes.</summary>
     public OutcomeReason? ReasonCode { get; init; }
 
-    /// <summary>Findings the rule reported.</summary>
+    /// <summary>
+    /// Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that
+    /// already report part of what it found, which it does not report again.
+    /// </summary>
     public required IReadOnlyList<string> FindingIds { get; init; }
 
     /// <summary>Evidence for the outcome, such as what a rule examined before it ruled its problem out.</summary>
