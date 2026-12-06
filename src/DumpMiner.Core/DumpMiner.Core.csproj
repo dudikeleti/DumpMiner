@@ -10,8 +10,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The evaluation report's schema is embedded in DumpMiner.Evaluation, which writes that report. -->
-    <EmbeddedResource Include="../../schemas/*.schema.json" Exclude="../../schemas/evaluation-report.schema.json" LogicalName="DumpMiner.%(Filename)%(Extension)" />
+    <!-- Every published version, named DumpMiner.{version}/{name}.schema.json. The evaluation report's schema is embedded in DumpMiner.Evaluation, which writes that report. -->
+    <EmbeddedResource Include="../../schemas/*/*.schema.json" Exclude="../../schemas/*/evaluation-report.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

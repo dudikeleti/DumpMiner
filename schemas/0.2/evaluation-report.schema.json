@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/evaluation-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/evaluation-report.schema.json",
   "title": "DumpMiner evaluation report",
-  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/evaluation-report.schema.json).",
+  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/{version}/evaluation-report.schema.json).",
   "type": "object",
   "properties": {
     "schemaVersion": {

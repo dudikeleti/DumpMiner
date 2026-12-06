@@ -99,7 +99,7 @@ written once.
 ## JSON
 
 `--json` writes the modules, the result of each extraction and the dump summary
-([`module-report.schema.json`](../schemas/module-report.schema.json)). An
+([`module-report.schema.json`](../schemas/0.2/module-report.schema.json)). An
 extraction is complete (`isComplete`) when a file was written and none of it is
 zeros in place of missing pages. `dataWrittenByProcess` is `true` when the file
 was rebuilt from a mapped module with native code, so that parts of it hold the

@@ -10,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="../../schemas/evaluation-report.schema.json" LogicalName="DumpMiner.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../schemas/*/evaluation-report.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

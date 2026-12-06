@@ -8,7 +8,7 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// A language model's explanation of an analysis report, checked against the report's evidence.
-/// Published as a JSON Schema (<c>schemas/explanation.schema.json</c>); see <c>docs/ai.md</c>.
+/// Published as a JSON Schema (<c>schemas/{version}/explanation.schema.json</c>); see <c>docs/ai.md</c>.
 /// </summary>
 /// <remarks>
 /// The model explains; it never decides. The verdict and findings in <see cref="Report"/> come from the rules, and
