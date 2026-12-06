@@ -74,9 +74,11 @@ public sealed class EngineTests
     public async Task An_engine_that_ignores_a_cancel_is_stopped_after_the_grace_period()
     {
         EngineLaunch launch = DumpMinerProcess.Engine((EngineProtocol.HangOnVariable, EngineProtocol.Analyze)) with { CancelGracePeriod = TimeSpan.FromSeconds(1) };
-        await using EngineClient engine = await EngineClient.StartAsync(launch, _ => { }, Cancellation);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
-        cancel.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        // Cancel once the engine is inside the request; a cancel that arrives first is answered without the grace period.
+        await using EngineClient engine = await EngineClient.StartAsync(
+            launch, line => { if (line.StartsWith(EngineProtocol.HangOnVariable, StringComparison.Ordinal)) cancel.Cancel(); }, Cancellation);
 
         var crash = await Assert.ThrowsAsync<EngineCrashedException>(
             () => engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest(), EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, cancel.Token))

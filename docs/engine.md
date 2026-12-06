@@ -105,4 +105,4 @@ serve a request for that method:
 | Variable | The engine |
 |---|---|
 | `DUMPMINER_ENGINE_CRASH_ON` | crashes. |
-| `DUMPMINER_ENGINE_HANG_ON` | stops responding and ignores cancellation. |
+| `DUMPMINER_ENGINE_HANG_ON` | writes a line that starts with the variable's name to standard error, then stops responding and ignores cancellation. A test can wait for that line to know the request has started. |
