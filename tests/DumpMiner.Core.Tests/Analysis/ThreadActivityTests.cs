@@ -252,8 +252,10 @@ public sealed class ThreadActivityTests
     [InlineData("System.Threading.Tasks.Task", "Wait", true, true)]
     [InlineData("System.Threading.Tasks.Task", "Wait", false, false)]
     [InlineData("System.Threading.Tasks.Task", "WaitAny", false, false)]
+    [InlineData("System.Threading.Tasks.Task", "WaitAll", true, true)]
     [InlineData("System.Threading.Tasks.Task", "WaitAll", false, false)]
-    public void Only_a_wait_without_timeout_or_token_lasts_until_the_task_completes(string type, string method, bool parameterless, bool expected)
+    [InlineData("System.Threading.Tasks.Task", "WaitAllCore", true, false)]
+    public void Only_a_wait_without_timeout_or_token_lasts_until_the_task_completes(string type, string method, bool withoutTimeout, bool expected)
     {
         FrameDescription[] frames =
         [
@@ -261,12 +263,24 @@ public sealed class ThreadActivityTests
             Core("System.Threading.ManualResetEventSlim", "Wait"),
             Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
             Core("System.Threading.Tasks.Task", "InternalWaitCore"),
-            new(type, method, InCoreLibrary: true, Parameterless: parameterless),
+            new(type, method, InCoreLibrary: true, WithoutTimeout: withoutTimeout),
             App("Orders.Screen", "RefreshTotal"),
         ];
 
         Assert.Equal(expected, ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
     }
+
+    [Theory]
+    [InlineData("System.Threading.Tasks.Task.Wait()", true)]
+    [InlineData("System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[])", true)]
+    [InlineData("System.Threading.Tasks.Task.WaitAll(System.ReadOnlySpan`1<System.Threading.Tasks.Task>)", true)]
+    [InlineData("System.Threading.Tasks.Task.Wait(Int32, System.Threading.CancellationToken)", false)]
+    [InlineData("System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[], System.TimeSpan)", false)]
+    [InlineData("System.Threading.Tasks.Task.WaitAll(System.Collections.Generic.IEnumerable`1<System.Threading.Tasks.Task>, System.Threading.CancellationToken)", false)]
+    [InlineData("System.Threading.Tasks.Task.Wait", false)]
+    [InlineData(null, false)]
+    public void A_signature_without_a_timeout_or_token_parameter_takes_no_timeout(string? signature, bool expected) =>
+        Assert.Equal(expected, ThreadActivity.TakesNoTimeout(signature));
 
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 

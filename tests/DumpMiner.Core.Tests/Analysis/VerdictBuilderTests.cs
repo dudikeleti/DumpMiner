@@ -75,7 +75,7 @@ public sealed class VerdictBuilderTests
         Role = role,
         Severity = severity,
         Confidence = confidence,
-        Message = new FindingMessage { Text = $"Sentence {id}.", Arguments = [] },
+        Message = new FindingMessage { Text = $"Sentence {id}.", Template = $"Sentence {id}.", Arguments = [] },
         Subjects = [],
         EvidenceIds = [],
         NotChecked = [],

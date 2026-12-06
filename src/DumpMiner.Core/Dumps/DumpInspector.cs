@@ -44,7 +44,15 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 
 /// <summary>Summary of one CLR instance in a dump.</summary>
 /// <param name="Kind">Kind of runtime.</param>
-/// <param name="Version">Runtime version, or <see langword="null"/> when the dump does not reveal it.</param>
+/// <param name="Version">
+/// The product version the release is known by, such as <c>10.0.15</c>, or <see langword="null"/> when DumpMiner cannot
+/// tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a
+/// self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.
+/// </param>
+/// <param name="FileVersion">
+/// The runtime library's file version, such as <c>10.0.1526.53008</c> or <c>4.8.9363.0</c>, or <see langword="null"/>
+/// when the dump does not reveal it.
+/// </param>
 /// <param name="RuntimeModulePath">Path of the runtime library as recorded in the dump.</param>
 /// <param name="Dac">The DAC used, or <see langword="null"/> when none could be loaded.</param>
 /// <param name="DacNotes">How the DAC was searched for.</param>
@@ -66,6 +74,7 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 public sealed record RuntimeSummary(
     RuntimeKind Kind,
     string? Version,
+    string? FileVersion,
     string RuntimeModulePath,
     DacCandidate? Dac,
     IReadOnlyList<string> DacNotes,

@@ -12,6 +12,9 @@ namespace DumpMiner.Dumps;
 [JsonConverter(typeof(KebabCaseEnumConverter<DumpOS>))]
 public enum DumpOS
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Windows.</summary>
     Windows,
 
@@ -27,6 +30,9 @@ public enum DumpOS
 [JsonConverter(typeof(KebabCaseEnumConverter<RuntimeKind>))]
 public enum RuntimeKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>.NET (Core), .NET 5 and later.</summary>
     Core,
 
@@ -38,6 +44,9 @@ public enum RuntimeKind
 [JsonConverter(typeof(KebabCaseEnumConverter<DacSource>))]
 public enum DacSource
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Path given by the user.</summary>
     UserSpecified,
 
@@ -58,6 +67,9 @@ public enum DacSource
 [JsonConverter(typeof(KebabCaseEnumConverter<DacVerification>))]
 public enum DacVerification
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Not verified: the user chose the DAC.</summary>
     None,
 
@@ -81,6 +93,9 @@ public enum DacVerification
 [JsonConverter(typeof(KebabCaseEnumConverter<RuntimeOpenError>))]
 public enum RuntimeOpenError
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The dump comes from another operating system, whose DAC cannot run on this machine.</summary>
     CrossPlatform,
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/evaluation-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/evaluation-report.schema.json",
   "title": "DumpMiner evaluation report",
-  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/evaluation-report.schema.json).",
+  "description": "The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case. Published as a JSON Schema (schemas/{version}/evaluation-report.schema.json).",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -483,7 +483,8 @@
                             "const": "module",
                             "description": "A loaded module."
                           }
-                        ]
+                        ],
+                        "x-dumpminer-open": true
                       },
                       "id": {
                         "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",

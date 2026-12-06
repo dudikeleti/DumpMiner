@@ -49,7 +49,7 @@ internal static class Build
         Role = FindingRole.Cause,
         Severity = Severity.High,
         Confidence = Confidence.High,
-        Message = new FindingMessage { Text = problem, Arguments = [] },
+        Message = new FindingMessage { Text = problem, Template = problem, Arguments = [] },
         Subjects = subjects,
         EvidenceIds = [],
         NotChecked = [],

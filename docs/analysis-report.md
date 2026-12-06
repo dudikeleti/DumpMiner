@@ -3,7 +3,7 @@
 Every DumpMiner front end reads the same report: the command-line tool's JSON
 output, the in-process .NET API, and later the MCP server and the desktop app.
 It is a public contract, published as a JSON Schema in
-[`schemas/analysis-report.schema.json`](../schemas/analysis-report.schema.json).
+[`schemas/0.2/analysis-report.schema.json`](../schemas/0.2/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
 their documentation, and a test fails if the two drift apart.
 
@@ -17,14 +17,31 @@ and a breaking change needs a new major version.
 A consumer must:
 
 - ignore properties it does not know;
-- treat an enum value it does not know as opaque, in particular new evidence
-  kinds, subject kinds and lock kinds;
+- expect new values in an open enum, one whose schema has
+  `"x-dumpminer-open": true`, such as subject kinds, lock kinds, frame kinds,
+  reason codes and error codes. A closed enum, such as `status`,
+  `verdict.kind`, `role`, `severity`, `confidence` or `outcome`, gets a new
+  value only in a new major version;
+- expect new evidence kinds, and show the `title` of a kind it does not know;
 - treat `problem` as an open set of names.
 
-The .NET types in `DumpMiner.Core`, read with `AnalysisJsonContext`, accept
-only reports of the version they were built with: they reject enum values they
-do not know. A program that must read reports from other versions should read
-the JSON directly and follow the rules above.
+Each version of each schema is published once, as
+`schemas/<schemaVersion>/<name>.schema.json`, and its `$id` is that file's URL,
+for example
+`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/analysis-report.schema.json`.
+So a document's `schemaVersion` names the schema that describes it, and an old
+document never points at a newer schema. Until 1.0 only the current version is
+kept; from 1.0 on, the file of a released version never changes.
+
+In .NET, `AnalysisJsonContext.Default` reads and writes the version
+`DumpMiner.Core` was built with and rejects any value it does not know.
+`AnalysisJsonContext.Tolerant` reads other minor versions by the rules above:
+an unknown value of an open enum becomes that enum's `Unknown` member, evidence
+of an unknown kind becomes `UnknownEvidence` with its kind and title, and
+unknown properties are skipped. `Unknown` and `UnknownEvidence` are never
+written, and a rule that returns them fails. `TolerantJson.For` gives the same
+options for another serializer context. Until 1.0 a minor version may still
+break the format, so `Tolerant` cannot read every 0.x document.
 
 ## Conventions
 
@@ -76,10 +93,13 @@ Three independent scales describe a finding:
 | `severity` | `critical`, `high`, `medium`, `low`, `info` | How much harm the problem does. |
 | `confidence` | `high`, `medium`, `low` | How strongly the evidence supports it. `high` means the evidence proves it, such as a cycle in the lock wait-for graph. `medium` means strong indicators with at least one alternative not excluded. `low` is a heuristic match. |
 
-`message.text` is the finding as a sentence, rendered from the rule's template.
-`message.arguments` are the values inserted into the template, each with the
-evidence that shows it, so a viewer can make every noun in the sentence open its
-evidence.
+`message.text` is the finding as a sentence, rendered from `message.template`,
+one of the rule's templates (`messageTemplates` in the rule catalog). In the
+template, `{0}`, `{1}`, ... stand for `message.arguments` in order, and `{{` and
+`}}` for literal braces. Each argument is a value with the evidence that shows
+it, so a viewer can split the text by the template and make every noun in the
+sentence open its evidence. A rule whose wording depends on what it found uses
+another template for it, never a longer argument.
 
 `subjects` name what the finding is about in a form a program can compare:
 
@@ -110,8 +130,9 @@ on a full dump where the queue holds no such callback, it is `[]`.
 | `reasonCode` | Meaning |
 |---|---|
 | `heap-not-in-dump` | Same as in `rules[].reasonCode`: a new dump that includes the heap can decide. |
-| `synchronization-context-not-found` | The thread's synchronization context was not found. |
-| `waiter-not-on-stack` | The thread's stack does not show the task it waits for together with the waiter `Task.Wait` registers on it, as while `Task.Wait` still spins. A dump taken a moment later can decide. |
+| `synchronization-context-not-found` | The thread's `Thread` object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads or cannot be read. |
+| `no-synchronization-context` | The thread has no synchronization context, so there is no queue to read. A continuation queued through a context the thread had before, such as one an `await` captured before the code removed it, is not seen. |
+| `waiter-not-on-stack` | The thread's stack does not show the task it waits for together with the waiter `Task.Wait` or `Task.WaitAll` registers on it, as while `Task.Wait` still spins before it registers the waiter. A dump taken a moment later can decide. |
 | `unsupported-synchronization-context` | DumpMiner does not read the queue of this kind of synchronization context. |
 | `search-limit` | What the check must read is larger than DumpMiner reads. |
 
@@ -203,13 +224,13 @@ The verdict is built from the findings by fixed templates, never by a model.
 Four other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
-  ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json));
+  ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
-  ([`dump-info.schema.json`](../schemas/dump-info.schema.json));
+  ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json));
 - the error report, written instead of JSON output when a command cannot run
-  ([`error-report.schema.json`](../schemas/error-report.schema.json));
+  ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
-  ([`explanation.schema.json`](../schemas/explanation.schema.json), described in
+  ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
   [Explanations by a language model](ai.md#output)).
 
 `dumpminer schema <name>` writes any of the five schemas for the installed
@@ -219,6 +240,17 @@ version. In .NET, `PublishedSchema` opens them.
 
 ### 0.2
 
+- Schemas are published per version, in `schemas/0.2/`, and each `$id` names
+  its version.
+- Each enum is open or closed, and the schemas mark open ones with
+  `x-dumpminer-open`.
+- Each finding gives `message.template`, the template its text was rendered
+  from. The rule catalog lists every template of a rule in `messageTemplates`,
+  which replaces `messageTemplate`.
+- Each runtime in `dump` gives `version`, the product version the release is
+  known by (such as `10.0.15`), and `fileVersion`, the runtime library's file
+  version (such as `10.0.1526.53008`). `version` used to hold the file version,
+  when the dump revealed it.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.

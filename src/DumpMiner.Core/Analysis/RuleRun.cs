@@ -94,6 +94,9 @@ public enum RuleCost
 [JsonConverter(typeof(KebabCaseEnumConverter<OutcomeReason>))]
 public enum OutcomeReason
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The rule's cost is above the limit the caller set.</summary>
     CostLimit,
 

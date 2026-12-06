@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/analysis-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/analysis-report.schema.json",
   "title": "DumpMiner analysis report",
-  "description": "The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded. Published as a JSON Schema (schemas/analysis-report.schema.json); see docs/analysis-report.md.",
+  "description": "The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded. Published as a JSON Schema (schemas/{version}/analysis-report.schema.json); see docs/analysis-report.md.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -51,7 +51,8 @@
               "const": "macos",
               "description": "macOS."
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "architecture": {
           "description": "Processor architecture of the dumped process.",
@@ -75,10 +76,18 @@
                     "const": "framework",
                     "description": ".NET Framework."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               },
               "version": {
-                "description": "Runtime version, or null when the dump does not reveal it.",
+                "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
                 "type": [
                   "string",
                   "null"
@@ -122,7 +131,8 @@
                         "const": "symbol-server",
                         "description": "Downloaded from a symbol server during this lookup."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "verification": {
                     "description": "How it was matched to the dumped runtime.",
@@ -143,7 +153,8 @@
                         "const": "symbol-server-index",
                         "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -235,12 +246,14 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
               "kind",
               "version",
+              "fileVersion",
               "runtimeModulePath",
               "dac",
               "dacNotes",
@@ -428,8 +441,12 @@
                 "description": "The rendered sentence.",
                 "type": "string"
               },
+              "template": {
+                "description": "The template the text was rendered from, one of the rule's message templates: {0}, {1}, ... stand for the arguments in order, and {{ and }} for literal braces. A viewer finds where each argument sits in the text from it.",
+                "type": "string"
+              },
               "arguments": {
-                "description": "The values inserted into the rule's message template, in template order.",
+                "description": "The values inserted into the template, in argument order.",
                 "type": "array",
                 "items": {
                   "description": "A value inserted into a message template.",
@@ -456,6 +473,7 @@
             },
             "required": [
               "text",
+              "template",
               "arguments"
             ]
           },
@@ -493,7 +511,8 @@
                       "const": "module",
                       "description": "A loaded module."
                     }
-                  ]
+                  ],
+                  "x-dumpminer-open": true
                 },
                 "id": {
                   "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
@@ -533,11 +552,15 @@
                     },
                     {
                       "const": "synchronization-context-not-found",
-                      "description": "The thread's synchronization context was not found."
+                      "description": "The thread's Thread object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads or cannot be read."
+                    },
+                    {
+                      "const": "no-synchronization-context",
+                      "description": "The thread has no synchronization context, so there is no queue to read. A continuation queued through a context the thread had before, such as one an await captured before the code removed it, is not seen."
                     },
                     {
                       "const": "waiter-not-on-stack",
-                      "description": "The thread's stack does not show the task it waits for together with the waiter Task.Wait registers on it, as while Task.Wait still spins. A dump taken a moment later can decide."
+                      "description": "The thread's stack does not show the task it waits for together with the waiter that Task.Wait or Task.WaitAll registers on it, as while Task.Wait still spins before it registers the waiter. A dump taken a moment later can decide."
                     },
                     {
                       "const": "unsupported-synchronization-context",
@@ -547,7 +570,8 @@
                       "const": "search-limit",
                       "description": "What the check must read is larger than DumpMiner reads."
                     }
-                  ]
+                  ],
+                  "x-dumpminer-open": true
                 }
               },
               "required": [
@@ -597,7 +621,8 @@
                 "const": "contributes-to",
                 "description": "The first finding makes the second worse or more likely."
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           }
         },
         "required": [
@@ -671,7 +696,8 @@
                           "const": "runtime",
                           "description": "A transition frame of the runtime, such as a call into native code."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "name": {
                       "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
@@ -906,7 +932,8 @@
                           "const": "threading-lock",
                           "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "owner": {
                       "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
@@ -990,7 +1017,8 @@
                         "const": "other",
                         "description": "Any other root."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "name": {
                     "description": "The root in words, such as a static field name or \"local in thread 4\".",
@@ -1082,7 +1110,8 @@
                     "const": "percent",
                     "description": "A percentage from 0 to 100."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -1314,7 +1343,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           },
           "findingIds": {
             "description": "Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that already report part of what it found, which it does not report again.",

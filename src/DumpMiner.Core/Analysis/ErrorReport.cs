@@ -40,6 +40,9 @@ public sealed record ErrorDetail
 [JsonConverter(typeof(KebabCaseEnumConverter<ErrorCode>))]
 public enum ErrorCode
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The command line is not valid: an unknown option, a missing argument or a malformed value.</summary>
     InvalidArguments,
 
