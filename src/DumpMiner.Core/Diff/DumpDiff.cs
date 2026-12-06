@@ -54,16 +54,8 @@ public static class DumpDiff
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(dumpPaths);
-        if (dumpPaths.Count < 2)
-        {
-            throw new ArgumentException("A diff needs at least two dumps.", nameof(dumpPaths));
-        }
-
-        options ??= new DiffOptions();
-        ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes, $"{nameof(options)}.{nameof(DiffOptions.MinBytes)}");
-        ArgumentOutOfRangeException.ThrowIfNegative(options.MinCount, $"{nameof(options)}.{nameof(DiffOptions.MinCount)}");
-        ArgumentOutOfRangeException.ThrowIfNegative(options.Top, $"{nameof(options)}.{nameof(DiffOptions.Top)}");
-        var stopwatch = Stopwatch.StartNew();
+        options = Validate(dumpPaths.Count, options, nameof(dumpPaths));
+        long start = Stopwatch.GetTimestamp();
         List<HeapCensus> censuses = new(dumpPaths.Count);
         for (int i = 0; i < dumpPaths.Count; i++)
         {
@@ -71,10 +63,44 @@ public static class DumpDiff
             censuses.Add(HeapCensus.Take(dumpPaths[i], options.Dump, cancellationToken));
         }
 
-        return Build(censuses, options, stopwatch.ElapsedMilliseconds);
+        return Compare(censuses, options, start);
     }
 
-    internal static DiffReport Build(IReadOnlyList<HeapCensus> censuses, DiffOptions options, long elapsedMs)
+    /// <summary>Compares censuses taken one by one, such as by one engine process per dump.</summary>
+    /// <param name="censuses">At least two censuses, in the order their dumps were written.</param>
+    /// <param name="options">What counts as growth; defaults to <see cref="DiffOptions"/>. <see cref="DiffOptions.Dump"/> is not used.</param>
+    /// <param name="startTimestamp">
+    /// <see cref="Stopwatch.GetTimestamp"/> when the caller started taking the censuses, so the report's total time covers them.
+    /// </param>
+    /// <exception cref="ArgumentException">Fewer than two censuses were given, or one is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="options"/> is negative.</exception>
+    public static DiffReport Compare(IReadOnlyList<HeapCensus> censuses, DiffOptions? options, long startTimestamp)
+    {
+        ArgumentNullException.ThrowIfNull(censuses);
+        options = Validate(censuses.Count, options, nameof(censuses));
+        if (censuses.Any(c => c is null))
+        {
+            throw new ArgumentException("A census is null.", nameof(censuses));
+        }
+
+        return Build(censuses, options, startTimestamp);
+    }
+
+    private static DiffOptions Validate(int dumps, DiffOptions? options, string dumpsName)
+    {
+        if (dumps < 2)
+        {
+            throw new ArgumentException("A diff needs at least two dumps.", dumpsName);
+        }
+
+        options ??= new DiffOptions();
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes, $"{nameof(options)}.{nameof(DiffOptions.MinBytes)}");
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinCount, $"{nameof(options)}.{nameof(DiffOptions.MinCount)}");
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Top, $"{nameof(options)}.{nameof(DiffOptions.Top)}");
+        return options;
+    }
+
+    private static DiffReport Build(IReadOnlyList<HeapCensus> censuses, DiffOptions options, long startTimestamp)
     {
         LiveHeap[] heaps = [.. censuses.Select(c => c.Heap).OfType<LiveHeap>()];
         int[] compared = [.. Enumerable.Range(0, censuses.Count).Where(i => censuses[i].Heap is not null)];
@@ -116,7 +142,7 @@ public static class DumpDiff
                 Truncated = options.Top > 0 && changes.Count > options.Top,
                 Items = options.Top > 0 && changes.Count > options.Top ? changes[..options.Top] : changes,
             },
-            Timing = new DiffTiming { TotalMs = elapsedMs, DumpMs = [.. censuses.Select(c => c.ElapsedMs)] },
+            Timing = new DiffTiming { TotalMs = (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds, DumpMs = [.. censuses.Select(c => c.ElapsedMs)] },
         };
     }
 
