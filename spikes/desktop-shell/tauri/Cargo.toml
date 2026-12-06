@@ -1,0 +1,21 @@
+[package]
+name = "dumpminer-shell"
+version = "0.1.0"
+description = "Tauri host for the DumpMiner desktop shell spike"
+license = "Apache-2.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,0 +1,182 @@
+name: Desktop shell spike
+
+# Builds the Photino and Tauri hosts of spikes/desktop-shell with the engine, packages each
+# with its usual installer tool, and measures start-up time, idle memory and size on each OS.
+
+on:
+  push:
+    paths:
+      - spikes/desktop-shell/**
+      - .github/workflows/desktop-shell-spike.yml
+  pull_request:
+    paths:
+      - spikes/desktop-shell/**
+      - .github/workflows/desktop-shell-spike.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  TAURI_CLI: "@tauri-apps/cli@2.13.0"
+  VPK_VERSION: 1.2.161
+  SPIKE: spikes/desktop-shell
+
+jobs:
+  measure:
+    name: Measure (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            exe: ""
+            bundles: deb,appimage
+          - os: windows-latest
+            rid: win-x64
+            exe: .exe
+            bundles: nsis,msi
+          - os: macos-latest
+            rid: osx-arm64
+            exe: ""
+            bundles: app,dmg
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          # vpk runs on .NET 10.
+          dotnet-version: 10.0.x
+
+      - name: Install the Linux web view and build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            patchelf libnotify4 squashfs-tools xvfb
+
+      - name: Set up the measuring tools
+        run: |
+          out="$RUNNER_TEMP/spike"
+          mkdir -p "$out/results"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+          python=$([ "$RUNNER_OS" = Windows ] && echo python || echo python3)
+          $python -m venv "$RUNNER_TEMP/venv"
+          venv_python=$([ "$RUNNER_OS" = Windows ] && echo "$RUNNER_TEMP/venv/Scripts/python.exe" || echo "$RUNNER_TEMP/venv/bin/python")
+          "$venv_python" -m pip install --disable-pip-version-check --quiet psutil==7.2.2
+          echo "PY=$venv_python" >> "$GITHUB_ENV"
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          rustc --version
+          node --version
+
+      - name: Record the system web view
+        run: $PY "$SPIKE/measure/webview.py" "$OUT/results/webview.json"
+
+      - name: Capture a dump for the engine to analyse
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --configuration Release --framework net11.0 --
+          generate --out "$OUT/corpus" --scenario deadlock --framework net11.0
+
+      - name: Publish the engine
+        # The product's lock files have no RID-specific sections yet, so this restore may add them.
+        run: >-
+          dotnet publish src/DumpMiner.Cli --configuration Release --runtime ${{ matrix.rid }} --self-contained
+          -p:RestoreLockedMode=false --output "$OUT/engine"
+
+      - name: Drop the runtime's LTTng tracing provider
+        if: runner.os == 'Linux'
+        # It needs liblttng-ust, which most machines lack; .NET runs without it. The AppImage bundler
+        # fails on its missing dependency.
+        run: rm "$OUT/engine/libcoreclrtraceptprovider.so"
+
+      - name: Generate the app icons
+        working-directory: ${{ env.SPIKE }}/tauri
+        run: npx --yes "$TAURI_CLI" icon icon.svg --output icons
+
+      - name: Build the Photino shell
+        run: |
+          dotnet publish "$SPIKE/photino" --configuration Release --runtime ${{ matrix.rid }} --self-contained --output "$OUT/photino"
+          # One .NET runtime serves both the shell and the engine: the engine's files go in the same folder.
+          $PY - "$OUT/engine" "$OUT/photino" <<'EOF'
+          import filecmp, os, shutil, sys
+          source, target = sys.argv[1:]
+          for root, _, names in os.walk(source):
+              for name in names:
+                  path = os.path.join(root, name)
+                  destination = os.path.join(target, os.path.relpath(path, source))
+                  if os.path.exists(destination):
+                      if not filecmp.cmp(path, destination, shallow=False):
+                          sys.exit(f"The shell and the engine ship different copies of {os.path.relpath(path, source)}.")
+                      continue
+                  os.makedirs(os.path.dirname(destination), exist_ok=True)
+                  shutil.copy2(path, destination)
+          EOF
+
+      - name: Package the Photino shell with Velopack
+        run: |
+          icon=$([ "$RUNNER_OS" = Windows ] && echo icon.ico || ([ "$RUNNER_OS" = macOS ] && echo icon.icns || echo icon.png))
+          vpk pack --packId DumpMinerShellSpike --packVersion 0.1.0 --packTitle "DumpMiner Shell Spike" \
+            --packDir "$OUT/photino" --mainExe "dumpminer-shell${{ matrix.exe }}" \
+            --icon "$SPIKE/tauri/icons/$icon" --outputDir "$OUT/velopack"
+          ls -la "$OUT/velopack"
+
+      - name: Build the Tauri shell
+        working-directory: ${{ env.SPIKE }}/tauri
+        env:
+          # The AppImage tools are AppImages themselves; this runs them without FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          cp -R "$OUT/engine" engine
+          npx --yes "$TAURI_CLI" build --bundles ${{ matrix.bundles }}
+          find target/release/bundle -maxdepth 2
+
+      - name: Measure start-up, transfers and idle memory
+        run: |
+          tauri="$SPIKE/tauri/target/release/dumpminer-shell${{ matrix.exe }}"
+          photino="$OUT/photino/dumpminer-shell${{ matrix.exe }}"
+          launcher=$([ "$RUNNER_OS" = Linux ] && echo "xvfb-run -a" || echo "")
+          $launcher $PY "$SPIKE/measure/measure.py" --runs 8 --dump "$OUT/corpus/deadlock.net11.0/dump.dmp" \
+            --shell "photino=$photino" --shell "tauri=$tauri" --output "$OUT/results/measurements.json"
+
+      - name: Measure sizes
+        run: |
+          bundle="$SPIKE/tauri/target/release/bundle"
+          case "$RUNNER_OS" in
+            Linux)   installers=("photino-appimage=$OUT/velopack/*.AppImage" "tauri-deb=$bundle/deb/*.deb" "tauri-appimage=$bundle/appimage/*.AppImage") ;;
+            Windows) installers=("photino-setup=$OUT/velopack/*-Setup.exe" "tauri-nsis=$bundle/nsis/*.exe" "tauri-msi=$bundle/msi/*.msi") ;;
+            macOS)   installers=("photino-pkg=$OUT/velopack/*.pkg" "tauri-app=$bundle/macos/*.app" "tauri-dmg=$bundle/dmg/*.dmg") ;;
+          esac
+          $PY "$SPIKE/measure/sizes.py" "$OUT/results/sizes.json" \
+            "engine=$OUT/engine" "photino-app=$OUT/photino" "photino-update=$OUT/velopack/*-full.nupkg" \
+            "tauri-host=$SPIKE/tauri/target/release/dumpminer-shell${{ matrix.exe }}" "${installers[@]}"
+
+      - name: Summarize
+        if: ${{ !cancelled() }}
+        run: |
+          $PY "$SPIKE/measure/report.py" "$OUT/results/measurements.json" "$OUT/results/sizes.json" "$OUT/results/webview.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-shell-${{ matrix.os }}
+          path: ${{ runner.temp }}/spike/results
+          if-no-files-found: error

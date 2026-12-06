@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DumpMiner desktop shell spike</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 0; padding: 24px 32px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+p { margin: 0 0 12px; max-width: 70ch; }
+.mute { opacity: .7; font-size: 13px; }
+table { border-collapse: collapse; margin-top: 16px; }
+th, td { text-align: start; padding: 4px 16px 4px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+td.num { text-align: end; font-variant-numeric: tabular-nums; }
+code { font-family: ui-monospace, monospace; font-size: 13px; }
+#verdict { font-size: 18px; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>DumpMiner desktop shell spike</h1>
+<p class="mute">Shell <b id="shell">?</b> · web view <code id="ua"></code></p>
+<p id="verdict">Waiting for the engine…</p>
+<p id="detail" class="mute"></p>
+<table>
+  <thead><tr><th>Step</th><th>Result</th></tr></thead>
+  <tbody id="steps"></tbody>
+</table>
+<script src="bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
