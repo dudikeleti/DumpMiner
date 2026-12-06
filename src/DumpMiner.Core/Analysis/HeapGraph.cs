@@ -29,6 +29,10 @@ internal sealed class HeapGraph
     private const int PageSize = 4096;
     private static readonly int ContextSize = Math.Max(Unsafe.SizeOf<AMD64Context>(), Math.Max(Unsafe.SizeOf<Arm64Context>(), Unsafe.SizeOf<X86Context>()));
 
+    // The smallest object of a program on the large object heap: an array of 1,000 doubles on 32-bit .NET Framework.
+    // The runtime's own smaller arrays there hold static fields and get no owner.
+    private const ulong MinLargeObjectBytes = 8000;
+
     // References are followed this many at a time, so a huge array never floods the work stack.
     private const int ArrayChunk = 4096;
 
@@ -53,6 +57,7 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
+    private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly CancellationToken _cancellationToken;
     private ClrType? _lastType;
     private Shape _lastShape;
@@ -106,6 +111,9 @@ internal sealed class HeapGraph
     /// one static field, GC handle or stack word, or from the finalization queue.
     /// </summary>
     internal bool HasSingleReferrer(ulong address) => _marks.IsSingle(address);
+
+    /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
+    internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
 
     /// <summary>An array, a multicast delegate or a recognized collection: an object that holds many others.</summary>
     internal bool IsContainer(ClrType type) => type.IsArray || ShapeOf(type) is { Delegate: not null } or { Collection: not null };
@@ -366,8 +374,9 @@ internal sealed class HeapGraph
                     continue;
                 }
 
-                LiveBytes += (long)obj.Size;
-                Record(obj, type, root, frame.Referrer);
+                ulong size = obj.Size;
+                LiveBytes += (long)size;
+                Record(obj, size, type, root, frame.Referrer);
                 if (!type.ContainsPointers)
                 {
                     continue;
@@ -602,8 +611,13 @@ internal sealed class HeapGraph
     private bool GetContext<T>(uint osThreadId, uint flags, Span<byte> context)
         where T : unmanaged => _reader.GetThreadContext(osThreadId, flags, context[..Unsafe.SizeOf<T>()]);
 
-    private void Record(ClrObject obj, ClrType type, HeapRoot root, ulong referrer)
+    private void Record(ClrObject obj, ulong size, ClrType type, HeapRoot root, ulong referrer)
     {
+        if (size >= MinLargeObjectBytes && _heap.GetSegmentByAddress(obj.Address) is { Kind: GCSegmentKind.Large })
+        {
+            _largeObjectOwners.Add(obj.Address, root);
+        }
+
         Shape shape = ShapeOf(type);
         if (shape.Delegate is { } layout)
         {

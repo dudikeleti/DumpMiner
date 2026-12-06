@@ -21,5 +21,6 @@ internal static class BuiltInRules
         new AppendOnlyCollectionRule(),
         new LargeRetentionRule(),
         new FinalizerBacklogRule(),
+        new LohFragmentationRule(),
     ];
 }

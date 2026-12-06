@@ -19,7 +19,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
@@ -51,6 +51,25 @@ public sealed class HeapRuleTests
         Assert.Equal(FindingRole.Mechanism, backlog.Role);
         CausalLink link = Assert.Single(report.Links);
         Assert.Equal((blocked.Id, backlog.Id, CausalRelation.Causes), (link.From, link.To, link.Relation));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_out_of_memory_crash_is_linked_to_the_fragmentation_that_contributed_to_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (!corpusCase.Facts.ContainsKey("heapHardLimit"))
+        {
+            return;
+        }
+
+        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0002", "DM0104" } }, TestContext.Current.CancellationToken);
+
+        Finding crash = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
+        Finding fragmentation = Assert.Single(report.Findings, f => f.RuleId == "DM0104");
+        Assert.Equal(Severity.High, fragmentation.Severity);
+        CausalLink link = Assert.Single(report.Links);
+        Assert.Equal((fragmentation.Id, crash.Id, CausalRelation.ContributesTo), (link.From, link.To, link.Relation));
     }
 
     [Theory]
@@ -132,6 +151,17 @@ public sealed class HeapRuleTests
         {
             Finding retention = Single("DM0102", facts["retainedBy"]!.GetValue<string>());
             Assert.True(Counter(retention, "retained-bytes") >= Fact("capacity") * Fact("arrayBytes"));
+        }
+
+        if (Has("documents", "uploadBytes") && report.Findings.SingleOrDefault(f => f.RuleId == "DM0104") is { } fragmentation)
+        {
+            Assert.Equal(Fact("documents"), Counter(fragmentation, "loh-holes"));
+            Assert.Equal(Fact("documents"), Counter(fragmentation, "objects-between-holes"));
+            Assert.True(Counter(fragmentation, "loh-free-bytes") >= Fact("uploadBytes"));
+            var pinned = fragmentation.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().SingleOrDefault(c => c.Name == "pinned-objects-between-holes");
+            double? expectedPinned = Has("heapHardLimit") ? Fact("documents") : null;
+            Assert.Equal(expectedPinned, pinned?.Value);
+            Assert.Equal(Has("heapHardLimit") ? Confidence.High : Confidence.Medium, fragmentation.Confidence);
         }
 
         if (Has("minimumQueued"))

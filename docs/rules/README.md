@@ -17,6 +17,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
 | [DM0103](DM0103.md) | Finalization queue backlog | `finalizer-backlog` | stacks | objects |
+| [DM0104](DM0104.md) | Fragmented large object heap | `loh-fragmentation` | heap | objects |
 
 `dumpminer rules --json` lists the rules of the installed version.
 

@@ -21,16 +21,16 @@ internal static class HeapFindings
     /// <summary>Retained memory below this share of the live heap, in percent, is not reported.</summary>
     public const int MinSignificantPercent = 10;
 
-    /// <summary>The smallest retained size worth a finding on this heap.</summary>
-    public static long SignificantBytes(long liveBytes) => Math.Max(MinSignificantBytes, liveBytes * MinSignificantPercent / 100);
+    /// <summary>The smallest size worth a finding on a heap of <paramref name="heapBytes"/>.</summary>
+    public static long SignificantBytes(long heapBytes) => Math.Max(MinSignificantBytes, heapBytes * MinSignificantPercent / 100);
 
     /// <summary>How the significant size was chosen, for ruled-out messages.</summary>
-    public static string SignificantBytesReason(long liveBytes) => string.Create(
+    public static string SignificantBytesReason(long heapBytes, string heap = "live heap") => string.Create(
         CultureInfo.InvariantCulture,
-        $"the larger of {Bytes(MinSignificantBytes)} and {MinSignificantPercent}% of the {Bytes(liveBytes)} live heap");
+        $"the larger of {Bytes(MinSignificantBytes)} and {MinSignificantPercent}% of the {Bytes(heapBytes)} {heap}");
 
-    /// <summary>High when the memory is at least half of the live heap.</summary>
-    public static Severity SeverityOf(long bytes, long liveBytes) => bytes * 2 >= liveBytes ? Severity.High : Severity.Medium;
+    /// <summary>High when the memory is at least half of the heap it is measured against.</summary>
+    public static Severity SeverityOf(long bytes, long heapBytes) => bytes * 2 >= heapBytes ? Severity.High : Severity.Medium;
 
     public static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
