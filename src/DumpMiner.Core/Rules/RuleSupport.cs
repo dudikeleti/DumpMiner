@@ -37,17 +37,25 @@ internal static class RuleSupport
     /// <c>ThrowHelper.ThrowArgumentException</c> does not hide the code that failed; the first managed frame when all are
     /// in the core library.
     /// </summary>
-    public static Frame? ThrowingFrame(ExceptionDetail exception)
-    {
-        Frame? first = null;
-        foreach (Frame frame in exception.Frames)
-        {
-            if (frame.Kind != FrameKind.Managed)
-            {
-                continue;
-            }
+    public static Frame? ThrowingFrame(ExceptionDetail exception) =>
+        Thrower(exception.Frames.Where(static f => f.Kind == FrameKind.Managed), static f => ClrMapping.IsCoreLibrary(f.Module));
 
-            if (!ClrMapping.IsCoreLibrary(frame.Module))
+    /// <summary>
+    /// The method that threw, chosen as <see cref="ThrowingFrame"/> chooses its frame, read straight from the exception
+    /// object for rules that look at many exceptions; named as a method subject names it.
+    /// </summary>
+    public static string? ThrowingMethod(ClrException exception) =>
+        Thrower(exception.EnumerateExceptionStackTrace().Select(static f => f.Method).OfType<ClrMethod>(), ClrMapping.IsCoreLibrary) is { } method
+            ? Subject.Method(ClrMapping.MethodName(method)).Id
+            : null;
+
+    private static T? Thrower<T>(IEnumerable<T> frames, Func<T, bool> inCoreLibrary)
+        where T : class
+    {
+        T? first = null;
+        foreach (T frame in frames)
+        {
+            if (!inCoreLibrary(frame))
             {
                 return frame;
             }
