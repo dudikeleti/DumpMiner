@@ -31,10 +31,7 @@ internal sealed class FinalizerLockWaitScenario : Scenario
     ];
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
-    [
-        new("finalizer-backlog", [Subject.Type(facts["queuedType"]!.GetValue<string>())]),
-        new("lock-contention", [Subject.Type(facts["lockType"]!.GetValue<string>())]),
-    ];
+        [new("finalizer-backlog", [Subject.Type(facts["queuedType"]!.GetValue<string>())])];
 
     public override JsonObject Arrange(ScenarioContext context)
     {

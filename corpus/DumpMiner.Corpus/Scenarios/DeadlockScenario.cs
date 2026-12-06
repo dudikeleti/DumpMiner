@@ -67,9 +67,6 @@ internal sealed class DeadlockScenario(
             Subject.Type(facts["lockType"]!.GetValue<string>())]),
     ];
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
-        [new("lock-contention", [Subject.Type(facts["lockType"]!.GetValue<string>())])];
-
     public override JsonObject Arrange(ScenarioContext context)
     {
         var accounts = AccountNames.Take(_threads).Select(name => new Banking.Account(name)).ToArray();
