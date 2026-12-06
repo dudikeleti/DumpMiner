@@ -99,6 +99,9 @@ def read_metrics(path: str) -> dict | None:
             return json.load(file)
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    except PermissionError:
+        # Windows refuses the open while the shell renames a new version over the file; read it next time.
+        return None
 
 
 def wait_for_phase(path: str, phases: set[str], process: subprocess.Popen, deadline: float) -> dict:
