@@ -226,12 +226,14 @@ internal sealed partial class CliApp
             };
         }
 
-        ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
+        FormattedCommand explain = CreateExplain(dumpOptions, OpenOptions);
+        FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, modules, rules, schema, eval };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, explain.Command, info, memory.Command, modules, rules, schema, eval };
         ParseResult parsed = root.Parse(args);
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption)
-            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption);
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption) || Given(parsed, memory.Json)
+            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, memory.Format);
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
@@ -258,6 +260,10 @@ internal sealed partial class CliApp
             return Fail(ErrorCode.InternalError, $"DumpMiner failed unexpectedly: {ex.GetType().Name}: {ex.Message}", "Please report it at https://github.com/dudikeleti/DumpMiner/issues.", json, InternalError);
         }
     }
+
+    /// <summary>Whether writing <paramref name="output"/> would overwrite the dump or the DAC a command reads.</summary>
+    private static bool IsInput(FileInfo output, FileInfo dump, DumpOpenOptions options) =>
+        string.Equals(output.FullName, dump.FullName, PathComparison) || string.Equals(output.FullName, options.DacPath, PathComparison);
 
     private static bool Given(ParseResult parsed, Option<bool> option) => parsed.GetResult(option) is { Implicit: false } && parsed.GetValue(option);
 
@@ -308,7 +314,7 @@ internal sealed partial class CliApp
             return failed;
         }
 
-        if (output is not null && (string.Equals(output.FullName, dump.FullName, PathComparison) || string.Equals(output.FullName, options.DacPath, PathComparison)))
+        if (output is not null && IsInput(output, dump, options))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the analysis.", "Choose another --output file.", json);
         }

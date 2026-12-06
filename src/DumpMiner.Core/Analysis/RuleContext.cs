@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -67,6 +68,9 @@ public sealed class RuleContext
 
     /// <summary>The synchronization context of each thread and the work queued to it, read on first use.</summary>
     internal SynchronizationContexts SynchronizationContexts => _state.SynchronizationContexts;
+
+    /// <summary>Where the process's committed memory goes, and the native memory nothing claims.</summary>
+    internal (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Memory => _state.Memory;
 
     /// <summary>Findings of the rules that already completed, for causal links.</summary>
     public IReadOnlyList<Finding> PriorFindings => _state.Findings;
@@ -164,6 +168,15 @@ public sealed class RuleContext
     /// </summary>
     public Inconclusive? HeapShortfall(HeapAccess access) =>
         HeapState.Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+
+    /// <summary>
+    /// Returns the result for a rule that cannot decide because the dump does not describe the process's memory, or
+    /// null when it does.
+    /// </summary>
+    internal Inconclusive? MemoryShortfall() =>
+        Memory.Report.ReasonCode is { } code and (OutcomeReason.MemoryMapNotInDump or OutcomeReason.MemoryNotInDump)
+            ? new Inconclusive(code, Sentence(HeapState.Explain(code)))
+            : null;
 
     private static string Sentence(string clause) => string.Concat(char.ToUpperInvariant(clause[0]).ToString(), clause.AsSpan(1), ".");
 

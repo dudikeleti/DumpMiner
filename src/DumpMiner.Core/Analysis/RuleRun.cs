@@ -114,4 +114,16 @@ public enum OutcomeReason
     /// references, such as parts of large arrays that were never written, which macOS dumps leave out.
     /// </summary>
     HeapContentsPartial,
+
+    /// <summary>
+    /// The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump
+    /// written without the memory information list. A dump with the memory map can decide.
+    /// </summary>
+    MemoryMapNotInDump,
+
+    /// <summary>
+    /// The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A
+    /// dump that includes the heap can decide.
+    /// </summary>
+    MemoryNotInDump,
 }

@@ -57,12 +57,14 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     internal OutcomeReason? Shortfall(HeapAccess access) =>
         Holds(access) ? null : Walkable == true ? OutcomeReason.HeapContentsPartial : OutcomeReason.HeapNotInDump;
 
-    /// <summary>What is missing, as a clause that fits after "because".</summary>
+    /// <summary>What is missing, for the heap or for the process's memory, as a clause that fits after "because".</summary>
     internal string Explain(OutcomeReason shortfall) => shortfall switch
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => "the dump was written during a garbage collection, so a heap walk can miss objects",
         OutcomeReason.HeapNotInDump => "the dump does not hold the whole managed heap, so a heap walk can miss objects",
         OutcomeReason.HeapContentsPartial => "the dump lacks the contents of some objects, such as parts of large arrays that were never written",
+        OutcomeReason.MemoryMapNotInDump => "the dump does not describe the process's address space, only the memory it saved",
+        OutcomeReason.MemoryNotInDump => "the dump leaves out the process's private memory",
         _ => throw new ArgumentOutOfRangeException(nameof(shortfall), shortfall, null),
     };
 
@@ -70,7 +72,8 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     internal string? Remedy(OutcomeReason shortfall) => shortfall switch
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => "To check them, capture the dump again.",
-        OutcomeReason.HeapNotInDump => "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+        OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump =>
+            "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
         _ => null,
     };
 

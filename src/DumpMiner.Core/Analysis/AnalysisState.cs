@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -17,6 +18,7 @@ internal sealed class AnalysisState
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
+    private readonly Lazy<(MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed)> _memory;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
@@ -36,9 +38,15 @@ internal sealed class AnalysisState
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
+
+        // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
+        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap ?? DumpMemoryMap.Read(dump.Path), runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }
+
+    /// <summary>The dump's memory map when the caller has read it; otherwise it is read when a rule needs it.</summary>
+    internal DumpMemoryMap? MemoryMap { get; init; }
 
     public HeapState HeapState { get; }
 
@@ -87,6 +95,9 @@ internal sealed class AnalysisState
     public HeapGraph Heap => _heap.Value;
 
     public SynchronizationContexts SynchronizationContexts => _synchronizationContexts.Value;
+
+    /// <summary>Where the process's committed memory goes, and the native memory nothing claims.</summary>
+    public (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Memory => _memory.Value;
 
     public List<Finding> Findings { get; } = [];
 

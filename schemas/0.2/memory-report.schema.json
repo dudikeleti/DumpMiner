@@ -1,0 +1,624 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/memory-report.schema.json",
+  "title": "DumpMiner memory report",
+  "description": "Where the dumped process's memory goes, as dumpminer memory --json writes it: the committed memory the dump describes, split into categories that each count a byte once and add up to the total. Published as a JSON Schema (schemas/{version}/memory-report.schema.json); see docs/memory.md.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the format, \"MAJOR.MINOR\". Before 1.0 a minor version may make breaking changes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the report.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "dump": {
+      "description": "The dump.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Full path of the dump.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system the dump was taken on.",
+          "oneOf": [
+            {
+              "const": "windows",
+              "description": "Windows."
+            },
+            {
+              "const": "linux",
+              "description": "Linux."
+            },
+            {
+              "const": "macos",
+              "description": "macOS."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "architecture": {
+          "description": "Processor architecture of the dumped process.",
+          "type": "string"
+        },
+        "runtimes": {
+          "description": "CLR instances found in the dump; empty for a process without .NET.",
+          "type": "array",
+          "items": {
+            "description": "Summary of one CLR instance in a dump.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Kind of runtime.",
+                "oneOf": [
+                  {
+                    "const": "core",
+                    "description": ".NET (Core), .NET 5 and later."
+                  },
+                  {
+                    "const": "framework",
+                    "description": ".NET Framework."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "version": {
+                "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runtimeModulePath": {
+                "description": "Path of the runtime library as recorded in the dump.",
+                "type": "string"
+              },
+              "dac": {
+                "description": "The DAC used, or null when none could be loaded.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Where it was found.",
+                    "oneOf": [
+                      {
+                        "const": "user-specified",
+                        "description": "Path given by the user."
+                      },
+                      {
+                        "const": "runtime-directory",
+                        "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                      },
+                      {
+                        "const": "installed-runtime",
+                        "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                      },
+                      {
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "path",
+                  "source",
+                  "verification"
+                ]
+              },
+              "dacNotes": {
+                "description": "How the DAC was searched for.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "threads": {
+                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapBytes": {
+                "description": "Total size of the managed heap segments, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and every byte the dump lacks is inside the contents of an object that holds no references, such as the never-written part of a large byte array, which macOS dumps leave out. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC, or null.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "error": {
+                "description": "Why the runtime could not be opened, or null on success.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "fileVersion",
+              "runtimeModulePath",
+              "dac",
+              "dacNotes",
+              "threads",
+              "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
+              "isServerGC",
+              "error",
+              "errorCode"
+            ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "os",
+        "architecture",
+        "runtimes",
+        "symbolNotes"
+      ]
+    },
+    "status": {
+      "description": "complete when every category could be measured; partial when the dump lacks something, which ReasonCode names. A partial report has no total and leaves unknown categories null, so it never shows a composition that silently omits memory.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "reasonCode": {
+      "description": "What the dump lacks, or null when the report is complete: memory-map-not-in-dump (no description of the address space), memory-not-in-dump (the private memory was left out) or no-runtime.",
+      "oneOf": [
+        {
+          "const": "cost-limit",
+          "description": "The rule's cost is above the limit the caller set."
+        },
+        {
+          "const": "no-runtime",
+          "description": "No .NET runtime in the dump could be opened."
+        },
+        {
+          "const": "heap-not-in-dump",
+          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+        },
+        {
+          "const": "heap-contents-partial",
+          "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "memory-map-not-in-dump",
+          "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+        },
+        {
+          "const": "memory-not-in-dump",
+          "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "note": {
+      "description": "What is missing and how to capture a dump that has it, or null when the report is complete.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "description": "Which part of the dump describes the address space.",
+      "oneOf": [
+        {
+          "const": "minidump-memory-info",
+          "description": "A Windows minidump's memory information list: every region, committed or reserved, with its type."
+        },
+        {
+          "const": "minidump-saved-memory",
+          "description": "A Windows minidump without the memory information list: only the memory it saved, which is not the address space."
+        },
+        {
+          "const": "elf-core",
+          "description": "An ELF core's loaded segments and mapped files."
+        },
+        {
+          "const": "mach-o-core",
+          "description": "A Mach-O core's segments and the loaded images."
+        },
+        {
+          "const": "none",
+          "description": "No description could be read from the dump file."
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "totals": {
+      "description": "Totals over the memory the dump describes.",
+      "type": "object",
+      "properties": {
+        "committedBytes": {
+          "description": "Committed memory: every byte the process could read, private or mapped from a file, that the dump describes. Null when the dump does not describe all of it. On Linux and macOS a writable private mapping counts in full, even where pages were never written; a macOS core leaves out the regions the process never wrote a page of, and counts the dyld shared cache only where it holds the process's own copy of a page.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "privateBytes": {
+          "description": "The part of CommittedBytes that belongs to this process alone, not to a mapped image or file; null with it.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reservedBytes": {
+          "description": "Address space reserved but not committed, or null when the dump does not record reservations (only Windows dumps do).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "residentBytes": {
+          "description": "Memory resident in RAM (the working set), or null when the dump does not record it. No dump format records which pages were resident, so resident memory has no categories.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "committedBytes",
+        "privateBytes",
+        "reservedBytes",
+        "residentBytes"
+      ]
+    },
+    "processCounters": {
+      "description": "The process's own memory counters as recorded in the dump, or null when the dump has none (only Windows dumps do).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "privateBytes": {
+          "description": "Committed private memory (Windows PrivateUsage), or null.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workingSetBytes": {
+          "description": "Resident memory, or null.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "virtualBytes": {
+          "description": "Reserved and committed address space, or null.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "privateBytes",
+        "workingSetBytes",
+        "virtualBytes"
+      ]
+    },
+    "categories": {
+      "description": "The committed memory by category, largest first. The top-level categories add up to CommittedBytes, and every category's children add up to it, when the report is complete.",
+      "type": "array",
+      "items": {
+        "description": "A category of committed memory and how it divides.",
+        "type": "object",
+        "properties": {
+          "category": {
+            "description": "The category.",
+            "oneOf": [
+              {
+                "const": "managed-heap",
+                "description": "Memory of the .NET garbage collector: the object heaps and the GC's own structures."
+              },
+              {
+                "const": "gen0",
+                "description": "Generation 0 objects and free space between them."
+              },
+              {
+                "const": "gen1",
+                "description": "Generation 1 objects and free space between them."
+              },
+              {
+                "const": "gen2",
+                "description": "Generation 2 objects and free space between them."
+              },
+              {
+                "const": "large-object-heap",
+                "description": "The large object heap (objects of 85,000 bytes and more)."
+              },
+              {
+                "const": "pinned-object-heap",
+                "description": "The pinned object heap."
+              },
+              {
+                "const": "frozen-objects",
+                "description": "Objects the runtime allocated outside the GC heap and never frees, such as string literals."
+              },
+              {
+                "const": "committed-unused",
+                "description": "Memory the GC committed for its segments or regions past their last object, ready for new allocations."
+              },
+              {
+                "const": "free-regions",
+                "description": "Regions the GC keeps committed but holds no objects in."
+              },
+              {
+                "const": "bookkeeping",
+                "description": "The GC's own structures, such as the card table and the mark array."
+              },
+              {
+                "const": "handles",
+                "description": "The GC handle table."
+              },
+              {
+                "const": "runtime",
+                "description": "Native memory the .NET runtime itself accounts for: loader heaps, JIT-compiled code and stubs."
+              },
+              {
+                "const": "loader-heaps",
+                "description": "Loader heaps: type and method data."
+              },
+              {
+                "const": "code",
+                "description": "JIT-compiled code."
+              },
+              {
+                "const": "stubs",
+                "description": "Stubs, precodes and other generated helper code."
+              },
+              {
+                "const": "other-runtime-heaps",
+                "description": "Runtime heaps of a kind the runtime does not name."
+              },
+              {
+                "const": "stacks",
+                "description": "Thread stacks."
+              },
+              {
+                "const": "images",
+                "description": "Mapped executable images."
+              },
+              {
+                "const": "managed-images",
+                "description": "Images of .NET assemblies the runtime loaded."
+              },
+              {
+                "const": "native-images",
+                "description": "Images of native modules: the runtime, the operating system and native libraries."
+              },
+              {
+                "const": "mapped-files",
+                "description": "Mapped files and shared memory sections that are not executable images."
+              },
+              {
+                "const": "native-unclaimed",
+                "description": "Private memory that nothing in the dump accounts for: native allocators (malloc, HeapAlloc, NativeMemory.Alloc), the runtime's own native allocations, and native libraries."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "bytes": {
+            "description": "Committed bytes in the category, or null when this dump cannot tell.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "count": {
+            "description": "How many items the category counts, or null when it counts none: threads for stacks, modules for managed-images and native-images.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "freeBytes": {
+            "description": "For the managed heap and its object spaces: bytes of free space between objects (fragmentation), included in Bytes. Null for other categories, and when the heap was not walked: the dump lacks the heap, or the caller skipped the walk.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "writtenBytes": {
+            "description": "For native-unclaimed: bytes in pages that hold data (a non-zero byte), included in Bytes. Linux and macOS back a page with memory only once the process writes it, so there this is the part that costs memory; a page the process wrote only zeros to counts as unwritten. Null for other categories, and when the dump lacks some of the memory.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "children": {
+            "description": "The parts of the category, largest first; their bytes add up to this category's when known. Empty when it has no parts.",
+            "type": "array",
+            "items": {
+              "description": "A category of committed memory and how it divides.",
+              "$ref": "#/properties/categories/items"
+            }
+          }
+        },
+        "required": [
+          "category",
+          "bytes",
+          "count",
+          "freeBytes",
+          "writtenBytes",
+          "children"
+        ]
+      }
+    },
+    "timing": {
+      "description": "How long the measurement took. Not deterministic: ignore it when comparing reports.",
+      "type": "object",
+      "properties": {
+        "totalMs": {
+          "description": "Total milliseconds.",
+          "type": "integer"
+        },
+        "heapWalkMs": {
+          "description": "Milliseconds spent walking the managed heap for free space; 0 when it was not walked.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalMs",
+        "heapWalkMs"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "dump",
+    "status",
+    "reasonCode",
+    "note",
+    "source",
+    "totals",
+    "processCounters",
+    "categories",
+    "timing"
+  ]
+}

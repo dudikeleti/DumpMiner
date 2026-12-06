@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out explanation), (Join-Path $out error) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
@@ -100,6 +100,17 @@ jobs:
             $written = @($extractions | Where-Object dataWrittenByProcess).Count
             Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"
             if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
+            $memory = Join-Path $out memory "$name.json"
+            Invoke-DumpMiner 0 '' @('memory', $dump.FullName, '--offline', '--json', '--output', $memory)
+            $report = Get-Content $memory -Raw | ConvertFrom-Json
+            $sizes = $report.categories | ForEach-Object { "$($_.category)=$([math]::Round($_.bytes / 1MB, 1))$(if ($null -ne $_.writtenBytes) { "(written $([math]::Round($_.writtenBytes / 1MB, 1)))" })" }
+            $labels = Get-Content (Join-Path $dump.Directory labels.json) -Raw | ConvertFrom-Json
+            $os = if ($labels.dump.processMemory) { ($labels.dump.processMemory.before.PSObject.Properties | ForEach-Object { "$($_.Name)=$([math]::Round($_.Value / 1MB, 1))" }) -join ' ' } else { 'none' }
+            Write-Host "memory ${name}: source=$($report.source) committed=$([math]::Round($report.totals.committedBytes / 1MB, 1)) private=$([math]::Round($report.totals.privateBytes / 1MB, 1)) dumpCounters=$($report.processCounters | ConvertTo-Json -Compress) $($sizes -join ' ') | os: $os"
+            $mini = Join-Path $dump.Directory dump.mini.dmp
+            if (Test-Path $mini) {
+              Invoke-DumpMiner 1 '' @('memory', $mini, '--offline', '--json', '--output', (Join-Path $out memory "$name.mini.json"))
+            }
             # No model runs in CI: a dry run builds everything that would be sent.
             Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
@@ -144,6 +155,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Validation against the SARIF schema failed' }
           Test-Output dump-info (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
           Test-Output module-report (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
+          Test-Output memory-report (Get-ChildItem (Join-Path $out memory) -Filter *.json).FullName
           Test-Output rule-catalog (Join-Path $out rules.json)
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
@@ -177,6 +189,13 @@ jobs:
           Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
           if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
           if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
+          $memory = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll memory $dump --json
+          if ($LASTEXITCODE -ne 1) { $memory | Out-Host; throw "dumpminer memory exited with $LASTEXITCODE, expected 1." }
+          $reason = ($memory | ConvertFrom-Json).reasonCode
+          Write-Host "Normal dump: memory reasonCode=$reason"
+          if ($reason -notin 'memory-map-not-in-dump', 'memory-not-in-dump') { throw 'A dump without the heap was not reported as lacking memory.' }
+          # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
+          $global:LASTEXITCODE = 0
 
       - name: Open a dump on a machine without its runtime
         shell: pwsh
