@@ -54,6 +54,9 @@ public sealed record Explanation
 [JsonConverter(typeof(KebabCaseEnumConverter<ExplanationStatus>))]
 public enum ExplanationStatus
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The model answered and every statement was checked.</summary>
     Complete,
 

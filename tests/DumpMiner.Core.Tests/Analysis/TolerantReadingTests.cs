@@ -17,9 +17,10 @@ public sealed class TolerantReadingTests
     // Reviewed list (D-048): an enum is open when a later minor version may add values to it.
     private static readonly string[] Open =
     [
-        nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DumpOS), nameof(ErrorCode),
-        nameof(FrameKind), nameof(LockKind), nameof(ModelProvider), nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason),
-        nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError), nameof(SubjectKind),
+        nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DumpOS),
+        nameof(ErrorCode), nameof(ExplanationStatus), nameof(FrameKind), nameof(LockKind), nameof(ModelProvider),
+        nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(OutcomeReason),
+        nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError), nameof(SubjectKind),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()
