@@ -322,7 +322,7 @@ internal static class Generator
         return builds;
     }
 
-    /// <summary>Names of the scenarios a build hosts, from its <c>list</c> command.</summary>
+    /// <summary>Names of the scenarios a build hosts, from its <c>hosted</c> command.</summary>
     private static HashSet<string> HostedScenarios(HostBuild host, TimeSpan timeout)
     {
         var start = host.StartInfo();

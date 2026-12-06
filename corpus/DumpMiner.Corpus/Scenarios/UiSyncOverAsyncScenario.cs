@@ -15,14 +15,14 @@ internal sealed class UiSyncOverAsyncScenario(
     string title,
     string description,
     UiFramework framework,
-    Func<Task<decimal[]>, decimal> refresh,
+    Func<Task<decimal[]>, Task, decimal> refresh,
     bool deadlock,
     string blockingMethod,
     string awaitingMethod,
     string synchronizationContext) : Scenario
 {
     private readonly UiFramework _framework = framework;
-    private readonly Func<Task<decimal[]>, decimal> _refresh = refresh;
+    private readonly Func<Task<decimal[]>, Task, decimal> _refresh = refresh;
     private readonly bool _deadlock = deadlock;
     private readonly string _blockingMethod = blockingMethod;
     private readonly string _awaitingMethod = awaitingMethod;
@@ -30,8 +30,8 @@ internal sealed class UiSyncOverAsyncScenario(
 
     public static UiSyncOverAsyncScenario WindowsForms { get; } = new(
         "winforms-sync-over-async",
-        "UI thread deadlocked on Task.Result (Windows Forms)",
-        "The Windows Forms UI thread runs OrderScreen.RefreshTotal, which reads OrderService.LoadTotalAsync(...).Result. " +
+        "UI thread deadlocked on Task.Wait() (Windows Forms)",
+        "The Windows Forms UI thread runs OrderScreen.RefreshTotal, which calls OrderService.LoadTotalAsync(...).Wait(). " +
         "LoadTotalAsync awaits the order lines on the UI thread's synchronization context, so when the lines arrive its " +
         "continuation is posted to the UI thread, which is blocked until LoadTotalAsync completes. Neither can go on.",
         UiFramework.WindowsForms,
@@ -60,7 +60,8 @@ internal sealed class UiSyncOverAsyncScenario(
         "UI thread blocked on Task.Result for data that never arrives (Windows Forms)",
         "The Windows Forms UI thread runs InvoiceScreen.RefreshBalance, which reads " +
         "InvoiceService.LoadBalanceAsync(...).Result. LoadBalanceAsync awaits the invoice entries with " +
-        "ConfigureAwait(false), so it does not need the UI thread, but the entries never arrive. The UI thread hangs; " +
+        "ConfigureAwait(false), so it does not need the UI thread, but the entries never arrive. The continuation of " +
+        "ShowStatusAsync, queued to the UI thread, refers to the balance but does not complete it. The UI thread hangs; " +
         "it is not a deadlock.",
         UiFramework.WindowsForms,
         InvoiceScreen.RefreshBalance,

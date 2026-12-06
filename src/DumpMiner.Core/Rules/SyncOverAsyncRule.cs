@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Frozen;
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
@@ -110,21 +109,24 @@ internal sealed class SyncOverAsyncRule : IRule
         string method = ClrMapping.MethodName(caller);
         string? stackId = context.AddStackOf(activity.Thread);
         string thread = string.Create(CultureInfo.InvariantCulture, $"UI thread {RuleSupport.Id(activity.Thread)}");
-        QueuedContinuation? search = context.HeapState.Holds(HeapAccess.Objects) ? context.SynchronizationContexts.Find(activity) : null;
+        OutcomeReason? shortfall = context.HeapState.Shortfall(HeapAccess.Objects);
+        QueuedContinuation? search = shortfall is null ? context.SynchronizationContexts.Find(activity) : null;
         string? chainId = search is { Outcome: ContinuationSearch.Found, Chain: { } chain } ? context.AddEvidence(Describe(chain, activity.Thread)) : null;
         bool deadlock = chainId is not null && activity.WaitsUntilTaskCompletes;
-        string where = search?.Outcome switch
+        string? notChecked = (shortfall, search?.Outcome) switch
         {
-            null => $"{thread}; the dump does not hold the heap, so whether the task waits for a callback queued to this thread was not checked",
-            ContinuationSearch.Found when deadlock => $"{thread}, which must run a callback queued to it before the task can complete: a deadlock",
-            ContinuationSearch.Found => $"{thread}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled",
-            ContinuationSearch.NotQueued => thread,
-            ContinuationSearch.NoContext => $"{thread}; its synchronization context was not found, so whether the task waits for a callback queued to it was not checked",
-            ContinuationSearch.TaskNotFound => $"{thread}; the task it waits for was not found on its stack, so whether the task waits for a callback queued to it was not checked",
-            ContinuationSearch.UnknownQueue => $"{thread}; DumpMiner does not read the queue of its synchronization context, {search.ContextType ?? "of an unknown type"}, so whether the task waits for a callback queued there was not checked",
-            ContinuationSearch.Truncated => $"{thread}; the queue of its synchronization context is longer than DumpMiner reads, so whether the task waits for a callback queued there was not checked",
-            _ => throw new UnreachableException(),
+            ({ } heap, _) => context.HeapState.Explain(heap),
+            (_, ContinuationSearch.NoContext) => "its synchronization context was not found",
+            (_, ContinuationSearch.TaskNotFound) => "its stack does not show the waiter that Task.Wait registers on the task",
+            (_, ContinuationSearch.UnknownQueue) => $"DumpMiner does not read the queue of {search?.ContextType ?? "its synchronization context"}",
+            (_, ContinuationSearch.Truncated) => "the queue of its synchronization context, or what the queued callbacks lead to, is larger than DumpMiner reads",
+            _ => null,
         };
+        string where = notChecked is not null
+            ? $"{thread}; whether the task waits for a callback queued to this thread was not checked, because {notChecked}"
+            : chainId is null ? thread
+            : deadlock ? $"{thread}, which must run a callback queued to it before the task can complete: a deadlock"
+            : $"{thread}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled";
         return context.CreateFinding(
             FindingRole.Cause,
             deadlock ? Severity.Critical : Severity.High,
@@ -144,7 +146,8 @@ internal sealed class SyncOverAsyncRule : IRule
 
     private static ObjectPathEvidence Describe(IReadOnlyList<ChainLink> chain, ClrThread thread)
     {
-        // The root is named without the thread, so that the signature is the same for the same defect in another dump.
+        // The signature leaves out the thread and the callback's place in a WPF queue, so that the same defect has the
+        // same signature in another dump.
         var root = new PathRoot { Kind = RootKind.Handle, Name = "strong handle to System.Threading.Thread" };
         List<PathStep> steps = [.. chain.Select(link => new PathStep { Address = Hex.Address(link.Object.Address), Type = link.Object.Type?.Name ?? "?", Field = link.Field })];
         return new ObjectPathEvidence
@@ -152,7 +155,7 @@ internal sealed class SyncOverAsyncRule : IRule
             Title = string.Create(CultureInfo.InvariantCulture, $"From thread {RuleSupport.Id(thread)} through a callback queued to its synchronization context to the task it waits for"),
             Root = root,
             Steps = steps,
-            Signature = ClrMapping.PathSignature(root, steps),
+            Signature = ClrMapping.PathSignature(root, [.. steps.Where(s => s.Field != "_sequentialNext")]),
         };
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using System.Runtime.CompilerServices;
 #if WINDOWS || NETFRAMEWORK
 using System.Windows.Forms;
@@ -24,13 +25,15 @@ internal static class OrderService
 
 internal static class OrderScreen
 {
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static decimal RefreshTotal(Task<decimal[]> lines)
+    // Unoptimized, so that the JIT keeps Task.Wait() as a frame of its own instead of inlining it here.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+    public static decimal RefreshTotal(Task<decimal[]> lines, Task refreshed)
     {
         var total = OrderService.LoadTotalAsync(lines);
-        Screen.Blocking = true;
+        Screen.BlockingOn = total;
 
         // The defect: the UI thread blocks on work whose continuation needs the UI thread.
+        total.Wait();
         return total.Result;
     }
 }
@@ -43,10 +46,10 @@ internal static class PriceFeed
 internal static class PortfolioView
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static decimal RefreshPrices(Task<decimal[]> quotes)
+    public static decimal RefreshPrices(Task<decimal[]> quotes, Task refreshed)
     {
         var bestPrice = PriceFeed.GetBestPriceAsync(quotes);
-        Screen.Blocking = true;
+        Screen.BlockingOn = bestPrice;
 
         // The same defect, through GetAwaiter().GetResult().
         return bestPrice.GetAwaiter().GetResult();
@@ -62,25 +65,34 @@ internal static class InvoiceService
 internal static class InvoiceScreen
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static decimal RefreshBalance(Task<decimal[]> entries)
+    public static decimal RefreshBalance(Task<decimal[]> entries, Task refreshed)
     {
         var balance = InvoiceService.LoadBalanceAsync(entries);
-        Screen.Blocking = true;
+
+        // Its continuation is queued to the UI thread and refers to the balance, but does not complete it.
+        _ = ShowStatusAsync(balance, refreshed);
+        Screen.BlockingOn = balance;
 
         // The UI thread hangs until the entries arrive, but nothing it would run is needed to get them.
         return balance.Result;
+    }
+
+    private static async Task ShowStatusAsync(Task<decimal> balance, Task refreshed)
+    {
+        await refreshed;
+        Console.Error.WriteLine(balance.IsCompleted ? "balance ready" : "balance pending");
     }
 }
 
 internal static class Screen
 {
-    private static volatile bool s_blocking;
+    private static Task? s_blockingOn;
 
-    /// <summary>Set by a screen once the task it is about to block on exists, so its continuation is registered.</summary>
-    public static bool Blocking
+    /// <summary>The task a screen is about to block on, set once the task exists and its continuation is registered.</summary>
+    public static Task? BlockingOn
     {
-        get => s_blocking;
-        set => s_blocking = value;
+        get => Volatile.Read(ref s_blockingOn);
+        set => Volatile.Write(ref s_blockingOn, value);
     }
 }
 
@@ -88,22 +100,27 @@ internal static class UiThread
 {
     /// <summary>
     /// Starts a UI thread that runs <paramref name="refresh"/> from its message loop and waits until it blocks. Then
-    /// queues two callbacks to its synchronization context, which it never runs, and when
-    /// <paramref name="deliverData"/> is set, completes the data the awaiting method waits for, which queues that
-    /// method's continuation behind them if it awaited on the UI thread's context.
+    /// queues two callbacks to its synchronization context, which it never runs, completes the task that tells the
+    /// screen it was refreshed, and when <paramref name="deliverData"/> is set, completes the data the awaiting method
+    /// waits for. Each completion queues the continuations awaiting on the UI thread's context behind the callbacks.
     /// </summary>
-    public static Thread Block(UiFramework framework, Func<Task<decimal[]>, decimal> refresh, bool deliverData)
+    public static Thread Block(UiFramework framework, Func<Task<decimal[]>, Task, decimal> refresh, bool deliverData)
     {
 #if WINDOWS || NETFRAMEWORK
         var data = new TaskCompletionSource<decimal[]>();
+        var refreshed = new TaskCompletionSource<bool>();
         SynchronizationContext? context = null;
-        var thread = Start(framework, installed => context = installed, () => refresh(data.Task));
-        ScenarioContext.WaitUntil(() => Screen.Blocking && Waits(thread), "the UI thread blocks");
+        var thread = Start(framework, installed => context = installed, () => refresh(data.Task, refreshed.Task));
+
+        // Task.Wait spins before it registers its waiter on the task and blocks.
+        ScenarioContext.WaitUntil(() => Screen.BlockingOn is { } task && HasSynchronousWaiter(task) && Waits(thread), "the UI thread blocks");
         context!.Post(static _ => { }, null);
         context.Post(static _ => { }, null);
+
+        // Completing a source runs its continuations here, and posting one to the context is all that takes.
+        refreshed.SetResult(true);
         if (deliverData)
         {
-            // Completing the source runs its continuations here, and posting one to the context is all that takes.
             data.SetResult([19.99m, 5.25m, 120m]);
         }
 
@@ -148,5 +165,25 @@ internal static class UiThread
     }
 
     private static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
+
+    /// <summary>
+    /// Whether Task.Wait has registered its waiter among the task's continuations. The task library does not expose
+    /// them, so they are read from its private field, which .NET and .NET Framework share.
+    /// </summary>
+    private static bool HasSynchronousWaiter(Task task)
+    {
+        object? continuation = typeof(Task).GetField("m_continuationObject", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(task);
+        if (continuation is List<object?> continuations)
+        {
+            lock (continuations)
+            {
+                return continuations.Exists(IsSynchronousWaiter);
+            }
+        }
+
+        return IsSynchronousWaiter(continuation);
+
+        static bool IsSynchronousWaiter(object? item) => item?.GetType().Name == "SetOnInvokeMres";
+    }
 #endif
 }

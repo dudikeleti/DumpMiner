@@ -176,8 +176,11 @@ public sealed class ThreadRuleTests
         ObjectPathEvidence[] chains = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>()];
         if (!corpusCase.Facts["continuationQueued"]!.GetValue<bool>())
         {
+            // The queue holds a continuation that refers to the task without completing it: the search must run and
+            // reject it, not give up.
             Assert.Equal(Severity.High, finding.Severity);
             Assert.Empty(chains);
+            Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
             return;
         }
 
@@ -216,14 +219,15 @@ public sealed class ThreadRuleTests
         Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0006" && f.Subjects.Contains(AnalysisSubject.Thread(uiThread["managedThreadId"]!.GetValue<int>())));
         Assert.Equal(Severity.High, finding.Severity);
         Assert.DoesNotContain(finding.EvidenceIds, e => report.Evidence[e] is ObjectPathEvidence);
-        Assert.Contains("does not hold the heap", finding.Message.Text, StringComparison.Ordinal);
+        Assert.Contains("was not checked, because the dump", finding.Message.Text, StringComparison.Ordinal);
     }
 
     [Theory]
     [MemberData(nameof(Cases))]
     public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
     {
-        // The deadlock search starts from these tasks; on every runtime and OS the stack must show them.
+        // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
+        // has begun. Task.Wait spins first, sleeping between spins, before it registers its waiter.
         var corpusCase = CorpusCase.Load(id);
         if (corpusCase.Problem != "sync-over-async")
         {
@@ -235,7 +239,10 @@ public sealed class ThreadRuleTests
         var stacks = new ThreadStacks(dump.Runtime, cancellationToken);
         var contexts = new SynchronizationContexts(dump.Runtime, cancellationToken);
         string blockingMethod = corpusCase.Facts["blockingMethod"]!.GetValue<string>();
-        List<ThreadActivity> blocked = [.. stacks.Activities.Where(a => a.WaitsForTask && a.Caller is { } caller && ClrMapping.MethodName(caller) == blockingMethod)];
+        List<ThreadActivity> blocked =
+        [
+            .. stacks.Activities.Where(a => a is { WaitsForTask: true, Blocking: Blocking.Wait, Caller: { } caller } && ClrMapping.MethodName(caller) == blockingMethod),
+        ];
 
         Assert.NotEmpty(blocked);
         Assert.All(blocked, activity => Assert.NotEmpty(contexts.WaitedTasks(activity) ?? []));

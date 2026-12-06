@@ -143,6 +143,20 @@ internal static class ClrMapping
     /// <summary>Whether a method is defined in the core library.</summary>
     public static bool IsCoreLibrary(ClrMethod method) => IsCoreLibrary(FileName(method.Type.Module.Name));
 
+    /// <summary>Whether <paramref name="type"/> derives from the type named <paramref name="baseType"/>, not counting itself.</summary>
+    public static bool DerivesFrom(ClrType type, string baseType)
+    {
+        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (current.Name == baseType)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The innermost frames of a stack, and how deep it is.</summary>
     public readonly record struct Stack(IReadOnlyList<Frame> Frames, int FrameCount, bool FrameCountIsLowerBound);
 }

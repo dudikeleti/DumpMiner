@@ -22,9 +22,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
-| `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
+| `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Wait()` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: the same deadlock on a WPF dispatcher thread, through `GetAwaiter().GetResult()` | live |
-| `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`: the thread hangs, but it is not a deadlock | live |
+| `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`. A continuation queued to the thread refers to that task but does not complete it: the thread hangs, but it is not a deadlock | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |

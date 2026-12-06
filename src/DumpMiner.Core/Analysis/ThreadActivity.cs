@@ -56,8 +56,8 @@ internal sealed record ThreadActivity(
     /// <summary>Most frames kept per thread for classification; the blocking call and its caller are near the top.</summary>
     public const int MaxClassifiedFrames = 128;
 
-    /// <summary>Most bytes of stack <see cref="ReadCallStack"/> reads.</summary>
-    public const ulong MaxCallStackBytes = 64 << 10;
+    // A blocking call and its caller take a few kilobytes of stack; more than this is not a stack worth scanning.
+    private const ulong MaxCallStackBytes = 64 << 10;
 
     /// <summary>Whether the thread is blocked, other than sleeping.</summary>
     public bool IsBlocked => Blocking is Blocking.Lock or Blocking.Wait or Blocking.Join || WaitsForTask;
@@ -70,7 +70,7 @@ internal sealed record ThreadActivity(
     /// <paramref name="end"/>): the stack grows down, so the calling frame ends where the frame that called it starts.
     /// False when the frames do not show both ends or the range is longer than <see cref="MaxCallStackBytes"/>.
     /// </summary>
-    public bool TryGetCallStack(out ulong start, out ulong end)
+    private bool TryGetCallStack(out ulong start, out ulong end)
     {
         start = ulong.MaxValue;
         end = 0;
@@ -149,17 +149,27 @@ internal sealed record ThreadActivity(
     /// the outermost of them that blocks says how, because it is the API the caller used: <c>Monitor.Enter</c> waits
     /// on a wait handle inside, and <c>Task.Wait</c> on an event. A task frame counts only above a frame that blocks,
     /// because a faulted task rethrows through the same frames without waiting. Frames without a method, such as
-    /// runtime transition frames, are skipped, and so is a synchronization context's <c>Wait</c>, which the runtime
-    /// calls inside the wait when the context asks for it, as WPF's does on .NET Framework.
+    /// runtime transition frames, are skipped. A synchronization context's <c>Wait</c>, which the runtime calls inside
+    /// the wait when the context asks for it, as WPF's does on .NET Framework, is skipped with the frames above it,
+    /// which are the context's own way of waiting.
     /// </summary>
     internal static (Blocking Blocking, bool WaitsForTask, int CallerIndex) Classify(ReadOnlySpan<FrameDescription> frames)
     {
         var blocking = Blocking.None;
         bool waitsForTask = false;
+        int start = 0;
         for (int i = 0; i < frames.Length; i++)
         {
+            if (frames[i].WaitsForContext)
+            {
+                start = i + 1;
+            }
+        }
+
+        for (int i = start; i < frames.Length; i++)
+        {
             FrameDescription frame = frames[i];
-            if (frame.Type is null || frame.WaitsForContext)
+            if (frame.Type is null)
             {
                 continue;
             }
@@ -213,22 +223,9 @@ internal sealed record ThreadActivity(
                 StripGenericArguments(method.Type.Name ?? "?"),
                 method.Name ?? "?",
                 ClrMapping.IsCoreLibrary(method),
-                WaitsForContext: method.Name == "Wait" && DerivesFromSynchronizationContext(method.Type),
+                WaitsForContext: method.Name == "Wait" && ClrMapping.DerivesFrom(method.Type, "System.Threading.SynchronizationContext"),
                 Parameterless: method.Name == "Wait" && method.Signature?.EndsWith("()", StringComparison.Ordinal) == true)
             : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
-
-    private static bool DerivesFromSynchronizationContext(ClrType type)
-    {
-        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
-        {
-            if (current.Name == "System.Threading.SynchronizationContext")
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private static bool IsTaskWait(string type, string method) => TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method);
 

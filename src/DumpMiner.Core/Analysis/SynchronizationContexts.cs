@@ -22,7 +22,10 @@ internal enum ContinuationSearch
     /// <summary>The thread's <c>Thread</c> object or its synchronization context was not found.</summary>
     NoContext,
 
-    /// <summary>The task the thread waits for is not on its stack.</summary>
+    /// <summary>
+    /// The stack does not show the task the thread waits for together with its waiter, as while <c>Task.Wait</c> still
+    /// spins before it registers the waiter.
+    /// </summary>
     TaskNotFound,
 
     /// <summary>The synchronization context is not one whose queue DumpMiner reads.</summary>
@@ -97,7 +100,7 @@ internal sealed class SynchronizationContexts
         HashSet<ulong> visited = [];
         foreach (QueuedCallback callback in queue.Callbacks)
         {
-            if (Resumed(callback.State, waited, visited) is { } toTask)
+            if (ResumesWork(callback.Callback) && Resumed(callback.State, waited, visited) is { } toTask)
             {
                 return new(ContinuationSearch.Found, [.. toContext, .. callback.Path(), .. toTask], contextType);
             }
@@ -113,8 +116,8 @@ internal sealed class SynchronizationContexts
 
     /// <summary>
     /// The tasks the thread waits for: incomplete tasks that its stack, from the blocking call to the end of the calling
-    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations. A task that
-    /// completes when any of several tasks does is left out, because the others can end the wait.
+    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations. A task that can
+    /// complete without the task it continues is left out (see <see cref="CanCompleteWithoutItsAntecedent"/>).
     /// </summary>
     internal HashSet<ulong>? WaitedTasks(ThreadActivity activity)
     {
@@ -145,7 +148,7 @@ internal sealed class SynchronizationContexts
         foreach (ulong value in stack)
         {
             if (heap.GetSegmentByAddress(value) is not null && heap.GetObject(value) is { IsValid: true, Type: { } type } task &&
-                IsTask(type) && !CompletesOnAny(type) &&
+                IsTask(type) && !CanCompleteWithoutItsAntecedent(task) &&
                 task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
                 HasWaiterIn(task, stack))
             {
@@ -178,7 +181,7 @@ internal sealed class SynchronizationContexts
         {
             foreach (ChainLink next in Resumes(nodes[i].Link.Object))
             {
-                if (!visited.Add(next.Object.Address))
+                if (!visited.Add(next.Object.Address) || (next.Object.Type is { } type && IsTask(type) && CanCompleteWithoutItsAntecedent(next.Object)))
                 {
                     continue;
                 }
@@ -215,14 +218,16 @@ internal sealed class SynchronizationContexts
 
         if (IsTask(type))
         {
-            if (!CompletesOnAny(type) && Reference(obj, "m_continuationObject") is { } continuation)
+            if (Reference(obj, "m_continuationObject") is { } continuation)
             {
                 yield return continuation;
             }
         }
         else if (ClrDelegates.IsDelegate(type))
         {
-            if (ClrDelegates.Target(obj) is { } target)
+            // The action that resumes an async method: its boxed state machine on .NET, a runner on .NET Framework.
+            if (ClrDelegates.Target(obj) is { Type.Name: { } name } target &&
+                (name.Contains("AsyncStateMachineBox<", StringComparison.Ordinal) || name.EndsWith("+MoveNextRunner", StringComparison.Ordinal)))
             {
                 yield return new(target, "_target");
             }
@@ -238,7 +243,7 @@ internal sealed class SynchronizationContexts
         {
             yield return builderTask;
         }
-        else if (DerivesFrom(type, "System.Threading.Tasks.TaskContinuation"))
+        else if (ClrMapping.DerivesFrom(type, "System.Threading.Tasks.TaskContinuation"))
         {
             if (Reference(obj, "m_task", "m_action") is { } next)
             {
@@ -306,8 +311,8 @@ internal sealed class SynchronizationContexts
     private static bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.Name == "System.Threading.Tasks.Task+SetOnInvokeMres";
 
     /// <summary>
-    /// The callbacks queued to a Windows Forms or WPF synchronization context, in the order they run; null for any other
-    /// context, and when the queue's fields are not the expected ones.
+    /// The callbacks queued to a Windows Forms or WPF synchronization context, in the order they were queued; null for
+    /// any other context, and when the queue's fields are not the expected ones.
     /// </summary>
     private static CallbackQueue? Queue(ClrObject context) => context.Type?.Name switch
     {
@@ -344,9 +349,10 @@ internal sealed class SynchronizationContexts
         for (int i = 0; i < Math.Min(size, MaxQueued); i++)
         {
             if (entries.GetObjectValue((head + i) % entries.Length) is { IsValid: true } entry &&
+                Reference(entry, "_method", "method") is { } method &&
                 Reference(entry, "_args", "args") is { } args && Elements(args.Object, 1)?.FirstOrDefault() is { IsValid: true } state)
             {
-                callbacks.Add(new(state, () => [control, queue, array, new(entry, null), args, new(state, null)]));
+                callbacks.Add(new(method.Object, state, () => [control, queue, array, new(entry, null), args, new(state, null)]));
             }
         }
 
@@ -369,10 +375,11 @@ internal sealed class SynchronizationContexts
         int position = 0;
         for (; item is { } current && position < MaxQueued; item = Reference(current.Object, "_sequentialNext"), position++)
         {
-            if (Reference(current.Object, "_data") is { } operation && Reference(operation.Object, "_args") is { } state)
+            if (Reference(current.Object, "_data") is { } operation && Reference(operation.Object, "_method") is { } method &&
+                Reference(operation.Object, "_args") is { } state)
             {
                 int last = position;
-                callbacks.Add(new(state.Object, () => [dispatcher, queue, .. Items(queue.Object, last), operation, state]));
+                callbacks.Add(new(method.Object, state.Object, () => [dispatcher, queue, .. Items(queue.Object, last), operation, state]));
             }
         }
 
@@ -443,27 +450,29 @@ internal sealed class SynchronizationContexts
         }
     }
 
-    private static bool IsTask(ClrType type) => type.Name == "System.Threading.Tasks.Task" || DerivesFrom(type, "System.Threading.Tasks.Task");
+    private static bool IsTask(ClrType type) => type.Name == "System.Threading.Tasks.Task" || ClrMapping.DerivesFrom(type, "System.Threading.Tasks.Task");
 
-    /// <summary>Whether the task completes when any of several tasks does, as the promises of <c>WhenAny</c> and <c>WaitAny</c> do.</summary>
-    private static bool CompletesOnAny(ClrType type) =>
-        type.Name is { } name && (name.Contains("WhenAny", StringComparison.Ordinal) || name.Contains("CompleteOnInvokePromise", StringComparison.Ordinal));
+    /// <summary>
+    /// Whether a callback that the task library posts runs the state: the continuation of an <c>await</c>, or a task
+    /// scheduled on the context. Any other callback, such as one an application posts, may or may not complete a task.
+    /// </summary>
+    private static bool ResumesWork(ClrObject callback) =>
+        ClrDelegates.Target(callback)?.Type?.Name is "System.Threading.Tasks.SynchronizationContextAwaitTaskContinuation+<>c"
+            or "System.Threading.Tasks.SynchronizationContextTaskScheduler+<>c";
 
-    private static bool DerivesFrom(ClrType type, string baseType)
-    {
-        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
-        {
-            if (current.Name == baseType)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether a task can complete without the task whose continuation it is: the promises of <c>WhenAny</c> and
+    /// <c>WaitAny</c>, which any of several tasks completes, the promise of <c>WaitAsync</c>, which a timeout or a
+    /// token ends, and a continuation that a cancellation token can cancel.
+    /// </summary>
+    private static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
+        task.Type?.Name is { } name &&
+        (name.Contains("WhenAny", StringComparison.Ordinal) || name.Contains("CompleteOnInvokePromise", StringComparison.Ordinal) ||
+            name.Contains("+CancellationPromise<", StringComparison.Ordinal) ||
+            (Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_cancellationRegistration") is not null));
 
     private sealed record CallbackQueue(List<QueuedCallback> Callbacks, bool Complete);
 
-    /// <summary>A queued callback's state, and the references from the context to it.</summary>
-    private readonly record struct QueuedCallback(ClrObject State, Func<IEnumerable<ChainLink>> Path);
+    /// <summary>A queued callback, its state, and the references from the context to the state.</summary>
+    private readonly record struct QueuedCallback(ClrObject Callback, ClrObject State, Func<IEnumerable<ChainLink>> Path);
 }

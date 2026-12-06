@@ -29,18 +29,7 @@ internal static class ClrDelegates
             (type.GetFieldByName(list), type.GetFieldByName(count)) is ({ } listField, { } countField) ? new DelegateLayout(listField, countField) : null;
     }
 
-    public static bool IsDelegate(ClrType type)
-    {
-        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
-        {
-            if (current.Name is "System.MulticastDelegate")
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool IsDelegate(ClrType type) => ClrMapping.DerivesFrom(type, "System.MulticastDelegate");
 
     /// <summary>How many methods the delegate calls; 1 for a delegate that is not multicast.</summary>
     public static long InvocationCount(ClrObject @delegate, DelegateLayout layout) => List(@delegate, layout) is { } list ? list.Count : 1;

@@ -161,14 +161,20 @@ public sealed class ThreadActivityTests
     public void Generic_arguments_are_removed_from_type_names(string name, string expected) =>
         Assert.Equal(expected, ThreadActivity.StripGenericArguments(name));
 
-    [Fact]
-    public void A_wait_that_the_runtime_hands_to_the_synchronization_context_is_still_a_task_wait()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_wait_that_the_runtime_hands_to_the_synchronization_context_is_still_a_task_wait(bool processingDisabled)
     {
-        // WPF's context asks the runtime to call its Wait inside every wait of its thread, on .NET Framework.
+        // WPF's context asks the runtime to call its Wait inside every wait of its thread, on .NET Framework. While the
+        // dispatcher's processing is disabled, that Wait calls the native wait itself instead of the base class.
+        FrameDescription contextWait = processingDisabled
+            ? App("MS.Win32.UnsafeNativeMethods", "WaitForMultipleObjectsEx")
+            : Core("System.Threading.SynchronizationContext", "WaitHelper");
         var result = ThreadActivity.Classify(
         [
             Transition,
-            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            contextWait,
             new("System.Windows.Threading.DispatcherSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true),
             Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
             Transition,
