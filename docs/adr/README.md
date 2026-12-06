@@ -21,6 +21,7 @@ supersedes it and links back.
 | [0012](0012-analysis-report-contract.md) | The analysis report is a versioned JSON contract | Accepted |
 | [0013](0013-download-dacs-into-a-verified-cache.md) | Download DACs from symbol servers into a verified cache | Accepted |
 | [0014](0014-rule-out-only-what-the-dump-holds.md) | A rule rules out a problem only when the dump holds what it reads | Accepted |
+| [0015](0015-contract-1-0.md) | Version 1.0 of the JSON contract, and how it may change | Proposed |
 
 ## Format
 
