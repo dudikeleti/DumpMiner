@@ -457,7 +457,7 @@
               },
               {
                 "const": "heap-contents-partial",
-                "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written, which macOS dumps leave out."
+                "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
               },
               {
                 "type": "null"
