@@ -39,6 +39,7 @@ public sealed class MarkdownRetainedWriterTests
         Assert.Contains($"| 80.0 MiB | static field {Cache} |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 3.0 MiB | strong handle to Shop.Session |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 2.0 MiB | stack of thread 7 |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 1.0 MiB | thread-static field Shop.Printer.t\\_pages |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -46,7 +47,7 @@ public sealed class MarkdownRetainedWriterTests
     {
         string markdown = Write(Measured(truncated: true));
 
-        Assert.Contains("The largest 3 of the 40 roots that retain at least 1.0 MiB.", markdown, StringComparison.Ordinal);
+        Assert.Contains("The largest 4 of the 40 roots that retain at least 1.0 MiB.", markdown, StringComparison.Ordinal);
         Assert.Contains("The largest 3 of the 12 owners that retain at least 1.0 MiB.", markdown, StringComparison.Ordinal);
         Assert.Contains("Measured in 1235 ms.", markdown, StringComparison.Ordinal);
     }
@@ -71,12 +72,13 @@ public sealed class MarkdownRetainedWriterTests
     {
         Heap = new RetainedHeap(1_000, 90 << 20, 40, 1 << 20),
         Roots = new RetainedRoots(
-            truncated ? 40 : 3,
+            truncated ? 40 : 4,
             truncated,
             [
                 new RetainedRoot(RootKind.StaticField, Cache, 80 << 20),
                 new RetainedRoot(RootKind.Handle, "strong handle to Shop.Session", 3 << 20),
                 new RetainedRoot(RootKind.Stack, "stack of thread 7", 2 << 20),
+                new RetainedRoot(RootKind.ThreadStatic, "Shop.Printer.t_pages", 1 << 20),
             ]),
         Owners = new RetainedOwners(OwnerSignature.Version, truncated ? 12 : 3, truncated, [List, Items, Orphan]),
     };

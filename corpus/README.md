@@ -36,6 +36,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
+| `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |

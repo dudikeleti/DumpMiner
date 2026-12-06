@@ -12,9 +12,9 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// The live objects of the managed heap, found once per analysis and shared by every heap rule. Objects are followed
-/// from static fields, strong GC handles and the finalization queue, then from every register and stack word of a
-/// thread that holds the address of an object. For each live object it records whether more than one reference
-/// points to it, which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
+/// from static and thread-static fields, strong GC handles and the finalization queue, then from every register and
+/// stack word of a thread that holds the address of an object. For each live object it records whether more than one
+/// reference points to it, which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
 /// </summary>
 internal sealed class HeapGraph
 {
@@ -55,11 +55,13 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly List<ClrThread> _unscannedThreads = [];
     private readonly Dictionary<ulong, Shape> _shapes = [];
+    private readonly List<ClrType> _instantiations = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly Dictionary<ulong, TypeTally>? _census;
     private readonly CancellationToken _cancellationToken;
+    private ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
     private long _steps;
@@ -76,7 +78,8 @@ internal sealed class HeapGraph
         _cancellationToken = cancellationToken;
         _marks = new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
 
-        List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, cancellationToken)];
+        _threadStatics = new ThreadStaticDefinitions([], []);
+        List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
         _staticSlots = [.. statics.Select(static s => s.Slot).Order()];
         Stack<MarkFrame> pending = new();
         foreach (HeapRoot root in statics.Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
@@ -86,6 +89,7 @@ internal sealed class HeapGraph
         }
 
         AddStackRoots(runtime, pending);
+        AddInstantiationThreadStaticRoots(runtime, pending);
     }
 
     /// <summary>Bytes of the live objects.</summary>
@@ -107,8 +111,9 @@ internal sealed class HeapGraph
     internal int ExitedThreads { get; private set; }
 
     /// <summary>
-    /// The roots objects were first reached from, in order: static fields, strong GC handles, the finalization queue,
-    /// then thread stacks. Each live object belongs to the first root that reached it.
+    /// The roots objects were first reached from, in order: static fields, thread-static fields, strong GC handles, the
+    /// finalization queue, thread stacks, then the thread-static fields of generic types' instantiations. Each live
+    /// object belongs to the first root that reached it.
     /// </summary>
     internal IReadOnlyList<HeapRoot> Roots => _roots;
 
@@ -378,8 +383,13 @@ internal sealed class HeapGraph
         _ => name,
     };
 
-    private static IEnumerable<(HeapRoot Root, ulong Slot)> StaticRoots(ClrRuntime runtime, CancellationToken cancellationToken)
+    // Static fields, then [ThreadStatic] fields. ClrMD lists no root for the value a thread holds in a [ThreadStatic]
+    // field, which keeps it alive while the thread runs, so each such value is a root of its own. A module lists one
+    // type per definition, so the thread-static fields of a generic type are only recorded here, for its instantiations.
+    private static IEnumerable<(HeapRoot Root, ulong Slot)> StaticRoots(ClrRuntime runtime, ThreadStaticDefinitions threadStatics, CancellationToken cancellationToken)
     {
+        List<(string Name, ClrThreadStaticField Field)> threadStaticFields = [];
+        bool firstDomain = true;
         foreach (ClrAppDomain domain in runtime.AppDomains)
         {
             foreach (ClrModule module in runtime.EnumerateModules())
@@ -394,10 +404,66 @@ internal sealed class HeapGraph
                             yield return (new HeapRoot(RootKind.StaticField, $"{type.Name}.{FieldName(field.Name)}", value.Address), field.GetAddress(domain));
                         }
                     }
+
+                    if (firstDomain && type.ThreadStaticFields.Any(static f => f.IsObjectReference))
+                    {
+                        threadStatics.Types.Add(type.MethodTable);
+                        threadStatics.Definitions.Add((module.Address, type.MetadataToken));
+                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => ($"{type.Name}.{FieldName(f.Name)}", f)));
+                    }
+                }
+            }
+
+            firstDomain = false;
+        }
+
+        foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach ((string name, ClrThreadStaticField field) in threadStaticFields)
+            {
+                if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value)
+                {
+                    yield return (new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread));
                 }
             }
         }
     }
+
+    // The instantiations of generic types with thread-static fields are found among the types of the live objects, so
+    // their values are roots after all the others. A thread keeps its values in an array on the heap. Before .NET 9 a GC
+    // handle holds that array, so marking has followed the slot already. From .NET 9 on no root the dump lists reaches
+    // it, so the slot is a root of its own, also of a value something else reached. An instantiation with no live
+    // object is missed.
+    private void AddInstantiationThreadStaticRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
+    {
+        ClrThread[] threads = [.. runtime.Threads.Where(static t => t.IsAlive)];
+        for (int i = 0; i < _instantiations.Count; i++)
+        {
+            ClrType type = _instantiations[i];
+            foreach (ClrThreadStaticField field in type.ThreadStaticFields.Where(static f => f.IsObjectReference))
+            {
+                foreach (ClrThread thread in threads)
+                {
+                    ThrowIfCancellationDue();
+                    if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value && !InReachedObject(field.GetAddress(thread)))
+                    {
+                        var root = new HeapRoot(RootKind.ThreadStatic, $"{type.Name}.{FieldName(field.Name)}", value.Address);
+                        _rootReferences.Add(root);
+                        Mark(root, pending);
+                    }
+                }
+            }
+        }
+
+        _threadStatics = null;
+    }
+
+    private bool InReachedObject(ulong address) =>
+        _heap.GetSegmentByAddress(address) is not null &&
+        _heap.FindPreviousObjectOnSegment(address + 1) is { IsValid: true } start &&
+        _marks.IsReached(start.Address) &&
+        start.Address + start.Size > address;
 
     private static IEnumerable<HeapRoot> HandleRoots(ClrRuntime runtime) =>
         runtime.EnumerateHandles()
@@ -811,6 +877,11 @@ internal sealed class HeapGraph
             bool referenceArray = type is { IsArray: true, ElementType: ClrElementType.SZArray, ComponentType.IsObjectReference: true };
             shape = new Shape(ClrDelegates.Layout(type), ClrCollections.Layout(type), referenceArray);
             _shapes.Add(type.MethodTable, shape);
+            if (_threadStatics is { } threadStatics && type.Module is { } module
+                && threadStatics.Definitions.Contains((module.Address, type.MetadataToken)) && !threadStatics.Types.Contains(type.MethodTable))
+            {
+                _instantiations.Add(type);
+            }
         }
 
         _lastType = type;
@@ -834,6 +905,9 @@ internal sealed class HeapGraph
     }
 
     private readonly record struct Shape(DelegateLayout? Delegate, CollectionLayout? Collection, bool ReferenceArray);
+
+    /// <summary>The types a module lists that have thread-static reference fields, by method table and by definition.</summary>
+    private sealed record ThreadStaticDefinitions(HashSet<ulong> Types, HashSet<(ulong Module, int Token)> Definitions);
 
     /// <summary>Offsets of the stack base and limit the runtime caches in its native thread object.</summary>
     private readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);
@@ -859,8 +933,12 @@ internal interface IChildVisitor
     void Visit(scoped ReadOnlySpan<ulong> children);
 }
 
-/// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static field.</summary>
-internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object);
+/// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static or thread-static field.</summary>
+internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object)
+{
+    /// <summary>Whether the root is a static or thread-static field, whose name is the field's ID.</summary>
+    public bool IsField => Kind is RootKind.StaticField or RootKind.ThreadStatic;
+}
 
 /// <summary>
 /// A multicast delegate with many targets, such as the backing field of a busy event. <c>Root</c> and

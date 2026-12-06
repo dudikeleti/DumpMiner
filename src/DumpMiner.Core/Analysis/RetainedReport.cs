@@ -51,12 +51,13 @@ public sealed record RetainedReport
 /// <param name="MinBytes">Fewest bytes for an item to be listed: retained bytes for a root or an owner, freed bytes for a type.</param>
 public sealed record RetainedThresholds(int Top, long MinBytes);
 
-/// <summary>The live objects of a heap: those that a static field, a GC handle, a thread's stack or the finalization queue keeps alive.</summary>
+/// <summary>The live objects of a heap: those that a static or thread-static field, a GC handle, a thread's stack or the finalization queue keeps alive.</summary>
 /// <param name="LiveObjects">Number of live objects.</param>
 /// <param name="LiveBytes">Bytes of the live objects.</param>
 /// <param name="RootCount">
-/// Number of roots: each static field (per application domain) and each GC handle is a root, and so is each thread's
-/// stack and the finalization queue. Handles of the same kind to the same object count once.
+/// Number of roots: each static field (per application domain), each thread's value of a thread-static field and each GC
+/// handle is a root, and so is each thread's stack and the finalization queue. Handles of the same kind to the same object
+/// count once.
 /// </param>
 /// <param name="SharedBytes">Bytes that several roots keep alive and no single root does.</param>
 public sealed record RetainedHeap(long LiveObjects, long LiveBytes, int RootCount, long SharedBytes);
@@ -70,9 +71,9 @@ public sealed record RetainedRoots(int Total, bool Truncated, IReadOnlyList<Reta
 /// <summary>A root and the bytes that it alone keeps alive.</summary>
 /// <param name="Kind">The kind of root.</param>
 /// <param name="Name">
-/// <c>Namespace.Type.Field</c> for a static field, the handle's kind and target type for a GC handle, the thread for a
-/// stack. Not unique: a static field of each application domain, and handles of the same kind to objects of the same
-/// type, share a name.
+/// <c>Namespace.Type.Field</c> for a static or thread-static field, the handle's kind and target type for a GC handle,
+/// the thread for a stack. Not unique: a static field of each application domain, a thread-static field's value on each
+/// thread, and handles of the same kind to objects of the same type, share a name.
 /// </param>
 /// <param name="RetainedBytes">Bytes that would be freed if this root no longer referenced anything.</param>
 public sealed record RetainedRoot(RootKind Kind, string Name, long RetainedBytes);

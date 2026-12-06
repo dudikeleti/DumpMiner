@@ -553,6 +553,10 @@
                       {
                         "const": "multiple",
                         "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                      },
+                      {
+                        "const": "thread-static",
+                        "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
                       }
                     ],
                     "x-dumpminer-open": true

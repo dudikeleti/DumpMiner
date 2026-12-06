@@ -7,7 +7,8 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// The live heap of a <see cref="HeapGraph"/> as a graph of integer nodes. Node 0 is a virtual root with an edge to
-/// every root; each root (a static field, a GC handle, a thread's stack, the finalization queue) is a node with an
+/// every root; each root (a static field, a thread's value of a thread-static field, a GC handle, a thread's stack, the
+/// finalization queue) is a node with an
 /// edge to every object it references; then every live object, in address order, with an edge to every live object
 /// it references. The edges are the ones the marking followed, so the graph reaches exactly the live objects. Its
 /// arrays are memory-mapped when large (<see cref="LargeArray{T}"/>); dispose it to release them.
@@ -88,8 +89,8 @@ internal sealed class ReferenceGraph : IDisposable
         ObjectMarks marks = heap.Marks;
         marks.BuildIndex();
 
-        // Each static field and GC handle is a root of its own; a thread's stack and the finalization queue are one
-        // root each, however many objects they reference.
+        // Each static field, thread-static value and GC handle is a root of its own; a thread's stack and the
+        // finalization queue are one root each, however many objects they reference.
         Dictionary<(RootKind Kind, string Name, ulong Object), int> rootNodes = [];
         List<GraphRoot> roots = [];
         List<(int Root, int Object)> rootEdges = [];
@@ -314,6 +315,6 @@ internal sealed class ReferenceGraph : IDisposable
 
 /// <summary>A root node of a <see cref="ReferenceGraph"/>.</summary>
 /// <param name="Kind">What kind of root it is.</param>
-/// <param name="Name"><c>Namespace.Type.Field</c> for a static field, as <see cref="HeapRoot.Name"/> otherwise.</param>
-/// <param name="Object">The object a static field or GC handle references; 0 for a stack and the finalization queue.</param>
+/// <param name="Name"><c>Namespace.Type.Field</c> for a static or thread-static field, as <see cref="HeapRoot.Name"/> otherwise.</param>
+/// <param name="Object">The object a field or GC handle references; 0 for a stack and the finalization queue.</param>
 internal sealed record GraphRoot(RootKind Kind, string Name, ulong Object);

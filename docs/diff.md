@@ -16,9 +16,9 @@ Give the dumps oldest first. Each one needs the managed heap: take them with
 
 ## What counts
 
-Only live objects count: objects reachable from static fields, strong GC handles,
-the finalization queue and thread stacks, found the same way the heap rules find
-them. Garbage that the collector has not freed yet is not growth, however much of
+Only live objects count: objects reachable from static and thread-static fields,
+strong GC handles, the finalization queue and thread stacks, found the same way
+the heap rules find them. Garbage that the collector has not freed yet is not growth, however much of
 it there is, so a process that allocates a lot between dumps but keeps nothing
 shows no growth.
 

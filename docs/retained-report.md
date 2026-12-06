@@ -53,7 +53,8 @@ dominator tree is grouped by path:
 An owner's `retainedBytes` are its own objects' bytes (`shallowBytes`) plus those
 of the owners below it. Owners from different threads' stacks that hold the same
 types are one owner, whose root has no name. Roots group by their name as a
-signature reads it, so a static field of each application domain is one owner.
+signature reads it, so a static field of each application domain is one owner,
+and so are the values of a `thread-static` field on every thread.
 
 `steps[].field` is the field through which the previous step's object references
 the step's first object; it is informational and can differ between dumps.
@@ -86,7 +87,7 @@ computed the same way.
 | `reasonCode` | Why the heap was not measured: `no-runtime` or `heap-not-in-dump` (a dump without the whole heap, such as a minidump, or one written during a garbage collection). Null when it was. |
 | `thresholds` | `top` (most roots and owners listed, 0 for all) and `minBytes`. |
 | `heap` | `liveObjects`, `liveBytes`, `rootCount` and `sharedBytes`; null when the heap was not measured. Handles of the same kind to the same object count as one root. |
-| `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, and handles of the same kind to objects of the same type, share one. |
+| `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, a `thread-static` field's value on each thread, and handles of the same kind to objects of the same type, share one. |
 | `owners` | `signatureVersion`, and the owners that retain at least `minBytes`, largest first, then by signature: `signature`, `parent` (the signature one step up, or null), `root` {`kind`, `name`}, `steps` [{`type`, `field`}], `retainedBytes`, `shallowBytes`, `objectCount`. A parent comes before its children. When the list is truncated, an owner's parent may be missing from it. |
 | `timing` | `graphMs` (heap walk and reference graph), `dominatorsMs` (dominators, retained sizes and owners), `totalMs`, in milliseconds; `graphMs` and `dominatorsMs` are null when the heap was not measured. Not deterministic. |
 

@@ -289,7 +289,8 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
                               Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)),
         SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
-                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null),
+                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null ||
+                              t.ThreadStaticFields.Any(f => f.Name == field)),
         _ => false,
     };
 
@@ -337,6 +338,14 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         return Heap.EnumerateSyncBlocks()
             .Where(s => s.IsMonitorHeld && threadIds.ContainsKey(s.HoldingThreadAddress))
             .ToDictionary(s => s.Object, s => threadIds[s.HoldingThreadAddress]);
+    }
+
+    /// <summary>The <c>[ThreadStatic]</c> field named <c>Namespace.Type.Field</c>.</summary>
+    public ClrThreadStaticField ThreadStaticField(string fieldId)
+    {
+        var (type, member) = SplitMember(fieldId);
+        ClrType clrType = Type(type) ?? throw new InvalidOperationException($"Type {type} is not in the dump.");
+        return clrType.ThreadStaticFields.SingleOrDefault(f => f.Name == member) ?? throw new InvalidOperationException($"{type} has no thread-static field {member}.");
     }
 
     private ClrStaticField StaticField(string fieldId)
