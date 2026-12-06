@@ -52,7 +52,7 @@ public sealed class RuleContext
     /// The runtime's record of the exception each thread is dispatching, by thread address; null before .NET 11, whose
     /// runtime does not publish it. Read on first use.
     /// </summary>
-    internal IReadOnlyDictionary<ulong, RuntimeException>? RuntimeExceptions => _state.RuntimeExceptions;
+    internal IReadOnlyDictionary<ulong, DispatchedException>? Dispatched => _state.Dispatched;
 
     /// <summary>The exception a live thread is throwing; the same instance for every rule, so it has one evidence ID.</summary>
     internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);

@@ -279,7 +279,8 @@ public sealed record CrashEvidence : Evidence
 
     /// <summary>
     /// Whether the runtime marked the thread's exception unhandled, which it does when dispatch finds no handler;
-    /// null when the runtime does not publish the mark (before .NET 11) or the thread is not dispatching an exception.
+    /// null when the runtime does not publish the mark (before .NET 11), or the dump does not show the thread dispatching
+    /// an exception.
     /// </summary>
     public bool? Unhandled { get; init; }
 }

@@ -48,15 +48,17 @@ internal sealed class UnhandledExceptionRule : IRule
             return FromStacks(context, cancellationToken);
         }
 
+        ClrThread? thread = context.Runtime.Threads.FirstOrDefault(t => t.IsAlive && t.OSThreadId == crash.OSThreadId);
+        DispatchedException? dispatched = thread is not null && context.Dispatched?.TryGetValue(thread.Address, out var state) == true ? state : null;
         string crashId = context.AddEvidence(new CrashEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{Describe(crash)} on OS thread {crash.OSThreadId}"),
             OSThreadId = crash.OSThreadId,
             Signal = crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
-            ExceptionCode = crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash) : null,
+            ExceptionCode = crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash.Code) : null,
+            Unhandled = dispatched?.Unhandled,
         });
-        if (context.Runtime.Threads.FirstOrDefault(t => t.IsAlive && t.OSThreadId == crash.OSThreadId) is not { } thread ||
-            context.ExceptionOf(thread) is not { } exception)
+        if (thread is null || context.ExceptionOf(thread) is not { } exception)
         {
             return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on OS thread {crash.OSThreadId}, which was not throwing a managed exception."))
             {
@@ -64,7 +66,7 @@ internal sealed class UnhandledExceptionRule : IRule
             };
         }
 
-        if (NotMarkedUnhandled(context, thread))
+        if (dispatched is { Unhandled: false })
         {
             return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on OS thread {crash.OSThreadId}, but the runtime had not marked its {exception.Exception.Type} unhandled."))
             {
@@ -76,14 +78,11 @@ internal sealed class UnhandledExceptionRule : IRule
         return new Detected([Report(context, thread, exception, confidence, crashId)]);
     }
 
-    /// <summary>
-    /// The threads whose exception the runtime marked unhandled. The mark is the runtime's own record that dispatch found
-    /// no handler, made before any crash dump is written, so it decides on every OS and whatever wrote the dump.
-    /// </summary>
+    /// <summary>The threads whose exception the runtime marked unhandled (see <see cref="ExceptionTracker"/>).</summary>
     private static List<Finding> MarkedUnhandled(RuleContext context, CrashRecord crash, CancellationToken cancellationToken)
     {
         List<Finding> findings = [];
-        if (context.RuntimeExceptions is not { } exceptions)
+        if (context.Dispatched is not { } exceptions)
         {
             return findings;
         }
@@ -92,7 +91,7 @@ internal sealed class UnhandledExceptionRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClrThread thread = activity.Thread;
-            if (!exceptions.TryGetValue(thread.Address, out RuntimeException state) || !state.Unhandled || context.ExceptionOf(thread) is not { } exception)
+            if (!exceptions.TryGetValue(thread.Address, out DispatchedException state) || !state.Unhandled || context.ExceptionOf(thread) is not { } exception)
             {
                 continue;
             }
@@ -105,8 +104,8 @@ internal sealed class UnhandledExceptionRule : IRule
                     : string.Create(CultureInfo.InvariantCulture, $"The runtime marked the exception on OS thread {thread.OSThreadId} unhandled"),
                 OSThreadId = thread.OSThreadId,
                 Signal = recorded && crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
-                ExceptionCode = recorded && crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash)
-                    : state.ExceptionCode != 0 ? Hex(state.ExceptionCode) : null,
+                ExceptionCode = recorded && crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash.Code)
+                    : state.Code != 0 ? ExceptionCode(state.Code) : null,
                 Unhandled = true,
             });
             findings.Add(Report(context, thread, exception, Confidence.High, crashId));
@@ -115,9 +114,9 @@ internal sealed class UnhandledExceptionRule : IRule
         return findings;
     }
 
-    /// <summary>Whether the runtime publishes its exception marks and has not marked the thread's exception unhandled.</summary>
-    private static bool NotMarkedUnhandled(RuleContext context, ClrThread thread) =>
-        context.RuntimeExceptions?.TryGetValue(thread.Address, out RuntimeException state) == true && !state.Unhandled;
+    /// <summary>Whether the thread's exception may be unhandled: the runtime marked it, or the runtime's record of it is unknown.</summary>
+    private static bool MayBeUnhandled(RuleContext context, ClrThread thread) =>
+        context.Dispatched?.TryGetValue(thread.Address, out DispatchedException state) != true || state.Unhandled;
 
     /// <summary>Without a crash record, a thread whose innermost frame is the throw of its exception is the likely crash.</summary>
     private static RuleResult FromStacks(RuleContext context, CancellationToken cancellationToken)
@@ -126,7 +125,7 @@ internal sealed class UnhandledExceptionRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsAtThrow(activity) && !NotMarkedUnhandled(context, activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
+            if (IsAtThrow(activity) && MayBeUnhandled(context, activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
             {
                 findings.Add(Report(context, activity.Thread, exception, Confidence.Medium, crashId: null));
             }
@@ -190,9 +189,7 @@ internal sealed class UnhandledExceptionRule : IRule
 
     private static string Describe(CrashRecord crash) => crash.Kind == CrashRecordKind.Signal
         ? string.Create(CultureInfo.InvariantCulture, $"signal {crash.Code}")
-        : $"exception {ExceptionCode(crash)}";
+        : $"exception {ExceptionCode(crash.Code)}";
 
-    private static string ExceptionCode(CrashRecord crash) => Hex(crash.Code);
-
-    private static string Hex(uint code) => string.Create(CultureInfo.InvariantCulture, $"0x{code:x8}");
+    private static string ExceptionCode(uint code) => string.Create(CultureInfo.InvariantCulture, $"0x{code:x8}");
 }

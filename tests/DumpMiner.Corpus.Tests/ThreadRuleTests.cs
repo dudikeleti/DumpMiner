@@ -153,11 +153,9 @@ public sealed class ThreadRuleTests
     [MemberData(nameof(Cases))]
     public void The_runtime_marks_only_the_exception_of_a_crash_unhandled(string id)
     {
-        // From .NET 11 the runtime publishes the mark, so a crash is diagnosed with high confidence on every OS,
-        // whatever the dump records about the crash.
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
-        IReadOnlyDictionary<ulong, RuntimeException>? exceptions = ExceptionTracker.TryRead(dump.Runtime);
+        IReadOnlyDictionary<ulong, DispatchedException>? exceptions = ExceptionTracker.TryRead(dump.Runtime);
         if (corpusCase.IsNetFramework || corpusCase.RuntimeMajorVersion < 11)
         {
             Assert.Null(exceptions);
@@ -169,10 +167,18 @@ public sealed class ThreadRuleTests
         Assert.Equal(crash ? 1 : 0, exceptions.Values.Count(e => e.Unhandled));
         if (crash)
         {
+            DispatchedException marked = exceptions.Values.Single(e => e.Unhandled);
             AnalysisReport report = Analyze(corpusCase);
             Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0002");
             Assert.Equal(Confidence.High, finding.Confidence);
-            Assert.Contains(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CrashEvidence>(), c => c.Unhandled == true);
+            List<Evidence> cited = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            CrashEvidence crashEvidence = Assert.Single(cited.OfType<CrashEvidence>());
+            Assert.True(crashEvidence.Unhandled);
+
+            // A null dereference raises an access violation; a throw statement raises the runtime's managed exception code.
+            bool nullDereference = corpusCase.Facts["exceptionType"]!.GetValue<string>() == "System.NullReferenceException";
+            Assert.Equal(nullDereference ? "0xc0000005" : "0xe0434352", crashEvidence.ExceptionCode);
+            Assert.Equal(Hex.Address(marked.Object), Assert.Single(cited.OfType<ExceptionEvidence>()).Exception.Address);
         }
     }
 
