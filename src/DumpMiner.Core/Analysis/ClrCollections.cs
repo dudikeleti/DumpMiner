@@ -40,6 +40,28 @@ internal static class ClrCollections
 {
     private const string Generic = "System.Collections.Generic.";
 
+    /// <summary>The objects in a one-dimensional array of references, up to <paramref name="max"/>; null for any other object.</summary>
+    public static IEnumerable<ClrObject>? Elements(ClrObject obj, int max)
+    {
+        if (!obj.IsArray || obj.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
+        {
+            return null;
+        }
+
+        return Read(array, Math.Clamp(array.Length, 0, max));
+
+        static IEnumerable<ClrObject> Read(ClrArray array, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (array.GetObjectValue(i) is { IsValid: true } element)
+                {
+                    yield return element;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// The layout of a recognized collection type; null for other types and for field names this version does not
     /// know, such as those of .NET Framework's dictionary.

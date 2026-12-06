@@ -124,6 +124,9 @@ internal sealed class HeapGraph
     /// </summary>
     internal bool HasSingleReferrer(ulong address) => _marks.IsSingle(address);
 
+    /// <summary>True when the object is live: a root references it, directly or through other live objects.</summary>
+    internal bool IsLive(ulong address) => _marks.IsReached(address);
+
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
 
