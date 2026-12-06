@@ -179,7 +179,7 @@ is `null` for the other outcomes:
 | `cost-limit` | The rule's cost is above the limit the caller set. |
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
-| `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
+| `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
 
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
