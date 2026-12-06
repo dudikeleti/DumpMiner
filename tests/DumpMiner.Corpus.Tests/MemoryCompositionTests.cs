@@ -1,0 +1,201 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Memory;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>
+/// Measures the memory of every corpus dump and checks it against the counters the operating system reported for the
+/// scenario process when it was dumped, and DM0200 against the labels.
+/// </summary>
+public sealed class MemoryCompositionTests
+{
+    /// <summary>How far the committed total may be from what the operating system reported, in percent.</summary>
+    private const double TolerancePercent = 5;
+
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    public static TheoryData<string> Variants => CorpusCase.VariantIds();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Categories_add_up_to_the_committed_total(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+
+        MemoryReport report = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report;
+
+        Assert.Equal((AnalysisStatus.Complete, null), (report.Status, report.ReasonCode));
+        ulong committed = Assert.NotNull(report.Totals.CommittedBytes);
+        Assert.True(report.Totals.PrivateBytes <= committed);
+        Assert.Equal(committed, Sum(report.Categories));
+        Assert.All(Flatten(report.Categories).Where(static c => c.Children.Count > 0), c => Assert.Equal(c.Bytes, Sum(c.Children)));
+        Assert.All(Flatten(report.Categories), c => Assert.NotNull(c.Bytes));
+
+        // The stack of every managed thread whose OS thread is in the dump is claimed.
+        Assert.True(Category(report, MemoryCategory.Stacks).Count >= ManagedThreadsInDump(corpusCase), $"{Category(report, MemoryCategory.Stacks).Count} stacks");
+        Assert.True(Category(report, MemoryCategory.ManagedImages).Count > 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_committed_total_matches_what_the_operating_system_reported(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        JsonNode? memory = corpusCase.Labels["dump"]!["processMemory"];
+        Assert.SkipWhen(memory is null, "The dump was written by the crashing process, which no counters were read for.");
+
+        MemoryReport report = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report;
+
+        // The process can change while it is dumped, so a total must lie within the counter read before and after. The
+        // generator leaves out a reading it could not complete.
+        (ulong Low, ulong High) Counter(string name)
+        {
+            ulong[] readings = [.. new[] { memory?["before"]?[name], memory?["after"]?[name] }.OfType<JsonNode>().Select(static n => n.GetValue<ulong>())];
+            Assert.SkipWhen(readings.Length == 0, $"The generator did not record {name}.");
+            return (readings.Min(), readings.Max());
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            // Every accessible mapping, as /proc/<pid>/maps lists them.
+            AssertWithin(report.Totals.CommittedBytes, Counter("mappedAccessibleBytes"), "mappedAccessibleBytes");
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            // The regions VirtualQueryEx walks. Task Manager's commit size (private bytes) also counts the copy-on-write
+            // pages of images, which are not private regions, so it is larger.
+            AssertWithin(report.Totals.CommittedBytes, Counter("committedBytes"), "committedBytes");
+            AssertWithin(report.Totals.PrivateBytes, Counter("committedPrivateBytes"), "committedPrivateBytes");
+            if (report.ProcessCounters?.PrivateBytes is { } recorded)
+            {
+                AssertWithin(recorded, Counter("privateBytes"), "privateBytes");
+            }
+        }
+        else
+        {
+            // A core holds every private writable region, but of the executable memory the runtime maps twice only the
+            // code the runtime reports, so the private total lies between the private writable regions alone and
+            // those with the aliased ones.
+            (ulong low, ulong high) = Counter("privateWritableBytes");
+            AssertWithin(report.Totals.PrivateBytes, (low, high + Counter("aliasedWritableBytes").High), "privateWritableBytes, up to it plus aliasedWritableBytes,");
+        }
+    }
+
+    private static void AssertWithin(ulong? measured, (ulong Low, ulong High) reported, string counter)
+    {
+        Assert.NotNull(measured);
+        Assert.True(
+            measured >= reported.Low * (1 - (TolerancePercent / 100)) && measured <= reported.High * (1 + (TolerancePercent / 100)),
+            string.Create(CultureInfo.InvariantCulture, $"measured {measured:N0}, the system reported {counter} {reported.Low:N0} to {reported.High:N0}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void A_minidump_says_what_it_lacks(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+
+        MemoryReport report = Measure(variant.Path, corpusCase.OpenOptions).Report;
+
+        Assert.Equal(AnalysisStatus.Partial, report.Status);
+        Assert.Contains(report.ReasonCode, (OutcomeReason?[])[OutcomeReason.MemoryMapNotInDump, OutcomeReason.MemoryNotInDump]);
+        Assert.NotNull(report.Note);
+        Assert.Null(report.Totals.CommittedBytes);
+        Assert.Null(Category(report, MemoryCategory.NativeUnclaimed).Bytes);
+
+        // The GC's own records still give the generations.
+        Assert.NotNull(Category(report, MemoryCategory.Gen0).Bytes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void DM0200_reports_only_labelled_native_memory(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+
+        var report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0200" } },
+            TestContext.Current.CancellationToken);
+
+        RuleRun run = Assert.Single(report.Rules);
+        bool labelled = corpusCase.Expected.Any(static f => f.Problem == "native-memory");
+        Assert.Equal(labelled ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
+        Assert.Equal(labelled ? 1 : 0, report.Findings.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Leaked_native_buffers_are_native_memory_nothing_claims(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "native-memory-leak", "Only native-memory-leak leaks native memory.");
+
+        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = Measure(corpusCase.DumpPath, corpusCase.OpenOptions);
+
+        long leaked = corpusCase.Facts["leakedBytes"]!.GetValue<long>();
+        int bufferBytes = corpusCase.Facts["bufferBytes"]!.GetValue<int>();
+        MemoryCategoryNode native = Category(report, MemoryCategory.NativeUnclaimed);
+        Assert.True(native.Bytes >= (ulong)leaked, $"{native.Bytes:N0} bytes of native memory");
+
+        // The scenario fills every buffer, so every page of it holds data.
+        Assert.True(native.WrittenBytes >= (ulong)leaked, $"{native.WrittenBytes:N0} bytes of written native memory, {native.MissingBytes:N0} in pages the dump lacks");
+        AddressRanges unclaimed = AddressRanges.From(blocks!.Select(static b => b.Range));
+        int cursor = 0;
+        foreach (ulong buffer in corpusCase.Facts["leakedBuffers"]!.AsArray()
+            .Select(b => ulong.Parse(b!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+            .Order())
+        {
+            Assert.Equal((ulong)bufferBytes, unclaimed.Overlap(new(buffer, buffer + (ulong)bufferBytes), ref cursor));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Idle_connection_threads_are_claimed_as_stacks(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "parked-threads", "Only parked-threads parks threads.");
+
+        MemoryReport report = Measure(corpusCase.DumpPath, corpusCase.OpenOptions).Report;
+
+        MemoryCategoryNode stacks = Category(report, MemoryCategory.Stacks);
+        int threads = corpusCase.Facts["connectionThreads"]!.GetValue<int>();
+        Assert.True(stacks.Count > threads, $"{stacks.Count} stacks");
+
+        // Linux cores hold each stack's whole mapping; other systems commit only the pages a thread touched.
+        if (OperatingSystem.IsLinux())
+        {
+            long stackBytes = corpusCase.Facts["stackBytes"]!.GetValue<long>();
+            Assert.True(stacks.Bytes >= (ulong)(threads * (stackBytes - 4096)), $"{stacks.Bytes:N0} bytes of stacks");
+        }
+    }
+
+    private static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(string path, DumpOpenOptions options)
+    {
+        using var session = DumpSession.Open(path, options, TestContext.Current.CancellationToken);
+        return MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, new MemoryOptions(), TestContext.Current.CancellationToken);
+    }
+
+    private static int ManagedThreadsInDump(CorpusCase corpusCase)
+    {
+        using OpenDump dump = corpusCase.Open();
+        var inDump = Assert.IsAssignableFrom<IThreadReader>(dump.Runtime.DataTarget.DataReader).EnumerateOSThreadIds().ToHashSet();
+        return dump.Runtime.Threads.Count(t => t.IsAlive && inDump.Contains(t.OSThreadId));
+    }
+
+    private static ulong? Sum(IEnumerable<MemoryCategoryNode> nodes) => nodes.Aggregate((ulong?)0, static (sum, n) => sum + n.Bytes);
+
+    private static IEnumerable<MemoryCategoryNode> Flatten(IEnumerable<MemoryCategoryNode> nodes) =>
+        nodes.SelectMany(static n => (IEnumerable<MemoryCategoryNode>)[n, .. Flatten(n.Children)]);
+
+    private static MemoryCategoryNode Category(MemoryReport report, MemoryCategory category) =>
+        Assert.Single(Flatten(report.Categories), c => c.Category == category);
+}

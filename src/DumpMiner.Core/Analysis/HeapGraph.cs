@@ -3,8 +3,8 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -27,7 +27,6 @@ internal sealed class HeapGraph
     private const int MaxPathSearch = 1_000_000;
     private const ulong MaxStackBytes = 64 * 1024 * 1024;
     private const int PageSize = 4096;
-    private static readonly int ContextSize = Math.Max(Unsafe.SizeOf<AMD64Context>(), Math.Max(Unsafe.SizeOf<Arm64Context>(), Unsafe.SizeOf<X86Context>()));
 
     // The smallest object of a program on the large object heap: an array of 1,000 doubles on 32-bit .NET Framework.
     // The runtime's own smaller arrays there hold static fields and get no owner.
@@ -513,7 +512,7 @@ internal sealed class HeapGraph
     private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
-        byte[] context = new byte[ContextSize];
+        byte[] context = new byte[ThreadRegisters.ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
         try
         {
@@ -524,7 +523,7 @@ internal sealed class HeapGraph
                     continue;
                 }
 
-                if (ReadRegisters(thread.OSThreadId, context) is not var (stackPointer, registers))
+                if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
                 {
                     // A thread the dump holds no OS thread for had exited, and its stack is gone with it.
                     if (osThreads?.Contains(thread.OSThreadId) == false)
@@ -598,36 +597,6 @@ internal sealed class HeapGraph
             Mark(new HeapRoot(RootKind.Stack, rootName, word), pending);
         }
     }
-
-    /// <summary>
-    /// The stack pointer and integer registers of a thread; null when the dump holds no context for the thread, or
-    /// for an architecture other than x64, Arm64 and x86.
-    /// </summary>
-    private (ulong StackPointer, ulong[] Registers)? ReadRegisters(uint osThreadId, Span<byte> context)
-    {
-        switch (_reader.Architecture)
-        {
-            case Architecture.X64 when GetContext<AMD64Context>(osThreadId, AMD64Context.Context | AMD64Context.ContextControl | AMD64Context.ContextInteger, context):
-                AMD64Context x64 = MemoryMarshal.Read<AMD64Context>(context);
-                return (x64.Rsp, [x64.Rax, x64.Rbx, x64.Rcx, x64.Rdx, x64.Rsi, x64.Rdi, x64.Rbp, x64.R8, x64.R9, x64.R10, x64.R11, x64.R12, x64.R13, x64.R14, x64.R15]);
-            case Architecture.Arm64 when GetContext<Arm64Context>(osThreadId, Arm64Context.Context | Arm64Context.ContextControl | Arm64Context.ContextInteger, context):
-                Arm64Context arm64 = MemoryMarshal.Read<Arm64Context>(context);
-                return (arm64.Sp,
-                [
-                    arm64.X0, arm64.X1, arm64.X2, arm64.X3, arm64.X4, arm64.X5, arm64.X6, arm64.X7, arm64.X8, arm64.X9, arm64.X10,
-                    arm64.X11, arm64.X12, arm64.X13, arm64.X14, arm64.X15, arm64.X16, arm64.X17, arm64.X18, arm64.X19, arm64.X20,
-                    arm64.X21, arm64.X22, arm64.X23, arm64.X24, arm64.X25, arm64.X26, arm64.X27, arm64.X28, arm64.Fp, arm64.Lr,
-                ]);
-            case Architecture.X86 when GetContext<X86Context>(osThreadId, X86Context.Context | X86Context.ContextControl | X86Context.ContextInteger, context):
-                X86Context x86 = MemoryMarshal.Read<X86Context>(context);
-                return (x86.Esp, [x86.Eax, x86.Ebx, x86.Ecx, x86.Edx, x86.Esi, x86.Edi, x86.Ebp]);
-            default:
-                return null;
-        }
-    }
-
-    private bool GetContext<T>(uint osThreadId, uint flags, Span<byte> context)
-        where T : unmanaged => _reader.GetThreadContext(osThreadId, flags, context[..Unsafe.SizeOf<T>()]);
 
     private void Record(ClrObject obj, ulong size, ClrType type, HeapRoot root, ulong referrer)
     {

@@ -48,14 +48,19 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
 | `loh-compacted` | trap: the import of `loh-fragmentation`, then a compacting collection of the large object heap; no holes are left | live |
 | `loh-mostly-live` | trap: 21 MiB of holes between 1.25 MiB previews, which take 59% of the large object heap | live |
+| `native-memory-leak` | a decoder allocates a 4 MiB pixel buffer with `NativeMemory.Alloc` for each of 64 images and frees none: 256 MiB of native memory that nothing accounts for | live |
+| `parked-threads` | trap: 100 idle connection threads, each with its own 512 KiB stack, wait on an event; their stacks account for the memory | live |
+| `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
 sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
-neither a leak nor memory growth, and `loh-few-holes`, `loh-compacted` and
-`loh-mostly-live` are not a fragmented large object heap. A rule that fires on them is wrong, and the
+neither a leak nor memory growth, `loh-few-holes`, `loh-compacted` and
+`loh-mostly-live` are not a fragmented large object heap, and `parked-threads`
+and `in-flight-work-set` are not native memory that nothing accounts for (nor a
+lock problem, a leak or memory growth). A rule that fires on them is wrong, and the
 evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -166,7 +171,7 @@ artifacts/corpus/
 | `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
-| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, and `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`) |
+| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`), and for live dumps `processMemory`: the operating system's memory counters for the process right `before` and `after` the dump, in bytes (Linux: `/proc/<pid>/status` values and the sizes of accessible and reserved mappings; Windows: private bytes, working set, virtual and paged bytes, and the committed, committed private and reserved bytes of its regions; macOS: working set, virtual size, resident size, physical footprint, and the writable regions private to the process and those it maps twice itself; the sums over regions are left out of a reading whose walk of the regions did not complete), or `null` |
 | `runtime` | `targetFramework` and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
@@ -204,6 +209,7 @@ Problem categories:
 | `blocked-finalizer` | the finalizer thread waits forever, so finalizable objects are never released |
 | `finalizer-backlog` | many objects wait in the finalization queue |
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
+| `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of

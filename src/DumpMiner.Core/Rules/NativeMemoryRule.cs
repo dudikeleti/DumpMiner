@@ -1,0 +1,162 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using DumpMiner.Analysis;
+using DumpMiner.Memory;
+using static DumpMiner.Rules.HeapFindings;
+
+namespace DumpMiner.Rules;
+
+/// <summary>DM0200: much of the process's private memory is native memory that no module, stack or runtime heap holds.</summary>
+internal sealed class NativeMemoryRule : IRule
+{
+    // A .NET process keeps a few MiB of native memory that nothing claims, such as the C runtime's heaps and the
+    // runtime's own allocations; the corpus measures it, and these bars stay well above it.
+    internal const ulong MinBytes = 64 * 1024 * 1024;
+    internal const int MinPercent = 25;
+
+    public RuleDescriptor Descriptor { get; } = new()
+    {
+        Id = "DM0200",
+        Title = "Native memory outside the runtime",
+        Problem = "native-memory",
+        Cost = RuleCost.Stacks,
+
+        // It reads no objects, but off Windows it reads the native memory itself, which only a dump that includes the
+        // heap holds. A Windows dump without the heap still lists every committed region, so the rule can find native
+        // memory there; the runner turns a ruled-out result on such a dump into an inconclusive one.
+        HeapAccess = HeapAccess.Objects,
+        Description =
+            "Reports native memory that no managed heap, runtime heap, thread stack, loaded image or mapped file holds, "
+            + "when it is at least 64 MiB and a quarter of the process's private memory. On Windows it counts committed "
+            + "memory, which the system charges whether or not it was written; on Linux and macOS it counts the pages "
+            + "that hold data, because those systems back a page with memory only once it is written, and leaves the "
+            + "native pages that hold none out of the private memory as well. Native code the "
+            + "process calls allocated it: a C or C++ library, P/Invoke, NativeMemory.Alloc or Marshal.AllocHGlobal. "
+            + "One dump cannot tell a leak from a large native cache, so compare it with a later dump. Severity is high "
+            + "when it is at least half of the private memory.",
+        MessageFormat = CompositeFormat.Parse("{0} of native memory, {1} of the process's private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}."),
+    };
+
+    /// <summary>Whether <paramref name="native"/> bytes of native memory in <paramref name="privateBytes"/> of private memory make a finding.</summary>
+    internal static bool Qualifies(ulong native, ulong privateBytes) => native >= Math.Max(MinBytes, privateBytes * MinPercent / 100);
+
+    /// <summary>
+    /// Whether native memory that nothing claims makes a finding: true or false, or null when that depends on whether
+    /// the <paramref name="missing"/> bytes of it that the dump lacks hold data.
+    /// </summary>
+    internal static bool? Decide(ulong native, ulong missing, ulong privateBytes) =>
+        Qualifies(native, privateBytes) ? true : Qualifies(native + missing, privateBytes + missing) ? null : false;
+
+    /// <summary>
+    /// Sums the native memory nothing claims and the private memory it is a share of. Windows charges every committed
+    /// page against the commit limit, so there both are committed bytes. Linux and macOS back a page only once it is
+    /// written, so there the native memory is its written pages, and the private memory leaves out the native pages
+    /// that hold no data; pages the dump lacks count as unwritten, which <see cref="Decide"/> then allows for.
+    /// </summary>
+    internal static (ulong Native, ulong Missing, ulong PrivateBytes, AddressRange Largest, ulong LargestBytes) Measure(
+        IReadOnlyList<NativeBlock> blocks, ulong reportedPrivate, bool chargedWhenCommitted)
+    {
+        ulong native = 0, missing = 0, unwritten = 0, largestBytes = 0;
+        AddressRange largest = default;
+        foreach (NativeBlock block in blocks)
+        {
+            ulong bytes = chargedWhenCommitted ? block.Range.Length : block.WrittenBytes;
+            if (!chargedWhenCommitted)
+            {
+                missing += block.MissingBytes;
+                unwritten += block.Range.Length - block.WrittenBytes - block.MissingBytes;
+            }
+
+            native += bytes;
+            if (bytes > largestBytes)
+            {
+                (largest, largestBytes) = (block.Range, bytes);
+            }
+        }
+
+        return (native, missing, Math.Max(native, reportedPrivate - Math.Min(reportedPrivate, unwritten + missing)), largest, largestBytes);
+    }
+
+    public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+    {
+        if (context.MemoryShortfall() is { } shortfall)
+        {
+            return shortfall;
+        }
+
+        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = context.Memory;
+        if (blocks is null || report.Totals.PrivateBytes is not { } reportedPrivate)
+        {
+            throw new UnreachableException("A memory report with no shortfall measures native memory and private memory.");
+        }
+
+        bool chargedWhenCommitted = report.Source == MemoryMapKind.MinidumpMemoryInfo;
+        (ulong native, ulong missing, ulong privateBytes, AddressRange largest, ulong largestBytes) = Measure(blocks, reportedPrivate, chargedWhenCommitted);
+        string measure = chargedWhenCommitted ? "committed" : "written";
+        string share = string.Create(CultureInfo.InvariantCulture, $"{Percent((long)native, (long)privateBytes)}%");
+        switch (Decide(native, missing, privateBytes))
+        {
+            case null:
+                return new Inconclusive(OutcomeReason.MemoryNotInDump, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if enough of those pages hold data, they make a finding."));
+            case false:
+                string notCounted = missing > 0 ? $", not counting {Bytes((long)missing)} of it that the dump lacks" : "";
+                string evenIf = missing > 0 ? ", even if those pages hold data" : "";
+                return new RuledOut(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
+        }
+
+        string lacking = missing > 0 ? $"; the dump lacks {Bytes((long)missing)} more of it, which may hold data" : "";
+        long managed = (long)(report.Categories.FirstOrDefault(static c => c.Category == MemoryCategory.ManagedHeap)?.Bytes ?? 0);
+        string nativeId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"{Bytes((long)native)} of {measure} native memory belongs to no managed heap, runtime heap, thread stack, image or mapped file{lacking}",
+            Name = "unclaimed-native-bytes",
+            Value = (long)native,
+            Unit = CounterUnit.Bytes,
+        });
+        string shareId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"It is {share} of the {Bytes((long)privateBytes)} private memory",
+            Name = "share-of-private-memory",
+            Value = Percent((long)native, (long)privateBytes),
+            Unit = CounterUnit.Percent,
+        });
+        string managedId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"The managed heap is {Bytes(managed)}",
+            Name = "managed-heap-bytes",
+            Value = managed,
+            Unit = CounterUnit.Bytes,
+        });
+        string largestId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"The contiguous block with the most of it holds {Bytes((long)largestBytes)}, at {Hex.Address(largest.Start)}",
+            Name = "largest-unclaimed-block-bytes",
+            Value = (long)largestBytes,
+            Unit = CounterUnit.Bytes,
+        });
+
+        Finding finding = context.CreateFinding(
+            FindingRole.Cause,
+            SeverityOf((long)native, (long)privateBytes),
+            Confidence.Medium,
+            arguments:
+            [
+                new MessageArgument { Text = Bytes((long)native), EvidenceId = nativeId },
+                new MessageArgument { Text = share, EvidenceId = shareId },
+                new MessageArgument { Text = Bytes(managed), EvidenceId = managedId },
+                new MessageArgument { Text = Bytes((long)largestBytes), EvidenceId = largestId },
+                new MessageArgument { Text = Hex.Address(largest.Start), EvidenceId = largestId },
+            ],
+            subjects: [],
+            evidenceIds: [nativeId, shareId, managedId, largestId]);
+        return new Detected([finding]);
+    }
+}

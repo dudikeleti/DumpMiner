@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.InteropServices;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -111,7 +112,7 @@ internal static class HeapCoverage
     /// </summary>
     internal static List<(ulong Start, ulong End)> MissingFromRegions(ReadMemory read, IEnumerable<(ulong Start, ulong End)> regions, IReadOnlyList<(ulong Start, ulong End)> objects, CancellationToken cancellationToken, List<(ulong Start, ulong End)>? unlisted = null)
     {
-        List<(ulong Start, ulong End)> merged = Merge(regions);
+        IReadOnlyList<AddressRange> merged = AddressRanges.From(regions.Select(static r => new AddressRange(r.Start, r.End))).Ranges;
         var missing = new List<(ulong Start, ulong End)>();
         int first = 0;
         foreach (var (start, end) in objects.OrderBy(r => r.Start))
@@ -204,23 +205,5 @@ internal static class HeapCoverage
     {
         Span<byte> one = stackalloc byte[1];
         return read(address, one) == 1;
-    }
-
-    private static List<(ulong Start, ulong End)> Merge(IEnumerable<(ulong Start, ulong End)> regions)
-    {
-        var merged = new List<(ulong Start, ulong End)>();
-        foreach (var (start, end) in regions.Where(r => r.End > r.Start).OrderBy(r => r.Start))
-        {
-            if (merged.Count > 0 && start <= merged[^1].End)
-            {
-                merged[^1] = (merged[^1].Start, Math.Max(merged[^1].End, end));
-            }
-            else
-            {
-                merged.Add((start, end));
-            }
-        }
-
-        return merged;
     }
 }
