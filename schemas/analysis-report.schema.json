@@ -1242,7 +1242,7 @@
             ]
           },
           "message": {
-            "description": "Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped or was cancelled; null when the rule found its problem.",
+            "description": "Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped or was cancelled. When the rule found its problem: what findings of earlier rules already report of it, or null.",
             "type": [
               "string",
               "null"
@@ -1273,7 +1273,7 @@
             ]
           },
           "findingIds": {
-            "description": "Findings the rule reported.",
+            "description": "Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that already report part of what it found, which it does not report again.",
             "type": "array",
             "items": {
               "type": "string"

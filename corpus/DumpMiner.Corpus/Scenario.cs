@@ -38,6 +38,11 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>Environment variables the scenario process starts with, such as runtime GC settings.</summary>
+    public virtual IReadOnlyDictionary<string, string> ProcessEnvironment => NoVariables;
+
+    protected static IReadOnlyDictionary<string, string> NoVariables { get; } = new Dictionary<string, string>();
+
     /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
     /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported

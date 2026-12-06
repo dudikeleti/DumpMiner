@@ -119,7 +119,7 @@ internal sealed class UnhandledExceptionRule : IRule
         context.Dispatched?.TryGetValue(thread.Address, out DispatchedException state) != true || state.Unhandled;
 
     /// <summary>Without a crash record, a thread whose innermost frame is the throw of its exception is the likely crash.</summary>
-    private static RuleResult FromStacks(RuleContext context, CancellationToken cancellationToken)
+    internal static RuleResult FromStacks(RuleContext context, CancellationToken cancellationToken)
     {
         List<Finding> findings = [];
         foreach (ThreadActivity activity in context.Stacks.Activities)
@@ -139,21 +139,33 @@ internal sealed class UnhandledExceptionRule : IRule
     /// <summary>
     /// Whether the thread is stopped where its exception was raised: above the runtime's exception frame there are
     /// only runtime transitions and the core library's exception dispatch (<c>System.Runtime.EH</c>, .NET 9 and
-    /// later), as on Windows, where dispatch calls into the runtime to write the dump. A thread running a catch block
-    /// has the handler's frames above them.
+    /// later), as on Windows, where dispatch calls into the runtime to write the dump. An exception that a runtime
+    /// helper raises, such as the <c>OutOfMemoryException</c> of an allocation, is dispatched from the helper's frame
+    /// instead, and on Linux and macOS the helper's frame is the innermost one. A thread running a catch block has the
+    /// handler's frames above them.
     /// </summary>
     private static bool IsAtThrow(ThreadActivity activity)
     {
-        foreach (ClrStackFrame frame in activity.Frames)
+        IReadOnlyList<ClrStackFrame> frames = activity.Frames;
+        bool dispatching = false;
+        for (int i = 0; i < frames.Count; i++)
         {
+            ClrStackFrame frame = frames[i];
             if (frame.Kind == ClrStackFrameKind.Runtime)
             {
-                if (frame.FrameName?.EndsWith("ExceptionFrame", StringComparison.Ordinal) == true)
+                switch (frame.FrameName)
                 {
-                    return true;
+                    case { } name when name.EndsWith("ExceptionFrame", StringComparison.Ordinal):
+                        return true;
+                    case "DynamicHelperFrame":
+                        return dispatching || RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
                 }
             }
-            else if (frame.Method is not { Type.Name: "System.Runtime.EH" } method || !ClrMapping.IsCoreLibrary(method))
+            else if (frame.Method is { Type.Name: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
+            {
+                dispatching = true;
+            }
+            else
             {
                 return false;
             }
@@ -161,6 +173,17 @@ internal sealed class UnhandledExceptionRule : IRule
 
         return false;
     }
+
+    /// <summary>
+    /// Whether the exception was raised in the frame that called the helper, so the helper is not one that a catch
+    /// block or a finally block calls: the innermost frame of the exception's stack trace is the same frame, at the
+    /// same stack address. A handler runs as a funclet, with a frame of its own.
+    /// </summary>
+    private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) =>
+        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } &&
+        exception?.EnumerateExceptionStackTrace().FirstOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod) is { } thrower &&
+        thrower.StackPointer == caller.StackPointer &&
+        thrower.Method?.MethodDesc == method.MethodDesc;
 
     private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId)
     {

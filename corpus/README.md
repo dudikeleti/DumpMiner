@@ -35,18 +35,25 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
+| `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
+| `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
+| `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
+| `loh-compacted` | trap: the import of `loh-fragmentation`, then a compacting collection of the large object heap; no holes are left | live |
+| `loh-mostly-live` | trap: 21 MiB of holes between 1.25 MiB previews, which take 59% of the large object heap | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
-sync over async, `subscribed-widgets` is not a leak, and `batch-in-progress` is
-neither a leak nor memory growth. A rule that fires on them is wrong, and the
+sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
+neither a leak nor memory growth, and `loh-few-holes`, `loh-compacted` and
+`loh-mostly-live` are not a fragmented large object heap. A rule that fires on them is wrong, and the
 evaluation counts it as a false positive.
 
 Each scenario runs once per target framework of the generator (currently .NET 10
 and .NET 11), so every problem is captured on each supported runtime. On Windows,
-`deadlock` and `deadlock-three-way` also run on .NET Framework 4.8 (`net48`):
+`deadlock`, `deadlock-three-way`, `loh-fragmentation` and `loh-compacted` also
+run on .NET Framework 4.8 (`net48`):
 that build hosts only the scenarios whose code compiles there, and `generate`
 asks it which ones with its `list` command.
 
@@ -61,8 +68,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
-`list` prints the scenarios. A full run writes 42 heap dumps, about 4.6 GB on Linux,
-and a minidump of about 8 MB for each of the 38 live cases; on Windows, two .NET
+`list` prints the scenarios. A full run writes 52 heap dumps, about 6 GB on Linux,
+and a minidump of about 8 MB for each of the 46 live cases; on Windows, four .NET
 Framework full dumps of about 110 MB each and their minidumps as well.
 
 ### Large dumps
@@ -123,6 +130,9 @@ A finding matches an expected or tolerated entry when it has the same `problem`
 and names every listed subject; it may name more. A finding that matches neither
 is a false positive, including a finding with the right problem but the wrong
 threads or types. Reporting a tolerated finding is correct but not required.
+`dumpminer eval` still counts a rule's misses of the tolerated entries of its
+own problem in that rule's recall, so a tolerated entry must be something that
+rule is meant to find.
 
 Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
 
@@ -140,14 +150,15 @@ Problem categories:
 | `unhandled-exception` | an exception nobody caught terminated the process |
 | `exception-in-flight` | a thread was throwing an exception when the dump was taken |
 | `deadlock` | threads wait for each other's locks in a cycle |
-| `lock-contention` | threads wait for a lock another thread holds, without a cycle |
+| `lock-contention` | three or more threads wait at once for a lock another thread holds, without a cycle |
 | `sync-over-async` | threads block synchronously on asynchronous work |
 | `thread-pool-starvation` | queued work waits because pool threads are blocked |
 | `memory-leak` | objects the program is done with stay reachable |
-| `memory-growth` | a collection grows without a bound |
-| `large-retention` | a root keeps a large amount of memory alive |
+| `memory-growth` | a collection grows without a bound (the subscribers of an event are a `memory-leak`) |
+| `large-retention` | one root by itself keeps a large amount of memory alive |
 | `blocked-finalizer` | the finalizer thread waits forever, so finalizable objects are never released |
 | `finalizer-backlog` | many objects wait in the finalization queue |
+| `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 
 ## Checking the labels
 
@@ -186,7 +197,8 @@ summary and in the `rule-accuracy-<os>` artifact.
    to recognise. A variant of an existing scenario is another instance of the
    same class, as in `DeadlockScenario`.
 2. Return the facts that are only known at run time from `Arrange`, and build
-   the `Expected` and `Tolerated` findings from them.
+   the `Expected` and `Tolerated` findings from them. Settings the runtime reads
+   at startup, such as a GC heap limit, go in `ProcessEnvironment`.
 3. Register it in `ScenarioCatalog`.
 4. Add a check for its facts in `CorpusLabelTests`. A scenario without a check
    fails the tests.

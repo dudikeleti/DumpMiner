@@ -119,6 +119,9 @@ would, and its findings are compared with the case's labels:
   (and ruled out wrongly if the rule ruled its problem out). Recall per problem
   and for all rules counts expected labels only, so a problem that is only ever
   tolerated has no recall there.
+- A rule that does not repeat what an earlier rule's finding already reports
+  cites that finding in its `findingIds`. A label of the rule's problem whose
+  subjects the cited finding names counts as found by the rule.
 - A rule that could not decide because the dump lacks data it reads, such as the
   heap, is not scored on that case; the report counts such cases per rule as
   inconclusive.

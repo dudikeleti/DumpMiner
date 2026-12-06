@@ -119,7 +119,7 @@ the caller did not select, such as with `--rule`, are left out.
 
 | `outcome` | Meaning |
 |---|---|
-| `found` | The rule found its problem; `findingIds` lists the findings. |
+| `found` | The rule found its problem; `findingIds` lists the findings. They can include findings of rules that ran earlier, when those already report part of what this rule found and it does not report it again; `message` then says what they report of this rule's problem. |
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
 | `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. |
 | `inconclusive` | The rule found nothing, but the dump does not hold all the heap data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
@@ -207,6 +207,8 @@ version. In .NET, `PublishedSchema` opens them.
   (`source`) and how it was checked (`verification`). See
   [dump access](dump-access.md).
 - Evidence kind `crash`.
+- A `found` rule can cite findings of rules that ran earlier in `findingIds`,
+  with a `message`, instead of reporting the same thing again.
 
 ### 0.1
 

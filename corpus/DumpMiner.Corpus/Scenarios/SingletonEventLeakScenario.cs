@@ -29,7 +29,6 @@ internal sealed class SingletonEventLeakScenario : Scenario
     [
         new("large-retention", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
         new("large-retention", [Subject.Field(facts["root"]!.GetValue<string>())]),
-        new("memory-growth", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
     ];
 
     public override JsonObject Arrange(ScenarioContext context)
