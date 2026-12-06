@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "evidence": {
+    "E1": {
+      "kind": "thread-group",
+      "title": "2 threads blocked in Monitor.Enter",
+      "stackSignature": "0123456789abcdef",
+      "threads": [
+        {
+          "managedThreadId": 4,
+          "osThreadId": 1234
+        },
+        {
+          "managedThreadId": 5,
+          "osThreadId": 1235
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "HelperMethodFrame",
+          "module": null,
+          "instructionPointer": "0x0"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f00001000"
+        }
+      ],
+      "frameCount": 4096,
+      "frameCountIsLowerBound": true
+    },
+    "E2": {
+      "kind": "lock-table",
+      "title": "2 locks held",
+      "locks": [
+        {
+          "lockObject": {
+            "address": "0x7f1000",
+            "type": "Shop.Account"
+          },
+          "kind": "sync-block",
+          "owner": {
+            "managedThreadId": 4,
+            "osThreadId": 1234
+          },
+          "waiters": [
+            {
+              "managedThreadId": 5,
+              "osThreadId": 1235
+            }
+          ]
+        },
+        {
+          "lockObject": {
+            "address": "0x7f2000",
+            "type": "Shop.Account"
+          },
+          "kind": "threading-lock",
+          "owner": null,
+          "waiters": []
+        }
+      ]
+    },
+    "E3": {
+      "kind": "object-path",
+      "title": "Shop.Cache.Items keeps 64 arrays alive",
+      "root": {
+        "kind": "static-field",
+        "name": "Shop.Cache.Items"
+      },
+      "steps": [
+        {
+          "address": "0x7f3000",
+          "type": "System.Collections.Generic.List<byte[]>",
+          "field": null
+        },
+        {
+          "address": "0x7f4000",
+          "type": "System.Byte[]",
+          "field": "_items"
+        }
+      ],
+      "signature": "fedcba9876543210"
+    },
+    "E4": {
+      "kind": "counter",
+      "title": "64 MB in Shop.Cache",
+      "name": "retained-bytes",
+      "value": 67108864,
+      "unit": "bytes"
+    },
+    "E5": {
+      "kind": "gc-state",
+      "title": "Workstation GC, LOH 64 MB",
+      "isServerGC": false,
+      "heapCount": 1,
+      "generations": [
+        {
+          "generation": "gen0",
+          "sizeBytes": 1024
+        },
+        {
+          "generation": "loh",
+          "sizeBytes": 67108864
+        }
+      ]
+    },
+    "E6": {
+      "kind": "exception",
+      "title": "System.InvalidOperationException on thread 4",
+      "thread": {
+        "managedThreadId": 4,
+        "osThreadId": 1234
+      },
+      "exception": {
+        "address": "0x7f5000",
+        "type": "System.InvalidOperationException",
+        "message": null,
+        "hResult": -2146233079,
+        "frames": [
+          {
+            "kind": "runtime",
+            "name": "HelperMethodFrame",
+            "module": null,
+            "instructionPointer": "0x0"
+          },
+          {
+            "kind": "managed",
+            "name": "System.Threading.Monitor.Enter",
+            "module": "System.Private.CoreLib.dll",
+            "instructionPointer": "0x7f00001000"
+          }
+        ],
+        "frameCount": 3,
+        "frameCountIsLowerBound": false,
+        "innerException": {
+          "address": "0x7f6000",
+          "type": "System.OutOfMemoryException",
+          "message": null,
+          "hResult": -2147024882,
+          "frames": [],
+          "frameCount": 0,
+          "frameCountIsLowerBound": false,
+          "innerException": null
+        }
+      }
+    }
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 1,
+    "frames": 2
+  },
+  "next": []
+}
