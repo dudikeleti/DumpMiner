@@ -14,7 +14,7 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>
 /// The corpus dumps were taken on this machine, so every module's file is here: a module the dump lacks pages of is
 /// taken from it, and one rebuilt from the dump must be that file byte for byte, except for a signature, which is
-/// never loaded into memory.
+/// never loaded into memory, and the data that the native code of a module writes.
 /// </summary>
 public sealed class ModuleExtractionTests : IDisposable
 {
@@ -47,16 +47,23 @@ public sealed class ModuleExtractionTests : IDisposable
         {
             ModuleExtraction extraction = extractor.Extract(module, _output);
             Assert.True(extraction.IsComplete, $"{module.Name} at {module.ImageBase}: {string.Join(" ", extraction.Notes)}");
+            Assert.NotNull(extraction.DataWrittenByProcess);
 
             string comparison = "not compared with";
-            if (extraction.OutputPath is { } written && module.Path is { } original && SameBuild(original, written)
-                && (extraction.Source != ModuleFileSource.Dump || IsILOnly(original)))
+            if (extraction.OutputPath is { } written && module.Path is { } original && SameBuild(original, written))
             {
-                AssertSameFile(original, written, extraction.SignatureOmitted, LoadedAt(module));
-                comparison = "equal to";
+                if (extraction.DataWrittenByProcess is false)
+                {
+                    AssertSameFile(original, written, extraction.SignatureOmitted, LoadedAt(module));
+                    comparison = "equal to";
+                }
+                else if (AssertSameMetadata(original, written))
+                {
+                    comparison = "with the metadata of";
+                }
             }
 
-            results.Add($"{module.Name}: {extraction.Source}, {comparison} the file on disk");
+            results.Add($"{module.Name}: {extraction.Source}{(extraction.DataWrittenByProcess is true ? " with data written by the process" : "")}, {comparison} the file on disk");
 
             if (module.Name == applicationName && module.InRuntimeList)
             {
@@ -67,6 +74,7 @@ public sealed class ModuleExtractionTests : IDisposable
         string summary = $"{id}: {string.Join("; ", results)}";
         TestContext.Current.SendDiagnosticMessage(summary);
         Assert.NotNull(application);
+        Assert.False(application.DataWrittenByProcess, summary);
         JsonNode dump = corpusCase.Labels["dump"]!;
         if (dump["os"]!.GetValue<string>() == "windows" && dump["type"]!.GetValue<string>() == "heap")
         {
@@ -145,9 +153,24 @@ public sealed class ModuleExtractionTests : IDisposable
         return expected.CoffHeader.TimeDateStamp == actual.CoffHeader.TimeDateStamp && expected.PEHeader!.SizeOfImage == actual.PEHeader!.SizeOfImage;
     }
 
-    // An image with native code (a native DLL, or an NGEN or ReadyToRun image) runs that code, which writes its data
-    // sections and import cells, so its memory is no longer the file. IL-only images are only read.
-    private static bool IsILOnly(string path) => Headers(path).CorHeader is { } cor && cor.Flags.HasFlag(CorFlags.ILOnly);
+    /// <summary>
+    /// Native code writes data, never metadata, so a managed module's metadata must be the file's; returns whether the
+    /// module has metadata to compare.
+    /// </summary>
+    private static bool AssertSameMetadata(string original, string written)
+    {
+        PEHeaders expected = Headers(original), actual = Headers(written);
+        if (expected.CorHeader is null)
+        {
+            return false;
+        }
+
+        byte[] expectedFile = File.ReadAllBytes(original), actualFile = File.ReadAllBytes(written);
+        Assert.Equal(
+            expectedFile.AsSpan(expected.MetadataStartOffset, expected.MetadataSize).ToArray(),
+            actualFile.AsSpan(actual.MetadataStartOffset, actual.MetadataSize).ToArray());
+        return true;
+    }
 
     private static PEHeaders Headers(string path)
     {

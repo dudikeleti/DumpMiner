@@ -220,7 +220,18 @@ public sealed class ModuleExtractor
             notes.Add("The file is signed, but the signature is not loaded into memory, so the file written has none.");
         }
 
-        return Written(module, Write(directory, module, image.File), ModuleFileSource.Dump, image.PagesMissing, notes) with { SignatureOmitted = image.SignatureOmitted };
+        if (image.DataWrittenByProcess is not false)
+        {
+            notes.Add(image.DataWrittenByProcess is true
+                ? "The module has native code, which writes parts of the image while it runs, such as its data sections and import cells; those parts of the file hold the process's values."
+                : "The module's CLI header is not in the dump or is not valid, so whether parts of the file hold values the process wrote is unknown.");
+        }
+
+        return Written(module, Write(directory, module, image.File), ModuleFileSource.Dump, image.PagesMissing, notes) with
+        {
+            SignatureOmitted = image.SignatureOmitted,
+            DataWrittenByProcess = image.DataWrittenByProcess,
+        };
     }
 
     private static ModuleExtraction Written(DumpModule module, string path, ModuleFileSource source, int missing, List<string> notes) =>

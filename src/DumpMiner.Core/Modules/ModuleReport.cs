@@ -86,6 +86,14 @@ public sealed record ModuleExtraction(DumpModule Module, string? OutputPath, Mod
     /// </summary>
     public bool SignatureOmitted { get; init; }
 
+    /// <summary>
+    /// Whether the file was rebuilt from a mapped image with native code: a native DLL, a mixed-mode assembly, or code
+    /// compiled ahead of time (NGen or ReadyToRun). Such a module writes parts of its image while it runs, such as its
+    /// data sections and import cells, so those parts of the file hold the process's values, not the original file's.
+    /// Null when the file was rebuilt from the dump but the module's CLI header is not in it or is not valid.
+    /// </summary>
+    public bool? DataWrittenByProcess { get; init; } = false;
+
     /// <summary>How the file was found, or why parts of it are missing.</summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 }

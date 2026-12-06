@@ -12,6 +12,9 @@ public sealed class PeImageRebuilderTests
     private static readonly byte[] Assembly = File.ReadAllBytes(typeof(PeImageRebuilderTests).Assembly.Location);
     private static readonly PEHeaders Headers = new PEReader(new MemoryStream(Assembly)).PEHeaders;
     private static readonly ulong PreferredBase = Headers.PEHeader!.ImageBase;
+    private static readonly byte[] ReadyToRun = File.ReadAllBytes(typeof(Enumerable).Assembly.Location);
+    private static readonly PEHeaders ReadyToRunHeaders = HeadersOf(ReadyToRun);
+    private static readonly ulong ReadyToRunBase = ReadyToRunHeaders.PEHeader!.ImageBase;
 
     // A PE32 IL-only assembly, and a PE32+ ReadyToRun one, whose relocations are 64-bit.
     public static TheoryData<string> Images => [typeof(PeImageRebuilderTests).Assembly.Location, typeof(Enumerable).Assembly.Location];
@@ -29,6 +32,109 @@ public sealed class PeImageRebuilderTests
         Assert.Equal(ImageLayout.Loaded, image.Layout);
         Assert.Equal(0, image.PagesMissing);
         AssertSameFileUpToSignature(file, image);
+    }
+
+    [Theory]
+    [MemberData(nameof(Images))]
+    public void ReadyToRun_code_is_native_code_and_IL_is_not(string path)
+    {
+        byte[] file = File.ReadAllBytes(path);
+        ulong preferredBase = HeadersOf(file).PEHeader!.ImageBase;
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Loaded(file, preferredBase).Read, preferredBase);
+
+        bool readyToRun = HeadersOf(file).CorHeader!.ManagedNativeHeaderDirectory.Size > 0;
+        Assert.Equal(readyToRun, image.HasNativeCode);
+        Assert.Equal(readyToRun, image.DataWrittenByProcess);
+    }
+
+    [Fact]
+    public void A_flat_image_holds_no_data_written_by_the_process()
+    {
+        const ulong Base = 0x7f00_0000_0000;
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Flat(ReadyToRun, Base).Read, Base, ImageLayout.Flat);
+
+        Assert.Equal(ReadyToRun, image.File);
+        Assert.False(image.DataWrittenByProcess);
+    }
+
+    [Fact]
+    public void A_component_of_a_composite_ReadyToRun_image_has_no_native_code()
+    {
+        byte[] file = [.. ReadyToRun];
+        int flags = NativeHeaderOffset + 8;
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(flags), BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(flags)) | 0x20);
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Loaded(file, ReadyToRunBase).Read, ReadyToRunBase);
+
+        Assert.False(image.HasNativeCode);
+    }
+
+    [Fact]
+    public void A_native_header_that_is_not_ReadyToRun_is_taken_as_NGen_code()
+    {
+        byte[] file = [.. ReadyToRun];
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(NativeHeaderOffset), 0x1234);
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Loaded(file, ReadyToRunBase).Read, ReadyToRunBase);
+
+        Assert.True(image.HasNativeCode);
+    }
+
+    [Fact]
+    public void Native_code_is_unknown_when_the_dump_lacks_the_ReadyToRun_header()
+    {
+        // Point the native header at a page of its own, then leave that page out.
+        byte[] file = [.. ReadyToRun];
+        int elsewhere = (ReadyToRunHeaders.PEHeader!.CorHeaderTableDirectory.RelativeVirtualAddress & ~0xFFF) + 0x2000;
+        SectionHeader text = ReadyToRunHeaders.SectionHeaders.First(s => s.Name == ".text");
+        Assert.InRange(elsewhere, text.VirtualAddress, text.VirtualAddress + text.VirtualSize - 0x1000);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(ReadyToRunHeaders.CorHeaderStartOffset + 64), elsewhere);
+        var memory = FakeMemory.Loaded(file, ReadyToRunBase);
+        memory.Remove(ReadyToRunBase + (uint)elsewhere);
+
+        var image = PeImageRebuilder.Rebuild(memory.Read, ReadyToRunBase);
+
+        Assert.NotNull(HeadersOf(image.File).CorHeader);
+        Assert.Null(image.HasNativeCode);
+        Assert.Null(image.DataWrittenByProcess);
+    }
+
+    [Fact]
+    public void An_image_without_a_CLI_header_has_native_code()
+    {
+        byte[] file = [.. Assembly];
+        BinaryPrimitives.WriteInt64LittleEndian(file.AsSpan(CliDirectoryOffset), 0);
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Loaded(file, PreferredBase).Read, PreferredBase);
+
+        Assert.True(image.HasNativeCode);
+    }
+
+    [Fact]
+    public void An_assembly_that_is_not_IL_only_has_native_code()
+    {
+        byte[] file = [.. Assembly];
+        int flags = Headers.CorHeaderStartOffset + 16;
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(flags), (int)(Headers.CorHeader!.Flags & ~CorFlags.ILOnly));
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Loaded(file, PreferredBase).Read, PreferredBase);
+
+        Assert.True(image.HasNativeCode);
+    }
+
+    [Fact]
+    public void Native_code_is_unknown_when_the_dump_lacks_the_CLI_header()
+    {
+        var memory = FakeMemory.Loaded(Assembly, PreferredBase);
+        memory.Remove((PreferredBase + (uint)Headers.PEHeader!.CorHeaderTableDirectory.RelativeVirtualAddress) & ~0xFFFUL);
+
+        var image = PeImageRebuilder.Rebuild(memory.Read, PreferredBase, ImageLayout.Loaded);
+
+        Assert.Equal(1, image.PagesMissing);
+        Assert.Null(image.HasNativeCode);
+        Assert.Null(image.DataWrittenByProcess);
     }
 
     [Theory]
@@ -161,6 +267,11 @@ public sealed class PeImageRebuilderTests
 
         Assert.Throws<InvalidDataException>(() => PeImageRebuilder.Rebuild(memory.Read, PreferredBase));
     }
+
+    private static int NativeHeaderOffset =>
+        ReadyToRunHeaders.TryGetDirectoryOffset(ReadyToRunHeaders.CorHeader!.ManagedNativeHeaderDirectory, out int offset) ? offset : throw new InvalidOperationException();
+
+    private static int CliDirectoryOffset => Headers.PEHeaderStartOffset + (Headers.PEHeader!.Magic == PEMagic.PE32Plus ? 112 : 96) + (14 * 8);
 
     private static PEHeaders HeadersOf(byte[] file) => new PEReader(new MemoryStream(file)).PEHeaders;
 

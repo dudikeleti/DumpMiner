@@ -28,7 +28,21 @@ internal enum ImageLayout
 /// Whether the file is signed but the rebuilt one lacks the signature: the loader never maps it, so only a flat image
 /// holds it.
 /// </param>
-internal sealed record RebuiltImage(byte[] File, ImageLayout Layout, int PagesTotal, int PagesMissing, int TimeStamp, int SizeOfImage, bool SignatureOmitted);
+/// <param name="HasNativeCode">
+/// Whether the image holds native code: it has no CLI header (a native DLL), is mixed-mode, or holds code compiled
+/// ahead of time (NGen, ReadyToRun). A component of a composite ReadyToRun image has none: its code is in the
+/// composite image. Null when the CLI header, or the header of the code compiled ahead of time, is not in the dump
+/// or is not valid.
+/// </param>
+internal sealed record RebuiltImage(byte[] File, ImageLayout Layout, int PagesTotal, int PagesMissing, int TimeStamp, int SizeOfImage, bool SignatureOmitted, bool? HasNativeCode)
+{
+    /// <summary>
+    /// Whether parts of the file hold values the process wrote: a loaded image's native code writes its data sections
+    /// and import cells, while a flat image is a copy of the file that the runtime only reads. Null when
+    /// <see cref="HasNativeCode"/> is.
+    /// </summary>
+    public bool? DataWrittenByProcess => Layout == ImageLayout.Flat ? false : HasNativeCode;
+}
 
 /// <summary>
 /// Rebuilds the on-disk form of a PE file from process memory. Missing pages become zeros and are counted, so later
@@ -42,6 +56,8 @@ internal static class PeImageRebuilder
     private const ushort DosSignature = 0x5A4D; // "MZ"
     private const uint PESignature = 0x00004550; // "PE\0\0"
     private const uint MetadataSignature = 0x424A5342; // "BSJB"
+    private const uint ReadyToRunSignature = 0x00525452; // "RTR"
+    private const uint ReadyToRunComponentFlag = 0x20;
 
     /// <summary>Rebuilds the PE file loaded at <paramref name="imageBase"/>.</summary>
     /// <param name="read">Reads process memory.</param>
@@ -112,7 +128,7 @@ internal static class PeImageRebuilder
             RevertRelocations(file, headers, imageBase);
         }
 
-        return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize);
+        return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize, HasNativeCode(read, imageBase, used, headers, firstPage));
     }
 
     /// <summary>Returns whether <paramref name="imageBase"/> holds DOS and PE headers that <see cref="Rebuild"/> can find.</summary>
@@ -160,9 +176,7 @@ internal static class PeImageRebuilder
             }
         }
 
-        // The magic tells PE32 from PE32+, whose data directories start 16 bytes later.
-        int optionalHeader = lfanew + 24;
-        int cliDirectory = optionalHeader + (BinaryPrimitives.ReadUInt16LittleEndian(firstPage.AsSpan(optionalHeader)) == 0x20B ? 112 : 96) + (14 * 8);
+        int cliDirectory = CliDirectoryOffset(firstPage);
         if (cliDirectory + 8 <= PageSize && BinaryPrimitives.ReadUInt64LittleEndian(firstPage.AsSpan(cliDirectory)) != 0)
         {
             byte[] withoutCli = [.. firstPage];
@@ -178,6 +192,49 @@ internal static class PeImageRebuilder
         }
 
         throw new InvalidDataException("The image headers are not valid.", failure);
+    }
+
+    /// <summary>Where the CLI header's data directory entry is in the first page, whose DOS header was checked.</summary>
+    private static int CliDirectoryOffset(ReadOnlySpan<byte> firstPage)
+    {
+        // The magic tells PE32 from PE32+, whose data directories start 16 bytes later.
+        int optionalHeader = BinaryPrimitives.ReadInt32LittleEndian(firstPage[0x3C..]) + 24;
+        return optionalHeader + (BinaryPrimitives.ReadUInt16LittleEndian(firstPage[optionalHeader..]) == 0x20B ? 112 : 96) + (14 * 8);
+    }
+
+    /// <summary>
+    /// Tells native code from the CLI header and, for code compiled ahead of time, from the header that the CLI header's
+    /// managed native header entry points to. <paramref name="firstPage"/> tells an image without a CLI header from one
+    /// whose CLI header <see cref="ParseHeaders"/> could not read and so parsed as if it had none.
+    /// </summary>
+    private static bool? HasNativeCode(ReadMemory read, ulong imageBase, ImageLayout layout, PEHeaders headers, byte[] firstPage)
+    {
+        if (BinaryPrimitives.ReadUInt64LittleEndian(firstPage.AsSpan(CliDirectoryOffset(firstPage))) == 0)
+        {
+            return true;
+        }
+
+        if (headers.CorHeader is not { } cor)
+        {
+            return null;
+        }
+
+        DirectoryEntry native = cor.ManagedNativeHeaderDirectory;
+        if (native.Size == 0)
+        {
+            return !cor.Flags.HasFlag(CorFlags.ILOnly);
+        }
+
+        // A ReadyToRun header starts with its signature, two version numbers and its flags; an NGen header has no signature.
+        Span<byte> nativeHeader = stackalloc byte[12];
+        int offset = layout == ImageLayout.Loaded ? native.RelativeVirtualAddress : RvaToFileOffset(headers, native.RelativeVirtualAddress);
+        if (offset < 0 || read(imageBase + (uint)offset, nativeHeader) < nativeHeader.Length)
+        {
+            return null;
+        }
+
+        return BinaryPrimitives.ReadUInt32LittleEndian(nativeHeader) != ReadyToRunSignature
+            || (BinaryPrimitives.ReadUInt32LittleEndian(nativeHeader[8..]) & ReadyToRunComponentFlag) == 0;
     }
 
     /// <summary>

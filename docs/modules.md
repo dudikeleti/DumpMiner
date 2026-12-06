@@ -101,8 +101,12 @@ written once.
 `--json` writes the modules, the result of each extraction and the dump summary
 ([`module-report.schema.json`](../schemas/module-report.schema.json)). An
 extraction is complete (`isComplete`) when a file was written and none of it is
-zeros in place of missing pages. Its `notes` say where the file came from and
-what was looked for; the dump summary's `symbolNotes` include the lookups made
-while extracting. A module that could not be rebuilt from the dump or found
-elsewhere has an `error`, and the other modules are still extracted. A file that
-cannot be written stops the command with the error `output-not-writable`.
+zeros in place of missing pages. `dataWrittenByProcess` is `true` when the file
+was rebuilt from a mapped module with native code, so that parts of it hold the
+process's values (see [where the bytes come from](#where-the-bytes-come-from)),
+and `null` when the module's CLI header is not in the dump or is not valid. Its
+`notes` say where the file came from and what was looked for; the dump
+summary's `symbolNotes` include the lookups made while extracting. A module that
+could not be rebuilt from the dump or found elsewhere has an `error`, and the
+other modules are still extracted. A file that cannot be written stops the
+command with the error `output-not-writable`.
