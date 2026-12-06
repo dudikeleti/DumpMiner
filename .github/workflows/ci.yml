@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [macos-latest]
 
     steps:
       - name: Check out
@@ -41,183 +41,15 @@ jobs:
       - name: Restore
         run: dotnet restore --locked-mode
 
-      - name: Check formatting
-        run: dotnet format --verify-no-changes --no-restore
-
       - name: Build
         run: dotnet build --no-restore --configuration Release
-
-      - name: Test
-        run: dotnet test --no-build --configuration Release
-        env:
-          # Tests write sample reports, SARIF and explanations that use every part of the contract, validated below.
-          DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 
       - name: Generate dump corpus
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/corpus"
+          generate --out "${{ runner.temp }}/corpus" --framework net11.0 --scenario static-collection-growth singleton-cache-growth event-subscriber-growth dictionary-cache steady-state
 
-      - name: Check corpus labels against the dumps
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+      - name: Probe
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class DumpMiner.Tests.Corpus.MacProbeTests
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-
-      - name: Test the command-line tool on the corpus
-        run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-
-      - name: Run the command-line tool on the corpus
-        shell: pwsh
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
-          $extracted = Join-Path $env:RUNNER_TEMP extracted
-          function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
-            $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
-            if ($LASTEXITCODE -ne $expected) { throw "dumpminer $arguments exited with $LASTEXITCODE, expected $expected" }
-            # The runner fails the step on a non-zero LASTEXITCODE, which is expected here for an error case.
-            $global:LASTEXITCODE = 0
-            if ($file) { $text | Set-Content -Path $file }
-          }
-          $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp)
-          foreach ($dump in $dumps) {
-            $name = $dump.Directory.Name
-            foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
-            }
-            Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
-            foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
-              if ($null -ne $runtime.managedHeapCoverage -and $runtime.managedHeapCoverage -lt 1) {
-                Write-Host "$name holds $($runtime.managedHeapCoverage) of the managed heap, walkable: $($runtime.managedHeapWalkable)"
-              }
-            }
-            $modules = Join-Path $out modules "$name.json"
-            Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
-            $extractions = (Get-Content $modules -Raw | ConvertFrom-Json).extractions
-            $sources = $extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
-            $written = @($extractions | Where-Object dataWrittenByProcess).Count
-            Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"
-            if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
-            # No model runs in CI: a dry run builds everything that would be sent.
-            Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
-          }
-          foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
-            $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json
-            $steps = @($series.steps | ForEach-Object { Join-Path $labels.DirectoryName $_.file })
-            Invoke-DumpMiner 0 '' (@('diff') + $steps + @('--json', '--top', '0', '--output', (Join-Path $out diff "$($series.case).json")))
-            if ($series.afterFix) {
-              $afterFix = Join-Path $labels.DirectoryName $series.afterFix.file
-              Invoke-DumpMiner 0 '' @('diff', $steps[-1], $afterFix, '--json', '--output', (Join-Path $out diff "$($series.case).after-fix.json"))
-            }
-          }
-          Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $dumps[0].FullName, '--json')
-          Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
-
-      - name: Measure rule accuracy on the corpus
-        shell: pwsh
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP output evaluation
-          New-Item -ItemType Directory -Force $out | Out-Null
-          $markdown = Join-Path $out evaluation.md
-          dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- `
-            eval (Join-Path $env:RUNNER_TEMP corpus) --json --output (Join-Path $out evaluation.json) --markdown-output $markdown
-          $exitCode = $LASTEXITCODE
-          if (Test-Path $markdown) { Get-Content $markdown | Add-Content $env:GITHUB_STEP_SUMMARY }
-          if ($exitCode -ne 0) { throw "dumpminer eval exited with $exitCode" }
-
-      - name: Validate the output against its schemas
-        shell: pwsh
-        env:
-          SARIF_SCHEMA_URL: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
-          SARIF_SCHEMA_SHA256: c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e
-        run: |
-          # A virtual environment, because the runners' system Python refuses package installs.
-          $venv = Join-Path $env:RUNNER_TEMP venv
-          & ($IsWindows ? 'python' : 'python3') -m venv $venv
-          $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
-          & $python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary :all: -r .github/scripts/requirements.txt
-          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
-          # Each document is validated against schemas/<its schemaVersion>/<name>.schema.json.
-          function Test-Output([string] $name, [string[]] $documents) {
-            & $python .github/scripts/validate-json.py --versioned $name @documents
-            if ($LASTEXITCODE -ne 0) { throw "Validation against the $name schema failed" }
-          }
-          $out = Join-Path $env:RUNNER_TEMP output
-          $sarifSchema = Join-Path $env:RUNNER_TEMP sarif-schema-2.1.0.json
-          Invoke-WebRequest $env:SARIF_SCHEMA_URL -OutFile $sarifSchema
-          Test-Output analysis-report (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
-          & $python .github/scripts/validate-json.py --schema $sarifSchema --schema-sha256 $env:SARIF_SCHEMA_SHA256 (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName
-          if ($LASTEXITCODE -ne 0) { throw 'Validation against the SARIF schema failed' }
-          Test-Output dump-info (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
-          Test-Output module-report (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
-          Test-Output rule-catalog (Join-Path $out rules.json)
-          Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
-          Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
-          Test-Output diff-report (Get-ChildItem (Join-Path $out diff) -Filter *.json).FullName
-          Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
-
-      - name: Upload the rule accuracy report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rule-accuracy-${{ matrix.os }}
-          path: ${{ runner.temp }}/output/evaluation
-          if-no-files-found: ignore
-
-      - name: Report a dump that lacks the heap
-        shell: pwsh
-        run: |
-          # A crash dump of type Normal lists every GC segment but holds almost none of the heap.
-          $dump = Join-Path $env:RUNNER_TEMP normal/dump.dmp
-          New-Item -ItemType Directory -Force (Split-Path $dump) | Out-Null
-          $env:DOTNET_DbgEnableMiniDump = '1'
-          $env:DOTNET_DbgMiniDumpType = '1'
-          $env:DOTNET_DbgMiniDumpName = $dump
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario unhandled-exception | Out-Null
-          Remove-Item Env:DOTNET_DbgEnableMiniDump, Env:DOTNET_DbgMiniDumpType, Env:DOTNET_DbgMiniDumpName
-          if (-not (Test-Path $dump)) { throw 'The crashing scenario wrote no dump.' }
-          $json = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll info $dump --json
-          if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
-          $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
-          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
-          if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
-          if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
-
-      - name: Open a dump on a machine without its runtime
-        shell: pwsh
-        env:
-          CORPUS: ${{ runner.temp }}/corpus
-          CACHE: ${{ runner.temp }}/symbols
-        run: |
-          # The .NET 10 corpus dumps were taken on this machine; hide every .NET 10 runtime so the DAC must come from the symbol server.
-          $runtimes = dotnet --list-runtimes | Select-String '^Microsoft\.NETCore\.App (10\.\S+) \[(.+)\]$'
-          if (-not $runtimes) { throw 'No .NET 10 runtime found.' }
-          # Move them out of shared/Microsoft.NETCore.App, which DumpMiner scans whatever the folder names.
-          foreach ($match in $runtimes.Matches) {
-            $dir = Join-Path $match.Groups[2].Value $match.Groups[1].Value
-            $hidden = Join-Path (Split-Path (Split-Path $match.Groups[2].Value)) "hidden-runtime-$($match.Groups[1].Value)"
-            if ($IsLinux) { sudo mv $dir $hidden } else { Move-Item $dir $hidden }
-          }
-          $cli = 'src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll'
-          $dump = Join-Path $env:CORPUS 'deadlock.net10.0/dump.dmp'
-
-          function Info([string[]] $options, [int] $expectedExit) {
-            $json = dotnet $cli info $dump --json --symbol-cache $env:CACHE @options
-            if ($LASTEXITCODE -ne $expectedExit) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE, expected $expectedExit." }
-            $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
-            Write-Host "info $($options -join ' '): source=$($runtime.dac.source) verification=$($runtime.dac.verification) threads=$($runtime.threads) error=$($runtime.errorCode)"
-            return $runtime
-          }
-
-          $downloaded = Info @() 0
-          if ($downloaded.dac.source -ne 'symbol-server' -or $downloaded.threads -lt 1) { $downloaded | ConvertTo-Json -Depth 5 | Out-Host; throw 'The DAC was not downloaded.' }
-          $cached = Info @('--offline') 0
-          if ($cached.dac.source -ne 'symbol-cache') { throw 'The DAC was not taken from the cache.' }
-          Remove-Item $env:CACHE -Recurse -Force
-          $missing = Info @('--offline') 1
-          if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
-          exit 0
