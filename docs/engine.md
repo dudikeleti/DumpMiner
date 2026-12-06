@@ -50,6 +50,16 @@ a first verdict from the fast rules while the heap rules still run.
 A host matches each response to its request by `id`, and must not rely on their
 order. The engine serves one request at a time, in the order they arrive.
 
+## Versions
+
+A host ignores notifications, and properties of results and notifications, that it
+does not know, as [the analysis report](analysis-report.md#versioning) asks of
+every reader of DumpMiner's documents. The engine is strict the other way: it
+rejects a parameter it does not know with -32602. A new parameter, method or notification that a host
+depends on therefore comes with a new `protocolVersion`, and a host sends only what
+the `protocolVersion` it checked defines. The notification name `open/progress` is
+reserved for reporting downloads while a dump opens.
+
 ## Cancelling and stopping
 
 The notification `$/cancelRequest` with `{"id": <id>}` cancels a request. A
@@ -60,10 +70,12 @@ with `cancelled` without being served. Cancelling `open` stops the engine's dump
 good: start another engine for that dump.
 
 The engine cancels between steps of its work, so a step inside the DAC can keep
-running. When the cancellation token of `EngineClient.RequestAsync` is cancelled, the
-client therefore waits for the answer for `EngineLaunch.CancelGracePeriod`
-(10 seconds by default) and then ends the engine process, which fails the request
-with `engine-crashed`.
+running, or never end. Every host must therefore end the engine process when a
+request it cancelled has no answer within 10 seconds, and treat the request as
+failed with `engine-crashed`; a host must also bound how long it lets a request run,
+because a damaged dump can make the DAC loop. `EngineClient` does the first, with
+`EngineLaunch.CancelGracePeriod`, and the MCP server the second, with
+`--call-time-limit`.
 
 When its standard input ends, the engine answers the requests it has already read
 and exits.

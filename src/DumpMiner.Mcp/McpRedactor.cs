@@ -4,6 +4,7 @@
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Modules;
 using DumpMiner.Privacy;
 
 namespace DumpMiner.Mcp;
@@ -30,6 +31,13 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             Dac = r.Dac is { } dac ? dac with { Path = Redaction.FileNameOf(dac.Path) } : null,
         })],
     };
+
+    /// <summary>
+    /// The module with its path replaced, unless paths are included. The pattern that removes paths from text stops at
+    /// characters a path cannot hold, which a damaged dump can put in one; a field known to be a path goes whole.
+    /// </summary>
+    public DumpModule Module(DumpModule module) =>
+        includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
 
     /// <summary>
     /// The rule's outcome with a failed rule's exception message withheld, as the AI explanation does: the message is

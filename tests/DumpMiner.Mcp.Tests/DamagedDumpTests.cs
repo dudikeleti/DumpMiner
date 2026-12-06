@@ -59,7 +59,10 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
         {
             CallToolResult result = await fixture.Server.CallAsync(tool, arguments).WaitAsync(CallLimit, TestContext.Current.CancellationToken);
             string text = McpServerProcess.TextOf(result);
-            Assert.False(Redaction.HasPath(text), $"{tool} on {name} returned a path: {text}");
+
+            // The values, not the JSON text: the escapes of control characters from a damaged dump look like paths.
+            JsonElement values = result.IsError == true ? JsonElement.Parse(text) : result.StructuredContent!.Value;
+            Assert.DoesNotContain(StringsOf(values), value => Redaction.HasPath(value));
 
             // Independent of the pattern that removes paths: the folders this test knows are never named.
             Assert.DoesNotContain(folder, text, StringComparison.OrdinalIgnoreCase);
@@ -81,6 +84,14 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
             return result;
         }
     }
+
+    private static IEnumerable<string> StringsOf(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.String => [element.GetString()!],
+        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => StringsOf(p.Value)),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany(StringsOf),
+        _ => [],
+    };
 
     /// <summary>One server for all variants, with a call time limit short enough for a DAC that loops.</summary>
     public sealed class ServerFixture : IAsyncLifetime

@@ -4,6 +4,7 @@
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Mcp;
+using DumpMiner.Modules;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -26,6 +27,19 @@ public sealed class McpRedactorTests
             InnerException = new ExceptionDetail { Address = "0x20", Type = "System.IO.IOException", Message = "Disk full", HResult = -2147024784, Frames = Frames, FrameCount = Frames.Length, FrameCountIsLowerBound = false },
         },
     };
+
+    [Theory]
+    [InlineData(false, "<path>")]
+    [InlineData(true, "/usr/lib/x\"O(I.dll")]
+    public void A_module_path_goes_whole_even_when_damage_puts_a_quote_in_it(bool includePaths, string expected)
+    {
+        var redactor = new McpRedactor(includePaths, includeExceptionMessages: false);
+
+        DumpModule module = redactor.Module(new DumpModule("x\"O(I.dll", "/usr/lib/x\"O(I.dll", "0x1000", 4096, InLoaderList: true, InRuntimeList: true));
+
+        Assert.Equal(expected, module.Path);
+        Assert.Equal("x\"O(I.dll", module.Name);
+    }
 
     [Fact]
     public void Exception_messages_are_withheld_and_stacks_cut_and_both_counted()

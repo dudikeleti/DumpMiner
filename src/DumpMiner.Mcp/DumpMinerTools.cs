@@ -236,9 +236,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             arguments.Handle,
             (_, engine, limited) => engine.RequestAsync(EngineProtocol.Modules, request, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, limited),
             cancellationToken).ConfigureAwait(false);
-        DumpModule[] page = [.. report.Modules.Skip(offset).Take(maxItems)];
-        Page position = Paging.PageOf(report.Modules.Count, offset, page.Length, query);
         var redactor = Redactor();
+        DumpModule[] page = [.. report.Modules.Skip(offset).Take(maxItems).Select(redactor.Module)];
+        Page position = Paging.PageOf(report.Modules.Count, offset, page.Length, query);
         var document = new ModuleList
         {
             SchemaVersion = report.SchemaVersion,
