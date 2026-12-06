@@ -1,9 +1,9 @@
 # Comparing dumps
 
 `dumpminer diff` compares dumps of one process, taken one after another, and
-says which types of live objects grew. It is the tool for a process whose
-memory keeps rising: a single dump shows what is in memory, a series of dumps
-shows what keeps accumulating.
+says which types of live objects grew and what keeps them alive. It is the tool
+for a process whose memory keeps rising: a single dump shows what is in memory,
+a series of dumps shows what keeps accumulating, and where.
 
 ```shell
 dumpminer diff app-1.dmp app-2.dmp app-3.dmp           # Markdown on standard output
@@ -39,6 +39,8 @@ threshold. The count rule catches a leak of small objects whose memory is mostly
 in other types, such as an event subscriber that owns a buffer: the subscribers
 gain few bytes, but thousands of objects.
 
+Owners grow by the same rule (see [What keeps it alive](#what-keeps-it-alive)).
+
 Rising in every interval is what tells growth from warm-up. A cache that fills up
 between the first two dumps and then stays full rose once and then stayed: with
 three dumps it is not growing, with two it cannot be told apart from a leak.
@@ -47,15 +49,49 @@ a few unrelated objects of the same type, such as a pooled buffer, come and go
 between the last dumps. Take three or more dumps, some time apart; with two, the
 verdict says so.
 
+## What keeps it alive
+
+A growing type says what accumulates, not who keeps it. A leak of subscribers
+that each own a buffer shows `System.Byte[]` first, the subscribers further
+down, and neither names the event that holds them. So the diff also compares
+**owners**, as the [retained report](retained-report.md) defines them: a root
+(a static field, a GC handle, thread stacks, or several roots together) and the
+chain of types by which it keeps objects alive. An owner keeps alive its own
+objects and those of the owners below it. For each owner the diff takes the
+objects it keeps alive and their bytes in every dump, and an owner is growing by
+the same rule and thresholds as a type.
+
+Owners are matched across dumps by their signature, which hashes the root and
+the chain of types, never an address, so the same ownership has the same
+signature in every dump of the program. An owner missing from a dump keeps
+nothing alive there. The ownership of objects can change between dumps: when a
+second root comes to reference objects that one static field held, several
+roots keep them alive from then on, and they move to an owner rooted in
+`multiple`.
+
+The growth of an owner also shows in the owners above it, so a leak shows as a
+**chain** of growing owners: a growing owner whose parent is not growing, its
+top, and the growing owners below it, down to where the objects accumulate. The
+verdict counts chains, not owners, and names the top of the chain that gained the
+most. Owners are sorted like types, and when two gained the same, the one with
+fewer steps comes first, so an owner usually comes after those above it;
+`parent` links them.
+
+Measuring owners takes a second pass over each heap, to build its reference
+graph and dominators. `--no-owners` compares types only. When the owners of a
+dump cannot be measured, because the heap has more objects or references than the
+graph can number or the temporary folder has no room for it, the dump's types are
+still compared, its `note` says why, `owners` is `null`, and the exit code is 1.
+
 ## The report
 
 The verdict is one of:
 
 | `verdict.kind` | Meaning |
 |---|---|
-| `growth` | At least one type grew. The text names the growing type that gained the most bytes, and what it gained. |
-| `no-growth` | Every dump was compared and no type grew. The text gives the live heap of the first and the last dump. |
-| `inconclusive` | No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out. |
+| `growth` | At least one type or owner grew. The text names the growing type that gained the most bytes, the top of the chain of growing owners that did, and what each gained. |
+| `no-growth` | Every dump was compared and no type or owner grew. The text gives the live heap of the first and the last dump. |
+| `inconclusive` | No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out. |
 
 A dump is not compared when no .NET runtime in it can be opened
 (`reasonCode` `no-runtime`), when a heap walk could miss objects in it, such as
@@ -83,6 +119,18 @@ and of its count (`countTrend`): `grew`, `shrank`, `unchanged` or `mixed`, and
 whether it is `growing`. A trend of `grew` with `growing` false means the type
 rose in every interval, but by less than the share of the thresholds.
 
+`owners` lists the owners whose objects changed, in the same shape and with the
+same limit: each owner's `signature`, its `parent`'s signature (`null` at the
+top; the parent itself is not listed when it did not change or the list was
+cut), its `root` and `steps` as in the retained report, then `counts` and
+`bytes` (what it keeps alive in every dump, 0 where it does not occur), the
+deltas, the trends and `growing`. `bytes` is the retained report's
+`retainedBytes`; `counts` also counts the objects of the owners below, unlike the
+retained report's `objectCount`. `owners.signatureVersion` says how the
+signatures were computed; signatures of two reports compare only when it is the
+same. `owners` is `null` with `--no-owners`, when no dump was compared, or when
+the owners of a compared dump could not be measured.
+
 The report shares `schemaVersion` and the conventions of the
 [analysis report](analysis-report.md); its schema is
 [`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json)
@@ -91,12 +139,11 @@ added. `verdict.kind` and `status` are closed.
 
 ## Limits
 
-- The diff says which types grew, not yet who holds them. A leak of objects
-  that each own a buffer shows the buffer type (`System.Byte[]`) first, and the
-  leaked type further down. Growth by owner, the static field or the object that
-  keeps the growth alive, comes with retained-size analysis.
 - Each dump is opened and walked in turn, so a diff takes about as long as
-  walking the heap of every dump. Only the counts are kept between dumps.
+  measuring the retained size of every dump (`dumpminer retained`), or walking
+  its heap with `--no-owners`. Only the counts are kept between dumps.
+- Owner signatures hash types, not fields, so two fields of one object that
+  hold objects of the same type are one owner.
 - A word on a thread's stack that happens to hold an object's address keeps that
   object live, as it does for the heap rules. This can add a few objects, never
   remove one.

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/diff-report.schema.json",
   "title": "DumpMiner diff report",
-  "description": "What grew between dumps of one process: the live objects of each type in every dump, and which types grew over the whole series. Only live objects count, so garbage the collector has not freed yet is never growth.",
+  "description": "What grew between dumps of one process: the live objects of each type in every dump, what keeps them alive, and which types and owners grew over the whole series. Only live objects count, so garbage the collector has not freed yet is never growth.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -50,15 +50,15 @@
           "oneOf": [
             {
               "const": "growth",
-              "description": "At least one type grew by the thresholds over the compared dumps."
+              "description": "At least one type or owner grew by the thresholds over the compared dumps."
             },
             {
               "const": "no-growth",
-              "description": "Every dump was compared and no type grew by the thresholds."
+              "description": "Every dump was compared and no type or owner grew by the thresholds."
             },
             {
               "const": "inconclusive",
-              "description": "No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
+              "description": "No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
             }
           ]
         },
@@ -80,15 +80,15 @@
       ]
     },
     "thresholds": {
-      "description": "How much a type must grow to count as growing.",
+      "description": "How much a type or an owner must grow to count as growing.",
       "type": "object",
       "properties": {
         "minBytes": {
-          "description": "Bytes of live objects a type must gain over the series, its share in every interval.",
+          "description": "Bytes of live objects a type, or an owner, must gain over the series, its share in every interval.",
           "type": "integer"
         },
         "minCount": {
-          "description": "Live objects a type must gain over the series, its share in every interval.",
+          "description": "Live objects a type, or an owner, must gain over the series, its share in every interval.",
           "type": "integer"
         }
       },
@@ -551,6 +551,215 @@
         "items"
       ]
     },
+    "owners": {
+      "description": "The owners whose retained objects changed between the compared dumps: which roots and chains of types keep the growth alive. Null when owners were not measured in every compared dump: with --no-owners, when no dump was compared, or when a dump's owners could not be measured, which its note says.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "signatureVersion": {
+          "description": "How the signatures were computed, as in the retained report: signatures of two reports compare only when this is the same.",
+          "type": "string"
+        },
+        "total": {
+          "description": "Number of owners whose retained count or bytes changed between the compared dumps.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items holds fewer than total owners.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "The changed owners: growing ones first, by bytes gained, then objects gained, largest first; then the others by the size of the change in bytes, then in objects, largest first; ties by fewer steps, then by signature. An owner keeps alive what the owners below it do, so the growth of an owner also shows in the owners above it, which usually come before it; parent links them.",
+          "type": "array",
+          "items": {
+            "description": "How the objects that one owner keeps alive changed over the dumps. An owner is a root and a chain of types by which it keeps objects alive, as in the retained report, and is matched between dumps by its signature.",
+            "type": "object",
+            "properties": {
+              "signature": {
+                "description": "Address-free key of the owner, 16 hex digits: the same for the same ownership in every dump of the program.",
+                "type": "string"
+              },
+              "parent": {
+                "description": "The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it did not change or the list was cut.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "root": {
+                "description": "The root the chain starts from.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "description": "The kind of root; multiple when several roots keep the objects alive and none of them alone does.",
+                    "oneOf": [
+                      {
+                        "const": "stack",
+                        "description": "A local variable or argument on a thread's stack."
+                      },
+                      {
+                        "const": "static-field",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "handle",
+                        "description": "A GC handle, such as a strong or pinned handle."
+                      },
+                      {
+                        "const": "finalizer-queue",
+                        "description": "The finalization queue."
+                      },
+                      {
+                        "const": "other",
+                        "description": "Any other root."
+                      },
+                      {
+                        "const": "multiple",
+                        "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "name": {
+                    "description": "The root's name; null for a stack (the owner spans threads) and for several roots.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name"
+                ]
+              },
+              "steps": {
+                "description": "The chain of types from the root to this owner, one step per owner.",
+                "type": "array",
+                "items": {
+                  "description": "One step of an owner's chain.",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "description": "The type of the step's first object, as the dump names it.",
+                      "type": "string"
+                    },
+                    "field": {
+                      "description": "The field of the previous step's object that references it; null for the first step, an array element, or an object the previous step reaches only through others.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "field"
+                  ]
+                }
+              },
+              "counts": {
+                "description": "Objects the owner keeps alive in each dump, its own and those of the owners below it (unlike the retained report's objectCount, its own only), in the order of dumps; 0 where it does not occur; null for a dump that was not compared.",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "bytes": {
+                "description": "Bytes of those objects in each dump; null for a dump that was not compared.",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "countDelta": {
+                "description": "Objects gained from the first compared dump to the last; negative when they fell.",
+                "type": "integer"
+              },
+              "bytesDelta": {
+                "description": "Bytes gained from the first compared dump to the last; negative when they fell.",
+                "type": "integer"
+              },
+              "bytesTrend": {
+                "description": "How the bytes moved from each compared dump to the next.",
+                "oneOf": [
+                  {
+                    "const": "grew",
+                    "description": "It rose from every dump to the next."
+                  },
+                  {
+                    "const": "shrank",
+                    "description": "It fell from every dump to the next."
+                  },
+                  {
+                    "const": "unchanged",
+                    "description": "It is the same in every dump."
+                  },
+                  {
+                    "const": "mixed",
+                    "description": "It did not move the same way in every interval."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "countTrend": {
+                "description": "How the count moved from each compared dump to the next.",
+                "oneOf": [
+                  {
+                    "const": "grew",
+                    "description": "It rose from every dump to the next."
+                  },
+                  {
+                    "const": "shrank",
+                    "description": "It fell from every dump to the next."
+                  },
+                  {
+                    "const": "unchanged",
+                    "description": "It is the same in every dump."
+                  },
+                  {
+                    "const": "mixed",
+                    "description": "It did not move the same way in every interval."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "growing": {
+                "description": "Whether the owner grew: its bytes rose in every interval by at least thresholds.minBytes divided by the number of intervals, or its count did so by thresholds.minCount.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "signature",
+              "parent",
+              "root",
+              "steps",
+              "counts",
+              "bytes",
+              "countDelta",
+              "bytesDelta",
+              "bytesTrend",
+              "countTrend",
+              "growing"
+            ]
+          }
+        }
+      },
+      "required": [
+        "signatureVersion",
+        "total",
+        "truncated",
+        "items"
+      ]
+    },
     "timing": {
       "description": "How long the comparison took.",
       "type": "object",
@@ -582,6 +791,7 @@
     "thresholds",
     "dumps",
     "types",
+    "owners",
     "timing"
   ]
 }

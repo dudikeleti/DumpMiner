@@ -9,8 +9,9 @@ using DumpMiner.Serialization;
 namespace DumpMiner.Diff;
 
 /// <summary>
-/// What grew between dumps of one process: the live objects of each type in every dump, and which types grew over
-/// the whole series. Only live objects count, so garbage the collector has not freed yet is never growth.
+/// What grew between dumps of one process: the live objects of each type in every dump, what keeps them alive, and
+/// which types and owners grew over the whole series. Only live objects count, so garbage the collector has not freed
+/// yet is never growth.
 /// </summary>
 public sealed record DiffReport
 {
@@ -32,7 +33,7 @@ public sealed record DiffReport
     /// </summary>
     public required bool? SameProcess { get; init; }
 
-    /// <summary>How much a type must grow to count as growing.</summary>
+    /// <summary>How much a type or an owner must grow to count as growing.</summary>
     public required DiffThresholds Thresholds { get; init; }
 
     /// <summary>The dumps, in the order given, which is taken as the order they were written in.</summary>
@@ -40,6 +41,13 @@ public sealed record DiffReport
 
     /// <summary>The types whose live objects changed between the compared dumps.</summary>
     public required TypeChanges Types { get; init; }
+
+    /// <summary>
+    /// The owners whose retained objects changed between the compared dumps: which roots and chains of types keep the
+    /// growth alive. Null when owners were not measured in every compared dump: with <c>--no-owners</c>, when no dump was
+    /// compared, or when a dump's owners could not be measured, which its note says.
+    /// </summary>
+    public required OwnerChanges? Owners { get; init; }
 
     /// <summary>How long the comparison took.</summary>
     public required DiffTiming Timing { get; init; }
@@ -76,27 +84,29 @@ public sealed record DiffVerdict
 [JsonConverter(typeof(KebabCaseEnumConverter<DiffVerdictKind>))]
 public enum DiffVerdictKind
 {
-    /// <summary>At least one type grew by the thresholds over the compared dumps.</summary>
+    /// <summary>At least one type or owner grew by the thresholds over the compared dumps.</summary>
     Growth,
 
-    /// <summary>Every dump was compared and no type grew by the thresholds.</summary>
+    /// <summary>Every dump was compared and no type or owner grew by the thresholds.</summary>
     NoGrowth,
 
-    /// <summary>No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out.</summary>
+    /// <summary>
+    /// No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out.
+    /// </summary>
     Inconclusive,
 }
 
 /// <summary>
-/// How much a type must grow to count as growing: in every interval between compared dumps, by the threshold divided by
-/// the number of intervals, so by the whole threshold over the series. A rise in only some intervals, such as a cache
-/// that fills and then stays full, is not growth.
+/// How much a type or an owner must grow to count as growing: in every interval between compared dumps, by the threshold
+/// divided by the number of intervals, so by the whole threshold over the series. A rise in only some intervals, such as
+/// a cache that fills and then stays full, is not growth.
 /// </summary>
 public sealed record DiffThresholds
 {
-    /// <summary>Bytes of live objects a type must gain over the series, its share in every interval.</summary>
+    /// <summary>Bytes of live objects a type, or an owner, must gain over the series, its share in every interval.</summary>
     public required long MinBytes { get; init; }
 
-    /// <summary>Live objects a type must gain over the series, its share in every interval.</summary>
+    /// <summary>Live objects a type, or an owner, must gain over the series, its share in every interval.</summary>
     public required long MinCount { get; init; }
 }
 
@@ -193,6 +203,82 @@ public sealed record TypeChange
 
     /// <summary>
     /// Whether the type grew: its bytes rose in every interval by at least <c>thresholds.minBytes</c> divided by the
+    /// number of intervals, or its count did so by <c>thresholds.minCount</c>.
+    /// </summary>
+    public required bool Growing { get; init; }
+}
+
+/// <summary>A list of owner changes that may be cut to the largest ones.</summary>
+public sealed record OwnerChanges
+{
+    /// <summary>
+    /// How the signatures were computed, as in the retained report: signatures of two reports compare only when this is
+    /// the same.
+    /// </summary>
+    public required string SignatureVersion { get; init; }
+
+    /// <summary>Number of owners whose retained count or bytes changed between the compared dumps.</summary>
+    public required int Total { get; init; }
+
+    /// <summary>Whether <c>items</c> holds fewer than <c>total</c> owners.</summary>
+    public required bool Truncated { get; init; }
+
+    /// <summary>
+    /// The changed owners: growing ones first, by bytes gained, then objects gained, largest first; then the others by
+    /// the size of the change in bytes, then in objects, largest first; ties by fewer steps, then by signature. An owner
+    /// keeps alive what the owners below it do, so the growth of an owner also shows in the owners above it, which
+    /// usually come before it; <c>parent</c> links them.
+    /// </summary>
+    public required IReadOnlyList<OwnerChange> Items { get; init; }
+}
+
+/// <summary>
+/// How the objects that one owner keeps alive changed over the dumps. An owner is a root and a chain of types by which
+/// it keeps objects alive, as in the retained report, and is matched between dumps by its signature.
+/// </summary>
+public sealed record OwnerChange
+{
+    /// <summary>
+    /// Address-free key of the owner, 16 hex digits: the same for the same ownership in every dump of the program.
+    /// </summary>
+    public required string Signature { get; init; }
+
+    /// <summary>
+    /// The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it
+    /// did not change or the list was cut.
+    /// </summary>
+    public required string? Parent { get; init; }
+
+    /// <summary>The root the chain starts from.</summary>
+    public required OwnerRoot Root { get; init; }
+
+    /// <summary>The chain of types from the root to this owner, one step per owner.</summary>
+    public required IReadOnlyList<OwnerStep> Steps { get; init; }
+
+    /// <summary>
+    /// Objects the owner keeps alive in each dump, its own and those of the owners below it (unlike the retained report's
+    /// <c>objectCount</c>, its own only), in the order of <c>dumps</c>; 0 where it does not occur; null for a dump that
+    /// was not compared.
+    /// </summary>
+    public required IReadOnlyList<long?> Counts { get; init; }
+
+    /// <summary>Bytes of those objects in each dump; null for a dump that was not compared.</summary>
+    public required IReadOnlyList<long?> Bytes { get; init; }
+
+    /// <summary>Objects gained from the first compared dump to the last; negative when they fell.</summary>
+    public required long CountDelta { get; init; }
+
+    /// <summary>Bytes gained from the first compared dump to the last; negative when they fell.</summary>
+    public required long BytesDelta { get; init; }
+
+    /// <summary>How the bytes moved from each compared dump to the next.</summary>
+    public required Trend BytesTrend { get; init; }
+
+    /// <summary>How the count moved from each compared dump to the next.</summary>
+    public required Trend CountTrend { get; init; }
+
+    /// <summary>
+    /// Whether the owner grew: its bytes rose in every interval by at least <c>thresholds.minBytes</c> divided by the
     /// number of intervals, or its count did so by <c>thresholds.minCount</c>.
     /// </summary>
     public required bool Growing { get; init; }

@@ -103,8 +103,9 @@ tells growth from warm-up.
 | `steady-state` | trap: every step handles 20,000 requests that leave a summary in a ring of 1,000 and garbage behind | 3 |
 | `allocation-churn` | trap: in a no-GC region, every step allocates about 9 MiB of arrays and keeps none, so the dead arrays pile up | 3 |
 
-A diff of a growth series must report each labelled type as growing; a diff of a
-trap must report no growing type. `bounded-cache-warmup` grows between the first
+A diff of a growth series must report each labelled type as growing, and the
+owner chain that holds the labelled field as the first growing chain; a diff of
+a trap must report no growing type or owner. `bounded-cache-warmup` grows between the first
 two dumps only, which a comparison of two dumps cannot tell from a leak, and
 `allocation-churn` grows only in dead objects, which a heap walk that does not
 check liveness counts. A series runs on every .NET build, like the other cases,

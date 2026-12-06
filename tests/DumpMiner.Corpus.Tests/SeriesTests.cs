@@ -84,9 +84,11 @@ public sealed class SeriesTests
             string.Join("; ", report.Dumps.Where(d => !d.Compared).Select(d => $"{Path.GetFileName(d.Dump.Path)}: {d.ReasonCode}: {d.Note}")));
         Assert.Equal(series.IsMacOS ? null : true, report.SameProcess);
         string[] growing = [.. report.Types.Items.Where(t => t.Growing).Select(t => t.Type)];
+        OwnerChange[] growingOwners = [.. report.Owners!.Items.Where(o => o.Growing)];
         if (series.IsTrap)
         {
             Assert.Empty(growing);
+            Assert.Empty(growingOwners);
             Assert.Equal(DiffVerdictKind.NoGrowth, report.Verdict.Kind);
             return;
         }
@@ -98,6 +100,79 @@ public sealed class SeriesTests
         // Exactly the objects the series added are counted: no dead ones, none missed.
         TypeChange grown = Assert.Single(report.Types.Items, t => t.Type == Assert.Single(labelled));
         Assert.Equal(LiveCount(series.Name, series.Facts(series.StepPaths.Count)) - LiveCount(series.Name, series.Facts(1)), grown.CountDelta);
+
+        // The owner that gained the most is the top of the chain through the labelled field, and keeps alive at least
+        // every object of the labelled type the series added.
+        string field = Assert.Single(series.Parsed.Grown.SelectMany(g => g.Subjects), s => s.Kind == SubjectKind.Field).Id;
+        OwnerChange first = growingOwners[0];
+        Assert.Null(first.Parent);
+        Assert.Contains(growingOwners, o => o.Root == first.Root && o.Steps.Take(first.Steps.Count).SequenceEqual(first.Steps) && Holds(o, field));
+        Assert.True(first.CountDelta >= grown.CountDelta, $"{first.CountDelta} objects gained by the owner, {grown.CountDelta} by the type");
+    }
+
+    [Theory]
+    [MemberData(nameof(Ids))]
+    public void A_dump_compared_with_itself_matches_every_owner(string id)
+    {
+        var series = SeriesCorpusCase.Load(id);
+        var options = new DiffOptions { Top = 0 };
+        long start = Stopwatch.GetTimestamp();
+
+        HeapCensus[] censuses = [.. Enumerable.Range(0, 2).Select(_ => HeapCensus.Take(series.StepPaths[^1], options.Dump, TestContext.Current.CancellationToken))];
+
+        Assert.NotEmpty(censuses[0].Heap!.Owners!.Items);
+        Assert.Equal(censuses[0].Heap!.Owners!.Items, censuses[1].Heap!.Owners!.Items);
+        DiffReport report = DumpDiff.Compare(censuses, options, start);
+        Assert.Empty(report.Owners!.Items);
+        Assert.Empty(report.Types.Items);
+    }
+
+    [Theory]
+    [MemberData(nameof(Ids))]
+    public void An_owner_a_static_field_or_handle_holds_keeps_its_signature_unless_its_objects_become_shared(string id)
+    {
+        var series = SeriesCorpusCase.Load(id);
+
+        OwnerCensus[] censuses = [.. series.StepPaths.Select(path => HeapCensus.Take(path, new DumpOpenOptions(), TestContext.Current.CancellationToken).Heap!.Owners!)];
+
+        // Between dumps of one process a static field or handle keeps holding the same objects. Their owner changes
+        // only when another root comes to reference some of them: from then on several roots keep them alive, so they
+        // start an owner rooted in several roots whose chain is the tail of the old one.
+        List<string> lost = [];
+        foreach ((string signature, OwnerTotal owner) in censuses[0].Items.Where(o => o.Value.Root.Kind is RootKind.StaticField or RootKind.Handle))
+        {
+            string[] chain = Chain(censuses[0], signature);
+            for (int step = 1; step < censuses.Length; step++)
+            {
+                if (!censuses[step].Items.ContainsKey(signature)
+                    && !censuses[step].Items.Any(o => o.Value.Root.Kind == RootKind.Multiple && chain.AsSpan().EndsWith(Chain(censuses[step], o.Key))))
+                {
+                    lost.Add($"step {step + 1}: {owner.Root.Name} > {string.Join(" > ", chain)}");
+                }
+            }
+        }
+
+        Assert.True(censuses[0].Items.Count > 100, $"only {censuses[0].Items.Count} owners");
+        Assert.Empty(lost);
+    }
+
+    // Whether an owner's path names the field: the static field it is rooted in, or the field by which one step
+    // references the next, as Namespace.Type.Field.
+    private static bool Holds(OwnerChange owner, string field) =>
+        (owner.Root.Kind == RootKind.StaticField && owner.Root.Name == field)
+        || Enumerable.Range(1, owner.Steps.Count - 1).Any(i => owner.Steps[i].Field is { } name && $"{owner.Steps[i - 1].Type}.{name}" == field);
+
+    // The types of an owner's chain, from the top-level owner down.
+    private static string[] Chain(OwnerCensus census, string signature)
+    {
+        List<string> types = [];
+        for (string? current = signature; current is not null; current = census.Items[current].Parent)
+        {
+            types.Add(census.Items[current].Step.Type);
+        }
+
+        types.Reverse();
+        return [.. types];
     }
 
     [Theory]
