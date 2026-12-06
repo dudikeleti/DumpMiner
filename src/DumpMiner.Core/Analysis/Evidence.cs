@@ -25,6 +25,16 @@ public abstract record Evidence
     public required string Title { get; init; }
 }
 
+/// <summary>
+/// Evidence of a kind added by a later version, read with <see cref="DumpMiner.Serialization.TolerantJson"/>. Only its
+/// kind and title are kept; it is never written.
+/// </summary>
+public sealed record UnknownEvidence : Evidence
+{
+    /// <summary>The kind as the document spells it.</summary>
+    public required string Kind { get; init; }
+}
+
 /// <summary>Threads whose stacks are identical, with that stack. A single thread's stack is a group of one.</summary>
 public sealed record ThreadGroupEvidence : Evidence
 {
@@ -115,6 +125,9 @@ public sealed record LockEntry
 [JsonConverter(typeof(KebabCaseEnumConverter<LockKind>))]
 public enum LockKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A monitor (<c>lock</c> statement) inflated to a sync block, as on .NET 10 and earlier.</summary>
     SyncBlock,
 
@@ -155,6 +168,9 @@ public sealed record PathRoot
 [JsonConverter(typeof(KebabCaseEnumConverter<RootKind>))]
 public enum RootKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A local variable or argument on a thread's stack.</summary>
     Stack,
 
@@ -201,6 +217,9 @@ public sealed record CounterEvidence : Evidence
 [JsonConverter(typeof(KebabCaseEnumConverter<CounterUnit>))]
 public enum CounterUnit
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A number of items.</summary>
     Count,
 
@@ -325,6 +344,9 @@ public sealed record Frame
 [JsonConverter(typeof(KebabCaseEnumConverter<FrameKind>))]
 public enum FrameKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A managed method.</summary>
     Managed,
 

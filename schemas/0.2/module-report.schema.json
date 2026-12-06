@@ -33,7 +33,8 @@
               "const": "macos",
               "description": "macOS."
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "architecture": {
           "description": "Processor architecture of the dumped process.",
@@ -57,7 +58,8 @@
                     "const": "framework",
                     "description": ".NET Framework."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               },
               "version": {
                 "description": "Runtime version, or null when the dump does not reveal it.",
@@ -104,7 +106,8 @@
                         "const": "symbol-server",
                         "description": "Downloaded from a symbol server during this lookup."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "verification": {
                     "description": "How it was matched to the dumped runtime.",
@@ -125,7 +128,8 @@
                         "const": "symbol-server-index",
                         "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -217,7 +221,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -381,7 +386,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           },
           "pagesMissing": {
             "description": "Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.",

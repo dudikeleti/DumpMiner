@@ -254,6 +254,18 @@ public sealed class AnalysisRunnerTests
             }
         },
         {
+            "subject kind only reading produces",
+            context => new Detected([context.CreateFinding(FindingRole.Info, Severity.Info, Confidence.Low, [new MessageArgument { Text = "x" }], [Subject.Thread(4) with { Kind = SubjectKind.Unknown }], [])])
+        },
+        {
+            "evidence kind only reading produces",
+            context =>
+            {
+                string evidence = context.AddEvidence(new UnknownEvidence { Kind = "later", Title = "later" });
+                return new RuledOut("nothing") { EvidenceIds = [evidence] };
+            }
+        },
+        {
             "link to an unknown finding",
             context =>
             {

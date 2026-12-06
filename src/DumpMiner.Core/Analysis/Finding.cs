@@ -68,6 +68,9 @@ public sealed record NotCheckedProblem
 [JsonConverter(typeof(KebabCaseEnumConverter<NotCheckedReason>))]
 public enum NotCheckedReason
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>
     /// The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's
     /// <c>heap-not-in-dump</c>: a new dump that includes the heap can decide.
@@ -227,6 +230,9 @@ public sealed partial record Subject
 [JsonConverter(typeof(KebabCaseEnumConverter<SubjectKind>))]
 public enum SubjectKind
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>A managed thread.</summary>
     Thread,
 
@@ -264,6 +270,9 @@ public sealed record CausalLink
 [JsonConverter(typeof(KebabCaseEnumConverter<CausalRelation>))]
 public enum CausalRelation
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The first finding causes the second.</summary>
     Causes,
 

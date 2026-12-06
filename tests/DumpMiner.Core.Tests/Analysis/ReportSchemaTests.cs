@@ -27,6 +27,20 @@ public sealed class ReportSchemaTests
     }
 
     [Fact]
+    public void Open_enums_are_marked_and_their_unknown_member_is_not_a_published_value()
+    {
+        JsonNode schema = JsonNode.Parse(RepositoryFiles.ReadText(Find("analysis-report").RepositoryPath))!;
+        JsonNode finding = schema["properties"]!["findings"]!["items"]!["properties"]!;
+
+        Assert.True((bool?)finding["subjects"]!["items"]!["properties"]!["kind"]!["x-dumpminer-open"]);
+        Assert.Null(finding["role"]!["x-dumpminer-open"]);
+        Assert.All(PublishedSchema.All, published => Assert.DoesNotContain(
+            "\"const\": \"unknown\"",
+            RepositoryFiles.ReadText(published.RepositoryPath),
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_heap_reason_is_spelled_the_same_for_a_finding_and_a_rule()
     {
         Assert.Equal(AnalysisJsonContext.Wire(OutcomeReason.HeapNotInDump), AnalysisJsonContext.Wire(NotCheckedReason.HeapNotInDump));

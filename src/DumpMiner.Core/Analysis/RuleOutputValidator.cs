@@ -35,24 +35,25 @@ internal static class RuleOutputValidator
             ?? Serializable(context);
     }
 
-    // A null where the contract requires a value would otherwise surface only when the whole report is written.
+    // A null where the contract requires a value, or a value only reading may produce (an open enum's Unknown,
+    // UnknownEvidence), would otherwise surface only when the whole report is written.
     private static string? Serializable(RuleContext context)
     {
         try
         {
             foreach (Finding finding in context.CreatedFindings)
             {
-                JsonSerializer.Serialize(Stream.Null, finding, AnalysisJsonContext.Default.Finding);
+                JsonSerializer.Serialize(Stream.Null, finding, AnalysisJsonContext.Checked.GetTypeInfo<Finding>());
             }
 
             foreach ((string _, Evidence evidence) in context.AddedEvidence)
             {
-                JsonSerializer.Serialize(Stream.Null, evidence, AnalysisJsonContext.Default.Evidence);
+                JsonSerializer.Serialize(Stream.Null, evidence, AnalysisJsonContext.Checked.GetTypeInfo<Evidence>());
             }
 
             return null;
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             return $"it does not fit the report format: {ex.Message}";
         }

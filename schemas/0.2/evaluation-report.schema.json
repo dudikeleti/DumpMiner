@@ -483,7 +483,8 @@
                             "const": "module",
                             "description": "A loaded module."
                           }
-                        ]
+                        ],
+                        "x-dumpminer-open": true
                       },
                       "id": {
                         "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",

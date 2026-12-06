@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DumpMiner.Modules;
+using DumpMiner.Serialization;
 
 namespace DumpMiner.Analysis;
 
@@ -22,6 +23,12 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(Explanation))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
+    /// <summary>Reads these documents when written by another minor version of their format; see <see cref="TolerantJson"/>.</summary>
+    public static JsonSerializerOptions Tolerant => field ??= TolerantJson.For(Default);
+
+    /// <summary>Writes like <see cref="Default"/> but fails on the Unknown member of an open enum.</summary>
+    internal static JsonSerializerOptions Checked => field ??= TolerantJson.Checked(Default);
+
     /// <summary>The spelling of <paramref name="value"/> in DumpMiner's JSON documents.</summary>
     internal static string Wire<T>(T value)
         where T : struct, Enum => JsonSerializer.SerializeToElement(value, typeof(T), Default).GetString()!;
