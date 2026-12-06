@@ -50,6 +50,7 @@ internal sealed class HeapGraph
     private readonly ulong[] _staticSlots;
     private readonly ulong[] _chunk = new ulong[ArrayChunk];
     private readonly List<HeapRoot> _roots = [];
+    private readonly List<HeapRoot> _rootReferences = [];
     private readonly List<HeapDelegate> _delegates = [];
     private readonly List<HeapCollection> _collections = [];
     private readonly HashSet<ulong> _staticStorage = [];
@@ -81,6 +82,7 @@ internal sealed class HeapGraph
         Stack<MarkFrame> pending = new();
         foreach (HeapRoot root in statics.Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
         {
+            _rootReferences.Add(root);
             Mark(root, pending);
         }
 
@@ -110,6 +112,18 @@ internal sealed class HeapGraph
     /// then thread stacks. Each live object belongs to the first root that reached it.
     /// </summary>
     internal IReadOnlyList<HeapRoot> Roots => _roots;
+
+    /// <summary>
+    /// Every reference from a root to an object, in the order of <see cref="Roots"/>: unlike <see cref="Roots"/>, also
+    /// the references to objects an earlier root reached. A thread's stack counts once per object it references.
+    /// </summary>
+    internal IReadOnlyList<HeapRoot> RootReferences => _rootReferences;
+
+    /// <summary>References the marking followed from live objects to non-null addresses, an upper bound of the edges between live objects.</summary>
+    internal long ReferenceCount { get; private set; }
+
+    /// <summary>Which objects are live: <see cref="ObjectMarks.IsReached"/> is true for the address of each live object.</summary>
+    internal ObjectMarks Marks => _marks;
 
     /// <summary>Live multicast delegates with at least <see cref="MinContainerItems"/> targets.</summary>
     internal IReadOnlyList<HeapDelegate> MulticastDelegates => _delegates;
@@ -408,30 +422,70 @@ internal sealed class HeapGraph
             }
 
             int next = frame.Next;
-            ReadOnlySpan<ulong> children = NextReferences(address, ref next, frame.References, out ulong firstSlot);
+            ReadOnlySpan<ulong> children = NextChildren(address, ref next, frame.References);
             if (next != Done)
             {
                 pending.Push(frame with { Next = next });
             }
 
-            // The runtime stores static fields in arrays held by handles. A reference from such a slot is the static
-            // field itself, which its own root counts and follows, so it is skipped here.
-            bool storage = frame.References is null && _staticStorage.Contains(address);
-            for (int i = 0; i < children.Length; i++)
+            ReferenceCount += children.Length;
+            foreach (ulong child in children)
             {
-                ulong child = children[i];
-                if (child == 0 || (storage && Array.BinarySearch(_staticSlots, firstSlot + ((ulong)i * (ulong)_pointerSize)) >= 0))
-                {
-                    continue;
-                }
-
-                // A multicast delegate refers to itself; a reference to itself does not make an object shared.
-                if (child != address && (!checkChildren || IsObject(child)) && _marks.AddReference(child) == Reach.First)
+                if ((!checkChildren || IsObject(child)) && _marks.AddReference(child) == Reach.First)
                 {
                     pending.Push(new MarkFrame(child, address, Unvisited));
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Calls <paramref name="visitor"/> with every reference the marking follows from an object, a chunk at a time:
+    /// not null, not to itself, and not a static field's slot in the runtime's storage for static fields.
+    /// </summary>
+    internal void VisitChildren<TVisitor>(ClrObject obj, ref TVisitor visitor)
+        where TVisitor : struct, IChildVisitor
+    {
+        if (obj.Type is not { IsFree: false, ContainsPointers: true } type)
+        {
+            return;
+        }
+
+        IEnumerator<ulong>? references = ReferencesOf(obj, type);
+        int next = 0;
+        do
+        {
+            ReadOnlySpan<ulong> children = NextChildren(obj.Address, ref next, references);
+            if (children.Length > 0)
+            {
+                visitor.Visit(children);
+            }
+        }
+        while (next != Done);
+    }
+
+    // The next chunk of an object's references, without null references, references to itself (a multicast delegate
+    // refers to itself, which does not make it shared) and the slots of static storage. The runtime stores static
+    // fields in arrays held by handles; a reference from such a slot is the static field itself, which its own root
+    // counts and follows. The span is a shared buffer, valid until the next call.
+    private ReadOnlySpan<ulong> NextChildren(ulong address, ref int next, IEnumerator<ulong>? references)
+    {
+        ReadOnlySpan<ulong> all = NextReferences(address, ref next, references, out ulong firstSlot);
+        bool storage = references is null && _staticStorage.Contains(address);
+        int count = 0;
+        for (int i = 0; i < all.Length; i++)
+        {
+            ulong child = all[i];
+            if (child == 0 || child == address || (storage && Array.BinarySearch(_staticSlots, firstSlot + ((ulong)i * (ulong)_pointerSize)) >= 0))
+            {
+                continue;
+            }
+
+            // In place: the kept references are never ahead of the one read.
+            _chunk[count++] = child;
+        }
+
+        return _chunk.AsSpan(0, count);
     }
 
     // Null for an array of references, whose elements ReadElements reads directly.
@@ -515,6 +569,7 @@ internal sealed class HeapGraph
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         byte[] context = new byte[ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
+        HashSet<ulong> referenced = [];
         try
         {
             foreach (ClrThread thread in runtime.Threads)
@@ -540,9 +595,10 @@ internal sealed class HeapGraph
                 }
 
                 string rootName = $"stack of thread {thread.ManagedThreadId}";
+                referenced.Clear();
                 foreach (ulong register in registers)
                 {
-                    AddStackWord(register, rootName, pending);
+                    AddStackWord(register, rootName, pending, referenced);
                 }
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
@@ -568,7 +624,7 @@ internal sealed class HeapGraph
                     for (int offset = 0; offset < read; offset += _pointerSize)
                     {
                         ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
-                        AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending);
+                        AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending, referenced);
                     }
 
                     address += (ulong)read;
@@ -587,7 +643,8 @@ internal sealed class HeapGraph
         }
     }
 
-    private void AddStackWord(ulong word, string rootName, Stack<MarkFrame> pending)
+    // referenced: the objects the thread's stack was already found to reference.
+    private void AddStackWord(ulong word, string rootName, Stack<MarkFrame> pending, HashSet<ulong> referenced)
     {
         if (_marks.IsReached(word))
         {
@@ -596,6 +653,15 @@ internal sealed class HeapGraph
         else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _))
         {
             Mark(new HeapRoot(RootKind.Stack, rootName, word), pending);
+        }
+        else
+        {
+            return;
+        }
+
+        if (referenced.Add(word))
+        {
+            _rootReferences.Add(new HeapRoot(RootKind.Stack, rootName, word));
         }
     }
 
@@ -699,6 +765,13 @@ internal sealed class HeapGraph
 
         public long Bytes;
     }
+}
+
+/// <summary>Receives the references of an object from <see cref="HeapGraph.VisitChildren{TVisitor}"/>.</summary>
+internal interface IChildVisitor
+{
+    /// <summary>The next references; the span is valid only during the call.</summary>
+    void Visit(scoped ReadOnlySpan<ulong> children);
 }
 
 /// <summary>A GC root the heap was followed from. <c>Name</c> is <c>Namespace.Type.Field</c> for a static field.</summary>

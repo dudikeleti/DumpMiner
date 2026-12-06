@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/Graphs/*.cs" LinkBase="Shared/Graphs" />
   </ItemGroup>
 
 </Project>
