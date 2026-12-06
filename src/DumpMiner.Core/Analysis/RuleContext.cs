@@ -72,6 +72,12 @@ public sealed class RuleContext
     /// </summary>
     internal HeapInstances Instances => _state.Instances;
 
+    /// <summary>
+    /// The dominator tree of <see cref="Heap"/> and the exact retained size of each live object and root, built on first
+    /// use and shared by all rules. Building it reads every live object's references again.
+    /// </summary>
+    internal HeapDominators Dominators => _state.Dominators;
+
     /// <summary>The synchronization context of each thread and the work queued to it, read on first use.</summary>
     internal SynchronizationContexts SynchronizationContexts => _state.SynchronizationContexts;
 

@@ -185,6 +185,9 @@ public enum RootKind
 
     /// <summary>Any other root.</summary>
     Other,
+
+    /// <summary>More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here.</summary>
+    Multiple,
 }
 
 /// <summary>One object on a reference chain.</summary>

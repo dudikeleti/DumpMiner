@@ -129,16 +129,18 @@ public sealed class EngineCrashTests
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
-            ["--call-time-limit", "1"],
+            // The limit also bounds open_dump, and reopening the dump after the engine is ended, which can take
+            // seconds on a slow runner.
+            ["--call-time-limit", "15"],
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
         // The hung engine ignores the cancellation, so the server ends it after the grace period.
-        CallToolResult result = await server.CallAsync("analyze_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        CallToolResult result = await server.CallAsync("analyze_dump", new { handle }).WaitAsync(TimeSpan.FromSeconds(120), TestContext.Current.CancellationToken);
 
         JsonElement error = JsonElement.Parse(McpServerProcess.TextOf(result)).GetProperty("error");
         Assert.Equal("engine-crashed", error.GetProperty("code").GetString());
-        Assert.Contains("limit of 1 seconds", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("limit of 15 seconds", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         await server.CallOkAsync("list_modules", new { handle });
     }
 

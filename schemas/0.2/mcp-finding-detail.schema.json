@@ -790,6 +790,10 @@
                       {
                         "const": "other",
                         "description": "Any other root."
+                      },
+                      {
+                        "const": "multiple",
+                        "description": "More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here."
                       }
                     ],
                     "x-dumpminer-open": true

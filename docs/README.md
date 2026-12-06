@@ -10,6 +10,9 @@
   symbol server and cache options, offline use, and error codes.
 - [Memory composition](memory.md): where a dumped process's memory goes, each
   byte counted once, and what each kind of dump can tell.
+- [Retained size and owners](retained-report.md): `dumpminer retained`, what
+  keeps the heap alive by root and by owner, and the owner signatures that
+  compare dumps.
 - [Extracting modules](modules.md): listing a dump's modules and writing them
   back as files, where the bytes come from, and what can be missing.
 - [Explanations by a language model](ai.md): `dumpminer explain`, the supported

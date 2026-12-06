@@ -51,8 +51,11 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Diff.DiffReport"/>.</summary>
     public static PublishedSchema DiffReport { get; } = new("diff-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner diff report", typeof(Diff.DiffReport));
 
+    /// <summary>The schema of <see cref="Analysis.RetainedReport"/>.</summary>
+    public static PublishedSchema RetainedReport { get; } = new("retained-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner retained report", typeof(RetainedReport));
+
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
