@@ -26,10 +26,7 @@ internal sealed class EventHandlerLeakScenario : Scenario
 
     // The event's invocation list also grows with every widget, so a growth finding is true too.
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
-    [
-        new("large-retention", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
-        new("memory-growth", [Subject.Field(facts["retainedBy"]!.GetValue<string>())]),
-    ];
+        [new("large-retention", [Subject.Field(facts["retainedBy"]!.GetValue<string>())])];
 
     public override JsonObject Arrange(ScenarioContext context)
     {
