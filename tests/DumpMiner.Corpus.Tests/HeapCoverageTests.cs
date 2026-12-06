@@ -27,7 +27,9 @@ public sealed class HeapCoverageTests : IDisposable
             runtime = Assert.Single(session.Summary.Runtimes);
         }
 
-        // The measure may use the dump's memory regions; reading every page must give the same answer.
+        // Minidumps and Mach-O cores are measured against the file's own index, ELF cores against ClrMD's regions;
+        // reading every page must give the same answer.
+        Assert.Equal(OperatingSystem.IsLinux(), DumpFileRanges.Read(corpusCase.DumpPath) is null);
         using OpenDump dump = corpusCase.Open();
         (ulong Start, ulong End)[] objects = HeapCoverage.ObjectRanges(dump.Heap);
         var missing = HeapCoverage.MissingByProbing(dump.Runtime.DataTarget.DataReader.Read, objects, TestContext.Current.CancellationToken);
