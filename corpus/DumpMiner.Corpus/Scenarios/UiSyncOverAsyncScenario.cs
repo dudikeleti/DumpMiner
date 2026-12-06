@@ -8,24 +8,9 @@ namespace DumpMiner.Corpus.Scenarios;
 
 /// <summary>
 /// A UI thread blocks on a task. In a deadlock, the task's continuation is queued to that same thread, so neither can
-/// go on; otherwise the thread only hangs until the task completes.
+/// go on; otherwise the thread only hangs until the task completes. <c>deadlockCheck</c> says what DM0006 can tell from
+/// the dump: <c>deadlock</c>, <c>not-queued</c>, <c>can-end-otherwise</c>, or the <c>reasonCode</c> of why it cannot.
 /// </summary>
-/// <param name="name">The scenario's name.</param>
-/// <param name="title">The scenario's title.</param>
-/// <param name="description">What the process does.</param>
-/// <param name="framework">The UI framework.</param>
-/// <param name="refresh">What the UI thread runs, which blocks.</param>
-/// <param name="continuationQueued">Whether the task's continuation is queued to the UI thread.</param>
-/// <param name="blockingMethod">The method that blocks.</param>
-/// <param name="awaitingMethod">The async method whose task it blocks on.</param>
-/// <param name="synchronizationContext">The type of the UI thread's synchronization context; null when it has none.</param>
-/// <param name="uiContext">The synchronization context the UI thread runs with.</param>
-/// <param name="waiterType">The waiter the blocking call registers on the task.</param>
-/// <param name="waitCanEndOtherwise">Whether a timeout ends the wait whatever the task does.</param>
-/// <param name="deadlockNotChecked">
-/// Why DumpMiner cannot check whether the UI thread is deadlocked, as the <c>reasonCode</c> of the report; null when it can.
-/// </param>
-/// <param name="queuedAhead">How many callbacks the UI thread queues to itself before it blocks.</param>
 internal sealed class UiSyncOverAsyncScenario(
     string name,
     string title,
@@ -33,30 +18,23 @@ internal sealed class UiSyncOverAsyncScenario(
     UiFramework framework,
     Func<Task<decimal[]>, Task, decimal> refresh,
     bool continuationQueued,
+    string deadlockCheck,
     string blockingMethod,
     string awaitingMethod,
-    string? synchronizationContext,
     UiContext uiContext = UiContext.Framework,
-    string waiterType = UiSyncOverAsyncScenario.TaskWaiter,
-    bool waitCanEndOtherwise = false,
-    string? deadlockNotChecked = null,
+    string waiterType = "System.Threading.Tasks.Task+SetOnInvokeMres",
     int queuedAhead = 0) : Scenario
 {
-    private const string TaskWaiter = "System.Threading.Tasks.Task+SetOnInvokeMres";
-    private const string WindowsFormsContext = "System.Windows.Forms.WindowsFormsSynchronizationContext";
-    private const string WpfContext = "System.Windows.Threading.DispatcherSynchronizationContext";
     private const string DesktopTypes = "DumpMiner.Corpus.Scenarios.Desktop.";
 
     private readonly UiFramework _framework = framework;
     private readonly UiContext _uiContext = uiContext;
     private readonly Func<Task<decimal[]>, Task, decimal> _refresh = refresh;
     private readonly bool _continuationQueued = continuationQueued;
+    private readonly string _deadlockCheck = deadlockCheck;
     private readonly string _blockingMethod = blockingMethod;
     private readonly string _awaitingMethod = awaitingMethod;
-    private readonly string? _synchronizationContext = synchronizationContext;
     private readonly string _waiterType = waiterType;
-    private readonly bool _waitCanEndOtherwise = waitCanEndOtherwise;
-    private readonly string? _deadlockNotChecked = deadlockNotChecked;
     private readonly int _queuedAhead = queuedAhead;
 
     public static UiSyncOverAsyncScenario WindowsForms { get; } = new(
@@ -68,9 +46,9 @@ internal sealed class UiSyncOverAsyncScenario(
         UiFramework.WindowsForms,
         OrderScreen.RefreshTotal,
         continuationQueued: true,
+        "deadlock",
         DesktopTypes + "OrderScreen.RefreshTotal",
-        DesktopTypes + "OrderService.LoadTotalAsync",
-        WindowsFormsContext);
+        DesktopTypes + "OrderService.LoadTotalAsync");
 
     public static UiSyncOverAsyncScenario Wpf { get; } = new(
         "wpf-sync-over-async",
@@ -82,9 +60,9 @@ internal sealed class UiSyncOverAsyncScenario(
         UiFramework.Wpf,
         PortfolioView.RefreshPrices,
         continuationQueued: true,
+        "deadlock",
         DesktopTypes + "PortfolioView.RefreshPrices",
-        DesktopTypes + "PriceFeed.GetBestPriceAsync",
-        WpfContext);
+        DesktopTypes + "PriceFeed.GetBestPriceAsync");
 
     public static UiSyncOverAsyncScenario WindowsFormsHang { get; } = new(
         "winforms-blocked-on-task",
@@ -97,9 +75,9 @@ internal sealed class UiSyncOverAsyncScenario(
         UiFramework.WindowsForms,
         InvoiceScreen.RefreshBalance,
         continuationQueued: false,
+        "not-queued",
         DesktopTypes + "InvoiceScreen.RefreshBalance",
-        DesktopTypes + "InvoiceService.LoadBalanceAsync",
-        WindowsFormsContext);
+        DesktopTypes + "InvoiceService.LoadBalanceAsync");
 
     public static UiSyncOverAsyncScenario ApplicationContext { get; } = new(
         "winforms-application-context",
@@ -112,11 +90,10 @@ internal sealed class UiSyncOverAsyncScenario(
         UiFramework.WindowsForms,
         OrderScreen.RefreshTotal,
         continuationQueued: true,
+        "unsupported-synchronization-context",
         DesktopTypes + "OrderScreen.RefreshTotal",
         DesktopTypes + "OrderService.LoadTotalAsync",
-        DesktopTypes + "TelemetrySynchronizationContext",
-        UiContext.Application,
-        deadlockNotChecked: "unsupported-synchronization-context");
+        UiContext.Application);
 
     public static UiSyncOverAsyncScenario FloodedQueue { get; } = new(
         "winforms-flooded-queue",
@@ -129,10 +106,9 @@ internal sealed class UiSyncOverAsyncScenario(
         UiFramework.WindowsForms,
         ImportScreen.ImportRows,
         continuationQueued: true,
+        "search-limit",
         DesktopTypes + "ImportScreen.ImportRows",
         DesktopTypes + "ImportService.SaveRowsAsync",
-        WindowsFormsContext,
-        deadlockNotChecked: "search-limit",
         queuedAhead: ImportScreen.ProgressUpdates);
 
     public static UiSyncOverAsyncScenario WaitAll { get; } = new(
@@ -141,16 +117,14 @@ internal sealed class UiSyncOverAsyncScenario(
         "The Windows Forms UI thread runs StatementScreen.RefreshStatement, which calls Task.WaitAll on " +
         "StatementService.LoadBalanceAsync and LoadFeesAsync. LoadBalanceAsync awaits the entries on the UI thread's " +
         "synchronization context, so when they arrive its continuation is queued to the UI thread, which is blocked " +
-        "until both complete. Neither can go on. Task.WaitAll registers a waiter that DumpMiner does not read, so it " +
-        "cannot tell.",
+        "until both complete. Neither can go on.",
         UiFramework.WindowsForms,
         StatementScreen.RefreshStatement,
         continuationQueued: true,
+        "deadlock",
         DesktopTypes + "StatementScreen.RefreshStatement",
         DesktopTypes + "StatementService.LoadBalanceAsync",
-        WindowsFormsContext,
-        waiterType: "System.Threading.Tasks.Task+SetOnCountdownMres",
-        deadlockNotChecked: "waiter-not-on-stack");
+        waiterType: "System.Threading.Tasks.Task+SetOnCountdownMres");
 
     public static UiSyncOverAsyncScenario WaitWithTimeout { get; } = new(
         "wpf-wait-with-timeout",
@@ -158,14 +132,13 @@ internal sealed class UiSyncOverAsyncScenario(
         "The WPF dispatcher thread runs QuoteBoard.RefreshQuote, which reads the result of Task.WhenAny of " +
         "QuoteService.GetQuoteAsync and a ten-minute Task.Delay. GetQuoteAsync awaits the quotes on the dispatcher's " +
         "synchronization context, so when they arrive its continuation is queued to the dispatcher thread, which waits. " +
-        "The thread stops responding, but the delay ends the wait: it is not a deadlock.",
+        "The thread stops responding until the delay ends the wait, so it is not a deadlock.",
         UiFramework.Wpf,
         QuoteBoard.RefreshQuote,
         continuationQueued: true,
+        "can-end-otherwise",
         DesktopTypes + "QuoteBoard.RefreshQuote",
-        DesktopTypes + "QuoteService.GetQuoteAsync",
-        WpfContext,
-        waitCanEndOtherwise: true);
+        DesktopTypes + "QuoteService.GetQuoteAsync");
 
     public static UiSyncOverAsyncScenario NoContext { get; } = new(
         "winforms-no-context",
@@ -173,13 +146,14 @@ internal sealed class UiSyncOverAsyncScenario(
         "Windows Forms is told not to install its synchronization context on the UI thread, which runs " +
         "QuoteScreen.RefreshQuote from a control's BeginInvoke. RefreshQuote reads QuoteService.GetQuoteAsync(...).Result, " +
         "and GetQuoteAsync awaits quotes that never arrive. Without a context, the await would resume on the thread " +
-        "pool, so nothing is queued to the UI thread: it hangs, but it is not a deadlock.",
+        "pool, so nothing is queued to the UI thread: it hangs, but it is not a deadlock. With no context there is no " +
+        "queue to read, so DumpMiner cannot tell.",
         UiFramework.WindowsForms,
         QuoteScreen.RefreshQuote,
         continuationQueued: false,
+        "no-synchronization-context",
         DesktopTypes + "QuoteScreen.RefreshQuote",
         DesktopTypes + "QuoteService.GetQuoteAsync",
-        synchronizationContext: null,
         UiContext.None);
 
     public override string Name { get; } = name;
@@ -191,6 +165,15 @@ internal sealed class UiSyncOverAsyncScenario(
     public override string Problem => "sync-over-async";
 
     public override bool NeedsDesktop => true;
+
+    /// <summary>The type of the UI thread's synchronization context; null when it has none.</summary>
+    private string? ContextType => (_framework, _uiContext) switch
+    {
+        (_, UiContext.None) => null,
+        (_, UiContext.Application) => DesktopTypes + "TelemetrySynchronizationContext",
+        (UiFramework.Wpf, _) => "System.Windows.Threading.DispatcherSynchronizationContext",
+        _ => "System.Windows.Forms.WindowsFormsSynchronizationContext",
+    };
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
     [
@@ -206,13 +189,12 @@ internal sealed class UiSyncOverAsyncScenario(
         {
             ["blockingMethod"] = _blockingMethod,
             ["awaitingMethod"] = _awaitingMethod,
-            ["synchronizationContext"] = _synchronizationContext,
+            ["synchronizationContext"] = ContextType,
             ["uiThread"] = new JsonObject { ["managedThreadId"] = ui.ManagedThreadId },
             ["waiterType"] = _waiterType,
             ["queuedAhead"] = _queuedAhead,
             ["continuationQueued"] = _continuationQueued,
-            ["waitCanEndOtherwise"] = _waitCanEndOtherwise,
-            ["deadlockNotChecked"] = _deadlockNotChecked,
+            ["deadlockCheck"] = _deadlockCheck,
         };
     }
 }

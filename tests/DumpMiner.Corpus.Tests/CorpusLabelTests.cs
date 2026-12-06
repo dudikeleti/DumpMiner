@@ -230,14 +230,15 @@ public sealed class CorpusLabelTests
                     // the UI thread's queue, otherwise for data that never arrives.
                     Assert.Single(dump.AsyncStateMachines(facts["awaitingMethod"]!.GetValue<string>()));
 
-                    // The callbacks the thread queued to itself before it blocked are still ahead of those queued after.
+                    // The callbacks the thread queued to itself before it blocked are still queued.
                     int queuedAhead = facts["queuedAhead"]!.GetValue<int>();
                     if (queuedAhead > 0)
                     {
-                        Assert.InRange(QueuedToWindowsForms(context!.Value), queuedAhead + 1, int.MaxValue);
+                        int queued = QueuedToWindowsForms(context!.Value);
+                        Assert.True(queued > queuedAhead, $"{queued} callbacks are queued");
                     }
 
-                    if (facts["waitCanEndOtherwise"]!.GetValue<bool>())
+                    if (facts["deadlockCheck"]!.GetValue<string>() == "can-end-otherwise")
                     {
                         Assert.Contains(dump.Heap.EnumerateObjects(), o => o.Type?.Name?.StartsWith("System.Threading.Tasks.Task+DelayPromise", StringComparison.Ordinal) == true);
                     }
@@ -431,15 +432,16 @@ public sealed class CorpusLabelTests
         }
     }
 
-    /// <summary>Asserts that the labelled threads wait for each other's locks in the labelled order, each for the next.</summary>
     /// <summary>
-    /// The synchronization context of a thread, from its <c>Thread</c> object: <c>_synchronizationContext</c> on .NET,
-    /// <c>m_ExecutionContext._syncContext</c> on .NET Framework; null when it has none.
+    /// The synchronization context of a thread, from its <c>Thread</c> object, the one that points to the runtime's
+    /// thread: <c>_synchronizationContext</c> on .NET, <c>m_ExecutionContext._syncContext</c> on .NET Framework; null
+    /// when it has none.
     /// </summary>
     private static ClrObject? SynchronizationContextOf(OpenDump dump, int managedThreadId)
     {
         bool framework = dump.RuntimeMajorVersion < 5;
-        ClrObject thread = Assert.Single(dump.Objects("System.Threading.Thread"), t => t.ReadField<int>(framework ? "m_ManagedThreadId" : "_managedThreadId") == managedThreadId);
+        var native = (nint)dump.Thread(managedThreadId).Address;
+        ClrObject thread = Assert.Single(dump.Objects("System.Threading.Thread"), t => t.ReadField<nint>(framework ? "DONT_USE_InternalThread" : "_DONT_USE_InternalThread") == native);
         ClrObject context = framework
             ? thread.ReadObjectField("m_ExecutionContext") is { IsNull: false } executionContext ? executionContext.ReadObjectField("_syncContext") : default
             : thread.ReadObjectField("_synchronizationContext");
@@ -457,6 +459,7 @@ public sealed class CorpusLabelTests
             obj.ReadObjectField(obj.Type!.GetFieldByName(name) is not null ? name : frameworkName);
     }
 
+    /// <summary>Asserts that the labelled threads wait for each other's locks in the labelled order, each for the next.</summary>
     private static void AssertDeadlock(OpenDump dump, JsonObject facts)
     {
         string lockType = facts["lockType"]!.GetValue<string>();

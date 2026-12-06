@@ -110,8 +110,9 @@ on a full dump where the queue holds no such callback, it is `[]`.
 | `reasonCode` | Meaning |
 |---|---|
 | `heap-not-in-dump` | Same as in `rules[].reasonCode`: a new dump that includes the heap can decide. |
-| `synchronization-context-not-found` | The thread's `Thread` object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads. A thread found without a synchronization context is checked: the awaits that ran on it queued nothing to it. |
-| `waiter-not-on-stack` | The thread's stack does not show the task it waits for together with the waiter `Task.Wait` registers on it: `Task.Wait` still spins, and a dump taken a moment later can decide, or the thread waits with `Task.WaitAll`, whose waiter DumpMiner does not read. |
+| `synchronization-context-not-found` | The thread's `Thread` object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads. |
+| `no-synchronization-context` | The thread has no synchronization context, so there is no queue to read. A continuation queued through a context the thread had before, such as one an `await` captured before the code removed it, is not seen. |
+| `waiter-not-on-stack` | The thread's stack does not show the task it waits for together with the waiter `Task.Wait` or `Task.WaitAll` registers on it, as while the wait still spins. A dump taken a moment later can decide. |
 | `unsupported-synchronization-context` | DumpMiner does not read the queue of this kind of synchronization context. |
 | `search-limit` | What the check must read is larger than DumpMiner reads. |
 

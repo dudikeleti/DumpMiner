@@ -24,10 +24,7 @@ internal sealed class AnalysisState
     {
     }
 
-    /// <param name="dump">The dump.</param>
-    /// <param name="runtime">The dump's runtime.</param>
-    /// <param name="synchronizationContexts">Creates the synchronization contexts once a rule needs them; a test can make it read less of the dump.</param>
-    /// <param name="cancellationToken">Cancels the indexes.</param>
+    /// <summary>A test seam: <paramref name="synchronizationContexts"/> can create an index that reads less of the dump.</summary>
     internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts> synchronizationContexts, CancellationToken cancellationToken)
     {
         Dump = dump;

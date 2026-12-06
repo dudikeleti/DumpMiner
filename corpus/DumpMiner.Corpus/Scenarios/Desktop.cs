@@ -149,8 +149,6 @@ internal static class StatementScreen
         var balance = StatementService.LoadBalanceAsync(entries);
         var fees = StatementService.LoadFeesAsync(entries);
         Screen.BlockingOn = balance;
-
-        // Task.WaitAll registers a waiter of its own on each task, not the one Task.Wait registers.
         Task.WaitAll(balance, fees);
         return balance.Result - fees.Result;
     }
@@ -323,9 +321,11 @@ internal static class UiThread
 /// </summary>
 internal sealed class TelemetrySynchronizationContext(SynchronizationContext inner) : SynchronizationContext
 {
-    public override void Post(SendOrPostCallback d, object? state) => inner.Post(d, state);
+    private readonly SynchronizationContext _inner = inner;
 
-    public override void Send(SendOrPostCallback d, object? state) => inner.Send(d, state);
+    public override void Post(SendOrPostCallback d, object? state) => _inner.Post(d, state);
+
+    public override void Send(SendOrPostCallback d, object? state) => _inner.Send(d, state);
 
     public override SynchronizationContext CreateCopy() => this;
 }

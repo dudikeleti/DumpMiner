@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using DumpMiner.Analysis;
@@ -176,44 +177,40 @@ public sealed class ThreadRuleTests
         Finding finding = Assert.Single(onThreads, f => f.Subjects.Contains(AnalysisSubject.Thread(threadId)));
         ObjectPathEvidence[] chains = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>()];
         string stack = $"{finding.Message.Text} Stack: {string.Join(" < ", OpenDump.Frames(dump.Thread(threadId)).Take(16))}";
-        if (corpusCase.Facts["deadlockNotChecked"]?.GetValue<string>() is { } reasonCode)
+        switch (corpusCase.Facts["deadlockCheck"]!.GetValue<string>())
         {
-            // A deadlock, which DumpMiner cannot see for the reason the case names: the finding must say so, not
-            // claim the thread only hangs.
-            Assert.True(finding.Severity == Severity.High, stack);
-            Assert.Empty(chains);
-            Assert.Contains("was not checked", finding.Message.Text, StringComparison.Ordinal);
-            NotCheckedReason reason = JsonSerializer.Deserialize<NotCheckedReason>($"\"{reasonCode}\"");
-            Assert.Equal([new NotCheckedProblem { Problem = "deadlock", ReasonCode = reason }], finding.NotChecked);
-            return;
+            case "deadlock":
+                Assert.True(finding.Severity == Severity.Critical, stack);
+                Assert.Empty(finding.NotChecked);
+                break;
+
+            case "not-queued":
+                // The queue holds callbacks that refer to the task without completing it: the search must run and
+                // reject them, not give up.
+                Assert.True(finding.Severity == Severity.High, stack);
+                Assert.Empty(chains);
+                Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
+                Assert.Empty(finding.NotChecked);
+                return;
+
+            case "can-end-otherwise":
+                // The continuation is queued, but a timeout ends the wait without it.
+                Assert.True(finding.Severity == Severity.High, stack);
+                Assert.Empty(chains);
+                Assert.Contains("can also complete through another task, a timeout or a cancellation", finding.Message.Text, StringComparison.Ordinal);
+                Assert.Empty(finding.NotChecked);
+                return;
+
+            case var reasonCode:
+                // The rule cannot tell, for the reason the case names: the finding must say so, not claim the thread
+                // only hangs.
+                Assert.True(finding.Severity == Severity.High, stack);
+                Assert.Empty(chains);
+                Assert.Contains("was not checked", finding.Message.Text, StringComparison.Ordinal);
+                NotCheckedReason reason = JsonSerializer.Deserialize<NotCheckedReason>($"\"{reasonCode}\"");
+                Assert.Equal([new NotCheckedProblem { Problem = "deadlock", ReasonCode = reason }], finding.NotChecked);
+                return;
         }
-
-        Assert.True(finding.NotChecked.Count == 0, stack);
-        if (corpusCase.Facts["waitCanEndOtherwise"]!.GetValue<bool>())
-        {
-            // The continuation is queued, but a timeout ends the wait without it.
-            Assert.True(finding.Severity == Severity.High, stack);
-            Assert.Empty(chains);
-            Assert.Contains("can also complete through another task, a timeout or a cancellation", finding.Message.Text, StringComparison.Ordinal);
-            return;
-        }
-
-        if (!corpusCase.Facts["continuationQueued"]!.GetValue<bool>())
-        {
-            // The queue holds callbacks that refer to the task without completing it, or the thread has no queue: the
-            // search must run and reject them, not give up.
-            Assert.True(finding.Severity == Severity.High, stack);
-            Assert.Empty(chains);
-            Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
-            if (corpusCase.Facts["synchronizationContext"] is null)
-            {
-                Assert.Contains("which has no synchronization context", finding.Message.Text, StringComparison.Ordinal);
-            }
-
-            return;
-        }
-
-        Assert.True(finding.Severity == Severity.Critical, stack);
 
         // The chain runs from the UI thread's Thread object, through its synchronization context and the queued
         // continuation of the awaiting method, to the task that method completes, which the UI thread waits for.
@@ -230,7 +227,7 @@ public sealed class ThreadRuleTests
 
         ClrObject task = dump.Heap.GetObject(Address(chain.Steps[^1]));
         Assert.Equal(0, task.ReadField<int>("m_stateFlags") & 0x1600000);
-        Assert.Equal("System.Threading.Tasks.Task+SetOnInvokeMres", task.ReadObjectField("m_continuationObject").Type?.Name);
+        Assert.Equal(corpusCase.Facts["waiterType"]!.GetValue<string>(), task.ReadObjectField("m_continuationObject").Type?.Name);
     }
 
     [Theory]
@@ -254,38 +251,26 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void A_UI_thread_whose_synchronization_context_is_not_found_is_reported_without_checking_for_a_deadlock(string id)
-    {
-        var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Facts["uiThread"] is not { } uiThread)
-        {
-            return;
-        }
-
+    public void A_UI_thread_whose_Thread_object_is_not_found_is_reported_without_checking_for_a_deadlock(string id) =>
         // Without the handles that lead to the Thread objects, as when a runtime lays them out differently, the search
         // cannot start from the thread's synchronization context.
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
-        ClrRuntime runtime = session.Runtime!;
-        var state = new AnalysisState(session.Summary, runtime, () => new SynchronizationContexts(runtime, [], cancellationToken), cancellationToken);
-        var rule = new SyncOverAsyncRule();
+        AssertNotCheckedWith(id, runtime => new SynchronizationContexts(runtime, [], SynchronizationContexts.Waiters, TestContext.Current.CancellationToken),
+            NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found");
 
-        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), cancellationToken);
-
-        int threadId = uiThread["managedThreadId"]!.GetValue<int>();
-        Finding finding = Assert.Single(Assert.IsType<Detected>(result.Value).Findings, f => f.Subjects.Contains(AnalysisSubject.Thread(threadId)));
-        Assert.Equal(Severity.High, finding.Severity);
-        Assert.Contains("was not checked, because its synchronization context was not found", finding.Message.Text, StringComparison.Ordinal);
-        Assert.Equal([new NotCheckedProblem { Problem = "deadlock", ReasonCode = NotCheckedReason.SynchronizationContextNotFound }], finding.NotChecked);
-    }
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_UI_thread_whose_waiter_is_not_found_is_reported_without_checking_for_a_deadlock(string id) =>
+        // Without the waiter types, the stack shows the task without its waiter, as while the wait still spins before it
+        // registers one.
+        AssertNotCheckedWith(id, runtime => new SynchronizationContexts(runtime, runtime.EnumerateHandles(), FrozenSet<string>.Empty, TestContext.Current.CancellationToken),
+            NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that the wait registers on the task");
 
     [Theory]
     [MemberData(nameof(Cases))]
     public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
     {
         // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
-        // has begun. Task.Wait spins first, before it registers its waiter. Task.WaitAll registers a waiter of its own,
-        // which the search does not read, so it finds no task.
+        // has begun. Task.Wait spins first, before it registers its waiter.
         var corpusCase = CorpusCase.Load(id);
         if (corpusCase.Problem != "sync-over-async")
         {
@@ -302,9 +287,8 @@ public sealed class ThreadRuleTests
             .. stacks.Activities.Where(a => a is { WaitsForTask: true, Blocking: Blocking.Wait, Caller: { } caller } && ClrMapping.MethodName(caller) == blockingMethod),
         ];
 
-        bool readsWaiter = corpusCase.Facts["waiterType"]?.GetValue<string>() is null or "System.Threading.Tasks.Task+SetOnInvokeMres";
         Assert.NotEmpty(blocked);
-        Assert.All(blocked, activity => Assert.Equal(readsWaiter, (contexts.WaitedTasks(activity) ?? []).Count > 0));
+        Assert.All(blocked, activity => Assert.NotEmpty(contexts.WaitedTasks(activity) ?? []));
     }
 
     [Theory]
@@ -439,6 +423,33 @@ public sealed class ThreadRuleTests
         IEnumerable<ClrStackRoot> LocklessCallerRoots(ClrThread thread) => thread.EnumerateStackRoots().Where(root =>
             root.StackFrame?.StackPointer == callerStackPointers.GetValueOrDefault(thread.Address) &&
             root.Object.Type?.Name != "System.Threading.Lock" && !heldMonitors.Contains(root.Object.Address));
+    }
+
+    /// <summary>
+    /// Runs DM0006 on a UI case with synchronization contexts that read less of the dump, and asserts that the UI
+    /// thread's finding says the deadlock was not checked, for <paramref name="reason"/>.
+    /// </summary>
+    private static void AssertNotCheckedWith(string id, Func<ClrRuntime, SynchronizationContexts> contexts, NotCheckedReason reason, string because)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["uiThread"] is not { } uiThread)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: cancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        var state = new AnalysisState(session.Summary, runtime, () => contexts(runtime), cancellationToken);
+        var rule = new SyncOverAsyncRule();
+
+        RuleResult result = rule.Evaluate(new RuleContext(state, rule.Descriptor), cancellationToken);
+
+        int threadId = uiThread["managedThreadId"]!.GetValue<int>();
+        Finding finding = Assert.Single(Assert.IsType<Detected>(result.Value).Findings, f => f.Subjects.Contains(AnalysisSubject.Thread(threadId)));
+        Assert.Equal(Severity.High, finding.Severity);
+        Assert.Contains($"was not checked, because {because}", finding.Message.Text, StringComparison.Ordinal);
+        Assert.Equal([new NotCheckedProblem { Problem = "deadlock", ReasonCode = reason }], finding.NotChecked);
     }
 
     /// <summary>The state and innermost frames of the threads the rules look at, so that a failure on CI shows what the dump holds.</summary>
