@@ -3,6 +3,8 @@
   <PropertyGroup>
     <RootNamespace>DumpMiner</RootNamespace>
     <Description>Analysis engine for .NET memory dumps.</Description>
+    <!-- Large graph arrays are memory-mapped (Analysis/LargeArray.cs). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
