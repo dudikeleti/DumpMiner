@@ -10,6 +10,7 @@ dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew between dumps
 dumpminer explain crash.dmp                 # a language model explains the report
+dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -117,6 +118,28 @@ the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
 [Extracting modules](modules.md).
 
+### `retained <dump>`
+
+Shows what keeps the live objects alive: the bytes that each root, and each
+owner (a root and a chain of types), would free if it let go. Owners nest, and
+each has a signature that is the same for the same ownership in another dump.
+See [Retained size and owners](retained-report.md).
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many roots and owners; 0 lists all. Default: 50. |
+| `--min-bytes <n>` | List only roots and owners that retain at least this many bytes. Default: 1048576. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
+`failed` report that has no heap, when no runtime could be opened or the dump
+does not hold the whole heap (`reasonCode` says which); and 1, with a `partial`
+report, when the heap was measured but another runtime in the dump could not be
+opened. A heap too large to index, or a temporary folder without room for the
+reference graph, fails with `resource-limit` and exit code 2.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -188,7 +211,7 @@ labels of a rule's problem in that rule's recall and adds `series`.
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|diff-report|evaluation-report]`
+### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|diff-report|retained-report|evaluation-report]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed. Default: `analysis-report`.
@@ -198,8 +221,8 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
-| 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC, corpus or output file that cannot be used. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` measures, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
+| 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
 ## Errors
@@ -235,6 +258,7 @@ program that expects JSON always gets it:
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
+| `resource-limit` | `retained` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
 

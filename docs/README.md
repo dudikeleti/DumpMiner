@@ -8,6 +8,9 @@
   report and its limits.
 - [Opening dumps](dump-access.md): how DumpMiner finds the DAC for a dump, the
   symbol server and cache options, offline use, and error codes.
+- [Retained size and owners](retained-report.md): `dumpminer retained`, what
+  keeps the heap alive by root and by owner, and the owner signatures that
+  compare dumps.
 - [Extracting modules](modules.md): listing a dump's modules and writing them
   back as files, where the bytes come from, and what can be missing.
 - [Explanations by a language model](ai.md): `dumpminer explain`, the supported
