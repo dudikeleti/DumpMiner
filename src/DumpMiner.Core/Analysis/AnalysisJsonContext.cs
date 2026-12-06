@@ -26,6 +26,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(MemoryReport))]
 [JsonSerializable(typeof(DiffReport))]
 [JsonSerializable(typeof(RetainedReport))]
+[JsonSerializable(typeof(WhatIfReport))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
     /// <summary>Reads these documents when written by another minor version of their format; see <see cref="TolerantJson"/>.</summary>
