@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using DumpMiner.Memory;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -13,12 +14,13 @@ public sealed class DumpSession : IDisposable
 {
     private readonly List<IDisposable> _owned;
 
-    private DumpSession(DumpSummary summary, DataTarget target, ClrRuntime? runtime, SymbolStoreFileLocator files, List<IDisposable> owned)
+    private DumpSession(DumpSummary summary, DataTarget target, ClrRuntime? runtime, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
     {
         Summary = summary;
         Target = target;
         Runtime = runtime;
         Files = files;
+        MemoryMap = memoryMap;
         _owned = owned;
     }
 
@@ -39,6 +41,9 @@ public sealed class DumpSession : IDisposable
 
     /// <summary>Gets the lookup the runtime reader uses for module files the dump lacks.</summary>
     internal SymbolStoreFileLocator Files { get; }
+
+    /// <summary>Gets the address space as the dump file describes it; null when the file's index cannot be read.</summary>
+    internal DumpMemoryMap? MemoryMap { get; }
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
@@ -73,13 +78,13 @@ public sealed class DumpSession : IDisposable
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
-            List<(ulong Start, ulong End)>? fileRanges = DumpFileRanges.Read(fullPath);
+            DumpMemoryMap? map = DumpMemoryMap.Read(fullPath);
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
             foreach (ClrInfo clr in target.ClrVersions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, fileRanges, cancellationToken);
+                (RuntimeSummary summary, ClrRuntime? runtime) = OpenRuntime(target, clr, os, options, locator, map?.SavedRanges, cancellationToken);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
                 {
@@ -93,7 +98,7 @@ public sealed class DumpSession : IDisposable
             }
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes) { SymbolNotes = files.Notes };
-            return new DumpSession(dump, target, kept, files, owned);
+            return new DumpSession(dump, target, kept, files, map, owned);
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)
         {

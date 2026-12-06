@@ -9,6 +9,7 @@ dumpminer analyze crash.dmp                 # Markdown report on standard output
 dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer explain crash.dmp                 # a language model explains the report
+dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -85,6 +86,17 @@ dump written in the middle of a garbage collection is never walkable, even when
 it holds every byte, because the collector can leave objects in a state a walk
 cannot step over.
 
+### `memory <dump>`
+
+Shows where the process's memory goes: the managed heap by generation, the
+runtime's own heaps, thread stacks, images, mapped files, and native memory that
+none of these accounts for, each byte counted once. `--json` writes the result
+([`memory-report.schema.json`](../schemas/0.2/memory-report.schema.json)), and
+`--no-free-space` skips the heap walk that measures free space between objects.
+It takes the same DAC and symbol options as `analyze`. The exit code is 1 when
+the dump does not describe all of the process's memory, such as a minidump
+written without the heap. See [Memory composition](memory.md).
+
 ### `modules <dump>`
 
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
@@ -156,7 +168,7 @@ labels of a rule's problem in that rule's recall.
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|evaluation-report]`
+### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation|memory-report|evaluation-report]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed. Default: `analysis-report`.
@@ -166,7 +178,7 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `eval`, a case was not analysed completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `eval`, a case was not analysed completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC, corpus or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

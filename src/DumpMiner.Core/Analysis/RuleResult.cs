@@ -44,8 +44,8 @@ public sealed record RuledOut(string Reason)
 public sealed record NotApplicable(string Reason);
 
 /// <summary>
-/// The dump lacks the data the rule needs to decide. Only <see cref="RuleContext.HeapShortfall"/> creates it, so what it
-/// says is missing always matches the dump.
+/// The dump lacks the data the rule needs to decide. Only <see cref="RuleContext.HeapShortfall"/> and the memory map's
+/// shortfall create it, so what it says is missing always matches the dump.
 /// </summary>
 public sealed record Inconclusive
 {

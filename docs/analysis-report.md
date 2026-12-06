@@ -154,7 +154,7 @@ the caller did not select, such as with `--rule`, are left out.
 | `found` | The rule found its problem; `findingIds` lists the findings. They can include findings of rules that ran earlier, when those already report part of what this rule found and it does not report it again; `message` then says what they report of this rule's problem. |
 | `ruled-out` | The rule looked and showed that the problem is not there; `message` says why, and `evidenceIds` and `subjects` show what was examined. |
 | `not-applicable` | The problem cannot occur in this dump, for example because a feature it needs is not in use. |
-| `inconclusive` | The rule found nothing, but the dump does not hold all the heap data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
+| `inconclusive` | The rule found nothing, but the dump does not hold all the heap or memory data it reads, so the problem is neither confirmed nor ruled out. `reasonCode` says what is missing. |
 | `failed` | The rule threw an error. Its problem is neither confirmed nor ruled out. |
 | `skipped` | The rule was not run: its cost is above the limit the caller set, or no runtime in the dump could be opened. |
 | `cancelled` | The analysis stopped before the rule finished. |
@@ -168,6 +168,8 @@ is `null` for the other outcomes:
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects without references, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
+| `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
+| `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
 
 Rules that only read thread stacks (cost `stacks`) run before rules that walk
 the heap (cost `heap`), so a first verdict is available early. `timing.firstVerdictMs`
@@ -209,7 +211,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 ## Other JSON documents
 
-Four other documents share the report's `schemaVersion` and conventions:
+Other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
   ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
@@ -219,10 +221,16 @@ Four other documents share the report's `schemaVersion` and conventions:
   ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
   ([`explanation.schema.json`](../schemas/0.2/explanation.schema.json), described in
-  [Explanations by a language model](ai.md#output)).
+  [Explanations by a language model](ai.md#output));
+- the module report, written by `dumpminer modules --json`
+  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json), described in
+  [Extracting modules](modules.md));
+- the memory report, written by `dumpminer memory --json`
+  ([`memory-report.schema.json`](../schemas/0.2/memory-report.schema.json), described in
+  [Memory composition](memory.md)).
 
-`dumpminer schema <name>` writes any of the five schemas for the installed
-version. In .NET, `PublishedSchema` opens them.
+`dumpminer schema <name>` writes any of these schemas for the installed version.
+In .NET, `PublishedSchema` opens them.
 
 ## Changes
 
@@ -245,6 +253,9 @@ version. In .NET, `PublishedSchema` opens them.
   did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
+- `reasonCode` can be `memory-map-not-in-dump` or `memory-not-in-dump`, for a
+  rule that reads the process's memory as a whole (DM0200), and the memory
+  report joins the documents that share the version.
 
 ### 0.1
 

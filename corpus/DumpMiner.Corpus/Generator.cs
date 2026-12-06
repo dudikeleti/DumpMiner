@@ -176,19 +176,33 @@ internal static class Generator
                     throw new CorpusException($"The process exited with code {process.ExitCode} but wrote no dump. {stderr.Result}");
                 }
             }
-            else if (host.NetFramework)
-            {
-                WindowsDump.WriteFull(process, dumpPath);
-                WindowsDump.WriteMini(process, Path.Combine(directory.FullName, MiniDumpFileName));
-            }
-            else
+
+            JsonObject? memory = null;
+            if (scenario.Trigger == DumpTrigger.Live)
             {
                 int pid = message["pid"]!.GetValue<int>();
-                TakeDump(pid, DumpType.WithHeap, dumpPath, timeout);
-                TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout);
+                JsonObject? before = ProcessMemory.Read(pid);
+                if (host.NetFramework)
+                {
+                    WindowsDump.WriteFull(process, dumpPath);
+                }
+                else
+                {
+                    TakeDump(pid, DumpType.WithHeap, dumpPath, timeout);
+                }
+
+                memory = new JsonObject { ["before"] = before, ["after"] = ProcessMemory.Read(pid) };
+                if (host.NetFramework)
+                {
+                    WindowsDump.WriteMini(process, Path.Combine(directory.FullName, MiniDumpFileName));
+                }
+                else
+                {
+                    TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout);
+                }
             }
 
-            return Labels(scenario, framework, message, dumpPath, host.NetFramework);
+            return Labels(scenario, framework, message, dumpPath, host.NetFramework, memory);
         }
         finally
         {
@@ -250,7 +264,7 @@ internal static class Generator
         }
     }
 
-    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath, bool netFramework)
+    private static JsonObject Labels(Scenario scenario, string framework, JsonObject message, string dumpPath, bool netFramework, JsonObject? processMemory)
     {
         var facts = message["facts"]?.DeepClone().AsObject() ?? [];
         return new()
@@ -277,6 +291,10 @@ internal static class Generator
                 ["variants"] = scenario.Trigger == DumpTrigger.Live
                     ? new JsonArray(new JsonObject { ["file"] = MiniDumpFileName, ["type"] = "mini" })
                     : new JsonArray(),
+
+                // The operating system's memory counters for the process right before and after the main dump was
+                // written; null for a crash dump, which the runtime writes as the process dies.
+                ["processMemory"] = processMemory,
             },
             ["runtime"] = new JsonObject
             {
