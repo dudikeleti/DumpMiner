@@ -83,21 +83,27 @@ internal sealed class UnhandledExceptionRule : IRule
     /// <summary>
     /// Whether the thread is stopped where its exception was raised: above the runtime's exception frame there are
     /// only runtime transitions and the core library's exception dispatch (<c>System.Runtime.EH</c>, .NET 9 and
-    /// later), as on Windows, where dispatch calls into the runtime to write the dump. A thread running a catch block
-    /// has the handler's frames above them.
+    /// later), as on Windows, where dispatch calls into the runtime to write the dump. An exception that a runtime
+    /// helper raises, such as the <c>OutOfMemoryException</c> of an allocation, is dispatched from the helper's frame
+    /// instead. A thread running a catch block has the handler's frames above them.
     /// </summary>
     private static bool IsAtThrow(ThreadActivity activity)
     {
+        bool dispatching = false;
         foreach (ClrStackFrame frame in activity.Frames)
         {
             if (frame.Kind == ClrStackFrameKind.Runtime)
             {
-                if (frame.FrameName?.EndsWith("ExceptionFrame", StringComparison.Ordinal) == true)
+                if (frame.FrameName is { } name && (name.EndsWith("ExceptionFrame", StringComparison.Ordinal) || (dispatching && name == "DynamicHelperFrame")))
                 {
                     return true;
                 }
             }
-            else if (frame.Method is not { Type.Name: "System.Runtime.EH" } method || !ClrMapping.IsCoreLibrary(method))
+            else if (frame.Method is { Type.Name: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
+            {
+                dispatching = true;
+            }
+            else
             {
                 return false;
             }
