@@ -55,9 +55,19 @@ public sealed class LockTableTests
     }
 
     [Fact]
-    public void A_free_lock_counts_against_a_held_one()
+    public void A_free_lock_in_the_calling_frame_counts_against_a_held_one()
     {
         Assert.Null(LockTable.OnlyHeldLock(Slots(8, 0x10, 0x50), 0, 8, Locks));
+    }
+
+    [Fact]
+    public void A_free_lock_in_the_blocking_frames_is_a_stale_reference()
+    {
+        // As in a .NET 11 deadlock dump, where the frames of Lock.TryEnterSlow also referred to the free lock of a
+        // ManualResetEventSlim that the thread had waited on before.
+        byte[] stack = [.. Slots(8, 0x10, 0x50, 0x30), .. Slots(8, 0x20)];
+
+        Assert.Equal(0x10UL, LockTable.OnlyHeldLock(stack, 24, 8, Locks));
     }
 
     [Fact]
@@ -105,7 +115,7 @@ public sealed class LockTableTests
         byte[] stack = [.. Slots(8, 0x30, 0x10), .. Slots(8, 0x20)];
 
         Assert.Equal(0x30UL, LockTable.OnlyHeldLock(stack, 16, 8, Locks));
-        Assert.Null(LockTable.OnlyHeldLock([.. Slots(8, 0x30, 0x50), .. Slots(8, 0x20)], 16, 8, Locks));
+        Assert.Null(LockTable.OnlyHeldLock([.. Slots(8, 0x30, 0x40), .. Slots(8, 0x20)], 16, 8, Locks));
     }
 
     [Fact]
