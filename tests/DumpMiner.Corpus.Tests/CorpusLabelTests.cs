@@ -385,6 +385,24 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "thread-static-cache":
+                {
+                    // A full garbage collection ran before the dump. The exited thread's buffers would have survived
+                    // it only if the runtime still reported that thread's value of the field.
+                    var pages = LargeArrays(dump, facts);
+                    Assert.Equal(facts["arrayCount"]!.GetValue<int>(), pages.Count);
+                    ClrThreadStaticField field = dump.ThreadStaticField(facts["retainedBy"]!.GetValue<string>());
+                    var spoolers = dump.Runtime.Threads.Where(t => field.IsInitialized(t) && field.ReadObject(t).IsValid).ToList();
+                    Assert.Equal(facts["threadIds"]!.AsArray().Select(static id => id!.GetValue<int>()).Order(), spoolers.Select(static t => t.ManagedThreadId).Order());
+                    Assert.Equal(
+                        pages.Select(static p => p.Address).Order(),
+                        spoolers.Select(t => field.ReadObject(t).AsArray())
+                            .SelectMany(kept => Enumerable.Range(0, kept.Length).Select(i => kept.GetObjectValue(i).Address))
+                            .Order());
+                    Assert.False(dump.Thread(facts["exitedThreadId"]!.GetValue<int>()).IsAlive);
+                    break;
+                }
+
             case "bounded-cache":
                 {
                     int capacity = facts["capacity"]!.GetValue<int>();
@@ -682,7 +700,7 @@ public sealed class CorpusLabelTests
     private static List<ClrObject> LargeArrays(OpenDump dump, JsonObject facts)
     {
         long bytes = facts["arrayBytes"]!.GetValue<long>();
-        var arrays = dump.Objects(facts["arrayType"]!.GetValue<string>()).Where(o => o.AsArray().Length == bytes).ToList();
+        var arrays = dump.Objects(facts["arrayType"]!.GetValue<string>()).Where(o => (long)o.AsArray().Length * o.Type!.ComponentSize == bytes).ToList();
         Assert.All(arrays, a => Assert.Equal(GCSegmentKind.Large, dump.Heap.GetSegmentByAddress(a.Address)?.Kind));
         return arrays;
     }

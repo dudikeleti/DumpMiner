@@ -293,6 +293,12 @@ installed version. In .NET, `PublishedSchema` opens them.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.
+- Root kind `thread-static`: a `[ThreadStatic]` field, named like a static field
+  (`Namespace.Type.Field`, with the type arguments of a generic type). The
+  field holds one value per thread, and each value is a root of that name. On
+  .NET 9 and later, objects that only such a field held were not counted as
+  live before; on earlier runtimes they were, but credited to a GC handle to
+  the runtime's storage array.
 - The `signature` of `object-path` evidence no longer includes fields, ignores
   build-specific parts of compiler-generated type names, and counts consecutive
   steps of one type once, so its values differ from 0.1.

@@ -52,6 +52,7 @@ internal static class ScenarioCatalog
         LohFragmentationScenario.OutOfMemory,
         new NativeMemoryLeakScenario(),
         new ParkedThreadsScenario(),
+        new ThreadStaticCacheScenario(),
         new InFlightWorkSetScenario(),
         new LargeHeapScenario(),
         UiSyncOverAsyncScenario.WindowsForms,

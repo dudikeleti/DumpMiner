@@ -21,7 +21,7 @@ report or a dump comparison and applied to another dump of the same program.
 
 | Cut | Removes |
 |---|---|
-| `root:<name>` | What every root of that name references: a static field (`Namespace.Type.Field`, one per application domain) or a GC handle, as a retained report names them. |
+| `root:<name>` | What every root of that name references: a static field (`Namespace.Type.Field`, one per application domain), a `[ThreadStatic]` field (named the same way, one per thread) or a GC handle, as a retained report names them. |
 | `field:<Type>.<field>` | The reference in that field of every live object of the type or of a type derived from it. Type names are compared without the parts that differ between builds, as in [signatures](retained-report.md#signatures); a property's backing field can be named by the property, and compiler-generated names such as `<>4__this` are written as they are. The field must hold a reference: a field of a struct type, and array elements, match nothing. |
 | `owner:<signature>` | Every reference into the owner, or an owner below it, from outside them: the owner is detached. The signature must come from a report with the same `signatureVersion`. |
 

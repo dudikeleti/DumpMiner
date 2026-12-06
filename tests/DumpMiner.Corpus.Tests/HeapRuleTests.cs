@@ -90,14 +90,14 @@ public sealed class HeapRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void A_static_root_alone_retains_what_the_scenario_built(string id)
+    public void A_field_root_alone_retains_what_the_scenario_built(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         JsonObject facts = corpusCase.Facts;
         long built = facts switch
         {
             _ when facts["leakedCount"] is { } count => count.GetValue<long>() * facts["bytesPerInstanceAtLeast"]!.GetValue<long>(),
-            _ when (facts["capacity"] ?? facts["minimumCount"]) is { } count => count.GetValue<long>() * facts["arrayBytes"]!.GetValue<long>(),
+            _ when (facts["capacity"] ?? facts["minimumCount"] ?? facts["arrayCount"]) is { } count => count.GetValue<long>() * facts["arrayBytes"]!.GetValue<long>(),
             _ => 0,
         };
         if (built == 0)
@@ -109,9 +109,83 @@ public sealed class HeapRuleTests
         var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
 
         string name = (facts["root"] ?? facts["retainedBy"])!.GetValue<string>();
-        HeapRoot root = Assert.Single(heap.Roots, r => r.Kind == RootKind.StaticField && r.Name == name);
-        Assert.True(heap.HasSingleReferrer(root.Object), $"{name} looks shared");
-        Assert.InRange(heap.RetainedBytes(root.Object), built, heap.LiveBytes);
+        RootKind kind = facts["rootKind"] is { } wire ? Enum.GetValues<RootKind>().Single(k => AnalysisJsonContext.Wire(k) == wire.GetValue<string>()) : RootKind.StaticField;
+        var roots = heap.Roots.Where(r => r.Kind == kind && r.Name == name).ToList();
+
+        // A thread-static field has a value on each thread that set it.
+        Assert.Equal(facts["threadIds"]?.AsArray().Count ?? 1, roots.Count);
+        Assert.All(roots, root => Assert.True(heap.HasSingleReferrer(root.Object), $"{name} looks shared"));
+
+        // A stack scan counts every word that points at a live object, also a dead word that points where the GC later
+        // moved a small object of the scenario: what such a word reaches is not the field's alone.
+        long sharedWithStacks = BytesAlsoReachedFromStacks(session.Runtime!.Heap, heap, roots);
+        Assert.True(sharedWithStacks * 2 < built, $"Stack words also reach {sharedWithStacks:N0} of the {built:N0} bytes built.");
+        Assert.InRange(roots.Sum(root => heap.RetainedBytes(root.Object)), built - sharedWithStacks, heap.LiveBytes);
+    }
+
+    /// <summary>Bytes of the objects that <paramref name="roots"/> reach and that a stack word also reaches.</summary>
+    private static long BytesAlsoReachedFromStacks(ClrHeap clrHeap, HeapGraph heap, IEnumerable<HeapRoot> roots)
+    {
+        HashSet<ulong> reached = Reach(roots.Select(static r => r.Object), static _ => true);
+        HashSet<ulong> shared = Reach(heap.RootReferences.Where(r => r.Kind == RootKind.Stack && reached.Contains(r.Object)).Select(static r => r.Object), reached.Contains);
+        return shared.Sum(address => (long)clrHeap.GetObject(address).Size);
+
+        HashSet<ulong> Reach(IEnumerable<ulong> from, Func<ulong, bool> within)
+        {
+            HashSet<ulong> seen = [];
+            Stack<ulong> pending = new(from);
+            while (pending.TryPop(out ulong address))
+            {
+                if (seen.Add(address))
+                {
+                    foreach (ulong child in clrHeap.GetObject(address).EnumerateReferenceAddresses().Where(within))
+                    {
+                        pending.Push(child);
+                    }
+                }
+            }
+
+            return seen;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_value_of_a_thread_static_field_is_live(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+
+        // The types a module lists and those of every object on the heap, live or not, which includes the generic
+        // instantiations a module does not list.
+        IEnumerable<ClrType> types = runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypesWithStaticFields())
+            .Concat(runtime.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>())
+            .DistinctBy(static t => t.MethodTable);
+        var values = (from type in types
+                      from field in type.ThreadStaticFields
+                      where field.IsObjectReference
+                      from thread in runtime.Threads
+                      where thread.IsAlive && field.IsInitialized(thread)
+                      let value = field.ReadObject(thread)
+                      where value.IsValid
+                      select (Field: $"{type.Name}.{field.Name}", value.Address, Slot: field.GetAddress(thread))).ToList();
+
+        Assert.All(values, v => Assert.True(heap.IsLive(v.Address), $"{v.Field} holds {v.Address:x} on a thread, but the graph counts it dead"));
+
+        // A slot in an array the graph reached is that array's reference. Any other slot is a root reference of its own,
+        // also when something else reaches the value, so a walk from the roots finds every value without that path.
+        HashSet<ulong> rooted = [.. heap.RootReferences.Where(static r => r.Kind == RootKind.ThreadStatic).Select(static r => r.Object)];
+        Assert.All(
+            values.Where(v => !InLiveObject(v.Slot)),
+            v => Assert.True(rooted.Contains(v.Address), $"{v.Field} holds {v.Address:x} on a thread, but no thread-static root references it"));
+
+        bool InLiveObject(ulong address) =>
+            runtime.Heap.GetSegmentByAddress(address) is not null &&
+            runtime.Heap.FindPreviousObjectOnSegment(address + 1) is { IsValid: true } start &&
+            heap.IsLive(start.Address) &&
+            start.Address + start.Size > address;
     }
 
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
@@ -155,6 +229,15 @@ public sealed class HeapRuleTests
         {
             Finding retention = Single("DM0102", facts["retainedBy"]!.GetValue<string>());
             Assert.True(Counter(retention, "retained-bytes") >= Fact("capacity") * Fact("arrayBytes"));
+        }
+
+        if (Has("retainedBy", "arrayCount", "arrayBytes", "threadIds"))
+        {
+            // Each thread's value keeps less than the rule's threshold, so the finding counts the sum: more than one
+            // thread's value. A_field_root_alone_retains_what_the_scenario_built checks the bytes.
+            Finding retention = Single("DM0102", facts["retainedBy"]!.GetValue<string>());
+            Assert.True(Counter(retention, "retained-bytes") > Fact("arrayCount") / facts["threadIds"]!.AsArray().Count * Fact("arrayBytes"));
+            Assert.EndsWith($", on {facts["threadIds"]!.AsArray().Count} threads", retention.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Title, StringComparison.Ordinal);
         }
 
         if (Has("documents", "uploadBytes") && report.Findings.SingleOrDefault(f => f.RuleId == "DM0104") is { } fragmentation)
