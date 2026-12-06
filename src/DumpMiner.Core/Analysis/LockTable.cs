@@ -199,6 +199,41 @@ internal sealed class LockTable
     /// exactly one lock not held by the thread itself, and another thread holds that lock. This stands in for the calling
     /// frame's stack roots, which ClrMD 4.2 can leave out on Windows with .NET 10; remove it once ClrMD reports them.
     /// </summary>
+    internal string DescribeStackMemory(ThreadActivity activity)
+    {
+        var text = new System.Text.StringBuilder();
+        int caller = activity.CallerIndex;
+        text.Append($"caller={caller} frames={activity.Frames.Count}\n");
+        for (int i = 0; i < activity.Frames.Count && i <= caller + 1; i++)
+        {
+            text.Append($"  frame {i} sp={activity.Frames[i].StackPointer:x} {activity.Frames[i].Kind} {activity.Frames[i].Method?.Signature}\n");
+        }
+
+        if (caller < 0 || caller + 1 >= activity.Frames.Count) return text.ToString();
+        ulong start = ulong.MaxValue;
+        for (int i = 0; i <= caller; i++)
+        {
+            if (activity.Frames[i].StackPointer is var sp and not 0) start = Math.Min(start, sp);
+        }
+
+        ulong end = activity.Frames[caller + 1].StackPointer;
+        text.Append($"  range {start:x}..{end:x} ({(long)(end - start)} bytes)\n");
+        if (end <= start || end - start > MaxScannedStackBytes) return text.ToString();
+        IDataReader memory = _heap.Runtime.DataTarget.DataReader;
+        byte[] stack = new byte[(int)(end - start)];
+        int read = memory.Read(start, stack);
+        text.Append($"  read {read}\n");
+        for (int offset = 0; offset + memory.PointerSize <= read; offset += memory.PointerSize)
+        {
+            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(stack.AsSpan(offset));
+            if (_heap.GetSegmentByAddress(value) is null || _heap.GetObject(value) is not { IsValid: true } obj) continue;
+            string lockText = Probe(obj) is { } c ? $" LOCK key={c.Key:x} kind={c.Kind} owner={c.Owner?.ManagedThreadId.ToString() ?? "none"}{(c.Owner?.Address == activity.Thread.Address ? " (self)" : "")}" : "";
+            text.Append($"  +{offset:x} {value:x} {obj.Type?.Name}{lockText}\n");
+        }
+
+        return text.ToString();
+    }
+
     private Candidate? FromStackMemory(ThreadActivity activity)
     {
         int caller = activity.CallerIndex;

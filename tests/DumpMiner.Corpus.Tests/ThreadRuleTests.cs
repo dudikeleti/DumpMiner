@@ -174,7 +174,7 @@ public sealed class ThreadRuleTests
 
             if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots)
             {
-                Assert.Equal(fromRoots, fromMemory);
+                Assert.True(fromRoots == fromMemory, $"roots {fromRoots} memory {fromMemory ?? "none"} thread {activity.Thread.ManagedThreadId}\n{rootless.DescribeStackMemory(activity)}");
                 recovered++;
             }
         }
