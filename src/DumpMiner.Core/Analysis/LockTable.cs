@@ -1,8 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers;
-using System.Buffers.Binary;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -49,9 +47,6 @@ internal sealed record Deadlock(IReadOnlyList<ClrThread> Threads, IReadOnlyList<
 internal sealed class LockTable
 {
     private const string LockTypeName = "System.Threading.Lock";
-
-    // A blocking call and its caller take a few kilobytes of stack; more than this is not a stack worth scanning.
-    private const ulong MaxScannedStackBytes = 64 << 10;
 
     private readonly ClrHeap _heap;
     private readonly Func<ClrThread, IEnumerable<ClrStackRoot>> _stackRoots;
@@ -199,35 +194,24 @@ internal sealed class LockTable
     /// exactly one lock not held by the thread itself, and another thread holds that lock. This stands in for the calling
     /// frame's stack roots, which ClrMD 4.2 can leave out on Windows with .NET 10; remove it once ClrMD reports them.
     /// </summary>
-    private Candidate? FromStackMemory(ThreadActivity activity)
-    {
-        if (!activity.TryGetCallStack(MaxScannedStackBytes, out ulong start, out ulong end))
+    private Candidate? FromStackMemory(ThreadActivity activity) =>
+        activity.ReadCallStack(_heap.Runtime.DataTarget.DataReader, (stack, start) =>
         {
-            return null;
-        }
-
-        IDataReader memory = _heap.Runtime.DataTarget.DataReader;
-        int length = (int)(end - start);
-        byte[] stack = ArrayPool<byte>.Shared.Rent(length);
-        try
-        {
-            int read = memory.Read(start, stack.AsSpan(0, length));
-            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp < end ? (int)(callerSp - start) : 0;
-            return OnlyHeldLock(stack.AsSpan(0, read), callerStart, memory.PointerSize, value => At(value) is { } c ? (c.Key, c.Owner is not null) : null) is { } value
-                ? At(value)
+            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
+                ? (int)(callerSp - start)
+                : 0;
+            int pointerSize = _heap.Runtime.DataTarget.DataReader.PointerSize;
+            return OnlyHeldLock(stack, callerStart, pointerSize, value => NotHeldBy(activity, value) is { } c ? (c.Key, c.Owner is not null) : null) is { } value
+                ? NotHeldBy(activity, value)
                 : null;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(stack);
-        }
+        });
 
-        Candidate? At(ulong value) =>
-            _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
-            Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-                ? candidate
-                : null;
-    }
+    /// <summary>The lock <paramref name="value"/> refers to, unless the thread of <paramref name="activity"/> holds it.</summary>
+    private Candidate? NotHeldBy(ThreadActivity activity, ulong value) =>
+        _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
+        Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
+            ? candidate
+            : null;
 
     /// <summary>
     /// The first of the pointer-sized little-endian values of <paramref name="stack"/> that refers to a lock, when the
@@ -264,7 +248,7 @@ internal sealed class LockTable
         (ulong Lock, bool Held) firstLock = default;
         for (; stack.Length >= pointerSize; stack = stack[pointerSize..])
         {
-            ulong value = pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(stack) : BinaryPrimitives.ReadUInt32LittleEndian(stack);
+            ulong value = ThreadActivity.Word(stack, pointerSize);
             if (lockOf(value) is not { } found)
             {
                 continue;

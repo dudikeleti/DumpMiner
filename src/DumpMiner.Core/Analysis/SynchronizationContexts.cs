@@ -1,8 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers;
-using System.Buffers.Binary;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -12,16 +10,45 @@ namespace DumpMiner.Analysis;
 /// <param name="Field">The field; null for the first object and for an array element.</param>
 internal readonly record struct ChainLink(ClrObject Object, string? Field);
 
+/// <summary>What the search for a continuation queued to a UI thread found.</summary>
+internal enum ContinuationSearch
+{
+    /// <summary>A callback queued to the thread must run before the task the thread waits for can complete.</summary>
+    Found,
+
+    /// <summary>The thread's queue was read whole, and none of its callbacks leads to the task.</summary>
+    NotQueued,
+
+    /// <summary>The thread's <c>Thread</c> object or its synchronization context was not found.</summary>
+    NoContext,
+
+    /// <summary>The task the thread waits for is not on its stack.</summary>
+    TaskNotFound,
+
+    /// <summary>The synchronization context is not one whose queue DumpMiner reads.</summary>
+    UnknownQueue,
+
+    /// <summary>The queue, or what its callbacks lead to, is larger than the search reads.</summary>
+    Truncated,
+}
+
+/// <summary>The outcome of a search for a continuation queued to a UI thread.</summary>
+/// <param name="Outcome">What the search found.</param>
+/// <param name="Chain">
+/// On <see cref="ContinuationSearch.Found"/>, the references from the thread's <c>Thread</c> object, through its
+/// synchronization context and the queued callback, to the task the thread waits for.
+/// </param>
+/// <param name="ContextType">The type of the thread's synchronization context, when it was found.</param>
+internal sealed record QueuedContinuation(ContinuationSearch Outcome, IReadOnlyList<ChainLink>? Chain = null, string? ContextType = null);
+
 /// <summary>
-/// The synchronization context of each thread, read from its <c>Thread</c> object, and the work queued to it. A UI
-/// thread's context runs queued callbacks only on that thread, so when the thread blocks on a task whose continuation
-/// is among them, neither can go on.
+/// The synchronization context of each thread, read from its <c>Thread</c> object, and the callbacks queued to the
+/// contexts of Windows Forms and WPF. Such a context runs its callbacks only on its UI thread, so when that thread
+/// blocks on a task that cannot complete before one of them runs, neither can go on.
 /// </summary>
 internal sealed class SynchronizationContexts
 {
-    private const string TaskType = "System.Threading.Tasks.Task";
-    private const ulong MaxScannedStackBytes = 64 << 10;
-    private const int MaxDepth = 16;
+    private const int MaxQueued = 1024;
     private const int MaxVisited = 4096;
 
     // RanToCompletion, Faulted and Canceled in Task.m_stateFlags.
@@ -33,6 +60,7 @@ internal sealed class SynchronizationContexts
     public SynchronizationContexts(ClrRuntime runtime, CancellationToken cancellationToken)
     {
         _runtime = runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
         foreach (ClrHandle handle in runtime.EnumerateHandles())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -41,61 +69,131 @@ internal sealed class SynchronizationContexts
                 (type.GetFieldByName("_DONT_USE_InternalThread") ?? type.GetFieldByName("DONT_USE_InternalThread")) is { } native &&
                 ContextOf(thread) is { } chain)
             {
-                ulong address = runtime.DataTarget.DataReader.PointerSize == sizeof(ulong)
-                    ? native.Read<ulong>(thread.Address, interior: false)
-                    : native.Read<uint>(thread.Address, interior: false);
-                _contexts.TryAdd(address, chain);
+                _contexts.TryAdd(memory.ReadPointer(native.GetAddress(thread.Address)), chain);
             }
         }
     }
 
-    /// <summary>
-    /// The references from the thread's <c>Thread</c> object, through its synchronization context and a callback
-    /// queued there, to a task the thread blocks on, which cannot complete before that callback runs on this thread;
-    /// null when the dump shows none.
-    /// </summary>
-    public IReadOnlyList<ChainLink>? QueuedContinuation(ThreadActivity activity)
+    /// <summary>Searches the queue of the thread's synchronization context for a callback that the task it waits for needs.</summary>
+    public QueuedContinuation Find(ThreadActivity activity)
     {
-        if (!_contexts.TryGetValue(activity.Thread.Address, out ChainLink[]? toContext) || WaitedTasks(activity) is not { Count: > 0 } waited)
+        if (!_contexts.TryGetValue(activity.Thread.Address, out ChainLink[]? toContext))
+        {
+            return new(ContinuationSearch.NoContext);
+        }
+
+        ClrObject context = toContext[^1].Object;
+        string? contextType = context.Type?.Name;
+        if (WaitedTasks(activity) is not { Count: > 0 } waited)
+        {
+            return new(ContinuationSearch.TaskNotFound, ContextType: contextType);
+        }
+
+        if (Queue(context) is not { } queue)
+        {
+            return new(ContinuationSearch.UnknownQueue, ContextType: contextType);
+        }
+
+        HashSet<ulong> visited = [];
+        foreach (QueuedCallback callback in queue.Callbacks)
+        {
+            if (Resumed(callback.State, waited, visited) is { } toTask)
+            {
+                return new(ContinuationSearch.Found, [.. toContext, .. callback.Path(), .. toTask], contextType);
+            }
+
+            if (visited.Count >= MaxVisited)
+            {
+                return new(ContinuationSearch.Truncated, ContextType: contextType);
+            }
+        }
+
+        return new(queue.Complete ? ContinuationSearch.NotQueued : ContinuationSearch.Truncated, ContextType: contextType);
+    }
+
+    /// <summary>
+    /// The tasks the thread waits for: incomplete tasks that its stack, from the blocking call to the end of the calling
+    /// frame, refers to, together with the waiter that <c>Task.Wait</c> added to their continuations. A task that
+    /// completes when any of several tasks does is left out, because the others can end the wait.
+    /// </summary>
+    internal HashSet<ulong>? WaitedTasks(ThreadActivity activity)
+    {
+        if (!activity.WaitsForTask)
         {
             return null;
         }
 
-        // Breadth first from the context. A task found counts only when the reference into it resumes it: a queued
-        // callback's target, a continuation, or the task an async method's builder completes.
-        List<(ChainLink Link, int Parent, int Depth, bool Resumed)> nodes = [(toContext[^1], -1, 0, false)];
-        HashSet<ulong> visited = [toContext[^1].Object.Address];
-        for (int i = 0; i < nodes.Count && nodes.Count < MaxVisited; i++)
+        IDataReader memory = _runtime.DataTarget.DataReader;
+        int pointerSize = memory.PointerSize;
+        HashSet<ulong>? stack = activity.ReadCallStack(memory, (bytes, _) =>
         {
-            var (link, _, depth, resumed) = nodes[i];
-            if (depth == MaxDepth)
+            HashSet<ulong> words = [];
+            for (; bytes.Length >= pointerSize; bytes = bytes[pointerSize..])
             {
-                continue;
+                words.Add(ThreadActivity.Word(bytes, pointerSize));
             }
 
-            foreach (var (next, field, resumes) in Next(link.Object, resumed))
-            {
-                if (nodes.Count == MaxVisited)
-                {
-                    break;
-                }
+            return words;
+        });
+        if (stack is null)
+        {
+            return null;
+        }
 
-                if (!visited.Add(next.Address))
+        ClrHeap heap = _runtime.Heap;
+        HashSet<ulong> tasks = [];
+        foreach (ulong value in stack)
+        {
+            if (heap.GetSegmentByAddress(value) is not null && heap.GetObject(value) is { IsValid: true, Type: { } type } task &&
+                IsTask(type) && !CompletesOnAny(type) &&
+                task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
+                HasWaiterIn(task, stack))
+            {
+                tasks.Add(value);
+            }
+        }
+
+        return tasks;
+    }
+
+    /// <summary>
+    /// The references from <paramref name="state"/>, which a queued callback resumes, to a waited task that cannot
+    /// complete before it runs; empty when <paramref name="state"/> is that task, null when none is reached. Objects in
+    /// <paramref name="visited"/> were reached before and lead to none.
+    /// </summary>
+    private static List<ChainLink>? Resumed(ClrObject state, HashSet<ulong> waited, HashSet<ulong> visited)
+    {
+        if (waited.Contains(state.Address))
+        {
+            return [];
+        }
+
+        if (!visited.Add(state.Address))
+        {
+            return null;
+        }
+
+        List<(ChainLink Link, int Parent)> nodes = [(new(state, null), -1)];
+        for (int i = 0; i < nodes.Count && visited.Count < MaxVisited; i++)
+        {
+            foreach (ChainLink next in Resumes(nodes[i].Link.Object))
+            {
+                if (!visited.Add(next.Object.Address))
                 {
                     continue;
                 }
 
-                nodes.Add((new ChainLink(next, field), i, depth + 1, resumes));
-                if (resumes && waited.Contains(next.Address))
+                nodes.Add((next, i));
+                if (waited.Contains(next.Object.Address))
                 {
                     List<ChainLink> chain = [];
-                    for (int at = nodes.Count - 1; at >= 0; at = nodes[at].Parent)
+                    for (int at = nodes.Count - 1; at > 0; at = nodes[at].Parent)
                     {
                         chain.Add(nodes[at].Link);
                     }
 
                     chain.Reverse();
-                    return [.. toContext[..^1], .. chain];
+                    return chain;
                 }
             }
         }
@@ -104,78 +202,70 @@ internal sealed class SynchronizationContexts
     }
 
     /// <summary>
-    /// The objects an object leads to, and whether the reference resumes the object it leads to.
-    /// <paramref name="resumed"/> tells whether the reference into <paramref name="obj"/> resumed it.
+    /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task, the
+    /// target of a callback, the state machine a .NET Framework runner resumes, the task a state machine completes, and
+    /// the action or task of a continuation.
     /// </summary>
-    private static IEnumerable<(ClrObject Next, string? Field, bool Resumes)> Next(ClrObject obj, bool resumed)
+    private static IEnumerable<ChainLink> Resumes(ClrObject obj)
     {
-        ClrType type = obj.Type!;
+        if (obj.Type is not { } type)
+        {
+            yield break;
+        }
+
         if (IsTask(type))
         {
-            // A task leads only to what runs when it completes.
-            if (Reference(obj, "m_continuationObject") is { } continuation)
+            if (!CompletesOnAny(type) && Reference(obj, "m_continuationObject") is { } continuation)
             {
-                yield return (continuation, "m_continuationObject", true);
+                yield return continuation;
             }
         }
-        else if (obj.IsDelegate)
+        else if (ClrDelegates.IsDelegate(type))
         {
-            if (Reference(obj, "_target") is { } target && ResumesWork(target.Type!))
+            if (ClrDelegates.Target(obj) is { } target)
             {
-                yield return (target, "_target", true);
+                yield return new(target, "_target");
             }
         }
         else if (type.Name?.EndsWith("+MoveNextRunner", StringComparison.Ordinal) == true)
         {
-            // .NET Framework runs an async method's continuation through a runner that holds the boxed state machine.
-            if (resumed && Reference(obj, "m_stateMachine") is { } stateMachine)
+            if (Reference(obj, "m_stateMachine") is { } stateMachine)
             {
-                yield return (stateMachine, "m_stateMachine", true);
+                yield return stateMachine;
             }
         }
-        else if (type.GetFieldByName("<>t__builder") is not null)
+        else if (BuilderTask(obj) is { } builderTask)
         {
-            // A boxed async state machine (.NET Framework) leads only to the task it completes.
-            if (resumed && BuilderTask(obj) is { } builderTask)
+            yield return builderTask;
+        }
+        else if (DerivesFrom(type, "System.Threading.Tasks.TaskContinuation"))
+        {
+            if (Reference(obj, "m_task", "m_action") is { } next)
             {
-                yield return (builderTask, "<>t__builder.m_task", true);
+                yield return next;
             }
         }
-        else if (obj.IsArray)
+        else if (type.Name == "System.Collections.Generic.List<System.Object>")
         {
-            ClrArray array = obj.AsArray();
-            if (array.Type.ComponentType?.IsObjectReference == true)
+            if (Reference(obj, "_items") is { } items)
             {
-                for (int i = 0; i < Math.Min(array.Length, MaxVisited); i++)
-                {
-                    if (array.GetObjectValue(i) is { IsValid: true } element && Traversed(element.Type!))
-                    {
-                        yield return (element, null, false);
-                    }
-                }
+                yield return items;
             }
         }
-        else
+        else if (type.Name == "System.Object[]" && Elements(obj) is { } elements)
         {
-            foreach (ClrInstanceField field in type.Fields)
+            foreach (ClrObject element in elements)
             {
-                if (field.IsObjectReference && field.ReadObject(obj.Address, interior: false) is { IsValid: true } value && Traversed(value.Type!))
-                {
-                    yield return (value, field.Name, false);
-                }
+                yield return new(element, null);
             }
         }
     }
 
-    /// <summary>Whether running a callback with this target resumes an async method or a task.</summary>
-    private static bool ResumesWork(ClrType target) =>
-        IsTask(target) || target.Name?.EndsWith("+MoveNextRunner", StringComparison.Ordinal) == true;
-
-    /// <summary>Objects the search does not enter: they lead everywhere and hold no queued work.</summary>
-    private static bool Traversed(ClrType type) => type.Name is not ("System.String" or "System.Threading.Thread" or "System.Threading.ExecutionContext" or "System.RuntimeType");
-
-    /// <summary>The task an async method's state machine completes, from its builder: <c>&lt;&gt;t__builder.m_task</c>, or <c>.m_builder.m_task</c> for a builder of a task without a result.</summary>
-    private static ClrObject? BuilderTask(ClrObject stateMachine)
+    /// <summary>
+    /// The task an async method's state machine completes, from its builder: <c>&lt;&gt;t__builder.m_task</c>, or
+    /// <c>&lt;&gt;t__builder.m_builder.m_task</c> for the builder of a task without a result.
+    /// </summary>
+    private static ChainLink? BuilderTask(ClrObject stateMachine)
     {
         if (stateMachine.Type?.GetFieldByName("<>t__builder") is not { IsValueType: true } builderField)
         {
@@ -183,73 +273,120 @@ internal sealed class SynchronizationContexts
         }
 
         ClrValueType builder = stateMachine.ReadValueTypeField(builderField);
+        string field = "<>t__builder.m_task";
         if (builder.Type?.GetFieldByName("m_builder") is { IsValueType: true } inner)
         {
             builder = builder.ReadValueTypeField(inner);
+            field = "<>t__builder.m_builder.m_task";
         }
 
-        return builder.Type?.GetFieldByName("m_task") is { IsObjectReference: true } && builder.ReadObjectField("m_task") is { IsValid: true } task ? task : null;
+        return builder.Type?.GetFieldByName("m_task") is { IsObjectReference: true } && builder.ReadObjectField("m_task") is { IsValid: true } task
+            ? new(task, field)
+            : null;
     }
 
-    /// <summary>
-    /// The tasks the thread may block on: values in its stack from the blocking call to the end of the calling frame
-    /// that refer to a task still running, which a thread waits for synchronously.
-    /// </summary>
-    private HashSet<ulong>? WaitedTasks(ThreadActivity activity)
+    /// <summary>Whether a waiter that <c>Task.Wait</c> added to the task's continuations is in <paramref name="stack"/>.</summary>
+    private static bool HasWaiterIn(ClrObject task, HashSet<ulong> stack)
     {
-        if (!activity.WaitsForTask || !activity.TryGetCallStack(MaxScannedStackBytes, out ulong start, out ulong end))
-        {
-            return null;
-        }
-
-        IDataReader memory = _runtime.DataTarget.DataReader;
-        ClrHeap heap = _runtime.Heap;
-        int length = (int)(end - start);
-        byte[] stack = ArrayPool<byte>.Shared.Rent(length);
-        try
-        {
-            ReadOnlySpan<byte> read = stack.AsSpan(0, memory.Read(start, stack.AsSpan(0, length)));
-            HashSet<ulong> tasks = [];
-            for (int offset = 0; offset + memory.PointerSize <= read.Length; offset += memory.PointerSize)
-            {
-                ulong value = memory.PointerSize == sizeof(ulong)
-                    ? BinaryPrimitives.ReadUInt64LittleEndian(read[offset..])
-                    : BinaryPrimitives.ReadUInt32LittleEndian(read[offset..]);
-                if (!tasks.Contains(value) && heap.GetSegmentByAddress(value) is not null &&
-                    heap.GetObject(value) is { IsValid: true, Type: { } type } obj && IsTask(type) &&
-                    (obj.ReadField<int>("m_stateFlags") & CompletedStates) == 0 && HasSynchronousWaiter(obj))
-                {
-                    tasks.Add(value);
-                }
-            }
-
-            return tasks;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(stack);
-        }
-    }
-
-    /// <summary>Whether a thread waits for the task synchronously: <c>Task.Wait</c> adds a <c>SetOnInvokeMres</c> to its continuations.</summary>
-    private static bool HasSynchronousWaiter(ClrObject task)
-    {
-        if (Reference(task, "m_continuationObject") is not { } continuation)
+        if (Reference(task, "m_continuationObject") is not { Object: var continuation })
         {
             return false;
         }
 
         if (IsSynchronousWaiter(continuation))
         {
-            return true;
+            return stack.Contains(continuation.Address);
         }
 
         // Several continuations are kept in a List<object>.
-        return Reference(continuation, "_items") is { IsArray: true } items &&
-            Enumerable.Range(0, items.AsArray().Length).Any(i => items.AsArray().GetObjectValue(i) is { IsValid: true } item && IsSynchronousWaiter(item));
+        return Reference(continuation, "_items") is { } items && Elements(items.Object) is { } elements &&
+            elements.Any(item => IsSynchronousWaiter(item) && stack.Contains(item.Address));
     }
 
     private static bool IsSynchronousWaiter(ClrObject continuation) => continuation.Type?.Name == "System.Threading.Tasks.Task+SetOnInvokeMres";
+
+    /// <summary>
+    /// The callbacks queued to a Windows Forms or WPF synchronization context, in the order they run; null for any other
+    /// context, and when the queue's fields are not the expected ones.
+    /// </summary>
+    private static CallbackQueue? Queue(ClrObject context) => context.Type?.Name switch
+    {
+        "System.Windows.Forms.WindowsFormsSynchronizationContext" => WindowsFormsQueue(context),
+        "System.Windows.Threading.DispatcherSynchronizationContext" => DispatcherQueue(context),
+        _ => null,
+    };
+
+    /// <summary>
+    /// <c>Post</c> calls <c>BeginInvoke</c> on the context's marshaling control, which queues an entry whose first
+    /// argument is the posted state. The fields have no underscore on .NET Framework.
+    /// </summary>
+    private static CallbackQueue? WindowsFormsQueue(ClrObject context)
+    {
+        if (Reference(context, "_controlToSendTo", "controlToSendTo") is not { } control)
+        {
+            return null;
+        }
+
+        // The control creates its queue on the first BeginInvoke.
+        if (Reference(control.Object, "_threadCallbackList", "threadCallbackList") is not { } queue)
+        {
+            return new([], Complete: true);
+        }
+
+        if (Reference(queue.Object, "_array") is not { } array || !array.Object.IsArray || array.Object.AsArray() is not { Rank: 1 } entries ||
+            !queue.Object.TryReadField("_head", out int head) || !queue.Object.TryReadField("_size", out int size) ||
+            size < 0 || size > entries.Length || head < 0 || (entries.Length > 0 && head >= entries.Length))
+        {
+            return null;
+        }
+
+        List<QueuedCallback> callbacks = [];
+        for (int i = 0; i < Math.Min(size, MaxQueued); i++)
+        {
+            if (entries.GetObjectValue((head + i) % entries.Length) is { IsValid: true } entry &&
+                Reference(entry, "_args", "args") is { } args && Elements(args.Object, 1)?.FirstOrDefault() is { IsValid: true } state)
+            {
+                callbacks.Add(new(state, () => [control, queue, array, new(entry, null), args, new(state, null)]));
+            }
+        }
+
+        return new(callbacks, Complete: size <= MaxQueued);
+    }
+
+    /// <summary>
+    /// <c>Post</c> calls <c>BeginInvoke</c> on the context's dispatcher, which queues an operation whose argument is the
+    /// posted state. The dispatcher's queue links its items in the order they were queued.
+    /// </summary>
+    private static CallbackQueue? DispatcherQueue(ClrObject context)
+    {
+        if (Reference(context, "_dispatcher") is not { } dispatcher || Reference(dispatcher.Object, "_queue") is not { } queue)
+        {
+            return null;
+        }
+
+        List<QueuedCallback> callbacks = [];
+        ChainLink? item = Reference(queue.Object, "_head");
+        int position = 0;
+        for (; item is { } current && position < MaxQueued; item = Reference(current.Object, "_sequentialNext"), position++)
+        {
+            if (Reference(current.Object, "_data") is { } operation && Reference(operation.Object, "_args") is { } state)
+            {
+                int last = position;
+                callbacks.Add(new(state.Object, () => [dispatcher, queue, .. Items(queue.Object, last), operation, state]));
+            }
+        }
+
+        return new(callbacks, Complete: item is null);
+
+        static IEnumerable<ChainLink> Items(ClrObject queue, int last)
+        {
+            ChainLink? item = Reference(queue, "_head");
+            for (int i = 0; item is { } current && i <= last; item = Reference(current.Object, "_sequentialNext"), i++)
+            {
+                yield return current;
+            }
+        }
+    }
 
     /// <summary>
     /// The references from a <c>Thread</c> object to its synchronization context: <c>_synchronizationContext</c> on
@@ -259,22 +396,64 @@ internal sealed class SynchronizationContexts
     {
         if (Reference(thread, "_synchronizationContext") is { } context)
         {
-            return [new(thread, null), new(context, "_synchronizationContext")];
+            return [new(thread, null), context];
         }
 
-        return Reference(thread, "m_ExecutionContext") is { } executionContext && Reference(executionContext, "_syncContext") is { } frameworkContext
-            ? [new(thread, null), new(executionContext, "m_ExecutionContext"), new(frameworkContext, "_syncContext")]
+        return Reference(thread, "m_ExecutionContext") is { } executionContext && Reference(executionContext.Object, "_syncContext") is { } frameworkContext
+            ? [new(thread, null), executionContext, frameworkContext]
             : null;
     }
 
-    private static ClrObject? Reference(ClrObject obj, string field) =>
-        obj.Type?.GetFieldByName(field) is { IsObjectReference: true } && obj.ReadObjectField(field) is { IsValid: true } value ? value : null;
-
-    private static bool IsTask(ClrType type)
+    /// <summary>
+    /// The object that the first of <paramref name="fields"/> the type has refers to, with that field; null when the type
+    /// has none of them or the reference is null.
+    /// </summary>
+    private static ChainLink? Reference(ClrObject obj, params ReadOnlySpan<string> fields)
     {
-        for (ClrType? current = type; current is not null; current = current.BaseType)
+        foreach (string field in fields)
         {
-            if (current.Name == TaskType)
+            if (obj.Type?.GetFieldByName(field) is { IsObjectReference: true })
+            {
+                return obj.TryReadObjectField(field, out ClrObject value) && value.IsValid ? new(value, field) : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The objects in a one-dimensional array of references, up to <paramref name="max"/>; null for any other object.</summary>
+    private static IEnumerable<ClrObject>? Elements(ClrObject obj, int max = MaxVisited)
+    {
+        if (!obj.IsArray || obj.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
+        {
+            return null;
+        }
+
+        return Read(array, Math.Clamp(array.Length, 0, max));
+
+        static IEnumerable<ClrObject> Read(ClrArray array, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (array.GetObjectValue(i) is { IsValid: true } element)
+                {
+                    yield return element;
+                }
+            }
+        }
+    }
+
+    private static bool IsTask(ClrType type) => type.Name == "System.Threading.Tasks.Task" || DerivesFrom(type, "System.Threading.Tasks.Task");
+
+    /// <summary>Whether the task completes when any of several tasks does, as the promises of <c>WhenAny</c> and <c>WaitAny</c> do.</summary>
+    private static bool CompletesOnAny(ClrType type) =>
+        type.Name is { } name && (name.Contains("WhenAny", StringComparison.Ordinal) || name.Contains("CompleteOnInvokePromise", StringComparison.Ordinal));
+
+    private static bool DerivesFrom(ClrType type, string baseType)
+    {
+        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (current.Name == baseType)
             {
                 return true;
             }
@@ -282,4 +461,9 @@ internal sealed class SynchronizationContexts
 
         return false;
     }
+
+    private sealed record CallbackQueue(List<QueuedCallback> Callbacks, bool Complete);
+
+    /// <summary>A queued callback's state, and the references from the context to it.</summary>
+    private readonly record struct QueuedCallback(ClrObject State, Func<IEnumerable<ChainLink>> Path);
 }

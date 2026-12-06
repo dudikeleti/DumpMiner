@@ -22,8 +22,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
-| `ui-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method whose continuation is queued to that same thread: a deadlock | live |
+| `winforms-sync-over-async` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method whose continuation is queued to that same thread, behind two other callbacks: a deadlock | live |
 | `wpf-sync-over-async` | Windows only: the same deadlock on a WPF dispatcher thread, through `GetAwaiter().GetResult()` | live |
+| `winforms-blocked-on-task` | Windows only: a Windows Forms UI thread blocks on `Task.Result` of an async method that awaits data that never arrives with `ConfigureAwait(false)`: the thread hangs, but it is not a deadlock | live |
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
@@ -46,13 +47,14 @@ sync over async, `subscribed-widgets` is not a leak, and `batch-in-progress` is
 neither a leak nor memory growth. A rule that fires on them is wrong, and the
 evaluation counts it as a false positive.
 
-Each scenario runs once per target framework of the generator (currently .NET 10
-and .NET 11), so every problem is captured on each supported runtime. On Windows,
-`deadlock` and `deadlock-three-way` also run on .NET Framework 4.8 (`net48`).
-The UI scenarios run only on Windows: on .NET Framework 4.8 and on the
-generator's Windows builds (`net10.0-windows`, `net11.0-windows`), which every OS
-compiles but which host nothing else. A build hosts only some scenarios, and
-`generate` asks each build which ones with its `list` command.
+Each scenario other than the UI ones runs once per target framework of the
+generator (currently .NET 10 and .NET 11), so every problem is captured on each
+supported runtime. On Windows, `deadlock` and `deadlock-three-way` also run on
+.NET Framework 4.8 (`net48`). The UI scenarios run only on Windows: on .NET
+Framework 4.8 and on the generator's Windows builds (`net10.0-windows`,
+`net11.0-windows`), which every OS compiles but which host nothing else.
+`generate` asks each build which scenarios it hosts, and fails when a scenario
+named with `--scenario` runs on none of the selected builds.
 
 ## Generating
 
@@ -67,8 +69,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset;
 `list` prints the scenarios. A full run writes 42 heap dumps, about 4.6 GB on Linux,
 and a minidump of about 8 MB for each of the 38 live cases. On Windows it also
-writes four .NET Framework full dumps of 110 to 150 MB (the two deadlocks and the
-two UI cases) and four UI cases of about 13 MB from the Windows builds, each with
+writes five .NET Framework full dumps of 110 to 150 MB (the two deadlocks and the
+three UI cases) and six UI cases of about 13 MB from the Windows builds, each with
 its minidump.
 
 ### Large dumps

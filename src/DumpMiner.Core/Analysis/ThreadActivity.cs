@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Text;
 using Microsoft.Diagnostics.Runtime;
@@ -30,6 +32,9 @@ internal enum Blocking
 /// <param name="Thread">The thread.</param>
 /// <param name="Blocking">How the blocking call at the top of the stack blocks.</param>
 /// <param name="WaitsForTask">Whether the blocking call waits synchronously for a task, such as <c>Task.Result</c>.</param>
+/// <param name="WaitsUntilTaskCompletes">
+/// Whether that wait has no timeout and no cancellation token, so only the task's completion ends it.
+/// </param>
 /// <param name="IsThreadPoolThread">
 /// Whether the thread is a thread-pool worker or I/O completion thread. The pool's gate, wait and I/O poller threads
 /// carry the worker flag too, but never run work items, so they are not counted.
@@ -39,10 +44,20 @@ internal enum Blocking
 /// Index in <paramref name="Frames"/> of the first frame outside the core library above the blocking call, which is
 /// the code that called it; -1 when the stack holds only core library frames, as on an idle thread-pool thread.
 /// </param>
-internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool WaitsForTask, bool IsThreadPoolThread, IReadOnlyList<ClrStackFrame> Frames, int CallerIndex)
+internal sealed record ThreadActivity(
+    ClrThread Thread,
+    Blocking Blocking,
+    bool WaitsForTask,
+    bool WaitsUntilTaskCompletes,
+    bool IsThreadPoolThread,
+    IReadOnlyList<ClrStackFrame> Frames,
+    int CallerIndex)
 {
     /// <summary>Most frames kept per thread for classification; the blocking call and its caller are near the top.</summary>
     public const int MaxClassifiedFrames = 128;
+
+    /// <summary>Most bytes of stack <see cref="ReadCallStack"/> reads.</summary>
+    public const ulong MaxCallStackBytes = 64 << 10;
 
     /// <summary>Whether the thread is blocked, other than sleeping.</summary>
     public bool IsBlocked => Blocking is Blocking.Lock or Blocking.Wait or Blocking.Join || WaitsForTask;
@@ -53,9 +68,9 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
     /// <summary>
     /// The stack memory from the blocking call to the end of the calling frame, [<paramref name="start"/>,
     /// <paramref name="end"/>): the stack grows down, so the calling frame ends where the frame that called it starts.
-    /// False when the frames do not show both ends or the range is longer than <paramref name="maxBytes"/>.
+    /// False when the frames do not show both ends or the range is longer than <see cref="MaxCallStackBytes"/>.
     /// </summary>
-    public bool TryGetCallStack(ulong maxBytes, out ulong start, out ulong end)
+    public bool TryGetCallStack(out ulong start, out ulong end)
     {
         start = ulong.MaxValue;
         end = 0;
@@ -73,8 +88,35 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
         }
 
         end = Frames[CallerIndex + 1].StackPointer;
-        return end > start && end - start <= maxBytes;
+        return end > start && end - start <= MaxCallStackBytes;
     }
+
+    /// <summary>
+    /// Reads the stack memory of <see cref="TryGetCallStack"/> and passes it to <paramref name="read"/> with the
+    /// address it starts at; default when that range is unknown.
+    /// </summary>
+    public T? ReadCallStack<T>(IDataReader memory, Func<ReadOnlySpan<byte>, ulong, T?> read)
+    {
+        if (!TryGetCallStack(out ulong start, out ulong end))
+        {
+            return default;
+        }
+
+        int length = (int)(end - start);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            return read(buffer.AsSpan(0, memory.Read(start, buffer.AsSpan(0, length))), start);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>The pointer-sized little-endian value at the start of <paramref name="stack"/>.</summary>
+    public static ulong Word(ReadOnlySpan<byte> stack, int pointerSize) =>
+        pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(stack) : BinaryPrimitives.ReadUInt32LittleEndian(stack);
 
     /// <summary>Classifies a thread from its innermost frames.</summary>
     public static ThreadActivity Create(ClrThread thread, IReadOnlyList<ClrStackFrame> frames)
@@ -82,7 +124,8 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
         FrameDescription[] described = [.. frames.Select(Describe)];
         var (blocking, waitsForTask, callerIndex) = Classify(described);
         bool isThreadPoolThread = (thread.State & (ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread)) != 0 && !IsThreadPoolHelper(described);
-        return new ThreadActivity(thread, blocking, waitsForTask, isThreadPoolThread, frames, callerIndex);
+        bool untilCompletes = waitsForTask && WaitsUntilCompletion(described, callerIndex);
+        return new ThreadActivity(thread, blocking, waitsForTask, untilCompletes, isThreadPoolThread, frames, callerIndex);
     }
 
     /// <summary>Whether a stack belongs to one of the threads the pool runs for itself, which only run core library code.</summary>
@@ -106,7 +149,8 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
     /// the outermost of them that blocks says how, because it is the API the caller used: <c>Monitor.Enter</c> waits
     /// on a wait handle inside, and <c>Task.Wait</c> on an event. A task frame counts only above a frame that blocks,
     /// because a faulted task rethrows through the same frames without waiting. Frames without a method, such as
-    /// runtime transition frames, are skipped.
+    /// runtime transition frames, are skipped, and so is a synchronization context's <c>Wait</c>, which the runtime
+    /// calls inside the wait when the context asks for it, as WPF's does on .NET Framework.
     /// </summary>
     internal static (Blocking Blocking, bool WaitsForTask, int CallerIndex) Classify(ReadOnlySpan<FrameDescription> frames)
     {
@@ -115,7 +159,7 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
         for (int i = 0; i < frames.Length; i++)
         {
             FrameDescription frame = frames[i];
-            if (frame.Type is null)
+            if (frame.Type is null || frame.WaitsForContext)
             {
                 continue;
             }
@@ -138,10 +182,53 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
         return (blocking, waitsForTask && blocking != Blocking.None, -1);
     }
 
+    /// <summary>
+    /// Whether the outermost task wait above <paramref name="callerIndex"/>, the API the caller used, has no timeout and
+    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, or <c>Task.Wait()</c>. The JIT can
+    /// inline <c>Task.Wait()</c> into its caller, which leaves <c>Wait(Int32, CancellationToken)</c> on the stack, so
+    /// that one counts as a wait that can time out.
+    /// </summary>
+    internal static bool WaitsUntilCompletion(ReadOnlySpan<FrameDescription> frames, int callerIndex)
+    {
+        for (int i = callerIndex - 1; i >= 0; i--)
+        {
+            if (frames[i] is { Type: { } type, InCoreLibrary: true } frame && IsTaskWait(type, frame.Method))
+            {
+                return (type, frame.Method) switch
+                {
+                    ("System.Threading.Tasks.Task", "get_Result" or "GetResultCore") => true,
+                    ("System.Threading.Tasks.Task", "Wait") => frame.Parameterless,
+                    ("System.Threading.Tasks.Task", _) => false,
+                    _ => true,
+                };
+            }
+        }
+
+        return false;
+    }
+
     private static FrameDescription Describe(ClrStackFrame frame) =>
         frame.Method is { } method
-            ? new FrameDescription(StripGenericArguments(method.Type.Name ?? "?"), method.Name ?? "?", ClrMapping.IsCoreLibrary(method))
+            ? new FrameDescription(
+                StripGenericArguments(method.Type.Name ?? "?"),
+                method.Name ?? "?",
+                ClrMapping.IsCoreLibrary(method),
+                WaitsForContext: method.Name == "Wait" && DerivesFromSynchronizationContext(method.Type),
+                Parameterless: method.Name == "Wait" && method.Signature?.EndsWith("()", StringComparison.Ordinal) == true)
             : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
+
+    private static bool DerivesFromSynchronizationContext(ClrType type)
+    {
+        for (ClrType? current = type.BaseType; current is not null; current = current.BaseType)
+        {
+            if (current.Name == "System.Threading.SynchronizationContext")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsTaskWait(string type, string method) => TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method);
 
@@ -221,4 +308,6 @@ internal sealed record ThreadActivity(ClrThread Thread, Blocking Blocking, bool 
 /// <param name="Type">Full type name without generic arguments; null for a frame without a method.</param>
 /// <param name="Method">Method name.</param>
 /// <param name="InCoreLibrary">Whether the method is in System.Private.CoreLib or mscorlib.</param>
-internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary);
+/// <param name="WaitsForContext">Whether the method is a synchronization context's override of <c>Wait</c>.</param>
+/// <param name="Parameterless">Whether the method takes no parameters.</param>
+internal readonly record struct FrameDescription(string? Type, string Method, bool InCoreLibrary, bool WaitsForContext = false, bool Parameterless = false);

@@ -38,10 +38,13 @@ generate.SetAction(parse => Generator.Run(
 var list = new Command("list", "List the scenarios.");
 list.SetAction(_ => ScenarioCatalog.WriteList(Console.Out));
 
+var hosted = new Command("hosted", "List the scenarios this build runs (used by generate).") { Hidden = true };
+hosted.SetAction(_ => ScenarioCatalog.WriteHosted(Console.Out));
+
 var nameArgument = new Argument<string>("name");
 var run = new Command("scenario", "Run one scenario in this process (used by generate).") { nameArgument };
 run.Hidden = true;
 run.SetAction(parse => ScenarioHost.Run(parse.GetRequiredValue(nameArgument)));
 
-var root = new RootCommand("Generates a labelled corpus of .NET memory dumps for testing DumpMiner.") { generate, list, run };
+var root = new RootCommand("Generates a labelled corpus of .NET memory dumps for testing DumpMiner.") { generate, list, hosted, run };
 return root.Parse(args).Invoke();

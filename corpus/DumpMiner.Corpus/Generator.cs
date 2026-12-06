@@ -57,10 +57,22 @@ internal static class Generator
 
         output.Create();
         int failures = 0;
+        HashSet<string> generated = new(StringComparer.Ordinal);
         foreach (string framework in selected)
         {
             var host = available[framework];
-            var hosted = HostedScenarios(host, timeout);
+            HashSet<string> hosted;
+            try
+            {
+                hosted = HostedScenarios(host, timeout);
+            }
+            catch (CorpusException ex)
+            {
+                failures++;
+                error.WriteLine($"FAIL  {framework}: {ex.Message}");
+                continue;
+            }
+
             foreach (var scenario in scenarios)
             {
                 string caseId = $"{scenario.Name}.{framework}";
@@ -68,12 +80,13 @@ internal static class Generator
                 {
                     if (scenarioNames.Length > 0)
                     {
-                        log.WriteLine($"skip  {caseId,-36} not built for {framework}");
+                        log.WriteLine($"skip  {caseId,-36} the {framework} build does not run it");
                     }
 
                     continue;
                 }
 
+                generated.Add(scenario.Name);
                 var directory = new DirectoryInfo(Path.Combine(output.FullName, caseId));
                 if (directory.Exists)
                 {
@@ -96,6 +109,13 @@ internal static class Generator
                     error.WriteLine($"FAIL  {caseId}: {ex.Message}");
                 }
             }
+        }
+
+        // A scenario asked for by name that no build here runs, such as a Windows Forms one off Windows, is an error.
+        foreach (string name in scenarioNames.Where(name => !generated.Contains(name)))
+        {
+            failures++;
+            error.WriteLine($"FAIL  {name}: no build for {string.Join(", ", selected)} runs it here.");
         }
 
         return failures == 0 ? 0 : 1;
@@ -290,7 +310,7 @@ internal static class Generator
     private static HashSet<string> HostedScenarios(HostBuild host, TimeSpan timeout)
     {
         var start = host.StartInfo();
-        start.ArgumentList.Add("list");
+        start.ArgumentList.Add("hosted");
         using var process = Process.Start(start) ?? throw new CorpusException($"Could not start {host.AssemblyPath}.");
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
@@ -305,7 +325,7 @@ internal static class Generator
             throw new CorpusException($"{host.AssemblyPath} could not list its scenarios: {errors.Result}");
         }
 
-        return [.. output.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(line => line.Split(' ')[0])];
+        return [.. output.Result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     }
 
     private static string OSName() =>

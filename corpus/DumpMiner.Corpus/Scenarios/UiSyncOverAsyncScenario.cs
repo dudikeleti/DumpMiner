@@ -6,31 +6,37 @@ using DumpMiner.Corpus.Scenarios.Desktop;
 
 namespace DumpMiner.Corpus.Scenarios;
 
-/// <summary>A UI thread blocks on a task whose continuation is queued to that same thread, so neither can go on.</summary>
+/// <summary>
+/// A UI thread blocks on a task. In a deadlock, the task's continuation is queued to that same thread, so neither can
+/// go on; otherwise the thread only hangs until the task completes.
+/// </summary>
 internal sealed class UiSyncOverAsyncScenario(
     string name,
     string title,
     string description,
     UiFramework framework,
     Func<Task<decimal[]>, decimal> refresh,
+    bool deadlock,
     string blockingMethod,
     string awaitingMethod,
     string synchronizationContext) : Scenario
 {
     private readonly UiFramework _framework = framework;
     private readonly Func<Task<decimal[]>, decimal> _refresh = refresh;
+    private readonly bool _deadlock = deadlock;
     private readonly string _blockingMethod = blockingMethod;
     private readonly string _awaitingMethod = awaitingMethod;
     private readonly string _synchronizationContext = synchronizationContext;
 
     public static UiSyncOverAsyncScenario WindowsForms { get; } = new(
-        "ui-sync-over-async",
+        "winforms-sync-over-async",
         "UI thread deadlocked on Task.Result (Windows Forms)",
         "The Windows Forms UI thread runs OrderScreen.RefreshTotal, which reads OrderService.LoadTotalAsync(...).Result. " +
         "LoadTotalAsync awaits the order lines on the UI thread's synchronization context, so when the lines arrive its " +
         "continuation is posted to the UI thread, which is blocked until LoadTotalAsync completes. Neither can go on.",
         UiFramework.WindowsForms,
         OrderScreen.RefreshTotal,
+        deadlock: true,
         "DumpMiner.Corpus.Scenarios.Desktop.OrderScreen.RefreshTotal",
         "DumpMiner.Corpus.Scenarios.Desktop.OrderService.LoadTotalAsync",
         "System.Windows.Forms.WindowsFormsSynchronizationContext");
@@ -44,9 +50,24 @@ internal sealed class UiSyncOverAsyncScenario(
         "one that waits. Neither can go on.",
         UiFramework.Wpf,
         PortfolioView.RefreshPrices,
+        deadlock: true,
         "DumpMiner.Corpus.Scenarios.Desktop.PortfolioView.RefreshPrices",
         "DumpMiner.Corpus.Scenarios.Desktop.PriceFeed.GetBestPriceAsync",
         "System.Windows.Threading.DispatcherSynchronizationContext");
+
+    public static UiSyncOverAsyncScenario WindowsFormsHang { get; } = new(
+        "winforms-blocked-on-task",
+        "UI thread blocked on Task.Result for data that never arrives (Windows Forms)",
+        "The Windows Forms UI thread runs InvoiceScreen.RefreshBalance, which reads " +
+        "InvoiceService.LoadBalanceAsync(...).Result. LoadBalanceAsync awaits the invoice entries with " +
+        "ConfigureAwait(false), so it does not need the UI thread, but the entries never arrive. The UI thread hangs; " +
+        "it is not a deadlock.",
+        UiFramework.WindowsForms,
+        InvoiceScreen.RefreshBalance,
+        deadlock: false,
+        "DumpMiner.Corpus.Scenarios.Desktop.InvoiceScreen.RefreshBalance",
+        "DumpMiner.Corpus.Scenarios.Desktop.InvoiceService.LoadBalanceAsync",
+        "System.Windows.Forms.WindowsFormsSynchronizationContext");
 
     public override string Name { get; } = name;
 
@@ -67,13 +88,14 @@ internal sealed class UiSyncOverAsyncScenario(
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        var ui = UiThread.BlockWithQueuedContinuation(_framework, _refresh);
+        var ui = UiThread.Block(_framework, _refresh, deliverData: _deadlock);
         return new JsonObject
         {
             ["blockingMethod"] = _blockingMethod,
             ["awaitingMethod"] = _awaitingMethod,
             ["synchronizationContext"] = _synchronizationContext,
             ["uiThread"] = new JsonObject { ["managedThreadId"] = ui.ManagedThreadId },
+            ["continuationQueued"] = _deadlock,
         };
     }
 }

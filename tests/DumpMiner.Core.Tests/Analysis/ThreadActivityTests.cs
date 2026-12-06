@@ -161,6 +161,54 @@ public sealed class ThreadActivityTests
     public void Generic_arguments_are_removed_from_type_names(string name, string expected) =>
         Assert.Equal(expected, ThreadActivity.StripGenericArguments(name));
 
+    [Fact]
+    public void A_wait_that_the_runtime_hands_to_the_synchronization_context_is_still_a_task_wait()
+    {
+        // WPF's context asks the runtime to call its Wait inside every wait of its thread, on .NET Framework.
+        var result = ThreadActivity.Classify(
+        [
+            Transition,
+            Core("System.Threading.SynchronizationContext", "WaitHelper"),
+            new("System.Windows.Threading.DispatcherSynchronizationContext", "Wait", InCoreLibrary: false, WaitsForContext: true),
+            Core("System.Threading.SynchronizationContext", "InvokeWaitMethodHelper"),
+            Transition,
+            Core("System.Threading.Monitor", "ObjWait"),
+            Core("System.Threading.Monitor", "Wait"),
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWait"),
+            Core("System.Threading.Tasks.Task", "GetResultCore"),
+            Core("System.Runtime.CompilerServices.TaskAwaiter", "GetResult"),
+            App("Portfolio.View", "RefreshPrices"),
+            App("System.Windows.Threading.Dispatcher", "PushFrameImpl"),
+        ]);
+
+        Assert.Equal((Blocking.Wait, true, 12), result);
+    }
+
+    [Theory]
+    [InlineData("System.Threading.Tasks.Task", "get_Result", false, true)]
+    [InlineData("System.Threading.Tasks.Task", "GetResultCore", false, true)]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter", "GetResult", false, true)]
+    [InlineData("System.Threading.Tasks.Task", "Wait", true, true)]
+    [InlineData("System.Threading.Tasks.Task", "Wait", false, false)]
+    [InlineData("System.Threading.Tasks.Task", "WaitAny", false, false)]
+    [InlineData("System.Threading.Tasks.Task", "WaitAll", false, false)]
+    public void Only_a_wait_without_timeout_or_token_lasts_until_the_task_completes(string type, string method, bool parameterless, bool expected)
+    {
+        FrameDescription[] frames =
+        [
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalWaitCore"),
+            new(type, method, InCoreLibrary: true, Parameterless: parameterless),
+            App("Orders.Screen", "RefreshTotal"),
+        ];
+
+        Assert.Equal(expected, ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
+    }
+
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 
     private static FrameDescription App(string type, string method) => new(type, method, InCoreLibrary: false);

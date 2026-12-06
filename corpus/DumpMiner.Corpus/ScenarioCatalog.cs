@@ -11,7 +11,7 @@ internal static class ScenarioCatalog
     public static IReadOnlyList<Scenario> All { get; } =
 #if NETFRAMEWORK
         // The .NET Framework build hosts only the scenarios whose code compiles there.
-        [DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf];
+        [DeadlockScenario.TwoThreads, DeadlockScenario.ThreeThreads, UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang];
 #else
     [
         new IdleScenario(),
@@ -38,6 +38,7 @@ internal static class ScenarioCatalog
         new LargeHeapScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
         UiSyncOverAsyncScenario.Wpf,
+        UiSyncOverAsyncScenario.WindowsFormsHang,
     ];
 #endif
 
@@ -56,12 +57,23 @@ internal static class ScenarioCatalog
 
     public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
 
-    /// <summary>Writes one line per scenario this build runs: its name, then its title.</summary>
+    /// <summary>Writes one line per scenario: its name, then its title.</summary>
     public static int WriteList(TextWriter writer)
+    {
+        foreach (var scenario in All)
+        {
+            writer.WriteLine($"{scenario.Name,-24} {scenario.Title}");
+        }
+
+        return 0;
+    }
+
+    /// <summary>Writes the name of each scenario this build runs, one per line, for the generator.</summary>
+    public static int WriteHosted(TextWriter writer)
     {
         foreach (var scenario in Hosted)
         {
-            writer.WriteLine($"{scenario.Name,-24} {scenario.Title}");
+            writer.WriteLine(scenario.Name);
         }
 
         return 0;
