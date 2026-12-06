@@ -108,8 +108,11 @@ public sealed class HeapRuleTests
         if (Has("leakedType", "leakedCount", "bytesPerInstanceAtLeast"))
         {
             Finding leak = Single("DM0100", facts["leakedType"]!.GetValue<string>());
-            Assert.Equal(Fact("leakedCount"), Counter(leak, "subscribers-referenced-only-by-event"));
-            Assert.True(Counter(leak, "retained-bytes") >= Fact("leakedCount") * Fact("bytesPerInstanceAtLeast"));
+            // A stale address of a subscriber or of its handler left on any stack makes it look shared, so the count
+            // can only fall short. One dump of 20,000 had 17 of them, in adjacent words on the idle finalizer's stack.
+            long leaked = Fact("leakedCount");
+            Assert.InRange(Counter(leak, "subscribers-referenced-only-by-event"), leaked - leaked / 200, leaked);
+            Assert.True(Counter(leak, "retained-bytes") >= leaked * Fact("bytesPerInstanceAtLeast"));
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))
