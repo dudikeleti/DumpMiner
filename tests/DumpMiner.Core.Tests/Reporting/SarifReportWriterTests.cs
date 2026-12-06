@@ -29,7 +29,7 @@ public sealed class SarifReportWriterTests
     [Fact]
     public void Finding_keeps_its_message_arguments_and_contract_properties()
     {
-        JsonNode result = Write(SampleReport.Create())["runs"]![0]!["results"]![0]!;
+        JsonNode result = Write(SampleReport.Create(), [Rule("DM9001", "Threads {0} are deadlocked on two {1} locks.")])["runs"]![0]!["results"]![0]!;
 
         Assert.Equal("default", result["message"]!["id"]!.GetValue<string>());
         Assert.Equal(["4 and 5", "Shop.Account"], result["message"]!["arguments"]!.AsArray().Select(a => a!.GetValue<string>()));
@@ -37,6 +37,26 @@ public sealed class SarifReportWriterTests
         Assert.Equal("object", result["properties"]!["subjects"]![3]!["kind"]!.GetValue<string>());
         Assert.Equal("Shop.Ledger.Transfer", result["stacks"]![0]!["frames"]![2]!["location"]!["logicalLocations"]![0]!["fullyQualifiedName"]!.GetValue<string>());
         Assert.Empty(result["properties"]!["notChecked"]!.AsArray());
+    }
+
+    [Fact]
+    public void A_finding_names_the_message_string_of_the_template_it_used()
+    {
+        JsonNode run = Write(SampleReport.Create(), [Rule("DM9001", "{0} and {1}.", "Threads {0} are deadlocked on two {1} locks.")])["runs"]![0]!;
+
+        Assert.Equal("variant1", run["results"]![0]!["message"]!["id"]!.GetValue<string>());
+        JsonNode strings = run["tool"]!["driver"]!["rules"]![0]!["messageStrings"]!;
+        Assert.Equal(("{0} and {1}.", "Threads {0} are deadlocked on two {1} locks."), (strings["default"]!["text"]!.GetValue<string>(), strings["variant1"]!["text"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void Without_its_rule_a_finding_keeps_only_its_text()
+    {
+        JsonNode message = Write(SampleReport.Create())["runs"]![0]!["results"]![0]!["message"]!;
+
+        Assert.Equal("Threads 4 and 5 are deadlocked on two Shop.Account locks.", message["text"]!.GetValue<string>());
+        Assert.Null(message["id"]);
+        Assert.Null(message["arguments"]);
     }
 
     [Fact]
@@ -95,6 +115,12 @@ public sealed class SarifReportWriterTests
         File.WriteAllText(Path.Combine(directory, "sample.json"), JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport));
         using FileStream sarif = File.Create(Path.Combine(directory, "sample.sarif"));
         SarifReportWriter.Write(report, [], sarif);
+    }
+
+    private static RuleDescriptor Rule(string id, string main, params string[] others)
+    {
+        var rule = new FakeRule(id, RuleCost.Stacks, (_, _) => new RuledOut("x"), otherMessageFormats: [.. others.Select(CompositeFormat.Parse)]);
+        return rule.Descriptor with { MessageFormat = CompositeFormat.Parse(main) };
     }
 
     private static JsonNode Write(AnalysisReport report, IEnumerable<RuleDescriptor>? rules = null)

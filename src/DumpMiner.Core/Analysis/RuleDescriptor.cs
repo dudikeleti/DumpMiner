@@ -41,6 +41,15 @@ public sealed partial record RuleDescriptor
     /// <summary>Template of the finding sentence, with one placeholder per message argument.</summary>
     public required CompositeFormat MessageFormat { get; init; }
 
+    /// <summary>
+    /// Other templates a finding of this rule may use, when its wording depends on what the rule found. Wording goes
+    /// in a template, never in an argument, so that each argument stays a value a viewer can link to its evidence.
+    /// </summary>
+    public IReadOnlyList<CompositeFormat> OtherMessageFormats { get; init; } = [];
+
+    /// <summary><see cref="MessageFormat"/> and then <see cref="OtherMessageFormats"/>.</summary>
+    public IEnumerable<CompositeFormat> MessageFormats => [MessageFormat, .. OtherMessageFormats];
+
     /// <summary>Documentation page of the rule.</summary>
     public Uri HelpUri => new($"https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/{Id}.md");
 

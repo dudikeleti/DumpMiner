@@ -24,8 +24,13 @@ that walk the heap, so a first verdict is available early.
 ## Writing a rule
 
 A rule implements `IRule`. Its `RuleDescriptor` gives a new ID, the one problem
-it detects, a message template, its cost, and its heap access: what it must read
-before it can rule its problem out.
+it detects, its message templates, its cost, and its heap access: what it must
+read before it can rule its problem out.
+
+Each message argument is a value a viewer can link to its evidence, such as a
+method, a thread or a type. When the sentence depends on what the rule found,
+declare another template in `OtherMessageFormats` and pass it to
+`CreateFinding`, instead of putting a clause into an argument.
 
 - `none`: runtime state, thread stacks and the exception each thread is
   throwing, which the runtime writes even into mini and triage dumps.

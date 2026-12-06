@@ -852,8 +852,12 @@
                     "description": "The rendered sentence.",
                     "type": "string"
                   },
+                  "template": {
+                    "description": "The template the text was rendered from, one of the rule's message templates: {0}, {1}, ... stand for the arguments in order, and {{ and }} for literal braces. A viewer finds where each argument sits in the text from it.",
+                    "type": "string"
+                  },
                   "arguments": {
-                    "description": "The values inserted into the rule's message template, in template order.",
+                    "description": "The values inserted into the template, in argument order.",
                     "type": "array",
                     "items": {
                       "description": "A value inserted into a message template.",
@@ -880,6 +884,7 @@
                 },
                 "required": [
                   "text",
+                  "template",
                   "arguments"
                 ]
               },
