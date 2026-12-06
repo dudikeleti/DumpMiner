@@ -40,6 +40,8 @@ internal static class ScenarioCatalog
         new AwaitingRequestsScenario(),
         new SubscribedWidgetsScenario(),
         new BatchInProgressScenario(),
+        TaskFailuresScenario.Unobserved,
+        TaskFailuresScenario.ObservedFailures,
         LohFragmentationScenario.Fragmented,
         LohFragmentationScenario.Compacted,
         LohFragmentationScenario.FewHoles,

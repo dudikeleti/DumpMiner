@@ -11,6 +11,7 @@ public sealed class SubjectTests
     [InlineData("Shop.Notifier.OnShipped", "Shop.Notifier.OnShipped")]
     [InlineData("Shop.Notifier+<OnShipped>d__0.MoveNext", "Shop.Notifier.OnShipped")]
     [InlineData("Shop.Outer+Inner+<ReadAll>d__12.MoveNext", "Shop.Outer+Inner.ReadAll")]
+    [InlineData("Shop.Cache<System.String>+<LoadAsync>d__4<System.Int32>.MoveNext", "Shop.Cache<System.String>.LoadAsync")]
     [InlineData("Shop.Notifier+<OnShipped>d__0.Dispose", "Shop.Notifier+<OnShipped>d__0.Dispose")]
     [InlineData("Shop.Notifier+<<Run>g__Local|0_0>d.MoveNext", "Shop.Notifier+<<Run>g__Local|0_0>d.MoveNext")]
     public void Method_names_a_state_machine_by_the_method_it_was_generated_from(string frame, string expected)

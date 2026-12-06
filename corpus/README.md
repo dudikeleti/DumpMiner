@@ -43,6 +43,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
+| `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
+| `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
 | `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
 | `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
@@ -57,10 +59,11 @@ Traps look like a problem to a careless rule but are not one: `busy-lock` is not
 a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
 sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
-neither a leak nor memory growth, `loh-few-holes`, `loh-compacted` and
-`loh-mostly-live` are not a fragmented large object heap, and `parked-threads`
-and `in-flight-work-set` are not native memory that nothing accounts for (nor a
-lock problem, a leak or memory growth). A rule that fires on them is wrong, and the
+neither a leak nor memory growth, `observed-task-failures` has no unobserved
+task exception, `loh-few-holes`, `loh-compacted` and `loh-mostly-live` are not a
+fragmented large object heap, and `parked-threads` and `in-flight-work-set` are
+not native memory that nothing accounts for (nor a lock problem, a leak or memory
+growth). A rule that fires on them is wrong, and the
 evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -115,8 +118,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 52 heap dumps, about 6 GB on Linux, a minidump of about 8 MB for
-each of the 46 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 56 heap dumps, about 6.5 GB on Linux, a minidump of about 8 MB for
+each of the 50 live cases, and 38 series dumps (19 for each .NET build), about
 3.4 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
@@ -210,6 +213,7 @@ Problem categories:
 | `finalizer-backlog` | many objects wait in the finalization queue |
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 | `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
+| `unobserved-task-exception` | tasks faulted and no code observed their exceptions |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of
