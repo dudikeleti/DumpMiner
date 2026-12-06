@@ -17,8 +17,10 @@ internal static class RuleOutputValidator
         string? error = result.Value switch
         {
             null => "the rule returned no result.",
-            Detected { Findings: null } or Detected { Links: null } => "Detected has a null list.",
-            Detected { Findings.Count: 0 } => "Detected has no findings; return RuledOut instead.",
+            Detected { Findings: null } or Detected { Links: null } or Detected { ReportedBy: null } => "Detected has a null list.",
+            Detected { Findings.Count: 0, ReportedBy.Count: 0 } => "Detected has no findings; return RuledOut instead.",
+            Detected { ReportedBy.Count: > 0, Note: var note } when string.IsNullOrWhiteSpace(note) => "Detected cites findings that already report the problem but has no note.",
+            Detected { ReportedBy.Count: 0, Note: not null } => "Detected has a note but cites no finding that already reports the problem.",
             Detected detected => Findings(detected, context, state, cited),
             RuledOut { EvidenceIds: null } or RuledOut { Subjects: null } => "RuledOut has a null list.",
             RuledOut ruledOut when ruledOut.EvidenceIds.Any(static id => id is null) || ruledOut.Subjects.Any(static subject => subject is null) => "RuledOut has a null item.",
@@ -80,7 +82,22 @@ internal static class RuleOutputValidator
             }
         }
 
-        HashSet<string> known = [.. state.Findings.Select(f => f.Id), .. created.Select(f => f.Id)];
+        HashSet<string> earlier = [.. state.Findings.Select(f => f.Id)];
+        HashSet<string> reportedBy = new(StringComparer.Ordinal);
+        foreach (string? id in detected.ReportedBy)
+        {
+            if (id is null || !earlier.Contains(id))
+            {
+                return $"ReportedBy names {id ?? "null"}, which is not a finding of a rule that ran earlier.";
+            }
+
+            if (!reportedBy.Add(id))
+            {
+                return $"ReportedBy names {id} twice.";
+            }
+        }
+
+        HashSet<string> known = [.. earlier, .. created.Select(f => f.Id)];
         foreach (CausalLink? link in detected.Links)
         {
             if (link is null)

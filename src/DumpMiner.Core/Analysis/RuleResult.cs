@@ -10,11 +10,22 @@ namespace DumpMiner.Analysis;
 public union RuleResult(Detected, RuledOut, NotApplicable, Inconclusive);
 
 /// <summary>The rule found its problem.</summary>
-/// <param name="Findings">The findings, created with <see cref="RuleContext.CreateFinding"/>; at least one.</param>
+/// <param name="Findings">
+/// The findings, created with <see cref="RuleContext.CreateFinding"/>; empty only when <see cref="ReportedBy"/> is not.
+/// </param>
 public sealed record Detected(IReadOnlyList<Finding> Findings)
 {
     /// <summary>Cause-and-effect links from or to these findings, including findings of rules that ran earlier.</summary>
     public IReadOnlyList<CausalLink> Links { get; init; } = [];
+
+    /// <summary>
+    /// IDs of findings of rules that ran earlier and already report some of what this rule found, which it does not
+    /// report again.
+    /// </summary>
+    public IReadOnlyList<string> ReportedBy { get; init; } = [];
+
+    /// <summary>What the findings in <see cref="ReportedBy"/> report of this rule's problem, as a sentence.</summary>
+    public string? Note { get; init; }
 }
 
 /// <summary>The rule looked for its problem and showed that it is not present.</summary>

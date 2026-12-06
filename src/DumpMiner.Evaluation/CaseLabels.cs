@@ -43,5 +43,8 @@ public sealed record RuntimeLabel(string TargetFramework, string? Version);
 public sealed record LabelledFinding(string Problem, IReadOnlyList<Subject> Subjects)
 {
     /// <summary>Whether <paramref name="finding"/> has this problem and names every subject.</summary>
-    public bool IsMatchedBy(Finding finding) => finding.Problem == Problem && Subjects.All(finding.Subjects.Contains);
+    public bool IsMatchedBy(Finding finding) => finding.Problem == Problem && IsNamedBy(finding);
+
+    /// <summary>Whether <paramref name="finding"/> names every subject, whatever its problem.</summary>
+    public bool IsNamedBy(Finding finding) => Subjects.All(finding.Subjects.Contains);
 }

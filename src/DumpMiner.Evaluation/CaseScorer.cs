@@ -26,6 +26,18 @@ internal static class CaseScorer
             });
         }
 
+        // A rule that cites an earlier rule's finding instead of repeating it finds the labels of its problem that
+        // the cited finding names.
+        var byId = report.Findings.ToDictionary(static f => f.Id, StringComparer.Ordinal);
+        foreach (RuleRun run in report.Rules.Where(static r => r.Outcome == RuleOutcome.Found))
+        {
+            foreach (Finding cited in run.FindingIds.Select(id => byId.GetValueOrDefault(id)).OfType<Finding>().Where(f => f.RuleId != run.RuleId))
+            {
+                Credit(labels.Expected, run, cited, hits);
+                Credit(labels.Tolerated, run, cited, toleratedHits);
+            }
+        }
+
         var applicable = report.Rules.Where(r => Applies(r.Outcome)).ToList();
         var expected = labels.Expected.Select((e, i) =>
         {
@@ -118,6 +130,17 @@ internal static class CaseScorer
         return labels.Expected.Concat(labels.Tolerated).Any(l => l.Problem == finding.Problem)
             ? FindingVerdict.WrongSubjects
             : FindingVerdict.Unexpected;
+    }
+
+    private static void Credit(IReadOnlyList<LabelledFinding> labels, RuleRun run, Finding cited, HashSet<(string RuleId, int Label)> credited)
+    {
+        for (int i = 0; i < labels.Count; i++)
+        {
+            if (labels[i].Problem == run.Problem && labels[i].IsNamedBy(cited))
+            {
+                credited.Add((run.RuleId, i));
+            }
+        }
     }
 
     private static Counts CountRule(
