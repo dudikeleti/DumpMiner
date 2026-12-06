@@ -117,8 +117,9 @@ internal sealed class SyncOverAsyncRule : IRule
         (NotCheckedReason Code, string Text)? notChecked = (shortfall, search?.Outcome) switch
         {
             ({ } heap, _) => (NotCheckedReason.HeapNotInDump, context.HeapState.Explain(heap)),
-            (_, ContinuationSearch.NoContext) => (NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found"),
-            (_, ContinuationSearch.TaskNotFound) => (NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that Task.Wait registers on the task"),
+            (_, ContinuationSearch.ContextNotFound) => (NotCheckedReason.SynchronizationContextNotFound, "its synchronization context was not found"),
+            (_, ContinuationSearch.NoContext) => (NotCheckedReason.NoSynchronizationContext, "it has no synchronization context whose queue could be read"),
+            (_, ContinuationSearch.TaskNotFound) => (NotCheckedReason.WaiterNotOnStack, "its stack does not show the waiter that the wait registers on the task"),
             (_, ContinuationSearch.UnknownQueue) =>
                 (NotCheckedReason.UnsupportedSynchronizationContext, $"DumpMiner does not read the queue of {search?.ContextType ?? "its synchronization context"}"),
             (_, ContinuationSearch.Truncated) =>
