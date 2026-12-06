@@ -41,7 +41,7 @@
     <PackageReference Include="System.Text.Json" />
     <Compile Remove="@(Compile)" />
     <Compile Include="ExpectedFinding.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
-    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs" />
+    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs" />
   </ItemGroup>
 
 </Project>

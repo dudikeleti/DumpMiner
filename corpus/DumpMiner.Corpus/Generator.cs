@@ -113,13 +113,29 @@ internal static class Generator
         var start = host.StartInfo();
         start.ArgumentList.Add("scenario");
         start.ArgumentList.Add(scenario.Name);
-        start.Environment[LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture);
+        Dictionary<string, string> variables = new(StringComparer.OrdinalIgnoreCase)
+        {
+            [LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture),
+        };
         if (scenario.Trigger == DumpTrigger.Crash)
         {
             // Ask the runtime to write a dump (with heap) when the process crashes.
-            start.Environment["DOTNET_DbgEnableMiniDump"] = "1";
-            start.Environment["DOTNET_DbgMiniDumpType"] = "2";
-            start.Environment["DOTNET_DbgMiniDumpName"] = dumpPath;
+            variables["DOTNET_DbgEnableMiniDump"] = "1";
+            variables["DOTNET_DbgMiniDumpType"] = "2";
+            variables["DOTNET_DbgMiniDumpName"] = dumpPath;
+        }
+
+        foreach ((string name, string value) in scenario.ProcessEnvironment)
+        {
+            if (!variables.TryAdd(name, value))
+            {
+                throw new CorpusException($"Scenario {scenario.Name} sets {name}, which the generator sets itself.");
+            }
+        }
+
+        foreach ((string name, string value) in variables)
+        {
+            start.Environment[name] = value;
         }
 
         using var process = Process.Start(start) ?? throw new CorpusException("Could not start the scenario process.");
