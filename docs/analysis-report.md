@@ -17,8 +17,12 @@ and a breaking change needs a new major version.
 A consumer must:
 
 - ignore properties it does not know;
-- treat an enum value it does not know as opaque, in particular new evidence
-  kinds, subject kinds and lock kinds;
+- expect new values in an open enum, one whose schema has
+  `"x-dumpminer-open": true`, such as subject kinds, lock kinds, frame kinds,
+  reason codes and error codes. A closed enum, such as `status`,
+  `verdict.kind`, `role`, `severity`, `confidence` or `outcome`, gets a new
+  value only in a new major version;
+- expect new evidence kinds, and show the `title` of a kind it does not know;
 - treat `problem` as an open set of names.
 
 Each version of each schema is published once, as
@@ -29,10 +33,15 @@ So a document's `schemaVersion` names the schema that describes it, and an old
 document never points at a newer schema. Until 1.0 only the current version is
 kept; from 1.0 on, the file of a released version never changes.
 
-The .NET types in `DumpMiner.Core`, read with `AnalysisJsonContext`, accept
-only reports of the version they were built with: they reject enum values they
-do not know. A program that must read reports from other versions should read
-the JSON directly and follow the rules above.
+In .NET, `AnalysisJsonContext.Default` reads and writes the version
+`DumpMiner.Core` was built with and rejects any value it does not know.
+`AnalysisJsonContext.Tolerant` reads other minor versions by the rules above:
+an unknown value of an open enum becomes that enum's `Unknown` member, evidence
+of an unknown kind becomes `UnknownEvidence` with its kind and title, and
+unknown properties are skipped. `Unknown` and `UnknownEvidence` are never
+written, and a rule that returns them fails. `TolerantJson.For` gives the same
+options for another serializer context. Until 1.0 a minor version may still
+break the format, so `Tolerant` cannot read every 0.x document.
 
 ## Conventions
 
@@ -230,6 +239,8 @@ version. In .NET, `PublishedSchema` opens them.
 
 - Schemas are published per version, in `schemas/0.2/`, and each `$id` names
   its version.
+- Each enum is open or closed, and the schemas mark open ones with
+  `x-dumpminer-open`.
 - `rules[].outcome` can be `inconclusive`, and `rules[].reasonCode` gives the cause
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.

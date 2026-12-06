@@ -56,6 +56,9 @@ public sealed record DumpModule(string Name, string? Path, string ImageBase, lon
 [JsonConverter(typeof(KebabCaseEnumConverter<ModuleFileSource>))]
 public enum ModuleFileSource
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Rebuilt from the dump's memory.</summary>
     Dump,
 

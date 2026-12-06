@@ -51,7 +51,8 @@
               "const": "macos",
               "description": "macOS."
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "architecture": {
           "description": "Processor architecture of the dumped process.",
@@ -75,7 +76,8 @@
                     "const": "framework",
                     "description": ".NET Framework."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               },
               "version": {
                 "description": "Runtime version, or null when the dump does not reveal it.",
@@ -122,7 +124,8 @@
                         "const": "symbol-server",
                         "description": "Downloaded from a symbol server during this lookup."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "verification": {
                     "description": "How it was matched to the dumped runtime.",
@@ -143,7 +146,8 @@
                         "const": "symbol-server-index",
                         "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   }
                 },
                 "required": [
@@ -235,7 +239,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -493,7 +498,8 @@
                       "const": "module",
                       "description": "A loaded module."
                     }
-                  ]
+                  ],
+                  "x-dumpminer-open": true
                 },
                 "id": {
                   "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
@@ -551,7 +557,8 @@
                       "const": "search-limit",
                       "description": "What the check must read is larger than DumpMiner reads."
                     }
-                  ]
+                  ],
+                  "x-dumpminer-open": true
                 }
               },
               "required": [
@@ -601,7 +608,8 @@
                 "const": "contributes-to",
                 "description": "The first finding makes the second worse or more likely."
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           }
         },
         "required": [
@@ -675,7 +683,8 @@
                           "const": "runtime",
                           "description": "A transition frame of the runtime, such as a call into native code."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "name": {
                       "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
@@ -910,7 +919,8 @@
                           "const": "threading-lock",
                           "description": "A System.Threading.Lock, used directly or, from .NET 11, behind Monitor and the lock statement."
                         }
-                      ]
+                      ],
+                      "x-dumpminer-open": true
                     },
                     "owner": {
                       "description": "The thread that holds the lock; null when it is free or the owner is unknown.",
@@ -994,7 +1004,8 @@
                         "const": "other",
                         "description": "Any other root."
                       }
-                    ]
+                    ],
+                    "x-dumpminer-open": true
                   },
                   "name": {
                     "description": "The root in words, such as a static field name or \"local in thread 4\".",
@@ -1086,7 +1097,8 @@
                     "const": "percent",
                     "description": "A percentage from 0 to 100."
                   }
-                ]
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -1318,7 +1330,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "x-dumpminer-open": true
           },
           "findingIds": {
             "description": "Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that already report part of what it found, which it does not report again.",

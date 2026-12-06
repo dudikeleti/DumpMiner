@@ -84,6 +84,9 @@ public sealed record ModelInfo
 [JsonConverter(typeof(KebabCaseEnumConverter<ModelProvider>))]
 public enum ModelProvider
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>Ollama's own API, usually a model on this machine.</summary>
     Ollama,
 
@@ -212,6 +215,9 @@ public sealed record StatementRejection
 [JsonConverter(typeof(KebabCaseEnumConverter<RejectionCode>))]
 public enum RejectionCode
 {
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
     /// <summary>The statement cites nothing.</summary>
     NoCitation,
 

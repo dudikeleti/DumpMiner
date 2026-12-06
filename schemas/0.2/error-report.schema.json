@@ -81,7 +81,8 @@
               "const": "corpus-invalid",
               "description": "The corpus folder has no cases, or a labels file in it cannot be read."
             }
-          ]
+          ],
+          "x-dumpminer-open": true
         },
         "message": {
           "description": "What went wrong, as a sentence.",
