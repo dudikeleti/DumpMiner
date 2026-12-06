@@ -1,9 +1,12 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -98,6 +101,26 @@ public sealed class SeriesTests
     }
 
     [Theory]
+    [MemberData(nameof(Ids))]
+    public void Censuses_taken_on_open_dumps_and_sent_as_json_compare_like_the_dumps(string id)
+    {
+        var series = SeriesCorpusCase.Load(id);
+        var options = new DiffOptions { Top = 0 };
+        long start = Stopwatch.GetTimestamp();
+
+        HeapCensus[] censuses = [.. series.StepPaths.Select(path =>
+        {
+            using DumpSession session = DumpSession.Open(path, options.Dump, TestContext.Current.CancellationToken);
+            string json = JsonSerializer.Serialize(HeapCensus.Take(session, TestContext.Current.CancellationToken), CensusJsonContext.Default.HeapCensus);
+            return JsonSerializer.Deserialize(json, CensusJsonContext.Default.HeapCensus)!;
+        })];
+
+        Assert.Equal(
+            Json(DumpDiff.Compare(series.StepPaths, options, cancellationToken: TestContext.Current.CancellationToken)),
+            Json(DumpDiff.Compare(censuses, options, start)));
+    }
+
+    [Theory]
     [MemberData(nameof(IdsWithFix))]
     public void After_the_fix_the_leaked_objects_are_gone(string id)
     {
@@ -175,4 +198,7 @@ public sealed class SeriesTests
 
     private static IEnumerable<ClrObject> Arrays(OpenDump dump, string type, int length) =>
         dump.Objects(type).Where(o => o.AsArray().Length == length);
+
+    private static string Json(DiffReport report) =>
+        JsonSerializer.Serialize(report with { Timing = new DiffTiming { TotalMs = 0, DumpMs = [] } }, AnalysisJsonContext.Default.DiffReport);
 }
