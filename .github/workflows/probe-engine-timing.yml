@@ -1,0 +1,66 @@
+name: Probe engine timing
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet build --configuration Release
+      - run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/corpus" --scenario deadlock --framework net11.0
+      - shell: pwsh
+        env:
+          DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+        run: |
+          $cli = $env:DUMPMINER_CLI
+          $dump = (Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp | Select-Object -First 1).FullName
+          function Time([string] $name, [scriptblock] $block) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            & $block | Out-Null
+            Write-Host ("{0,-28} {1,6} ms" -f $name, $watch.ElapsedMilliseconds)
+          }
+          foreach ($i in 1..3) {
+            Time 'rules --json' { dotnet $cli rules --json }
+            Time 'info --json (in process)' { dotnet $cli info $dump --json }
+            Time 'analyze --json (engine)' { dotnet $cli analyze $dump --json }
+          }
+          $open = @{ jsonrpc = '2.0'; id = 2; method = 'open'; params = @{ path = $dump } } | ConvertTo-Json -Compress
+          foreach ($i in 1..4) {
+            $start = [Diagnostics.ProcessStartInfo]::new((Get-Command dotnet).Source)
+            $start.ArgumentList.Add($cli); $start.ArgumentList.Add('engine')
+            $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+            $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $p = [Diagnostics.Process]::Start($start)
+            $errors = $p.StandardError.ReadToEndAsync()
+            $started = $watch.ElapsedMilliseconds
+            $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize"}'); $p.StandardInput.Flush()
+            $null = $p.StandardOutput.ReadLine(); $init = $watch.ElapsedMilliseconds
+            $p.StandardInput.WriteLine($open); $p.StandardInput.Flush()
+            $null = $p.StandardOutput.ReadLine(); $opened = $watch.ElapsedMilliseconds
+            $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":3,"method":"analyze","params":{}}'); $p.StandardInput.Flush()
+            $notes = 0
+            while (($line = $p.StandardOutput.ReadLine()) -ne $null) { if ($line.Contains('"id":3')) { break }; $notes++ }
+            $analysed = $watch.ElapsedMilliseconds
+            $p.StandardInput.Close(); $closed = $watch.ElapsedMilliseconds
+            $p.WaitForExit(); $exited = $watch.ElapsedMilliseconds
+            $null = $p.StandardOutput.ReadToEnd(); $err = $errors.Result; $drained = $watch.ElapsedMilliseconds
+            Write-Host "engine run ${i}: Process.Start $started, initialize $init, open $opened, analyze $analysed ($notes notifications), stdin closed $closed, exited $exited, pipes drained $drained ms; stderr: $err"
+          }
