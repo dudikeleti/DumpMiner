@@ -65,10 +65,6 @@ internal sealed class SynchronizationContexts
     private const int MaxVisited = 4096;
     private const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
 
-    // Started, and RanToCompletion, Faulted and Canceled, in Task.m_stateFlags.
-    private const int Started = 0x10000;
-    private const int CompletedStates = 0x1000000 | 0x200000 | 0x400000;
-
     // Callbacks that the task library posts to a context, kept in static fields. Some are static methods, whose
     // delegates have no target to tell them by.
     private static readonly (string Type, string Field)[] PostedCallbacks =
@@ -208,19 +204,15 @@ internal sealed class SynchronizationContexts
         HashSet<ulong> tasks = [];
         foreach (ulong value in stack)
         {
-            if (heap.GetSegmentByAddress(value) is null || heap.GetObject(value) is not { IsValid: true, Type: { } type } obj)
+            if (heap.GetSegmentByAddress(value) is null || heap.GetObject(value) is not { IsValid: true } obj)
             {
                 continue;
             }
 
             // Task.WaitAll keeps the tasks it waits for in an array or a list, which its frames refer to.
-            IEnumerable<ClrObject> candidates = IsTask(type) ? [obj]
-                : type.Name == "System.Collections.Generic.List<System.Threading.Tasks.Task>" && Reference(obj, "_items") is { } items ? Elements(items.Object) ?? []
-                : type.Name == "System.Threading.Tasks.Task[]" ? Elements(obj) ?? []
-                : [];
-            foreach (ClrObject task in candidates)
+            foreach (ClrObject task in ClrTasks.Held(obj, MaxVisited))
             {
-                if (task.Type is { } taskType && IsTask(taskType) && task.TryReadField("m_stateFlags", out int state) && (state & CompletedStates) == 0 &&
+                if (task.Type is { } taskType && ClrTasks.IsTask(taskType) && ClrTasks.State(task) is { } state && (state & ClrTasks.Completed) == 0 &&
                     HasWaiterIn(task, stack))
                 {
                     tasks.Add(task.Address);
@@ -253,7 +245,7 @@ internal sealed class SynchronizationContexts
         {
             foreach (ChainLink next in Resumes(nodes[i].Link.Object))
             {
-                if (!visited.Add(next.Object.Address) || (next.Object.Type is { } type && IsTask(type) && CanCompleteWithoutItsAntecedent(next.Object)))
+                if (!visited.Add(next.Object.Address) || (next.Object.Type is { } type && ClrTasks.IsTask(type) && CanCompleteWithoutItsAntecedent(next.Object)))
                 {
                     continue;
                 }
@@ -288,7 +280,7 @@ internal sealed class SynchronizationContexts
             yield break;
         }
 
-        if (IsTask(type))
+        if (ClrTasks.IsTask(type))
         {
             if (Reference(obj, "m_continuationObject") is { } continuation)
             {
@@ -338,7 +330,7 @@ internal sealed class SynchronizationContexts
                 yield return items;
             }
         }
-        else if (type.Name == "System.Object[]" && Elements(obj) is { } elements)
+        else if (type.Name == "System.Object[]" && ClrCollections.Elements(obj, MaxVisited) is { } elements)
         {
             foreach (ClrObject element in elements)
             {
@@ -385,7 +377,7 @@ internal sealed class SynchronizationContexts
         }
 
         // Several continuations are kept in a List<object>.
-        return Reference(continuation, "_items") is { } items && Elements(items.Object) is { } elements &&
+        return Reference(continuation, "_items") is { } items && ClrCollections.Elements(items.Object, MaxVisited) is { } elements &&
             elements.Any(item => IsSynchronousWaiter(item) && stack.Contains(item.Address));
     }
 
@@ -431,7 +423,7 @@ internal sealed class SynchronizationContexts
         {
             if (entries.GetObjectValue((head + i) % entries.Length) is { IsValid: true } entry &&
                 Reference(entry, "_method", "method") is { } method &&
-                Reference(entry, "_args", "args") is { } args && Elements(args.Object, 1)?.FirstOrDefault() is { IsValid: true } state)
+                Reference(entry, "_args", "args") is { } args && ClrCollections.Elements(args.Object, 1)?.FirstOrDefault() is { IsValid: true } state)
             {
                 callbacks.Add(new(method.Object, state, () => [control, queue, array, new(entry, null), args, new(state, null)]));
             }
@@ -542,30 +534,6 @@ internal sealed class SynchronizationContexts
         return null;
     }
 
-    /// <summary>The objects in a one-dimensional array of references, up to <paramref name="max"/>; null for any other object.</summary>
-    private static IEnumerable<ClrObject>? Elements(ClrObject obj, int max = MaxVisited)
-    {
-        if (!obj.IsArray || obj.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
-        {
-            return null;
-        }
-
-        return Read(array, Math.Clamp(array.Length, 0, max));
-
-        static IEnumerable<ClrObject> Read(ClrArray array, int count)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                if (array.GetObjectValue(i) is { IsValid: true } element)
-                {
-                    yield return element;
-                }
-            }
-        }
-    }
-
-    private static bool IsTask(ClrType type) => type.Name == "System.Threading.Tasks.Task" || ClrMapping.DerivesFrom(type, "System.Threading.Tasks.Task");
-
     /// <summary>
     /// Whether a callback that the task library posts runs the state: the continuation of an <c>await</c> or of
     /// <c>Task.Yield</c>, or a task scheduled on the context. Any other callback, such as one an application posts, may
@@ -588,7 +556,7 @@ internal sealed class SynchronizationContexts
         (name.StartsWith("System.Threading.Tasks.Task+TwoTaskWhenAnyPromise<", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.TaskFactory+CompleteOnInvokePromise", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.Task+CancellationPromise<", StringComparison.Ordinal) ||
-            (task.TryReadField("m_stateFlags", out int state) && (state & Started) == 0 &&
+            (ClrTasks.State(task) is { } state && (state & ClrTasks.Started) == 0 &&
                 Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_cancellationRegistration") is not null));
 
     private sealed record CallbackQueue(List<QueuedCallback> Callbacks, bool Complete);
