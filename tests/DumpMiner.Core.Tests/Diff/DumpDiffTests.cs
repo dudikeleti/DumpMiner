@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -144,6 +145,36 @@ public sealed class DumpDiffTests
     public void Negative_options_are_rejected(long minBytes, long minCount, int top) =>
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             DumpDiff.Compare(["a.dmp", "b.dmp"], new DiffOptions { MinBytes = minBytes, MinCount = minCount, Top = top }, cancellationToken: TestContext.Current.CancellationToken));
+
+    [Theory]
+    [InlineData(-1, 0, 0)]
+    [InlineData(0, -1, 0)]
+    [InlineData(0, 0, -1)]
+    public void Negative_options_are_rejected_for_censuses_too(long minBytes, long minCount, int top) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            DumpDiff.Compare([Census(1), Census(1)], new DiffOptions { MinBytes = minBytes, MinCount = minCount, Top = top }, Stopwatch.GetTimestamp()));
+
+    [Fact]
+    public void Comparing_censuses_needs_two_of_them_and_no_null()
+    {
+        Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Census(1)], null, Stopwatch.GetTimestamp()));
+        Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Census(1), null!], null, Stopwatch.GetTimestamp()));
+    }
+
+    [Fact]
+    public void A_census_read_back_from_its_json_compares_the_same()
+    {
+        HeapCensus[] censuses =
+        [
+            Census(7, (Widget, 1000, 32_000), (Bytes, 1, 10)) with { Note = "1 thread stack is not in the dump." },
+            NotCompared(null),
+            Census(7, (Widget, 3000, 96_000)),
+        ];
+        HeapCensus[] read = [.. censuses.Select(c => JsonSerializer.Deserialize(JsonSerializer.Serialize(c, CensusJsonContext.Default.HeapCensus), CensusJsonContext.Default.HeapCensus)!)];
+
+        Assert.Equal(Json(Build(censuses)), Json(Build(read)));
+        Assert.Equal(censuses[0].Heap!.Types, read[0].Heap!.Types);
+    }
 
     [Fact]
     public void Stacks_missing_from_a_dump_are_counted_and_noted()
@@ -315,11 +346,14 @@ public sealed class DumpDiffTests
 
     private static DiffReport Build(params HeapCensus[] censuses) => Build(new DiffOptions(), censuses);
 
+    private static string Json(DiffReport report) =>
+        JsonSerializer.Serialize(report with { Timing = new DiffTiming { TotalMs = 0, DumpMs = [] } }, AnalysisJsonContext.Default.DiffReport);
+
     private static DiffReport Build(DiffOptions options, params HeapCensus[] censuses)
     {
         // Name the dumps a.dmp, b.dmp, ... in order.
         HeapCensus[] named = [.. censuses.Select((c, i) => c with { Dump = c.Dump with { Path = $"/dumps/{(char)('a' + i)}.dmp" } })];
-        return DumpDiff.Build(named, options, elapsedMs: 5);
+        return DumpDiff.Compare(named, options, Stopwatch.GetTimestamp());
     }
 
     private static HeapCensus Census(int? processId, params (string Type, long Count, long Bytes)[] types) =>

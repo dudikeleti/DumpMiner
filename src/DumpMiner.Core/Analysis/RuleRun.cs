@@ -126,6 +126,18 @@ public enum OutcomeReason
     HeapContentsPartial,
 
     /// <summary>
+    /// The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump
+    /// written without the memory information list. A dump with the memory map can decide.
+    /// </summary>
+    MemoryMapNotInDump,
+
+    /// <summary>
+    /// The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A
+    /// dump that includes the heap can decide.
+    /// </summary>
+    MemoryNotInDump,
+
+    /// <summary>
     /// The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A
     /// larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one.
     /// </summary>

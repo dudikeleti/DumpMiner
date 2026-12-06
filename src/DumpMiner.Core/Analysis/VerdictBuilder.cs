@@ -60,14 +60,14 @@ internal static class VerdictBuilder
             int inconclusive = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
             if (inconclusive > 0)
             {
-                // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall.
-                OutcomeReason shortfall = runs.First(r => r.Outcome == RuleOutcome.Inconclusive).ReasonCode
-                    ?? throw new UnreachableException("The runner gives every inconclusive rule a reason.");
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be ruled out, because {heap.Explain(shortfall)}"));
-                if (heap.Remedy(shortfall) is { } sentence)
-                {
-                    remedies.Add(sentence);
-                }
+                // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
+                // that read the process's memory map can add a second one.
+                List<OutcomeReason> shortfalls = [.. runs
+                    .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
+                    .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
+                    .Distinct()];
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be ruled out, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
+                remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
             }
 
             // A rule cut off by the time limit or an engine crash was never decided either, so the verdict must not read as clean.

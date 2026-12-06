@@ -16,7 +16,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>explain</c> command: a language model explains a report, and every statement is checked against its evidence.</summary>
 internal sealed partial class CliApp
 {
-    private ExplainCommand CreateExplain(Option[] dumpOptions, Option<int> timeLimitOption, Func<ParseResult, DumpOpenOptions> openOptions)
+    private FormattedCommand CreateExplain(Option[] dumpOptions, Option<int> timeLimitOption, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var input = new Argument<FileInfo>("input") { Description = "A dump, or an analysis report written by dumpminer analyze --json." };
         var question = new Option<string?>("--question", "-q") { Description = "What to ask about the report. Default: explain the verdict and each finding." };
@@ -92,7 +92,7 @@ internal sealed partial class CliApp
             parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
             parse.GetValue(output),
             new AnalysisOptions { Dump = openOptions(parse), TimeLimit = TimeLimit(parse.GetValue(timeLimitOption)) }));
-        return new ExplainCommand(command, json, format);
+        return new FormattedCommand(command, json, format);
     }
 
     private async Task<int> ExplainAsync(
@@ -109,7 +109,7 @@ internal sealed partial class CliApp
             return Fail(ErrorCode.DumpNotFound, $"Not found: {input.FullName}", null, json);
         }
 
-        if (output is not null && (string.Equals(output.FullName, input.FullName, PathComparison) || string.Equals(output.FullName, analysis.Dump.DacPath, PathComparison)))
+        if (output is not null && IsInput(output, input, analysis.Dump))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input.", "Choose another --output file.", json);
         }
@@ -238,6 +238,4 @@ internal sealed partial class CliApp
 
         return true;
     }
-
-    private sealed record ExplainCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

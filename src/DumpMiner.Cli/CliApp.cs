@@ -229,17 +229,18 @@ internal sealed partial class CliApp
             };
         }
 
-        ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], timeLimitOption, OpenOptions);
-        DiffCommand diff = CreateDiff([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
-        RetainedCommand retained = CreateRetained(dumpArgument, [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
+        FormattedCommand explain = CreateExplain(dumpOptions, timeLimitOption, OpenOptions);
+        FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
+        FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
+        FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, modules, retained.Command, rules, schema, eval, mcp, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, retained.Command, rules, schema, eval, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption) || Given(parsed, diff.Json)
-            || Given(parsed, retained.Json)
-            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, diff.Format)
-            || GivenMachineFormat(parsed, retained.Format);
+        FormattedCommand[] formatted = [explain, memory, diff, retained];
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
+            || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);
@@ -266,6 +267,10 @@ internal sealed partial class CliApp
             return Fail(ErrorCode.InternalError, $"DumpMiner failed unexpectedly: {ex.GetType().Name}: {ex.Message}", "Please report it at https://github.com/dudikeleti/DumpMiner/issues.", json, InternalError);
         }
     }
+
+    /// <summary>Whether writing <paramref name="output"/> would overwrite the dump or the DAC a command reads.</summary>
+    private static bool IsInput(FileInfo output, FileInfo dump, DumpOpenOptions options) =>
+        string.Equals(output.FullName, dump.FullName, PathComparison) || string.Equals(output.FullName, options.DacPath, PathComparison);
 
     private static bool Given(ParseResult parsed, Option<bool> option) => parsed.GetResult(option) is { Implicit: false } && parsed.GetValue(option);
 
@@ -316,7 +321,7 @@ internal sealed partial class CliApp
             return failed;
         }
 
-        if (output is not null && (string.Equals(output.FullName, dump.FullName, PathComparison) || string.Equals(output.FullName, analysis.Dump.DacPath, PathComparison)))
+        if (output is not null && IsInput(output, dump, analysis.Dump))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the analysis.", "Choose another --output file.", json);
         }
@@ -804,4 +809,7 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
         _ => null,
     };
+
+    /// <summary>A command with a report format, and the options that choose it.</summary>
+    private sealed record FormattedCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

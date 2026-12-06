@@ -10,6 +10,7 @@ dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which types of live objects grew between dumps
 dumpminer explain crash.dmp                 # a language model explains the report
+dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
@@ -56,8 +57,9 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `diff`, `retained` and the series cases of `eval`,
-which compare dumps, still read dumps in their own process and have no time limit.
+command. `info`, `modules`, `diff`, `retained`, `memory` and the series cases of
+`eval`, which compare dumps, still read dumps in their own process and have no
+time limit.
 
 - When the analysis runs past `--time-limit`, the rule that is running is asked
   to stop. A rule stuck in the DAC does not stop, so 5 seconds later DumpMiner
@@ -129,6 +131,18 @@ coverage but no object or reference. A
 dump written in the middle of a garbage collection is never walkable, even when
 it holds every byte, because the collector can leave objects in a state a walk
 cannot step over.
+
+### `memory <dump>`
+
+Shows where the process's memory goes: the managed heap by generation, the
+runtime's own heaps, thread stacks, images, mapped files, and native memory that
+none of these accounts for, each byte counted once. `--json` writes the result
+([`memory-report.schema.json`](../schemas/0.2/memory-report.schema.json)), and
+`--no-free-space` skips the heap walk that measures free space between objects.
+It takes the same DAC and symbol options as `analyze`. The exit code is 1 when
+some categories could not be measured: the dump does not describe all of the
+process's memory, such as a minidump written without the heap, or no runtime in
+it could be opened. See [Memory composition](memory.md).
 
 ### `modules <dump>`
 
@@ -248,7 +262,7 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
-`error-report`, `module-report`, `explanation`, `diff-report`,
+`error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
 `retained-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
@@ -258,7 +272,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` measures, a rule could not decide because the dump lacks part of the heap, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

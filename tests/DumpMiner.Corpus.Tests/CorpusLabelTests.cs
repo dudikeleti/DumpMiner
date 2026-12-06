@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -20,7 +21,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "unobserved-task-exception",
+        "native-memory", "unobserved-task-exception",
     ];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -99,7 +100,9 @@ public sealed class CorpusLabelTests
         }
 
         Assert.All(all, f => Assert.Contains(f.Problem, KnownProblems));
-        Assert.All(expected, f => Assert.NotEmpty(f.Subjects));
+
+        // A dump records no owner of native memory, so its labels name none.
+        Assert.All(expected.Where(static f => f.Problem != "native-memory"), f => Assert.NotEmpty(f.Subjects));
         Assert.Empty(expected.Select(f => f.Problem).Intersect(tolerated.Select(f => f.Problem)));
     }
 
@@ -424,6 +427,54 @@ public sealed class CorpusLabelTests
                         Assert.All(thumbnails, t => Assert.Contains(t.Address, pinned));
                     }
 
+                    break;
+                }
+
+            case "native-memory-leak":
+                {
+                    // Every lost buffer is in the dump, written by the decoder, and outside the managed heap.
+                    var buffers = facts["leakedBuffers"]!.AsArray().Select(b => ulong.Parse(b!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToList();
+                    int bufferBytes = facts["bufferBytes"]!.GetValue<int>();
+                    Assert.Equal(facts["leakedBytes"]!.GetValue<long>(), (long)buffers.Count * bufferBytes);
+                    byte fill = facts["fill"]!.GetValue<byte>();
+                    byte[] page = new byte[4096];
+                    foreach (ulong buffer in buffers)
+                    {
+                        Assert.DoesNotContain(dump.Heap.Segments, s => s.CommittedMemory.Contains(buffer));
+                        for (ulong offset = 0; offset < (ulong)bufferBytes; offset += (ulong)(bufferBytes / 4))
+                        {
+                            Assert.Equal(page.Length, dump.Runtime.DataTarget.DataReader.Read(buffer + offset, page));
+                            Assert.All(page, b => Assert.Equal(fill, b));
+                        }
+                    }
+
+                    break;
+                }
+
+            case "parked-threads":
+                {
+                    string method = facts["threadMethod"]!.GetValue<string>();
+                    var parked = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(method)).ToList();
+                    Assert.Equal(facts["connectionThreads"]!.GetValue<int>(), parked.Count);
+                    Assert.All(parked, t => Assert.Empty(dump.LockWaits(t)));
+                    break;
+                }
+
+            case "in-flight-work-set":
+                {
+                    var run = facts["thread"]!;
+                    var thread = dump.Thread(run["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(run["method"]!.GetValue<string>(), OpenDump.Frames(thread));
+
+                    // The pages are most of the heap, and only the reconciliation's stack holds them.
+                    int pages = facts["pages"]!.GetValue<int>();
+                    string pageType = facts["pageType"]!.GetValue<string>();
+                    Assert.Equal(pages, dump.Objects(pageType).Count());
+                    Assert.All(dump.ReferrerTypes(pageType), t => Assert.Equal($"{pageType}[]", t.Name));
+                    AssertOnlyStackHolds(dump, $"{pageType}[]");
+                    long pageBytes = (long)pages * facts["pageBytes"]!.GetValue<int>();
+                    long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
+                    Assert.True(pageBytes * 2 > heapBytes, $"the pages take {pageBytes:N0} of {heapBytes:N0} heap bytes");
                     break;
                 }
 

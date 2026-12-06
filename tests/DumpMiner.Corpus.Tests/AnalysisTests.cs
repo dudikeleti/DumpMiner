@@ -106,7 +106,8 @@ public sealed class AnalysisTests
             else
             {
                 Assert.True(
-                    mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump },
+                    mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }
+                        || (rule.Id == "DM0200" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump }),
                     $"{rule.Id} on the minidump: {mini[rule.Id]}");
             }
         });

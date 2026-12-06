@@ -132,7 +132,7 @@ public sealed class AnalysisRunner
     private IEnumerable<AnalysisUpdate> RunOn(DumpSession session, AnalysisOptions options, CancellationToken cancellationToken)
     {
         using var deadline = new AnalysisDeadline(options.TimeLimit, _time, cancellationToken);
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) : null;
+        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap } : null;
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, _time.GetTimestamp(), openMs: 0, deadline))
         {
             yield return update;
@@ -187,7 +187,7 @@ public sealed class AnalysisRunner
         double openMs = Elapsed(started);
         yield return new DumpOpened(session.Summary);
 
-        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) : null;
+        using AnalysisState? state = session.Runtime is { } runtime ? new AnalysisState(session.Summary, runtime, deadline.Token) { MemoryMap = session.MemoryMap } : null;
         foreach (AnalysisUpdate update in Execute(session.Summary, state, options, started, openMs, deadline))
         {
             yield return update;
