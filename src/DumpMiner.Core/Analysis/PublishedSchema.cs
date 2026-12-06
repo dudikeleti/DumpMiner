@@ -51,8 +51,11 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.RetainedReport"/>.</summary>
     public static PublishedSchema RetainedReport { get; } = new("retained-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner retained report", typeof(RetainedReport));
 
+    /// <summary>The schema of <see cref="Analysis.WhatIfReport"/>.</summary>
+    public static PublishedSchema WhatIfReport { get; } = new("whatif-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner what-if report", typeof(WhatIfReport));
+
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, DiffReport, RetainedReport];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, DiffReport, RetainedReport, WhatIfReport];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

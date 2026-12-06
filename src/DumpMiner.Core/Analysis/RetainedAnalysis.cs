@@ -18,7 +18,7 @@ public static class RetainedAnalysis
         ArgumentNullException.ThrowIfNull(session);
         Validate(options);
         long start = Stopwatch.GetTimestamp();
-        OutcomeReason? shortfall = session.Runtime is null ? OutcomeReason.NoRuntime : HeapState.Of(session.Summary).Shortfall(HeapAccess.Objects);
+        OutcomeReason? shortfall = Shortfall(session);
         if (shortfall is not null || session.Runtime is null)
         {
             return Report(session.Summary with { SymbolNotes = session.SymbolNotes }, options, shortfall, measured: null, new RetainedTiming(Elapsed(start), null, null));
@@ -41,13 +41,6 @@ public static class RetainedAnalysis
         return Report(dump, options, shortfall: null, measured, new RetainedTiming(totalMs, graphMs, totalMs - graphMs));
     }
 
-    private static void Validate(RetainedOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes);
-    }
-
     private static Measured List(HeapDominators dominators, HeapOwners owners, HeapGraph heap, RetainedOptions options)
     {
         ReferenceGraph graph = dominators.Graph;
@@ -68,6 +61,15 @@ public static class RetainedAnalysis
             : a.Kind.CompareTo(b.Kind) is not 0 and var kind ? kind
             : string.CompareOrdinal(a.Name, b.Name));
 
+        return new Measured(
+            new RetainedHeap(graph.ObjectCount, dominators.LiveBytes, graph.Roots.Count, dominators.LiveBytes - rootBytes),
+            new RetainedRoots(roots.Count, options.Top > 0 && roots.Count > options.Top, options.Top > 0 ? roots[..Math.Min(options.Top, roots.Count)] : roots),
+            ListOwners(owners, heap, options));
+    }
+
+    /// <summary>The owners that retain at least the minimum, largest first, then by signature, at most <see cref="RetainedOptions.Top"/>.</summary>
+    internal static RetainedOwners ListOwners(HeapOwners owners, HeapGraph heap, RetainedOptions options)
+    {
         var signatures = new string?[owners.Owners.Count];
         var steps = new OwnerStep?[owners.Owners.Count];
         string SignatureOf(HeapOwner owner) => signatures[owner.Number] ??= owners.Signature(owner);
@@ -96,10 +98,7 @@ public static class RetainedAnalysis
                 owner.ObjectCount);
         })];
 
-        return new Measured(
-            new RetainedHeap(graph.ObjectCount, dominators.LiveBytes, graph.Roots.Count, dominators.LiveBytes - rootBytes),
-            new RetainedRoots(roots.Count, options.Top > 0 && roots.Count > options.Top, options.Top > 0 ? roots[..Math.Min(options.Top, roots.Count)] : roots),
-            new RetainedOwners(OwnerSignature.Version, total, items.Count < total, items));
+        return new RetainedOwners(OwnerSignature.Version, total, items.Count < total, items);
     }
 
     private static RetainedReport Report(DumpSummary dump, RetainedOptions options, OutcomeReason? shortfall, Measured? measured, RetainedTiming timing) => new()
@@ -107,9 +106,7 @@ public static class RetainedAnalysis
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
         Tool = ToolInfo.Current,
         Dump = dump,
-        Status = measured is null ? AnalysisStatus.Failed
-            : dump.Runtimes.All(r => r.Error is null) ? AnalysisStatus.Complete
-            : AnalysisStatus.Partial,
+        Status = StatusOf(dump, measured is not null),
         ReasonCode = shortfall,
         Thresholds = new RetainedThresholds(options.Top, options.MinBytes),
         Heap = measured?.Heap,
@@ -118,7 +115,24 @@ public static class RetainedAnalysis
         Timing = timing,
     };
 
-    private static double Elapsed(long start) => Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 3);
+    /// <summary>Failed when nothing was measured, partial when a runtime could not be opened, complete otherwise.</summary>
+    internal static AnalysisStatus StatusOf(DumpSummary dump, bool measured) =>
+        !measured ? AnalysisStatus.Failed
+        : dump.Runtimes.All(r => r.Error is null) ? AnalysisStatus.Complete
+        : AnalysisStatus.Partial;
+
+    /// <summary>Why the heap of the session cannot be measured; null when it can.</summary>
+    internal static OutcomeReason? Shortfall(DumpSession session) =>
+        session.Runtime is null ? OutcomeReason.NoRuntime : HeapState.Of(session.Summary).Shortfall(HeapAccess.Objects);
+
+    internal static void Validate(RetainedOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinBytes);
+    }
+
+    internal static double Elapsed(long start) => Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 3);
 
     private sealed record Measured(RetainedHeap Heap, RetainedRoots Roots, RetainedOwners Owners);
 }

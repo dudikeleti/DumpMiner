@@ -68,6 +68,58 @@ public sealed class RetainedIndexTests
         Assert.InRange(kept, 1, nodes / 2);
     }
 
+    [Fact]
+    public void Removing_edges_gives_the_dominators_of_the_graph_built_without_them()
+    {
+        var random = new Random(20261208);
+        int mismatches = 0;
+        long unreachable = 0;
+        for (int round = 0; round < 10_000; round++)
+        {
+            int nodeCount = random.Next(1, 200);
+            using var graph = HeapLikeGraph(random, nodeCount);
+            long[] sizes = [.. Enumerable.Range(0, nodeCount).Select(_ => (long)random.Next(1, 1000))];
+            ulong[] removed = new ulong[(graph.EdgeCount + 63) >> 6];
+            List<(int, int)> remaining = [];
+            for (int node = 0; node < nodeCount; node++)
+            {
+                for (int edge = graph.Offsets[node]; edge < graph.Offsets[node + 1]; edge++)
+                {
+                    if (random.NextDouble() < 0.1)
+                    {
+                        removed[edge >> 6] |= 1UL << (edge & 63);
+                    }
+                    else
+                    {
+                        remaining.Add((node, graph.Targets[edge]));
+                    }
+                }
+            }
+
+            int[] offsets = new int[nodeCount + 1];
+            int[] targets = new int[graph.EdgeCount - CompressedGraph.CountRemoved(removed)];
+            graph.CopyWithout(removed, offsets, targets, TestContext.Current.CancellationToken);
+            var cut = RetainedIndex.Compute(new CompressedGraph(offsets, targets), node => sizes[node], TestContext.Current.CancellationToken);
+            var whole = DominatorTree.Compute(CompressedGraph.FromEdges(nodeCount, remaining), TestContext.Current.CancellationToken);
+            long[] retained = whole.SumOverDominated(node => sizes[node]);
+
+            Assert.Equal(remaining.Count, targets.Length);
+            for (int node = 0; node < nodeCount; node++)
+            {
+                bool live = cut.KeptNumber(node) >= 0 || cut.IsDeadEnd(node);
+                unreachable += live ? 0 : 1;
+                long expected = whole.Number(node) is >= 0 and var number ? retained[number] : 0;
+                if (live != whole.Number(node) >= 0 || cut.Retained(node) != expected || cut.Dominator(node) != whole.Dominator(node))
+                {
+                    mismatches++;
+                }
+            }
+        }
+
+        Assert.Equal(0, mismatches);
+        Assert.True(unreachable > 0);
+    }
+
     // Like a heap: a spanning tree from node 0, a few shared objects that many reference (types, back pointers),
     // some cycles, and unreachable nodes.
     private static CompressedGraph HeapLikeGraph(Random random, int nodeCount)

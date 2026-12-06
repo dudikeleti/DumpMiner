@@ -28,9 +28,11 @@ internal sealed class ReferenceGraph : IDisposable
     private readonly Dictionary<int, long> _largeSizes;
     private readonly LargeArray<int> _types;
     private readonly ClrType[] _typeList;
+    private readonly bool _ownsNodes;
 
-    private ReferenceGraph(HeapGraph heap, CompressedGraph graph, GraphRoot[] roots, LargeArray<uint> sizes, Dictionary<int, long> largeSizes, LargeArray<int> types, ClrType[] typeList)
+    private ReferenceGraph(HeapGraph heap, CompressedGraph graph, GraphRoot[] roots, LargeArray<uint> sizes, Dictionary<int, long> largeSizes, LargeArray<int> types, ClrType[] typeList, bool ownsNodes = true)
     {
+        _ownsNodes = ownsNodes;
         _heap = heap;
         Graph = graph;
         _roots = roots;
@@ -67,6 +69,16 @@ internal sealed class ReferenceGraph : IDisposable
     public int TypeNumber(int node) => _types.Span[node];
 
     public ClrType? Type(int node) => _types.Span[node] is >= 0 and var number ? _typeList[number] : null;
+
+    /// <summary>The heap the graph was built from.</summary>
+    public HeapGraph Heap => _heap;
+
+    /// <summary>The node of the live object at <paramref name="address"/>; -1 when no live object starts there.</summary>
+    public int NodeOf(ulong address)
+    {
+        ObjectMarks marks = _heap.Marks;
+        return marks.IndexOf(address) is >= 0 and var index && marks.AddressOf(index) == address ? FirstObject + index : -1;
+    }
 
     public ulong Address(int node) => IsObject(node) ? _heap.Marks.AddressOf(node - FirstObject) : 0;
 
@@ -134,11 +146,38 @@ internal sealed class ReferenceGraph : IDisposable
         }
     }
 
+    /// <summary>
+    /// The same nodes without the edges whose bit is set in <paramref name="removed"/> (bit <c>i</c> for edge <c>i</c>
+    /// of <see cref="Graph"/>). It shares this graph's sizes, types and roots, so dispose it before this one.
+    /// </summary>
+    public ReferenceGraph Without(ReadOnlySpan<ulong> removed, CancellationToken cancellationToken)
+    {
+        LargeArray<int>? offsets = null;
+        LargeArray<int>? targets = null;
+        try
+        {
+            offsets = LargeArray<int>.Create(NodeCount + 1);
+            targets = LargeArray<int>.Create(Graph.EdgeCount - CompressedGraph.CountRemoved(removed));
+            Graph.CopyWithout(removed, offsets.Span, targets.Span, cancellationToken);
+            var graph = new CompressedGraph(offsets.Memory, targets.Memory, new Storage(offsets, targets));
+            return new ReferenceGraph(_heap, graph, _roots, _sizes, _largeSizes, _types, _typeList, ownsNodes: false);
+        }
+        catch
+        {
+            ((IDisposable?)offsets)?.Dispose();
+            ((IDisposable?)targets)?.Dispose();
+            throw;
+        }
+    }
+
     public void Dispose()
     {
         Graph.Dispose();
-        ((IDisposable)_sizes).Dispose();
-        ((IDisposable)_types).Dispose();
+        if (_ownsNodes)
+        {
+            ((IDisposable)_sizes).Dispose();
+            ((IDisposable)_types).Dispose();
+        }
     }
 
     private static void Fill(

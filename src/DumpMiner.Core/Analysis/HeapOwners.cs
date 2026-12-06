@@ -77,9 +77,13 @@ internal sealed class HeapOwners
             : null;
     }
 
-    public static HeapOwners Compute(HeapDominators dominators, CancellationToken cancellationToken)
+    /// <summary>
+    /// Groups the dominator tree into owners. <paramref name="assigned"/>, when given, is called with each live object's
+    /// node and the number of the owner it joins.
+    /// </summary>
+    public static HeapOwners Compute(HeapDominators dominators, CancellationToken cancellationToken, Action<int, int>? assigned = null)
     {
-        var builder = new Builder(dominators);
+        var builder = new Builder(dominators, assigned);
         builder.Run(cancellationToken);
         HeapOwner[] owners = [.. builder.Owners];
 
@@ -103,7 +107,7 @@ internal sealed class HeapOwners
     // A root kind and the name of the first root of that kind found with the group's key.
     private readonly record struct OwnerGroup(RootKind Kind, string Name);
 
-    private sealed class Builder(HeapDominators dominators)
+    private sealed class Builder(HeapDominators dominators, Action<int, int>? assigned)
     {
         private const int None = -1;
 
@@ -233,6 +237,7 @@ internal sealed class HeapOwners
             HeapOwner target = Owners[owner];
             target.ShallowBytes += _graph.Size(node);
             target.ObjectCount++;
+            assigned?.Invoke(node, owner);
         }
 
         private int TypeNumber(string name)
