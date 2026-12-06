@@ -7,8 +7,11 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>What completed rules have reported so far in one analysis, and the indexes they share.</summary>
-internal sealed class AnalysisState
+/// <summary>
+/// What completed rules have reported so far in one analysis, and the indexes they share. Dispose it to release the
+/// dominator tree's memory-mapped arrays.
+/// </summary>
+internal sealed class AnalysisState : IDisposable
 {
     // A failure to build an index is cached too, so every rule that needs it fails the same way, once.
     private readonly Lazy<ThreadStacks> _stacks;
@@ -17,6 +20,7 @@ internal sealed class AnalysisState
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
+    private readonly Lazy<HeapDominators> _dominators;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
@@ -37,6 +41,7 @@ internal sealed class AnalysisState
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
+        _dominators = new(() => HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
     }
 
@@ -90,6 +95,8 @@ internal sealed class AnalysisState
 
     public HeapInstances Instances => _instances.Value;
 
+    public HeapDominators Dominators => _dominators.Value;
+
     public SynchronizationContexts SynchronizationContexts => _synchronizationContexts.Value;
 
     public List<Finding> Findings { get; } = [];
@@ -111,5 +118,13 @@ internal sealed class AnalysisState
 
         Findings.AddRange(context.CreatedFindings);
         Links.AddRange(links);
+    }
+
+    public void Dispose()
+    {
+        if (_dominators.IsValueCreated)
+        {
+            _dominators.Value.Dispose();
+        }
     }
 }
