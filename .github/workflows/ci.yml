@@ -95,8 +95,10 @@ jobs:
             }
             $modules = Join-Path $out modules "$name.json"
             Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
-            $sources = (Get-Content $modules -Raw | ConvertFrom-Json).extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
-            Write-Host "modules ${name}: $($sources -join ' ')"
+            $extractions = (Get-Content $modules -Raw | ConvertFrom-Json).extractions
+            $sources = $extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
+            $written = @($extractions | Where-Object dataWrittenByProcess).Count
+            Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"
             if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
             # No model runs in CI: a dry run builds everything that would be sent.
             Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
