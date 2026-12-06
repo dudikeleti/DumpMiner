@@ -147,8 +147,8 @@ Problem categories:
 | `sync-over-async` | threads block synchronously on asynchronous work |
 | `thread-pool-starvation` | queued work waits because pool threads are blocked |
 | `memory-leak` | objects the program is done with stay reachable |
-| `memory-growth` | a collection grows without a bound |
-| `large-retention` | a root keeps a large amount of memory alive |
+| `memory-growth` | a collection grows without a bound (the subscribers of an event are a `memory-leak`) |
+| `large-retention` | one root by itself keeps a large amount of memory alive |
 | `blocked-finalizer` | the finalizer thread waits forever, so finalizable objects are never released |
 | `finalizer-backlog` | many objects wait in the finalization queue |
 
