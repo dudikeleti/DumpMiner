@@ -146,7 +146,7 @@ public sealed class EngineClient : IAsyncDisposable
         var client = new EngineClient(process, log, launch.CancelGracePeriod);
         try
         {
-            EngineInfo info = await client.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, cancellationToken).ConfigureAwait(false);
+            EngineInfo info = await client.RequestAsync(EngineProtocol.Initialize, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.EngineInfo, null, cancellationToken).ConfigureAwait(false);
             // Hosts and engines exchange documents of one build, such as analysis progress, that have no published schema.
             if (info.ProtocolVersion != EngineProtocol.Version || info.EngineVersion != ToolInfo.Current.Version)
             {

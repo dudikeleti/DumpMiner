@@ -19,7 +19,7 @@ public sealed class EngineFailureTests
     [Fact]
     public void Rules_that_finished_before_the_engine_crashed_keep_their_results()
     {
-        var (exitCode, report) = Analyze(Dump("deadlock.net11.0"), [], (EngineProtocol.CrashOnVariable, "DM0003"));
+        var (exitCode, report) = EngineHooks.Analyze(EngineHooks.Dump("deadlock.net11.0"), [], (EngineProtocol.CrashOnVariable, "DM0003"));
 
         Assert.Equal(CliApp.Incomplete, exitCode);
         Assert.Equal(AnalysisStatus.Partial, report.Status);
@@ -36,46 +36,9 @@ public sealed class EngineFailureTests
     }
 
     [Fact]
-    public void An_analysis_that_hangs_past_the_time_limit_reports_the_rules_that_finished()
-    {
-        // The limit covers opening the dump, which can take seconds on a slow runner.
-        var (exitCode, report) = Analyze(Dump("deadlock.net11.0"), ["--time-limit", "15"], (EngineProtocol.HangOnVariable, "DM0003"));
-
-        Assert.Equal(CliApp.Incomplete, exitCode);
-        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0003").Outcome);
-        RuleRun[] after = [.. report.Rules.SkipWhile(r => r.RuleId != "DM0004")];
-        Assert.All(after, r => Assert.Equal((RuleOutcome.Cancelled, OutcomeReason.TimeLimit), (r.Outcome, r.ReasonCode)));
-        Assert.Equal("The analysis ran past its time limit, and the rule did not stop, so the engine process that ran it was ended.", after[0].Message);
-        Assert.Equal("The analysis ran past its time limit before the rule started.", after[1].Message);
-    }
-
-    [Fact]
-    public void Cancelling_an_analysis_that_hangs_still_reports_the_rules_that_finished()
-    {
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        using var error = new LineWatcher("made the engine hang", () => _ = cancellation.CancelAsync());
-
-        var (exitCode, output) = Run(["analyze", Dump("deadlock.net11.0"), "--json"], error, cancellation.Token, (EngineProtocol.HangOnVariable, "DM0003"));
-
-        AnalysisReport report = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.AnalysisReport)!;
-        Assert.Equal(CliApp.Incomplete, exitCode);
-        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0003").Outcome);
-        Assert.All(report.Rules.SkipWhile(r => r.RuleId != "DM0004"), r => Assert.Equal((RuleOutcome.Cancelled, (OutcomeReason?)null), (r.Outcome, r.ReasonCode)));
-    }
-
-    [Fact]
-    public void Opening_a_dump_past_the_time_limit_is_a_time_limit_error()
-    {
-        var (exitCode, error) = Fail(["analyze", Dump("deadlock.net11.0"), "--json", "--time-limit", "1"], (EngineProtocol.HangOnVariable, EngineProtocol.Open));
-
-        Assert.Equal(CliApp.Incomplete, exitCode);
-        Assert.Equal((ErrorCode.TimeLimit, "Opening the dump took longer than the time limit of 1 s."), (error.Code, error.Message));
-    }
-
-    [Fact]
     public void An_engine_that_crashes_while_opening_the_dump_is_an_engine_crashed_error()
     {
-        var (exitCode, error) = Fail(["analyze", Dump("deadlock.net11.0"), "--json"], (EngineProtocol.CrashOnVariable, EngineProtocol.Open));
+        var (exitCode, error) = EngineHooks.Fail(["analyze", EngineHooks.Dump("deadlock.net11.0"), "--json"], (EngineProtocol.CrashOnVariable, EngineProtocol.Open));
 
         Assert.Equal(CliApp.UsageError, exitCode);
         Assert.Equal(ErrorCode.EngineCrashed, error.Code);
@@ -94,22 +57,71 @@ public sealed class EngineFailureTests
         Assert.Equal(CliApp.UsageError, exitCode);
         Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
     }
+}
 
-    private static (int ExitCode, AnalysisReport Report) Analyze(string dump, string[] options, params (string Name, string Value)[] hooks)
+/// <summary>A hang past the time limit, which takes about 30 seconds; in a class of its own, so that it runs in parallel with the others.</summary>
+public sealed class EngineTimeLimitTests
+{
+    [Fact]
+    public void An_analysis_that_hangs_past_the_time_limit_reports_the_rules_that_finished()
+    {
+        // The limit covers opening the dump, which can take seconds on a slow runner.
+        var (exitCode, report) = EngineHooks.Analyze(EngineHooks.Dump("deadlock.net11.0"), ["--time-limit", "15"], (EngineProtocol.HangOnVariable, "DM0003"));
+
+        Assert.Equal(CliApp.Incomplete, exitCode);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0003").Outcome);
+        RuleRun[] after = [.. report.Rules.SkipWhile(r => r.RuleId != "DM0004")];
+        Assert.All(after, r => Assert.Equal((RuleOutcome.Cancelled, OutcomeReason.TimeLimit), (r.Outcome, r.ReasonCode)));
+        Assert.Equal("The analysis ran past its time limit, and the rule did not stop, so the engine process that ran it was ended.", after[0].Message);
+        Assert.Equal("The analysis ran past its time limit before the rule started.", after[1].Message);
+    }
+}
+
+/// <summary>Analyses stopped while the engine hangs, which each wait out a 10-second grace period; in a class of their own, so that they run in parallel with the others.</summary>
+public sealed class EngineStopTests
+{
+    [Fact]
+    public void Cancelling_an_analysis_that_hangs_still_reports_the_rules_that_finished()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var error = new EngineHooks.LineWatcher("made the engine hang", () => _ = cancellation.CancelAsync());
+
+        var (exitCode, output) = EngineHooks.Run(["analyze", EngineHooks.Dump("deadlock.net11.0"), "--json"], error, cancellation.Token, (EngineProtocol.HangOnVariable, "DM0003"));
+
+        AnalysisReport report = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.AnalysisReport)!;
+        Assert.Equal(CliApp.Incomplete, exitCode);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0003").Outcome);
+        Assert.All(report.Rules.SkipWhile(r => r.RuleId != "DM0004"), r => Assert.Equal((RuleOutcome.Cancelled, (OutcomeReason?)null), (r.Outcome, r.ReasonCode)));
+    }
+
+    [Fact]
+    public void Opening_a_dump_past_the_time_limit_is_a_time_limit_error()
+    {
+        var (exitCode, error) = EngineHooks.Fail(["analyze", EngineHooks.Dump("deadlock.net11.0"), "--json", "--time-limit", "1"], (EngineProtocol.HangOnVariable, EngineProtocol.Open));
+
+        Assert.Equal(CliApp.Incomplete, exitCode);
+        Assert.Equal((ErrorCode.TimeLimit, "Opening the dump took longer than the time limit of 1 s."), (error.Code, error.Message));
+    }
+}
+
+/// <summary>Runs the command-line tool with the engine's test hooks set.</summary>
+internal static class EngineHooks
+{
+    public static (int ExitCode, AnalysisReport Report) Analyze(string dump, string[] options, params (string Name, string Value)[] hooks)
     {
         using var error = new StringWriter();
         var (exitCode, output) = Run(["analyze", dump, "--json", .. options], error, TestContext.Current.CancellationToken, hooks);
         return (exitCode, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.AnalysisReport)!);
     }
 
-    private static (int ExitCode, ErrorDetail Error) Fail(string[] arguments, params (string Name, string Value)[] hooks)
+    public static (int ExitCode, ErrorDetail Error) Fail(string[] arguments, params (string Name, string Value)[] hooks)
     {
         using var error = new StringWriter();
         var (exitCode, output) = Run(arguments, error, TestContext.Current.CancellationToken, hooks);
         return (exitCode, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error);
     }
 
-    private static (int ExitCode, string Output) Run(string[] arguments, TextWriter error, CancellationToken cancellationToken, params (string Name, string Value)[] hooks)
+    public static (int ExitCode, string Output) Run(string[] arguments, TextWriter error, CancellationToken cancellationToken, params (string Name, string Value)[] hooks)
     {
         using var output = new StringWriter();
         Dictionary<string, string> environment = hooks.ToDictionary(h => h.Name, h => h.Value);
@@ -117,7 +129,7 @@ public sealed class EngineFailureTests
         return (exitCode, output.ToString());
     }
 
-    private static string Dump(string corpusCase)
+    public static string Dump(string corpusCase)
     {
         string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
@@ -125,7 +137,7 @@ public sealed class EngineFailureTests
     }
 
     /// <summary>Standard error that calls <paramref name="onLine"/> once a line containing <paramref name="text"/> is written.</summary>
-    private sealed class LineWatcher(string text, Action onLine) : StringWriter
+    public sealed class LineWatcher(string text, Action onLine) : StringWriter
     {
         public override void WriteLine(string? value)
         {

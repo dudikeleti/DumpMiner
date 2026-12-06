@@ -125,8 +125,9 @@ jobs:
             # What freeing the root that retains the most would do, when one retains at least the default minimum.
             $root = @((Get-Content (Join-Path $out retained "$name.json") -Raw | ConvertFrom-Json).roots.items)[0]
             if ($root) { Invoke-DumpMiner 0 (Join-Path $out whatif "$name.json") @('whatif', $dump.FullName, '--cut', "root:$($root.name)", '--json') }
-            # No model runs in CI: a dry run builds everything that would be sent.
-            Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
+            # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
+            # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
+            Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
           foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
             $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json

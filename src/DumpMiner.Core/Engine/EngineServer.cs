@@ -244,6 +244,10 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Modules:
                     await WriteResultAsync(id, ListModules(Read(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Close:
+                    Close();
+                    await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
+                    break;
                 default:
                     await WriteErrorAsync(id, MethodNotFound, $"There is no method {method}.", null).ConfigureAwait(false);
                     break;
@@ -285,7 +289,7 @@ public sealed class EngineServer : IDisposable
     {
         if (_session is not null)
         {
-            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "This engine already has a dump open.", "Start another engine for another dump."));
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "This engine already has a dump open.", $"Send {EngineProtocol.Close} first, or start another engine for another dump."));
         }
 
         var symbols = new SymbolStoreOptions { CacheDirectory = request.SymbolCache, Offline = request.Offline };
@@ -319,6 +323,12 @@ public sealed class EngineServer : IDisposable
 
         _session = session;
         return DumpInfo.Create(session.Summary);
+    }
+
+    private void Close()
+    {
+        _session?.Dispose();
+        _session = null;
     }
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)

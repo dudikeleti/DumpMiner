@@ -360,7 +360,7 @@ internal sealed partial class CliApp
         exitCode = Success;
         try
         {
-            report = RunAnalysis(dump.FullName, analysis, string.Empty, _cancellationToken);
+            report = RunAnalysis(dump.FullName, analysis, _cancellationToken);
             return true;
         }
         catch (EngineException ex)
@@ -515,6 +515,7 @@ internal sealed partial class CliApp
         int analysed = 0;
         int total = cases.Count + series.Count;
         EvaluationReport report;
+        var engines = new AnalysisEngines(EngineLaunch, TextWriter.Synchronized(_error));
         try
         {
             report = Evaluator.Evaluate(
@@ -522,7 +523,8 @@ internal sealed partial class CliApp
                 (corpusCase, cancellationToken) =>
                 {
                     _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{total}] {corpusCase.Labels.Case}"));
-                    return RunAnalysis(corpusCase.DumpPath, analysis, $"{corpusCase.Labels.Case}: ", cancellationToken);
+                    engines.Context = $"{corpusCase.Labels.Case}: ";
+                    return RunAnalysis(corpusCase.DumpPath, analysis, engines, cancellationToken);
                 },
                 series,
                 (seriesCase, cancellationToken) =>
@@ -544,6 +546,10 @@ internal sealed partial class CliApp
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
             return Fail(ErrorCode.Cancelled, "Cancelled before every case was analysed.", null, json, Incomplete);
+        }
+        finally
+        {
+            engines.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
         // The Markdown file first: if it fails, standard output gets only the error.

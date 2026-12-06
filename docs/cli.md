@@ -251,7 +251,7 @@ truth that DumpMiner finds today.
 | `--markdown-output <file>` | Also write the Markdown report to a file, for example for a CI job summary. |
 | `--rule <id>` | Run only this rule; repeat the option to run several. The other rules count as not applicable. |
 | `--max-cost stacks\|heap` | As for `analyze`. |
-| `--time-limit <seconds>` | As for `analyze`, for each case's analysis. A case cut short by the limit or by a crash is analysed partially. |
+| `--time-limit <seconds>` | As for `analyze`, for each case's analysis. A case cut short by the limit or by a crash is analysed partially. The cases share one engine process, and the next case gets a new one after an engine crashed or was ended. |
 | `--no-verify-dac-signature` | As for `analyze`. |
 
 Output files cannot be in a case or series folder, which holds only the inputs.

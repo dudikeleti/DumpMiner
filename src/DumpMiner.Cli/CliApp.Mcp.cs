@@ -100,7 +100,7 @@ internal sealed partial class CliApp
     /// the .NET host runs it. When another program hosts DumpMiner, as a test does, the <c>dumpminer</c> executable
     /// next to this assembly.
     /// </summary>
-    private static EngineLaunch CurrentEngine()
+    internal static EngineLaunch CurrentEngine()
     {
         string process = Environment.ProcessPath ?? throw new InvalidOperationException("The path of the running executable is unknown.");
         string assembly = typeof(CliApp).Assembly.Location;

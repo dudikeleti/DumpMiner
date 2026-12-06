@@ -67,4 +67,6 @@ processes that crashed because their memory was corrupt.
   front end only talks to the engine of its own build.
 - A command-line analysis starts a second process. On Linux, one stacks rule on an
   80 MB corpus dump took 0.70 s instead of 0.36 s; for an analysis that reads the
-  heap of a large dump the difference is small, but `eval` pays it for every dump.
+  heap of a large dump the difference is small. `eval` keeps one engine for its
+  cases, closing each dump before it opens the next, and starts another only after
+  an engine crashed or did not answer.

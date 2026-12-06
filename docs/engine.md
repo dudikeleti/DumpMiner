@@ -28,15 +28,16 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","close"]}}
 ```
 
 | Method | Parameters | Result |
 |---|---|---|
 | `initialize` | none | `engineVersion`, `protocolVersion`, `schemaVersion` of the documents it returns, and the `methods` it serves. Send it first, and refuse an engine of another build, as `EngineClient.StartAsync` does: it requires the same `engineVersion`, which names the commit, and `protocolVersion`. |
-| `open` | `path`, and optionally `dacPath`, `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine opens one dump. |
+| `open` | `path`, and optionally `dacPath`, `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine has one dump open at a time. |
 | `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`), `timeLimitSeconds` (more than 0; no limit when left out) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. Rules still running when the time limit passes, and the rules after them, are `cancelled` with `reasonCode` `time-limit`. |
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
+| `close` | none | `{}`. Closes the open dump, if any, so that the engine can open another, as `dumpminer eval` does to analyse a corpus with one engine. |
 
 Results are DumpMiner's JSON documents as the command-line tool writes them, with
 paths and exception messages. A host that passes them on applies its own privacy
@@ -80,8 +81,8 @@ The notification `$/cancelRequest` with `{"id": <id>}` cancels a request. A
 cancelled `analyze` still returns its report, with the rules that did not finish
 marked `cancelled`; any other cancelled request fails with the error code
 `cancelled`. A request that is cancelled while it waits for the one before it fails
-with `cancelled` without being served. Cancelling `open` stops the engine's dump for
-good: start another engine for that dump.
+with `cancelled` without being served. Cancelling `open` leaves the engine unable to
+open a dump, also after `close`: start another engine.
 
 The engine cancels between steps of its work, so a step inside the DAC can keep
 running, or never end. Every host must therefore end the engine process when a

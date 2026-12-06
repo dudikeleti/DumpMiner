@@ -39,28 +39,45 @@ internal sealed partial class CliApp
 
     /// <summary>
     /// Analyses <paramref name="dump"/> in an engine process. Engine log lines, such as the stack trace of a rule that
-    /// failed, go to standard error after <paramref name="context"/>.
+    /// failed, go to standard error.
     /// </summary>
     /// <exception cref="EngineException">The engine could not start, open the dump or run the analysis; the error says why.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled before the dump was open.</exception>
-    private AnalysisReport RunAnalysis(string dump, AnalysisOptions options, string context, CancellationToken cancellationToken) =>
-        RunAnalysisAsync(dump, options, context, cancellationToken).GetAwaiter().GetResult();
+    private AnalysisReport RunAnalysis(string dump, AnalysisOptions options, CancellationToken cancellationToken)
+    {
+        var engines = new AnalysisEngines(EngineLaunch, TextWriter.Synchronized(_error));
+        try
+        {
+            return RunAnalysis(dump, options, engines, cancellationToken);
+        }
+        finally
+        {
+            engines.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
 
-    private async Task<AnalysisReport> RunAnalysisAsync(string dump, AnalysisOptions options, string context, CancellationToken cancellationToken)
+    /// <summary>Analyses <paramref name="dump"/> in an engine that <paramref name="engines"/> starts or keeps.</summary>
+    /// <inheritdoc cref="RunAnalysis(string, AnalysisOptions, CancellationToken)"/>
+    private AnalysisReport RunAnalysis(string dump, AnalysisOptions options, AnalysisEngines engines, CancellationToken cancellationToken) =>
+        RunAnalysisAsync(dump, options, engines, cancellationToken).GetAwaiter().GetResult();
+
+    private async Task<AnalysisReport> RunAnalysisAsync(string dump, AnalysisOptions options, AnalysisEngines engines, CancellationToken cancellationToken)
     {
         TimeProvider time = TimeProvider.System;
         long started = time.GetTimestamp();
         using var limit = new CancellationTokenSource(options.TimeLimit ?? Timeout.InfiniteTimeSpan);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
-        TextWriter log = TextWriter.Synchronized(_error);
         EngineClient? engine = null;
+
+        // Whether the engine answered on its own, and so can analyse another dump.
+        bool answered = false;
         try
         {
             DumpInfo opened;
             long openStarted;
             try
             {
-                engine = await EngineClient.StartAsync(EngineLaunch(), line => log.WriteLine($"{context}{line}"), opening.Token).ConfigureAwait(false);
+                engine = await engines.TakeAsync(opening.Token).ConfigureAwait(false);
                 openStarted = time.GetTimestamp();
                 opened = await engine.RequestAsync(EngineProtocol.Open, OpenRequestOf(dump, options.Dump), EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, opening.Token).ConfigureAwait(false);
             }
@@ -74,9 +91,14 @@ internal sealed partial class CliApp
                     Hint = "Raise --time-limit, or set it to 0 for no limit. A dump that takes this long to open may be damaged.",
                 });
             }
+            catch (EngineException)
+            {
+                answered = true;
+                throw;
+            }
 
             // Times count from when the engine started opening the dump, as they did when the command opened it itself.
-            return await EngineAnalysis.AnalyzeAsync(
+            AnalysisReport report = await EngineAnalysis.AnalyzeAsync(
                 engine,
                 _runner,
                 opened.Dump,
@@ -84,12 +106,14 @@ internal sealed partial class CliApp
                 time.GetElapsedTime(openStarted),
                 completed: null,
                 cancellationToken).ConfigureAwait(false);
+            answered = true;
+            return report;
         }
         finally
         {
             if (engine is not null)
             {
-                await engine.DisposeAsync().ConfigureAwait(false);
+                await engines.ReturnAsync(engine, answered).ConfigureAwait(false);
             }
         }
     }
@@ -119,4 +143,70 @@ internal sealed partial class CliApp
         ErrorCode.InternalError => InternalError,
         _ => UsageError,
     };
+
+    /// <summary>
+    /// Starts engines for analyses that run one after another, and keeps an engine that answered its analysis for the
+    /// next dump: <c>eval</c> then starts one engine process for a corpus instead of one per case, which on Windows
+    /// costs over a second each.
+    /// </summary>
+    internal sealed class AnalysisEngines(Func<EngineLaunch> launch, TextWriter log) : IAsyncDisposable
+    {
+        /// <summary>The longest wait for an engine to close its dump before it is ended instead.</summary>
+        private static readonly TimeSpan CloseTimeLimit = TimeSpan.FromSeconds(5);
+
+        private EngineClient? _idle;
+
+        /// <summary>Text before each line an engine writes to standard error, such as the corpus case it analyses.</summary>
+        public string Context { get; set; } = string.Empty;
+
+        /// <summary>The kept engine, or a new one.</summary>
+        public async Task<EngineClient> TakeAsync(CancellationToken cancellationToken)
+        {
+            if (_idle is { } idle)
+            {
+                _idle = null;
+                if (!idle.HasEnded)
+                {
+                    return idle;
+                }
+
+                await idle.DisposeAsync().ConfigureAwait(false);
+            }
+
+            return await EngineClient.StartAsync(launch(), line => log.WriteLine($"{Context}{line}"), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Keeps <paramref name="engine"/> for the next dump when it <paramref name="answered"/> its requests itself and
+        /// closes its dump in time; otherwise ends it.
+        /// </summary>
+        public async Task ReturnAsync(EngineClient engine, bool answered)
+        {
+            if (answered && !engine.HasEnded)
+            {
+                using var closing = new CancellationTokenSource(CloseTimeLimit);
+                try
+                {
+                    await engine.RequestAsync(EngineProtocol.Close, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.Empty, null, closing.Token).ConfigureAwait(false);
+                    _idle = engine;
+                    return;
+                }
+                catch (EngineException)
+                {
+                    // Ended below; the next dump gets a new engine.
+                }
+            }
+
+            await engine.DisposeAsync().ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_idle is { } idle)
+            {
+                _idle = null;
+                await idle.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
 }

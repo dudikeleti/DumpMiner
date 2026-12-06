@@ -19,7 +19,7 @@ public static class EngineProtocol
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
 
-    /// <summary>Opens the engine's dump: <see cref="OpenRequest"/> in, <see cref="DumpInfo"/> out.</summary>
+    /// <summary>Opens a dump: <see cref="OpenRequest"/> in, <see cref="DumpInfo"/> out. An engine has one dump open at a time.</summary>
     public const string Open = "open";
 
     /// <summary>Analyses the open dump: <see cref="AnalyzeRequest"/> in, <see cref="AnalysisReport"/> out.</summary>
@@ -27,6 +27,9 @@ public static class EngineProtocol
 
     /// <summary>Lists the open dump's modules: <see cref="ModulesRequest"/> in, <see cref="Modules.ModuleReport"/> out.</summary>
     public const string Modules = "modules";
+
+    /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
+    public const string Close = "close";
 
     /// <summary>Notification from the engine while an analysis runs, with <see cref="AnalyzeProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
@@ -53,7 +56,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -175,8 +178,8 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ModulesRequest))]
 [JsonSerializable(typeof(AnalyzeProgress))]
 [JsonSerializable(typeof(ErrorDetail))]
-[JsonSerializable(typeof(EmptyRequest))]
+[JsonSerializable(typeof(Empty))]
 public sealed partial class EngineJsonContext : JsonSerializerContext;
 
-/// <summary>Parameters of a method that takes none.</summary>
-public sealed record EmptyRequest;
+/// <summary>The parameters of a method that takes none, or the result of one that returns nothing.</summary>
+public sealed record Empty;
