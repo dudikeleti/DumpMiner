@@ -70,7 +70,7 @@ public sealed record MemoryTotals
     /// Committed memory: every byte the process could read, private or mapped from a file, that the dump describes.
     /// Null when the dump does not describe all of it. On Linux and macOS a writable private mapping counts in full,
     /// even where pages were never written; a macOS core leaves out the regions the process never wrote a page of,
-    /// and counts the dyld shared cache only where it holds the process's own copy of a page.
+    /// and counts the dyld shared cache only where it holds a page of it.
     /// </summary>
     public required ulong? CommittedBytes { get; init; }
 

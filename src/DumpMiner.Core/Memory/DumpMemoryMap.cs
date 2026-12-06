@@ -60,6 +60,7 @@ internal sealed class DumpMemoryMap
     private const int MaxIndexBytes = 256 * 1024 * 1024;
     private const ulong DefaultPageSize = 0x1000;
     private const ulong MachOArm64PageSize = 0x4000;
+    private const ulong MaxPageSize = 0x1_0000;
 
     private DumpMemoryMap(
         MemoryMapKind source,
@@ -67,11 +68,13 @@ internal sealed class DumpMemoryMap
         IReadOnlyList<(ulong Start, ulong End)>? savedRanges,
         ProcessMemoryCounters? counters = null,
         IReadOnlyDictionary<uint, ulong>? threadPointers = null,
-        ulong pageSize = DefaultPageSize)
+        ulong pageSize = DefaultPageSize,
+        IEnumerable<(ulong Start, ulong End)>? held = null)
     {
         Source = source;
         Regions = Disjoint(regions);
         SavedRanges = savedRanges;
+        Held = AddressRanges.From((held ?? savedRanges ?? []).Select(static r => new AddressRange(r.Start, r.End)));
         Counters = counters;
         ThreadPointers = threadPointers ?? ReadOnlyDictionary<uint, ulong>.Empty;
         PageSize = pageSize;
@@ -89,6 +92,9 @@ internal sealed class DumpMemoryMap
     /// </summary>
     public IReadOnlyList<(ulong Start, ulong End)>? SavedRanges { get; }
 
+    /// <summary>The address ranges whose memory the file holds, by its index, for every format.</summary>
+    public AddressRanges Held { get; }
+
     /// <summary>The process counters the dump records, or null.</summary>
     public ProcessMemoryCounters? Counters { get; }
 
@@ -100,8 +106,8 @@ internal sealed class DumpMemoryMap
     public IReadOnlyDictionary<uint, ulong> ThreadPointers { get; }
 
     /// <summary>
-    /// The size of the process's memory pages: what an ELF core's auxiliary vector records, 16 KiB for an arm64 Mach-O
-    /// core, otherwise 4 KiB.
+    /// The size of the process's memory pages: what an ELF core's auxiliary vector records, up to 64 KiB, 16 KiB for an
+    /// arm64 Mach-O core, otherwise 4 KiB.
     /// </summary>
     public ulong PageSize { get; }
 
@@ -280,6 +286,7 @@ internal sealed class DumpMemoryMap
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
+        var held = new List<(ulong Start, ulong End)>();
         for (int offset = 0; offset < table.Length; offset += entryBytes)
         {
             // Elf64_Phdr: p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align.
@@ -290,11 +297,13 @@ internal sealed class DumpMemoryMap
             if (type == DumpFormat.ElfLoad && memorySize > 0 && memorySize <= ulong.MaxValue - address)
             {
                 loads.Add((new(address, address + memorySize), BinaryPrimitives.ReadUInt32LittleEndian(p[4..]) != 0));
+                held.Add((address, address + Math.Min(memorySize, BinaryPrimitives.ReadUInt64LittleEndian(p[32..]))));
             }
             else if (type == DumpFormat.ElfNote)
             {
                 byte[] notes = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[8..])), Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[32..])));
-                pageSize ??= Notes(notes, files, threadPointers);
+                ulong? recorded = Notes(notes, files, threadPointers);
+                pageSize ??= recorded;
             }
         }
 
@@ -322,7 +331,7 @@ internal sealed class DumpMemoryMap
             }
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize);
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, held: held);
     }
 
     /// <summary>
@@ -341,7 +350,7 @@ internal sealed class DumpMemoryMap
                 for (int offset = 0; offset + 16 <= d.Length; offset += 16)
                 {
                     ulong value = BinaryPrimitives.ReadUInt64LittleEndian(d[(offset + 8)..]);
-                    if (BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]) == DumpFormat.AuxiliaryPageSize && value >= DefaultPageSize && ulong.IsPow2(value))
+                    if (BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]) == DumpFormat.AuxiliaryPageSize && value is >= DefaultPageSize and <= MaxPageSize && ulong.IsPow2(value))
                     {
                         pageSize = value;
                     }

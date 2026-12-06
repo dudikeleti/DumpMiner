@@ -174,8 +174,8 @@ public sealed class RuleContext
     /// null when it does.
     /// </summary>
     internal Inconclusive? MemoryShortfall() =>
-        Memory.Report.ReasonCode is { } code and (OutcomeReason.MemoryMapNotInDump or OutcomeReason.MemoryNotInDump)
-            ? new Inconclusive(code, Sentence(HeapState.Explain(code)))
+        Memory.Report is { ReasonCode: { } code and (OutcomeReason.MemoryMapNotInDump or OutcomeReason.MemoryNotInDump) } report
+            ? new Inconclusive(code, report.Note ?? Sentence(HeapState.Explain(code)))
             : null;
 
     private static string Sentence(string clause) => string.Concat(char.ToUpperInvariant(clause[0]).ToString(), clause.AsSpan(1), ".");

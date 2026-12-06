@@ -103,13 +103,13 @@ internal sealed class NativeMemoryRule : IRule
             case null:
                 return new Inconclusive(OutcomeReason.MemoryNotInDump, string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Written native memory that nothing else holds is {Bytes((long)native)}, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if those pages hold data, they make a finding."));
+                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory, and the dump lacks {Bytes((long)missing)} more of it; if enough of those pages hold data, they make a finding."));
             case false:
                 string notCounted = missing > 0 ? $", not counting {Bytes((long)missing)} of it that the dump lacks" : "";
                 string evenIf = missing > 0 ? ", even if those pages hold data" : "";
                 return new RuledOut(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{(chargedWhenCommitted ? "Committed" : "Written")} native memory that nothing else holds is {Bytes((long)native)}, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
+                    $"Nothing else holds {Bytes((long)native)} of {measure} native memory, {share} of the {Bytes((long)privateBytes)} private memory{notCounted}; a finding needs at least {Bytes((long)MinBytes)} and {MinPercent}% of it{evenIf}."));
         }
 
         string lacking = missing > 0 ? $"; the dump lacks {Bytes((long)missing)} more of it, which may hold data" : "";

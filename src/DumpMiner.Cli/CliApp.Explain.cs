@@ -237,7 +237,4 @@ internal sealed partial class CliApp
 
         return true;
     }
-
-    /// <summary>A command with a report format, and the options that choose it.</summary>
-    private sealed record FormattedCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

@@ -230,7 +230,8 @@ Seven other documents share the report's `schemaVersion` and conventions:
 - the dump information, written by `dumpminer info --json`
   ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json));
 - the module report, written by `dumpminer modules --json`
-  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json));
+  ([`module-report.schema.json`](../schemas/0.2/module-report.schema.json), described in
+  [Extracting modules](modules.md));
 - the error report, written instead of JSON output when a command cannot run
   ([`error-report.schema.json`](../schemas/0.2/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`

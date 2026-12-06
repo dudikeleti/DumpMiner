@@ -209,11 +209,11 @@ public sealed class DumpMemoryMapTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Arm64, 0x4000UL)]
-    [InlineData(X64, 0x1000UL)]
+    [InlineData(MachOArm64, 0x4000UL)]
+    [InlineData(MachOX64, 0x1000UL)]
     public void A_mach_o_core_has_the_page_size_of_its_architecture(uint cpu, ulong pageSize)
     {
-        Write(MachO(cpu, Segment(address: 0x1_0000_0000, vmSize: 0x4000, fileSize: 0x4000)));
+        Write(MachO(cpu, fileType: 4, flags: 0, Segment(address: 0x1_0000_0000, vmSize: 0x4000, fileSize: 0x4000)));
 
         Assert.Equal(pageSize, DumpMemoryMap.Read(_file)!.PageSize);
     }
@@ -221,6 +221,7 @@ public sealed class DumpMemoryMapTests : IDisposable
     [Theory]
     [InlineData(0x10000UL, 0x10000UL)]
     [InlineData(0x1234UL, 0x1000UL)]
+    [InlineData(0x10_0000UL, 0x1000UL)]
     [InlineData(null, 0x1000UL)]
     public void An_elf_core_has_the_page_size_its_auxiliary_vector_records(ulong? recorded, ulong pageSize)
     {
@@ -229,6 +230,28 @@ public sealed class DumpMemoryMapTests : IDisposable
         Write(ElfCore([(Start: 0x1000, Size: 0x1000, Flags: 4)], Note(6, MemoryMarshal.AsBytes(vector.AsSpan()).ToArray())));
 
         Assert.Equal(pageSize, DumpMemoryMap.Read(_file)!.PageSize);
+    }
+
+    [Fact]
+    public void Every_note_segment_of_an_elf_core_is_read()
+    {
+        ulong[] vector = [6, 0x4000, 0, 0];
+        Write(ElfCore(
+            [(Start: 0x10_0000, Size: 0x2000, Flags: 5, FileSize: 0x2000)],
+            [Note(6, MemoryMarshal.AsBytes(vector.AsSpan()).ToArray()), Note(0x4649_4C45, FileNote((0x10_0000, 0x10_2000, "/usr/lib/libc.so.6")))]));
+
+        DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
+
+        Assert.Equal(0x4000UL, map.PageSize);
+        Assert.Equal(RegionBacking.Mapped, Assert.Single(map.Regions).Backing);
+    }
+
+    [Fact]
+    public void An_elf_core_holds_each_loaded_segment_up_to_its_file_size()
+    {
+        Write(ElfCore([(Start: 0x10_0000, Size: 0x4000, Flags: 6, FileSize: 0x1000), (Start: 0x20_0000, Size: 0x2000, Flags: 0, FileSize: 0)], []));
+
+        Assert.Equal([new AddressRange(0x10_0000, 0x10_1000)], DumpMemoryMap.Read(_file)!.Held.Ranges);
     }
 
     [Fact]
@@ -434,51 +457,5 @@ public sealed class DumpMemoryMapTests : IDisposable
         }
 
         return stream.ToArray();
-    }
-
-    private static byte[] MachO(params byte[][] commands) => MachO(Arm64, commands);
-
-    private static byte[] MachO(uint cpu, params byte[][] commands)
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        writer.Write(0xFEEDFACFu);
-        writer.Write(cpu);
-        writer.Write(0u);
-        writer.Write(4u);
-        writer.Write((uint)commands.Length);
-        writer.Write((uint)commands.Sum(c => c.Length));
-        writer.Write(0u);
-        writer.Write(0u);
-        foreach (byte[] command in commands)
-        {
-            writer.Write(command);
-        }
-
-        return stream.ToArray();
-    }
-
-    private static byte[] Segment(ulong address, ulong vmSize, ulong fileSize, uint protection = 1, string name = "", ulong fileOffset = 0, uint maxProtection = 7)
-    {
-        byte[] command = Command(cmd: 0x19, length: 72);
-        Encoding.ASCII.GetBytes(name).CopyTo(command.AsSpan(8, 16));
-        BitConverter.TryWriteBytes(command.AsSpan(24), address);
-        BitConverter.TryWriteBytes(command.AsSpan(32), vmSize);
-        BitConverter.TryWriteBytes(command.AsSpan(40), fileOffset);
-        BitConverter.TryWriteBytes(command.AsSpan(48), fileSize);
-        BitConverter.TryWriteBytes(command.AsSpan(56), maxProtection);
-        BitConverter.TryWriteBytes(command.AsSpan(60), protection);
-        return command;
-    }
-
-    private const uint Arm64 = 0x0100_000C;
-    private const uint X64 = 0x0100_0007;
-
-    private static byte[] Command(uint cmd, int length, int? declared = null)
-    {
-        byte[] command = new byte[length];
-        BitConverter.TryWriteBytes(command.AsSpan(0), cmd);
-        BitConverter.TryWriteBytes(command.AsSpan(4), (uint)(declared ?? length));
-        return command;
     }
 }

@@ -819,4 +819,7 @@ internal sealed partial class CliApp
         RuntimeOpenError.DacNotFound => "Pass the DAC of this exact runtime build with --dac, or add the symbol server that publishes it with --symbol-server.",
         _ => null,
     };
+
+    /// <summary>A command with a report format, and the options that choose it.</summary>
+    private sealed record FormattedCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

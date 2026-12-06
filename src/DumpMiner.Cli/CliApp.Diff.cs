@@ -90,7 +90,7 @@ internal sealed partial class CliApp
             }
         }
 
-        if (output is not null && (dumps.Any(d => string.Equals(output.FullName, d.FullName, PathComparison)) || string.Equals(output.FullName, options.Dump.DacPath, PathComparison)))
+        if (output is not null && dumps.Any(d => IsInput(output, d, options.Dump)))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the diff.", "Choose another --output file.", json);
         }

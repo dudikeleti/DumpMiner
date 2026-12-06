@@ -36,6 +36,9 @@ public static class MemoryComposition
     private const int ScanBytes = 1024 * 1024;
     private const uint MaxLoadCommandBytes = 1024 * 1024;
     private const uint DylibInSharedCache = 0x8000_0000; // MH_DYLIB_IN_CACHE
+
+    /// <summary>Twice the largest shared region macOS maps (8 GiB on x64): a wider span comes from a damaged header.</summary>
+    private const ulong MaxSharedCacheBytes = 16UL << 30;
     private const string CaptureWithHeap = "capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma";
 
     /// <summary>Measures where the memory of <paramref name="session"/>'s process goes.</summary>
@@ -125,10 +128,11 @@ public static class MemoryComposition
         /// <summary>
         /// Whether the dump describes the address space, even if the runtime's part cannot be told apart. Only a
         /// Windows memory information list describes it without the runtime's help, which tells whether an ELF or
-        /// Mach-O core holds the process's private memory.
+        /// Mach-O core holds the process's private memory; the runtime's part cannot be told apart without the runtime
+        /// or without the GC's records of its heap.
         /// </summary>
         [MemberNotNullWhen(true, nameof(_map))]
-        private bool Described => _map is not null && (Reason is null || (Reason == OutcomeReason.NoRuntime && _map.Source == MemoryMapKind.MinidumpMemoryInfo));
+        private bool Described => _map is not null && (Reason is null || (_map.Source == MemoryMapKind.MinidumpMemoryInfo && (_runtime is null || _runtime.Heap.Segments.IsEmpty)));
 
         public MemoryTotals Totals => new()
         {
@@ -148,7 +152,7 @@ public static class MemoryComposition
                 return (Sorted(categories), null, walkMs);
             }
 
-            List<NativeBlock> unclaimed = [.. _unclaimed.Ranges.Select(Scan)];
+            List<NativeBlock> unclaimed = [.. _unclaimed.Ranges.Select(r => Scan(_target.DataReader.Read, r, _map.Held, _map.PageSize, _cancellationToken))];
             categories.Add(Leaf(MemoryCategory.NativeUnclaimed, _unclaimed.Length) with
             {
                 WrittenBytes = unclaimed.Aggregate(0UL, static (sum, b) => sum + b.WrittenBytes),
@@ -427,7 +431,7 @@ public static class MemoryComposition
             {
                 if (module.Kind == ModuleKind.MachO && module.ImageBase != 0)
                 {
-                    MachOImage? image = LoadedSegments(module.ImageBase);
+                    MachOImage? image = LoadedSegments(_target.DataReader.Read, module.ImageBase);
                     if (image is null && module.ImageSize > 0)
                     {
                         image = new(module.ImageBase, [new(module.ImageBase, module.ImageBase + (ulong)module.ImageSize)], InSharedCache: false, Managed: false);
@@ -451,120 +455,8 @@ public static class MemoryComposition
             return images;
         }
 
-        /// <summary>
-        /// Reads a Mach-O image's header and load commands at <paramref name="imageBase"/> and returns where its
-        /// segments are loaded: each segment's address plus the image's slide, which is how far the header, at the
-        /// start of __TEXT, lies from the address __TEXT was linked at. An image in the shared cache does not start
-        /// its file, so the segment that maps the start of the file only stands in when there is no __TEXT.
-        /// </summary>
-        private MachOImage? LoadedSegments(ulong imageBase)
-        {
-            IDataReader reader = _target.DataReader;
-            Span<byte> header = stackalloc byte[DumpFormat.MachOHeaderSize];
-            if (reader.Read(imageBase, header) != header.Length || BinaryPrimitives.ReadUInt32LittleEndian(header) != DumpFormat.MachOMagic64)
-            {
-                return null;
-            }
-
-            uint commandBytes = BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
-            if (commandBytes > MaxLoadCommandBytes)
-            {
-                return null;
-            }
-
-            byte[] commands = new byte[commandBytes];
-            if (reader.Read(imageBase + DumpFormat.MachOHeaderSize, commands) != commands.Length
-                || DumpFormat.MachOSegments(commands, BinaryPrimitives.ReadUInt32LittleEndian(header[16..])) is not { } segments
-                || (segments.Find(static s => s.Name == "__TEXT") is { Size: > 0 } text ? text : segments.Find(static s => s.FileOffset == 0 && s.FileSize > 0)) is not { Size: > 0 } first)
-            {
-                return null;
-            }
-
-            ulong slide = unchecked(imageBase - first.Address);
-            List<AddressRange> ranges = [];
-            foreach (MachOSegment segment in segments)
-            {
-                // __PAGEZERO has no access at all; it only keeps the low addresses unmapped.
-                ulong start = unchecked(segment.Address + slide);
-                if (segment.Size > 0 && segment.MaxProtection != 0 && segment.Size <= ulong.MaxValue - start)
-                {
-                    ranges.Add(new(start, start + segment.Size));
-                }
-            }
-
-            return new(imageBase, ranges, InSharedCache: (BinaryPrimitives.ReadUInt32LittleEndian(header[24..]) & DylibInSharedCache) != 0, Managed: false);
-        }
-
-        /// <summary>
-        /// The span of the dyld shared cache, from its lowest segment of a loaded image to its highest. The kernel
-        /// maps the cache as one region that nothing else is mapped into, and the cache also holds images the process
-        /// did not load, whose pages lie between those of the loaded ones.
-        /// </summary>
-        private static AddressRange? SharedCache(List<MachOImage> images)
-        {
-            List<AddressRange> segments = [.. images.Where(static i => i.InSharedCache).SelectMany(static i => i.Segments)];
-            return segments.Count == 0 ? null : new(segments.Min(static s => s.Start), segments.Max(static s => s.End));
-        }
-
         private IEnumerable<AddressRange> MachOImageRanges() =>
-            _sharedCache is { } cache ? [.. _machOImages.SelectMany(static i => i.Segments), cache] : _machOImages.SelectMany(static i => i.Segments);
-
-        /// <summary>
-        /// Measures a block of native memory: the bytes in pages that hold a non-zero byte, and those in pages the dump
-        /// lacks. Linux and macOS back a page with memory only once the process writes it, so a page that is still all
-        /// zero cost nothing there; a page the process wrote only zeros to counts as unwritten.
-        /// </summary>
-        private NativeBlock Scan(AddressRange range)
-        {
-            ulong pageSize = _map!.PageSize;
-            IDataReader reader = _target.DataReader;
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(ScanBytes);
-            try
-            {
-                ulong written = 0, missing = 0;
-                for (ulong address = range.Start; address < range.End;)
-                {
-                    _cancellationToken.ThrowIfCancellationRequested();
-                    Span<byte> chunk = buffer.AsSpan(0, (int)Math.Min(ScanBytes, range.End - address));
-                    int read = reader.Read(address, chunk);
-                    if (read <= 0)
-                    {
-                        // A reader can return nothing for a read that runs past what the dump holds, so try one page.
-                        chunk = chunk[..(int)(Math.Min(range.End, NextPage(address, pageSize)) - address)];
-                        read = reader.Read(address, chunk);
-                        if (read <= 0)
-                        {
-                            missing += (ulong)chunk.Length;
-                            address += (ulong)chunk.Length;
-                            continue;
-                        }
-                    }
-
-                    // Page boundaries are absolute addresses; a read can start or end inside a page.
-                    for (int offset = 0; offset < read;)
-                    {
-                        int page = (int)Math.Min(NextPage(address + (ulong)offset, pageSize) - (address + (ulong)offset), (ulong)(read - offset));
-                        if (chunk.Slice(offset, page).ContainsAnyExcept((byte)0))
-                        {
-                            written += (ulong)page;
-                        }
-
-                        offset += page;
-                    }
-
-                    address += (ulong)read;
-                }
-
-                return new(range, written, missing);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-        }
-
-        /// <summary>The start of the page after the one <paramref name="address"/> is in; the last address when there is none.</summary>
-        private static ulong NextPage(ulong address, ulong pageSize) => (address | (pageSize - 1)) is var last && last == ulong.MaxValue ? last : last + 1;
+            [.. _machOImages.SelectMany(static i => i.Segments), .. _sharedCache is { } cache ? [cache] : Array.Empty<AddressRange>()];
 
         private MapRegion? RegionAt(ulong address)
         {
@@ -649,6 +541,122 @@ public static class MemoryComposition
             [.. nodes.OrderBy(static n => n.Bytes is null).ThenByDescending(static n => n.Bytes ?? 0).ThenBy(static n => n.Category)];
     }
 
+    /// <summary>
+    /// Reads a Mach-O image's header and load commands at <paramref name="imageBase"/> and returns where its segments
+    /// are loaded: each segment's address plus the image's slide, which is how far the header, at the start of __TEXT,
+    /// lies from the address __TEXT was linked at. An image in the shared cache does not start its file, so the segment
+    /// that maps the start of the file only stands in when there is no __TEXT.
+    /// </summary>
+    internal static MachOImage? LoadedSegments(ReadMemory read, ulong imageBase)
+    {
+        Span<byte> header = stackalloc byte[DumpFormat.MachOHeaderSize];
+        if (read(imageBase, header) != header.Length || BinaryPrimitives.ReadUInt32LittleEndian(header) != DumpFormat.MachOMagic64)
+        {
+            return null;
+        }
+
+        uint commandBytes = BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
+        if (commandBytes > MaxLoadCommandBytes)
+        {
+            return null;
+        }
+
+        byte[] commands = new byte[commandBytes];
+        if (read(imageBase + DumpFormat.MachOHeaderSize, commands) != commands.Length
+            || DumpFormat.MachOSegments(commands, BinaryPrimitives.ReadUInt32LittleEndian(header[16..])) is not { } segments
+            || (segments.Find(static s => s.Name == "__TEXT") is { Size: > 0 } text ? text : segments.Find(static s => s.FileOffset == 0 && s.FileSize > 0)) is not { Size: > 0 } first)
+        {
+            return null;
+        }
+
+        ulong slide = unchecked(imageBase - first.Address);
+        List<AddressRange> ranges = [];
+        foreach (MachOSegment segment in segments)
+        {
+            // __PAGEZERO has no access at all; it only keeps the low addresses unmapped.
+            ulong start = unchecked(segment.Address + slide);
+            if (segment.Size > 0 && segment.MaxProtection != 0 && segment.Size <= ulong.MaxValue - start)
+            {
+                ranges.Add(new(start, start + segment.Size));
+            }
+        }
+
+        return new(imageBase, ranges, InSharedCache: (BinaryPrimitives.ReadUInt32LittleEndian(header[24..]) & DylibInSharedCache) != 0, Managed: false);
+    }
+
+    /// <summary>
+    /// The span of the dyld shared cache, from its lowest segment of a loaded image to its highest. The kernel maps the
+    /// cache as one region that nothing else is mapped into, and the cache also holds images the process did not load,
+    /// whose pages lie between those of the loaded ones. Null when no loaded image is in the cache, or when the span is
+    /// wider than a shared region can be, so the images' own segments are claimed instead.
+    /// </summary>
+    internal static AddressRange? SharedCache(IEnumerable<MachOImage> images)
+    {
+        List<AddressRange> segments = [.. images.Where(static i => i.InSharedCache).SelectMany(static i => i.Segments)];
+        return segments.Count > 0 && new AddressRange(segments.Min(static s => s.Start), segments.Max(static s => s.End)) is { Length: <= MaxSharedCacheBytes } span
+            ? span
+            : null;
+    }
+
+    /// <summary>
+    /// Measures a block of native memory: the bytes in pages that hold a non-zero byte, and those the dump lacks. Only
+    /// the parts the dump's index says it <paramref name="held"/> are read, so a damaged index costs no more than the
+    /// file's size. Linux and macOS back a page with memory only once the process writes it, so a page that is still
+    /// all zero cost nothing there; a page the process wrote only zeros to counts as unwritten.
+    /// </summary>
+    internal static NativeBlock Scan(ReadMemory read, AddressRange range, AddressRanges held, ulong pageSize, CancellationToken cancellationToken)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(ScanBytes);
+        try
+        {
+            ulong written = 0, readable = 0;
+            foreach (AddressRange part in AddressRanges.From([range]).Intersect(held).Ranges)
+            {
+                for (ulong address = part.Start; address < part.End;)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    Span<byte> chunk = buffer.AsSpan(0, (int)Math.Min(ScanBytes, part.End - address));
+                    int count = read(address, chunk);
+                    if (count <= 0)
+                    {
+                        // A reader can return nothing for a read that runs past what the file holds, so try one page;
+                        // when that fails too, the file lacks the rest of the part, as a truncated dump does.
+                        chunk = chunk[..(int)Math.Min((ulong)chunk.Length, NextPage(address, pageSize) - address)];
+                        count = read(address, chunk);
+                        if (count <= 0)
+                        {
+                            break;
+                        }
+                    }
+
+                    // Page boundaries are absolute addresses; a read can start or end inside a page.
+                    for (int offset = 0; offset < count;)
+                    {
+                        int page = (int)Math.Min(NextPage(address + (ulong)offset, pageSize) - (address + (ulong)offset), (ulong)(count - offset));
+                        if (chunk.Slice(offset, page).ContainsAnyExcept((byte)0))
+                        {
+                            written += (ulong)page;
+                        }
+
+                        offset += page;
+                    }
+
+                    readable += (ulong)count;
+                    address += (ulong)count;
+                }
+            }
+
+            return new(range, written, range.Length - readable);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>The start of the page after the one <paramref name="address"/> is in; the last address when there is none.</summary>
+    private static ulong NextPage(ulong address, ulong pageSize) => (address | (pageSize - 1)) is var last && last == ulong.MaxValue ? last : last + 1;
+
     /// <summary>A loaded Mach-O image and where its segments are.</summary>
-    private readonly record struct MachOImage(ulong Base, List<AddressRange> Segments, bool InSharedCache, bool Managed);
+    internal readonly record struct MachOImage(ulong Base, List<AddressRange> Segments, bool InSharedCache, bool Managed);
 }
