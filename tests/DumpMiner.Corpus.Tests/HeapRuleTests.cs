@@ -158,9 +158,18 @@ public sealed class HeapRuleTests
             Assert.Equal(Fact("documents"), Counter(fragmentation, "loh-holes"));
             Assert.Equal(Fact("documents"), Counter(fragmentation, "objects-between-holes"));
             Assert.True(Counter(fragmentation, "loh-free-bytes") >= Fact("uploadBytes"));
-            var pinned = fragmentation.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().SingleOrDefault(c => c.Name == "pinned-objects-between-holes");
-            double? expectedPinned = Has("heapHardLimit") ? Fact("documents") : null;
-            Assert.Equal(expectedPinned, pinned?.Value);
+            // Only that scenario pins its thumbnails. The runtime can pin objects of its own on the large object heap,
+            // as .NET Framework does, so elsewhere the count only has to fall short of one per thumbnail.
+            double pinned = fragmentation.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().SingleOrDefault(c => c.Name == "pinned-objects-between-holes")?.Value ?? 0;
+            if (Has("heapHardLimit"))
+            {
+                Assert.Equal(Fact("documents"), pinned);
+            }
+            else
+            {
+                Assert.True(pinned < Fact("documents"), $"{pinned} pinned objects next to a hole");
+            }
+
             Assert.Equal(Has("heapHardLimit") ? Confidence.High : Confidence.Medium, fragmentation.Confidence);
         }
 
