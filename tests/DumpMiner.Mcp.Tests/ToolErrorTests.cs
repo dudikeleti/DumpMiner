@@ -129,7 +129,8 @@ public sealed class EngineCrashTests
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
-            // The limit also bounds open_dump, which can take seconds on a slow runner.
+            // The limit also bounds open_dump, and reopening the dump after the engine is ended, which can take
+            // seconds on a slow runner.
             ["--call-time-limit", "15"],
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
