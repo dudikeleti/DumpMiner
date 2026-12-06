@@ -24,6 +24,7 @@ internal static class BuiltInRules
         new FinalizerBacklogRule(),
         new LohFragmentationRule(),
         new TimerLeakRule(),
+        new HttpClientMisuseRule(),
         new NativeMemoryRule(),
     ];
 }

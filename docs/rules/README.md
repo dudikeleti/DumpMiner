@@ -20,6 +20,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0103](DM0103.md) | Finalization queue backlog | `finalizer-backlog` | stacks | objects |
 | [DM0104](DM0104.md) | Fragmented large object heap | `loh-fragmentation` | heap | objects |
 | [DM0105](DM0105.md) | Timer leak | `timer-leak` | heap | objects |
+| [DM0106](DM0106.md) | HttpClient created per use | `http-client-misuse` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,

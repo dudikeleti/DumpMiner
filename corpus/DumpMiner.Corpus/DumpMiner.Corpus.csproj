@@ -40,12 +40,14 @@
   </PropertyGroup>
 
   <ItemGroup Condition="$(TargetFramework.EndsWith('-windows'))">
-    <!-- WPF drops System.IO from the implicit usings, which the shared code relies on. -->
+    <!-- WPF drops System.IO and System.Net.Http from the implicit usings, which the shared code relies on. -->
     <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="System.CommandLine" />
     <Compile Remove="NetFramework/**" />
   </ItemGroup>

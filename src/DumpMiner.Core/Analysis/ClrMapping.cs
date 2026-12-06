@@ -123,6 +123,9 @@ internal static class ClrMapping
     /// <summary>Whether a method is defined in the core library.</summary>
     public static bool IsCoreLibrary(ClrMethod method) => IsCoreLibrary(FileName(method.Type.Module.Name));
 
+    /// <summary>Whether <paramref name="type"/> is the type named <paramref name="name"/>, or derives from it.</summary>
+    public static bool IsOrDerivesFrom(ClrType type, string name) => type.Name == name || DerivesFrom(type, name);
+
     /// <summary>Whether <paramref name="type"/> derives from the type named <paramref name="baseType"/>, not counting itself.</summary>
     public static bool DerivesFrom(ClrType type, string baseType)
     {
@@ -135,6 +138,30 @@ internal static class ClrMapping
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Reads a reference field, also one whose declared type the process never loaded, such as
+    /// <c>X509CertificateCollection</c> in a process that never used a certificate: ClrMD cannot type such a field, so it
+    /// does not read it as a reference, and its pointer is read instead. False when the object has no such field, or the
+    /// field holds what is not an object.
+    /// </summary>
+    public static bool TryReadReference(ClrObject obj, string name, out ClrObject value)
+    {
+        if (obj.TryReadObjectField(name, out value))
+        {
+            return true;
+        }
+
+        // ClrMD types a reference field whose type the runtime never loaded as System.Void, which no field can be.
+        if (obj.Type?.GetFieldByName(name) is not { Type.Name: "System.Void" } field ||
+            !obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(field.GetAddress(obj.Address), out ulong pointer))
+        {
+            return false;
+        }
+
+        value = obj.Type.Heap.GetObject(pointer);
+        return pointer == 0 || value.IsValid;
     }
 
     /// <summary>The innermost frames of a stack, and how deep it is.</summary>
