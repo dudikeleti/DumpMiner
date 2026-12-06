@@ -65,6 +65,12 @@ public sealed class RuleContext
     /// </summary>
     internal HeapGraph Heap => _state.Heap;
 
+    /// <summary>
+    /// The heap's objects of the kinds rules look up by instance, reachable or not, found on first use in one pass over the
+    /// heap and shared by all rules. Only rules of cost <see cref="RuleCost.Heap"/> should use it.
+    /// </summary>
+    internal HeapInstances Instances => _state.Instances;
+
     /// <summary>The synchronization context of each thread and the work queued to it, read on first use.</summary>
     internal SynchronizationContexts SynchronizationContexts => _state.SynchronizationContexts;
 

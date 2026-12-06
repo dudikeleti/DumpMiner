@@ -16,6 +16,7 @@ internal sealed class AnalysisState
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<HeapGraph> _heap;
+    private readonly Lazy<HeapInstances> _instances;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
@@ -35,6 +36,7 @@ internal sealed class AnalysisState
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
     }
 
@@ -85,6 +87,8 @@ internal sealed class AnalysisState
     }
 
     public HeapGraph Heap => _heap.Value;
+
+    public HeapInstances Instances => _instances.Value;
 
     public SynchronizationContexts SynchronizationContexts => _synchronizationContexts.Value;
 
