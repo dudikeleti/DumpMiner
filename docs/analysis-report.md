@@ -177,16 +177,19 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 ## Other JSON documents
 
-Three smaller documents share the report's `schemaVersion` and conventions:
+Four other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
   ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
   ([`dump-info.schema.json`](../schemas/dump-info.schema.json));
 - the error report, written instead of JSON output when a command cannot run
-  ([`error-report.schema.json`](../schemas/error-report.schema.json)).
+  ([`error-report.schema.json`](../schemas/error-report.schema.json));
+- the explanation, written by `dumpminer explain --json`
+  ([`explanation.schema.json`](../schemas/explanation.schema.json), described in
+  [Explanations by a language model](ai.md#output)).
 
-`dumpminer schema <name>` writes any of the four schemas for the installed
+`dumpminer schema <name>` writes any of the five schemas for the installed
 version. In .NET, `PublishedSchema` opens them.
 
 ## Changes

@@ -9,10 +9,12 @@
     <Project Path="corpus/DumpMiner.Corpus/DumpMiner.Corpus.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/DumpMiner.AI/DumpMiner.AI.csproj" />
     <Project Path="src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
     <Project Path="src/DumpMiner.Core/DumpMiner.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/DumpMiner.AI.Tests/DumpMiner.AI.Tests.csproj" />
     <Project Path="tests/DumpMiner.Cli.Tests/DumpMiner.Cli.Tests.csproj" />
     <Project Path="tests/DumpMiner.Core.Tests/DumpMiner.Core.Tests.csproj" />
     <Project Path="tests/DumpMiner.Corpus.Tests/DumpMiner.Corpus.Tests.csproj" />

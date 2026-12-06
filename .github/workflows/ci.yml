@@ -50,8 +50,8 @@ jobs:
       - name: Test
         run: dotnet test --no-build --configuration Release
         env:
-          # A test writes a report and its SARIF form that use every part of the contract, validated below.
-          DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output/analysis
+          # Tests write sample reports, SARIF and explanations that use every part of the contract, validated below.
+          DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 
       - name: Generate dump corpus
         run: >-
@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out explanation), (Join-Path $out error) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
@@ -81,7 +81,8 @@ jobs:
             $global:LASTEXITCODE = 0
             if ($file) { $text | Set-Content -Path $file }
           }
-          foreach ($dump in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp) {
+          $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp)
+          foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
             foreach ($format in 'json', 'sarif') {
               Invoke-DumpMiner 0 '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
@@ -97,9 +98,12 @@ jobs:
             $sources = (Get-Content $modules -Raw | ConvertFrom-Json).extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
             Write-Host "modules ${name}: $($sources -join ' ')"
             if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
+            # No model runs in CI: a dry run builds everything that would be sent.
+            Invoke-DumpMiner 0 '' @('explain', $dump.FullName, '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
           Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error.json) @('analyze', 'missing.dmp', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
       - name: Validate the output against its schemas
         shell: pwsh
@@ -111,7 +115,7 @@ jobs:
           $venv = Join-Path $env:RUNNER_TEMP venv
           & ($IsWindows ? 'python' : 'python3') -m venv $venv
           $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
-          & $python -m pip install --disable-pip-version-check --quiet jsonschema==4.26.0
+          & $python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary :all: -r .github/scripts/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
           function Test-Output([string] $schema, [string[]] $documents, [string[]] $options = @()) {
             & $python .github/scripts/validate-json.py $schema @documents @options
@@ -125,7 +129,8 @@ jobs:
           Test-Output schemas/dump-info.schema.json (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
           Test-Output schemas/module-report.schema.json (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
           Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
-          Test-Output schemas/error-report.schema.json (Join-Path $out error.json)
+          Test-Output schemas/error-report.schema.json (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
+          Test-Output schemas/explanation.schema.json (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
 
       - name: Report a dump that lacks the heap
         shell: pwsh

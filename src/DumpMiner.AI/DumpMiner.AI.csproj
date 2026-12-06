@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>DumpMiner.AI</RootNamespace>
+    <Description>Explains DumpMiner analysis reports with a language model, and checks every statement against the report's evidence.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+    <PackageReference Include="OllamaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DumpMiner.AI.Tests" />
+  </ItemGroup>
+
+</Project>

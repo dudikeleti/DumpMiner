@@ -10,6 +10,12 @@
     <PackageVersion Include="System.CommandLine" Version="3.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="AI">
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
+    <PackageVersion Include="OllamaSharp" Version="5.5.2" />
+  </ItemGroup>
+
   <ItemGroup Label="Corpus generator">
     <!-- The version ClrMD 4.2 depends on, so the product and the generator use the same one. -->
     <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.661903" />

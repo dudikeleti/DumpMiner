@@ -15,3 +15,11 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /.github/scripts
+    schedule:
+      interval: weekly
+    groups:
+      schema-validation:
+        patterns: ["*"]

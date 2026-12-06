@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using static DumpMiner.Reporting.Markdown;
 
 namespace DumpMiner.Reporting;
 
@@ -200,26 +199,5 @@ public static class MarkdownReportWriter
         }
     }
 
-    private static string Words<T>(T value)
-        where T : struct, Enum => JsonNamingPolicy.KebabCaseLower.ConvertName(value.ToString()).Replace('-', ' ');
-
     private static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
-
-    // Dump text is data: escape every character Markdown could read as formatting.
-    private static string Escape(string text)
-    {
-        var builder = new StringBuilder(text.Length);
-        foreach (char c in text)
-        {
-            if (c is '\\' or '`' or '*' or '_' or '[' or ']' or '<' or '>' or '|' or '#')
-            {
-                builder.Append('\\');
-            }
-
-            builder.Append(c is '\r' or '\n' ? ' ' : c);
-        }
-
-        return builder.ToString();
-    }
-
 }

@@ -19,6 +19,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(RuleCatalog))]
 [JsonSerializable(typeof(ErrorReport))]
 [JsonSerializable(typeof(ModuleReport))]
+[JsonSerializable(typeof(Explanation))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
     /// <summary>The spelling of <paramref name="value"/> in DumpMiner's JSON documents.</summary>

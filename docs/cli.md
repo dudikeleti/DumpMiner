@@ -8,6 +8,7 @@ and AI agents can call it directly.
 dumpminer analyze crash.dmp                 # Markdown report on standard output
 dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
+dumpminer explain crash.dmp                 # a language model explains the report
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 ```
@@ -52,6 +53,16 @@ Reports contain absolute paths on the machine that ran the analysis (the dump,
 the runtime module, the DAC), which can include a user name. Review a report
 before you attach it to an issue or share it.
 
+### `explain <dump or report>`
+
+Asks a language model, on this machine by default, to explain a dump's analysis
+or a report written by `analyze --json`. Every statement must cite the report's
+evidence; statements the evidence does not support are shown as rejected.
+Exception messages and file paths are not sent unless asked for, and
+`--dry-run` shows exactly what would be. A dump is opened with the same DAC and
+symbol options as `analyze`. [Explanations by a language model](ai.md) describes
+the options, the providers, what is sent and how statements are checked.
+
 ### `info <dump>`
 
 Shows the dump's operating system and architecture and the .NET runtimes in it,
@@ -88,7 +99,7 @@ could not be opened or a module could not be extracted complete. See
 Lists the rules of this version. `--json` writes them with their descriptions
 and message templates ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json)).
 
-### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report]`
+### `schema [analysis-report|rule-catalog|dump-info|error-report|module-report|explanation]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed. Default: `analysis-report`.
@@ -98,8 +109,8 @@ is installed. Default: `analysis-report`.
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, or the command was cancelled. The report or output (status `partial` or `failed` for an analysis) says which. |
-| 2 | The command could not run: invalid arguments, or a dump, DAC or output file that cannot be used. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, a rule could not decide because the dump lacks part of the heap, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. |
+| 2 | The command could not run: invalid arguments, a missing setting, or a dump, report, DAC or output file that cannot be used. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
 ## Errors
@@ -130,6 +141,9 @@ program that expects JSON always gets it:
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `output-not-writable` | The file given with `--output` cannot be written, or it is the dump or the DAC; or the folder given with `--extract` is not empty or cannot be written. |
+| `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
+| `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
+| `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
 

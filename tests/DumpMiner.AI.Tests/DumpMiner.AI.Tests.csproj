@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/DumpMiner.AI/DumpMiner.AI.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../DumpMiner.Core.Tests/Analysis/SampleReport.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/AI/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+</Project>
