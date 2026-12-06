@@ -189,7 +189,7 @@ public sealed class AnalysisRunner
 
             (run, links) = result.Value switch
             {
-                Detected detected => (Entry(descriptor, RuleOutcome.Found, null) with { FindingIds = [.. detected.Findings.Select(f => f.Id)] }, detected.Links),
+                Detected detected => (Entry(descriptor, RuleOutcome.Found, detected.Note) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
                 RuledOut ruledOut when state.HeapState.Shortfall(descriptor.HeapAccess) is { } code =>
                     (Entry(descriptor, RuleOutcome.Inconclusive, $"{ruledOut.Reason} This does not rule the problem out, because {state.HeapState.Explain(code)}.", code) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 RuledOut ruledOut => (Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
