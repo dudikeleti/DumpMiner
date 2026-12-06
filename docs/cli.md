@@ -72,7 +72,7 @@ It takes the same DAC and symbol options as `analyze`. When a runtime cannot be
 opened, `errorCode` says why; the codes are listed in
 [Opening dumps](dump-access.md#errors). `--json` writes the same data as the
 `dump` property of the analysis report
-([`dump-info.schema.json`](../schemas/dump-info.schema.json)).
+([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json)).
 
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
@@ -90,7 +90,7 @@ cannot step over.
 Lists the PE modules in the dump. `--extract <folder>` writes them as files into
 a new or empty folder, `--name <text>` keeps only modules whose file name
 contains the text (repeat it for several), and `--json` writes the result
-([`module-report.schema.json`](../schemas/module-report.schema.json)). It takes
+([`module-report.schema.json`](../schemas/0.2/module-report.schema.json)). It takes
 the same DAC and symbol options as `analyze`. The exit code is 1 when a runtime
 could not be opened or a module could not be extracted complete. See
 [Extracting modules](modules.md).
@@ -98,7 +98,7 @@ could not be opened or a module could not be extracted complete. See
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
-and message templates ([`rule-catalog.schema.json`](../schemas/rule-catalog.schema.json)).
+and message templates ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json)).
 
 ### `eval <corpus>`
 
@@ -136,7 +136,7 @@ truth that DumpMiner finds today.
 | Option | Meaning |
 |---|---|
 | `--format markdown\|json` | Report format. Default: `markdown`. |
-| `--json` | Same as `--format json` ([`evaluation-report.schema.json`](../schemas/evaluation-report.schema.json)). |
+| `--json` | Same as `--format json` ([`evaluation-report.schema.json`](../schemas/0.2/evaluation-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--markdown-output <file>` | Also write the Markdown report to a file, for example for a CI job summary. |
 | `--rule <id>` | Run only this rule; repeat the option to run several. The other rules count as not applicable. |
@@ -176,7 +176,7 @@ Error messages go to standard error, and nothing else goes to standard output.
 When the output format is JSON or SARIF (`--json`, `--format json`,
 `--format sarif`),
 an error is also written to standard output as JSON
-([`error-report.schema.json`](../schemas/error-report.schema.json)), so a
+([`error-report.schema.json`](../schemas/0.2/error-report.schema.json)), so a
 program that expects JSON always gets it:
 
 ```json

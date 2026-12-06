@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Tests.Analysis;
@@ -20,9 +21,9 @@ public sealed class ReportSchemaTests
             schema.Root,
             schema.Id.ToString(),
             schema.Title,
-            AnalysisReport.CurrentSchemaVersion);
+            schema.Version);
 
-        SchemaSnapshot.AssertMatches(generated, PublishedFile(schema));
+        SchemaSnapshot.AssertMatches(generated, schema.RepositoryPath);
     }
 
     [Fact]
@@ -39,10 +40,26 @@ public sealed class ReportSchemaTests
 
         using var reader = new StreamReader(schema.Open());
 
-        Assert.Equal(RepositoryFiles.ReadText(PublishedFile(schema)), reader.ReadToEnd().ReplaceLineEndings("\n"));
+        Assert.Equal(RepositoryFiles.ReadText(schema.RepositoryPath), reader.ReadToEnd().ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void Every_published_file_is_identified_by_its_own_version_and_name()
+    {
+        string folder = RepositoryFiles.PathOf("schemas");
+        string[] files = [.. Directory.EnumerateFiles(folder, "*.json", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(RepositoryFiles.Root, f).Replace('\\', '/'))];
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file =>
+        {
+            string[] parts = file.Split('/');
+            Assert.True(parts is ["schemas", _, _] && parts[2].EndsWith(".schema.json", StringComparison.Ordinal), $"{file} is not schemas/<version>/<name>.schema.json");
+            var schema = JsonNode.Parse(RepositoryFiles.ReadText(file))!.AsObject();
+            Assert.Equal($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/{file}", (string?)schema["$id"]);
+            Assert.Equal(parts[1], (string?)schema["properties"]!["schemaVersion"]!["const"]);
+        });
     }
 
     private static PublishedSchema Find(string name) => PublishedSchema.All.Single(s => s.Name == name);
-
-    private static string PublishedFile(PublishedSchema schema) => $"schemas/{schema.Name}.schema.json";
 }

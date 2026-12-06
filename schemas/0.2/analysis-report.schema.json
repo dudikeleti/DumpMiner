@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/analysis-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/analysis-report.schema.json",
   "title": "DumpMiner analysis report",
-  "description": "The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded. Published as a JSON Schema (schemas/analysis-report.schema.json); see docs/analysis-report.md.",
+  "description": "The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded. Published as a JSON Schema (schemas/{version}/analysis-report.schema.json); see docs/analysis-report.md.",
   "type": "object",
   "properties": {
     "schemaVersion": {

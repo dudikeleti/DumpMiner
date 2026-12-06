@@ -143,7 +143,7 @@ evidence shows*, *What the model concludes from it* and *What to check or
 change next*, then the rejected ones, then how much was sent and what was
 withheld; a dry run also shows the messages. `--json` writes an explanation
 document
-([`explanation.schema.json`](../schemas/explanation.schema.json)):
+([`explanation.schema.json`](../schemas/0.2/explanation.schema.json)):
 
 | Property | Content |
 |---|---|

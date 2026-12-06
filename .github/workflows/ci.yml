@@ -131,21 +131,23 @@ jobs:
           $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
           & $python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary :all: -r .github/scripts/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
-          function Test-Output([string] $schema, [string[]] $documents, [string[]] $options = @()) {
-            & $python .github/scripts/validate-json.py $schema @documents @options
-            if ($LASTEXITCODE -ne 0) { throw "Validation against $schema failed" }
+          # Each document is validated against schemas/<its schemaVersion>/<name>.schema.json.
+          function Test-Output([string] $name, [string[]] $documents) {
+            & $python .github/scripts/validate-json.py --versioned $name @documents
+            if ($LASTEXITCODE -ne 0) { throw "Validation against the $name schema failed" }
           }
           $out = Join-Path $env:RUNNER_TEMP output
           $sarifSchema = Join-Path $env:RUNNER_TEMP sarif-schema-2.1.0.json
           Invoke-WebRequest $env:SARIF_SCHEMA_URL -OutFile $sarifSchema
-          Test-Output schemas/analysis-report.schema.json (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
-          Test-Output $sarifSchema (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName @('--schema-sha256', $env:SARIF_SCHEMA_SHA256)
-          Test-Output schemas/dump-info.schema.json (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
-          Test-Output schemas/module-report.schema.json (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
-          Test-Output schemas/rule-catalog.schema.json (Join-Path $out rules.json)
-          Test-Output schemas/error-report.schema.json (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
-          Test-Output schemas/explanation.schema.json (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
-          Test-Output schemas/evaluation-report.schema.json (Join-Path $out evaluation evaluation.json)
+          Test-Output analysis-report (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
+          & $python .github/scripts/validate-json.py --schema $sarifSchema --schema-sha256 $env:SARIF_SCHEMA_SHA256 (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Validation against the SARIF schema failed' }
+          Test-Output dump-info (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
+          Test-Output module-report (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
+          Test-Output rule-catalog (Join-Path $out rules.json)
+          Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
+          Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
+          Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}

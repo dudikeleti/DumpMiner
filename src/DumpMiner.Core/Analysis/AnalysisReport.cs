@@ -10,7 +10,7 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// The result of analysing a dump: the verdict, the findings and their evidence, and what every rule concluded.
-/// Published as a JSON Schema (<c>schemas/analysis-report.schema.json</c>); see <c>docs/analysis-report.md</c>.
+/// Published as a JSON Schema (<c>schemas/{version}/analysis-report.schema.json</c>); see <c>docs/analysis-report.md</c>.
 /// </summary>
 public sealed record AnalysisReport
 {

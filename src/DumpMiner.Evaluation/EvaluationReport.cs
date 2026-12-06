@@ -7,7 +7,7 @@ namespace DumpMiner.Evaluation;
 
 /// <summary>
 /// The accuracy of DumpMiner's rules on a labelled corpus: per rule, per problem, per OS and runtime, and per case.
-/// Published as a JSON Schema (<c>schemas/evaluation-report.schema.json</c>).
+/// Published as a JSON Schema (<c>schemas/{version}/evaluation-report.schema.json</c>).
 /// </summary>
 public sealed record EvaluationReport
 {
@@ -15,7 +15,7 @@ public sealed record EvaluationReport
     public const string CurrentSchemaVersion = "0.2";
 
     /// <summary>The JSON Schema of this report.</summary>
-    public static PublishedSchema Schema { get; } = new("evaluation-report", "DumpMiner evaluation report", typeof(EvaluationReport));
+    public static PublishedSchema Schema { get; } = new("evaluation-report", CurrentSchemaVersion, "DumpMiner evaluation report", typeof(EvaluationReport));
 
     /// <summary>Version of the report format, "MAJOR.MINOR", versioned like the analysis report.</summary>
     public required string SchemaVersion { get; init; }

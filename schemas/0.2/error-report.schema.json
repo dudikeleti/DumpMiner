@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/error-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/error-report.schema.json",
   "title": "DumpMiner error report",
   "description": "Why a command could not run, written instead of its JSON output.",
   "type": "object",

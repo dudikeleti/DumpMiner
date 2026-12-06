@@ -4,52 +4,61 @@
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes. The schemas are published in the
-/// repository's <c>schemas</c> folder and embedded in the library that writes the document, so a consumer can read
-/// the exact version it talks to.
+/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes. Each version of a schema is published in the
+/// repository as <c>schemas/{version}/{name}.schema.json</c> and the version a library writes is embedded in it, so a
+/// document's <c>schemaVersion</c> names the exact schema that describes it.
 /// </summary>
 public sealed class PublishedSchema
 {
-    /// <summary>Describes a schema embedded in the assembly of <paramref name="root"/> as <c>DumpMiner.{name}.schema.json</c>.</summary>
+    /// <summary>Describes a schema embedded in the assembly of <paramref name="root"/> as <c>DumpMiner.{version}/{name}.schema.json</c>.</summary>
     /// <param name="name">Short name, such as <c>analysis-report</c>.</param>
+    /// <param name="version">The <c>schemaVersion</c> of the documents it describes, such as <c>1.0</c>.</param>
     /// <param name="title">The schema's title.</param>
     /// <param name="root">The type of the document.</param>
-    public PublishedSchema(string name, string title, Type root)
+    public PublishedSchema(string name, string version, string title, Type root)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(version);
         ArgumentException.ThrowIfNullOrEmpty(title);
         ArgumentNullException.ThrowIfNull(root);
         Name = name;
+        Version = version;
         Title = title;
         Root = root;
     }
 
     /// <summary>The schema of <see cref="Analysis.AnalysisReport"/>.</summary>
-    public static PublishedSchema AnalysisReport { get; } = new("analysis-report", "DumpMiner analysis report", typeof(AnalysisReport));
+    public static PublishedSchema AnalysisReport { get; } = new("analysis-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner analysis report", typeof(AnalysisReport));
 
     /// <summary>The schema of <see cref="Analysis.RuleCatalog"/>.</summary>
-    public static PublishedSchema RuleCatalog { get; } = new("rule-catalog", "DumpMiner rule catalog", typeof(RuleCatalog));
+    public static PublishedSchema RuleCatalog { get; } = new("rule-catalog", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner rule catalog", typeof(RuleCatalog));
 
     /// <summary>The schema of <see cref="Analysis.DumpInfo"/>.</summary>
-    public static PublishedSchema DumpInfo { get; } = new("dump-info", "DumpMiner dump information", typeof(DumpInfo));
+    public static PublishedSchema DumpInfo { get; } = new("dump-info", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner dump information", typeof(DumpInfo));
 
     /// <summary>The schema of <see cref="Analysis.ErrorReport"/>.</summary>
-    public static PublishedSchema ErrorReport { get; } = new("error-report", "DumpMiner error report", typeof(ErrorReport));
+    public static PublishedSchema ErrorReport { get; } = new("error-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner error report", typeof(ErrorReport));
 
     /// <summary>The schema of <see cref="Modules.ModuleReport"/>.</summary>
-    public static PublishedSchema ModuleReport { get; } = new("module-report", "DumpMiner module report", typeof(Modules.ModuleReport));
+    public static PublishedSchema ModuleReport { get; } = new("module-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner module report", typeof(Modules.ModuleReport));
 
     /// <summary>The schema of <see cref="Analysis.Explanation"/>.</summary>
-    public static PublishedSchema Explanation { get; } = new("explanation", "DumpMiner explanation", typeof(Explanation));
+    public static PublishedSchema Explanation { get; } = new("explanation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner explanation", typeof(Explanation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
     public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation];
 
-    /// <summary>Short name, such as <c>analysis-report</c>; the file is <c>schemas/{Name}.schema.json</c>.</summary>
+    /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
 
-    /// <summary>The schema's <c>$id</c>, where the latest version is published.</summary>
-    public Uri Id => new($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/{Name}.schema.json");
+    /// <summary>The <c>schemaVersion</c> of the documents this schema describes.</summary>
+    public string Version { get; }
+
+    /// <summary>Where the schema is published in the repository: <c>schemas/{Version}/{Name}.schema.json</c>.</summary>
+    public string RepositoryPath => $"schemas/{Version}/{Name}.schema.json";
+
+    /// <summary>The schema's <c>$id</c>: the published file of this version, which never changes once the version is released.</summary>
+    public Uri Id => new($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/{RepositoryPath}");
 
     /// <summary>The schema's title.</summary>
     public string Title { get; }
@@ -59,8 +68,8 @@ public sealed class PublishedSchema
 
     /// <summary>Opens the schema of the version this library writes.</summary>
     public Stream Open() =>
-        Root.Assembly.GetManifestResourceStream($"DumpMiner.{Name}.schema.json")
-        ?? throw new InvalidOperationException($"The schema {Name} is missing from the build.");
+        Root.Assembly.GetManifestResourceStream($"DumpMiner.{Version}/{Name}.schema.json")
+        ?? throw new InvalidOperationException($"The schema {Name} {Version} is missing from the build.");
 
     /// <inheritdoc/>
     public override string ToString() => Name;
