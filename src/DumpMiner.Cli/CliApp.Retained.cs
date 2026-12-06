@@ -5,6 +5,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Reporting;
@@ -14,7 +15,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>retained</c> command: what keeps the live objects alive, by root and by owner.</summary>
 internal sealed partial class CliApp
 {
-    private RetainedCommand CreateRetained(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    private ReportCommand CreateRetained(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var format = new Option<string>("--format")
         {
@@ -47,10 +48,22 @@ internal sealed partial class CliApp
             parse.GetValue(output),
             new RetainedOptions { Top = parse.GetValue(top), MinBytes = parse.GetValue(minBytes) },
             openOptions(parse)));
-        return new RetainedCommand(command, json, format);
+        return new ReportCommand(command, json, format);
     }
 
-    private int Retained(FileInfo dump, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions)
+    private int Retained(FileInfo dump, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions) =>
+        MeasureHeap(dump, json, output, openOptions, session => RetainedAnalysis.Measure(session, options, _cancellationToken), Json.RetainedReport, MarkdownRetainedWriter.Write, report => report.Status);
+
+    // Opens the dump, measures its heap with measure, and writes the report: the commands that walk the whole heap.
+    private int MeasureHeap<TReport>(
+        FileInfo dump,
+        bool json,
+        FileInfo? output,
+        DumpOpenOptions openOptions,
+        Func<DumpSession, TReport> measure,
+        JsonTypeInfo<TReport> jsonType,
+        Action<TReport, TextWriter> writeMarkdown,
+        Func<TReport, AnalysisStatus> status)
     {
         if (CheckInputs(dump, openOptions, json) is { } failed)
         {
@@ -72,16 +85,20 @@ internal sealed partial class CliApp
             return OpenFailed(dump, ex, json);
         }
 
-        RetainedReport report;
+        TReport report;
         using (session)
         {
             try
             {
-                report = RetainedAnalysis.Measure(session, options, _cancellationToken);
+                report = measure(session);
             }
             catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
             {
                 return Fail(ErrorCode.Cancelled, "Cancelled while the heap was being measured.", null, json, Incomplete);
+            }
+            catch (UnmatchedCutException ex)
+            {
+                return Fail(ErrorCode.InvalidArguments, ex.Message, "Take root names, fields and owner signatures from dumpminer retained on this dump; a field cut names a field that holds a reference.", json);
             }
             catch (NotSupportedException ex)
             {
@@ -93,7 +110,7 @@ internal sealed partial class CliApp
             }
         }
 
-        string text = json ? JsonSerializer.Serialize(report, Json.RetainedReport) : ToMarkdown(report, MarkdownRetainedWriter.Write);
+        string text = json ? JsonSerializer.Serialize(report, jsonType) : ToMarkdown(report, writeMarkdown);
         if (output is null)
         {
             _output.WriteLine(text);
@@ -108,7 +125,7 @@ internal sealed partial class CliApp
             _error.WriteLine($"Report written to {output.FullName}.");
         }
 
-        return report.Status == AnalysisStatus.Complete ? Success : Incomplete;
+        return status(report) == AnalysisStatus.Complete ? Success : Incomplete;
     }
 
     private static Option<T> NonNegative<T>(string name, string description, T defaultValue)
@@ -128,6 +145,4 @@ internal sealed partial class CliApp
                 return default;
             },
         };
-
-    private sealed record RetainedCommand(Command Command, Option<bool> Json, Option<string> Format);
 }

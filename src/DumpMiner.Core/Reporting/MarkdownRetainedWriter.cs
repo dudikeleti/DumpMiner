@@ -62,16 +62,16 @@ public static class MarkdownRetainedWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.{measured}");
     }
 
-    private static string Listed(int shown, int total, string one, string many, string threshold) => (shown, total) switch
+    internal static string Listed(int shown, int total, string one, string many, string threshold, string verb = "retain") => (shown, total) switch
     {
-        (_, 1) => $"1 {one} retains {threshold}.",
-        _ when shown == total => string.Create(Invariant, $"{total:N0} {many} retain {threshold}."),
-        _ => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} {many} that retain {threshold}."),
+        (_, 1) => $"1 {one} {verb}s {threshold}.",
+        _ when shown == total => string.Create(Invariant, $"{total:N0} {many} {verb} {threshold}."),
+        _ => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} {many} that {verb} {threshold}."),
     };
 
     // A tree: each owner under its parent when the parent is listed; an owner whose parent is not listed starts a
     // tree of its own and shows its whole chain.
-    private static void WriteOwners(IReadOnlyList<RetainedOwner> owners, TextWriter writer)
+    internal static void WriteOwners(IReadOnlyList<RetainedOwner> owners, TextWriter writer)
     {
         if (owners.Count == 0)
         {
