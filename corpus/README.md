@@ -123,6 +123,9 @@ A finding matches an expected or tolerated entry when it has the same `problem`
 and names every listed subject; it may name more. A finding that matches neither
 is a false positive, including a finding with the right problem but the wrong
 threads or types. Reporting a tolerated finding is correct but not required.
+`dumpminer eval` still counts a rule's misses of the tolerated entries of its
+own problem in that rule's recall, so a tolerated entry must be something that
+rule is meant to find.
 
 Subjects are `{ "kind", "id" }`, identified the way DumpMiner reports name them:
 
@@ -140,7 +143,7 @@ Problem categories:
 | `unhandled-exception` | an exception nobody caught terminated the process |
 | `exception-in-flight` | a thread was throwing an exception when the dump was taken |
 | `deadlock` | threads wait for each other's locks in a cycle |
-| `lock-contention` | threads wait for a lock another thread holds, without a cycle |
+| `lock-contention` | three or more threads wait at once for a lock another thread holds, without a cycle |
 | `sync-over-async` | threads block synchronously on asynchronous work |
 | `thread-pool-starvation` | queued work waits because pool threads are blocked |
 | `memory-leak` | objects the program is done with stay reachable |
