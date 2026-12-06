@@ -16,6 +16,9 @@ concurrency:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # The built tool. Steps run it directly: `dotnet run` evaluates the project on every call, which adds seconds to
+  # each of the hundreds of calls on the corpus.
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
 
 jobs:
   build:
@@ -82,7 +85,7 @@ jobs:
           New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
-            $text = dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- @arguments
+            $text = dotnet $env:DUMPMINER_CLI @arguments
             if ($LASTEXITCODE -ne $expected) { throw "dumpminer $arguments exited with $LASTEXITCODE, expected $expected" }
             # The runner fails the step on a non-zero LASTEXITCODE, which is expected here for an error case.
             $global:LASTEXITCODE = 0
@@ -145,7 +148,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP output evaluation
           New-Item -ItemType Directory -Force $out | Out-Null
           $markdown = Join-Path $out evaluation.md
-          dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- `
+          dotnet $env:DUMPMINER_CLI `
             eval (Join-Path $env:RUNNER_TEMP corpus) --json --output (Join-Path $out evaluation.json) --markdown-output $markdown
           $exitCode = $LASTEXITCODE
           if (Test-Path $markdown) { Get-Content $markdown | Add-Content $env:GITHUB_STEP_SUMMARY }
@@ -209,13 +212,13 @@ jobs:
           dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario unhandled-exception | Out-Null
           Remove-Item Env:DOTNET_DbgEnableMiniDump, Env:DOTNET_DbgMiniDumpType, Env:DOTNET_DbgMiniDumpName
           if (-not (Test-Path $dump)) { throw 'The crashing scenario wrote no dump.' }
-          $json = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll info $dump --json
+          $json = dotnet $env:DUMPMINER_CLI info $dump --json
           if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
           $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
           Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
           if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
           if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
-          $memory = dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll memory $dump --json
+          $memory = dotnet $env:DUMPMINER_CLI memory $dump --json
           if ($LASTEXITCODE -ne 1) { $memory | Out-Host; throw "dumpminer memory exited with $LASTEXITCODE, expected 1." }
           $reason = ($memory | ConvertFrom-Json).reasonCode
           Write-Host "Normal dump: memory reasonCode=$reason"
@@ -238,11 +241,10 @@ jobs:
             $hidden = Join-Path (Split-Path (Split-Path $match.Groups[2].Value)) "hidden-runtime-$($match.Groups[1].Value)"
             if ($IsLinux) { sudo mv $dir $hidden } else { Move-Item $dir $hidden }
           }
-          $cli = 'src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll'
           $dump = Join-Path $env:CORPUS 'deadlock.net10.0/dump.dmp'
 
           function Info([string[]] $options, [int] $expectedExit) {
-            $json = dotnet $cli info $dump --json --symbol-cache $env:CACHE @options
+            $json = dotnet $env:DUMPMINER_CLI info $dump --json --symbol-cache $env:CACHE @options
             if ($LASTEXITCODE -ne $expectedExit) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE, expected $expectedExit." }
             $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
             Write-Host "info $($options -join ' '): source=$($runtime.dac.source) verification=$($runtime.dac.verification) threads=$($runtime.threads) error=$($runtime.errorCode)"
