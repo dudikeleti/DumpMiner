@@ -69,7 +69,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
-            patchelf libnotify4 squashfs-tools xvfb strace
+            patchelf libnotify4 squashfs-tools xvfb dbus
 
       - name: Set up the measuring tools
         run: |
@@ -151,48 +151,10 @@ jobs:
         run: |
           tauri="$SPIKE/tauri/target/release/dumpminer-shell${{ matrix.exe }}"
           photino="$OUT/photino/dumpminer-shell${{ matrix.exe }}"
-          launcher=$([ "$RUNNER_OS" = Linux ] && echo "xvfb-run -a" || echo "")
+          # Linux: a desktop session always has a D-Bus session bus; without one, Tauri waits about 30 s at start-up.
+          launcher=$([ "$RUNNER_OS" = Linux ] && echo "xvfb-run -a dbus-run-session --" || echo "")
           $launcher $PY "$SPIKE/measure/measure.py" --runs 8 --dump "$OUT/corpus/deadlock.net11.0/dump.dmp" \
             --shell "photino=$photino" --shell "tauri=$tauri" --output "$OUT/results/measurements.json"
-
-      - name: Diagnose the Tauri start-up on Linux
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          tauri="$PWD/$SPIKE/tauri/target/release/dumpminer-shell"
-          diag="$RUNNER_TEMP/diag"
-          mkdir -p "$diag"
-          echo "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unset}"
-          dpkg-query -W -f '${Package} ${Version}\n' dbus-x11 at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk 2>/dev/null || true
-          printf '#!/bin/sh\nexec dbus-run-session -- "%s"\n' "$tauri" > "$diag/session-bus"
-          printf '#!/bin/sh\nNO_AT_BRIDGE=1 exec "%s"\n' "$tauri" > "$diag/no-at-bridge"
-          printf '#!/bin/sh\nDBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent exec "%s"\n' "$tauri" > "$diag/no-session-bus"
-          printf '#!/bin/sh\nexec strace -f -tt -T -e trace=%%process,connect,poll,ppoll -o "%s" "%s"\n' "$diag/strace.txt" "$tauri" > "$diag/strace"
-          chmod +x "$diag"/session-bus "$diag"/no-at-bridge "$diag"/no-session-bus "$diag"/strace
-          xvfb-run -a $PY "$SPIKE/measure/measure.py" --runs 1 --settle 1 --timeout 120 \
-            --shell "session-bus=$diag/session-bus" --shell "no-at-bridge=$diag/no-at-bridge" \
-            --shell "no-session-bus=$diag/no-session-bus" --output "$diag/variants.json"
-          xvfb-run -a $PY "$SPIKE/measure/measure.py" --runs 1 --settle 1 --timeout 300 \
-            --shell "strace=$diag/strace" --output "$diag/strace.json" || true
-          $PY - "$diag/strace.txt" <<'EOF'
-          import collections, re, sys
-          recent = collections.defaultdict(lambda: collections.deque(maxlen=12))
-          for line in open(sys.argv[1], errors="replace"):
-              pid = line.split(" ", 1)[0]
-              duration = re.search(r"<(\d+\.\d+)>$", line.rstrip())
-              if "execve(" in line:
-                  print("EXEC", line.rstrip()[:300])
-              if duration and float(duration.group(1)) > 1.0:
-                  print(f"--- {pid} blocked {duration.group(1)} s, preceded by:")
-                  for previous in recent[pid]:
-                      print("   ", previous[:300])
-                  print(">>>", line.rstrip()[:300])
-              recent[pid].append(line.rstrip())
-          EOF
-
-      - name: Record the format of macOS footprint output
-        if: runner.os == 'macOS'
-        run: footprint -j "$OUT/results/footprint-format.json" -p $$ || true
 
       - name: Measure sizes
         run: |

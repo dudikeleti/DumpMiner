@@ -49,8 +49,16 @@ the shell binary and each installer, and a zipped size as a format-neutral
 download size.
 
 The workflow `.github/workflows/desktop-shell-spike.yml` runs all of it on
-`ubuntu-latest` (under Xvfb), `windows-latest` and `macos-latest`, writes a table
-to the job summary and uploads the JSON results.
+`ubuntu-latest` (under Xvfb, with a D-Bus session bus), `windows-latest` and
+`macos-latest`, writes a table to the job summary and uploads the JSON results.
+
+On Linux the session bus matters. A CI runner has none, and its
+`DBUS_SESSION_BUS_ADDRESS` is unset. There, the Tauri shell took 30.8 s to its
+first paint, on every run. It took 0.9 s with a private bus
+(`dbus-run-session`), and 0.8 s when the address pointed nowhere. The accessibility
+bridge (`NO_AT_BRIDGE=1`) made no difference. The Photino shell does not wait in
+either case. Desktop sessions always have a session bus, so the workflow measures
+both shells with one.
 
 To run it locally, build both shells as the workflow does, then:
 
