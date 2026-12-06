@@ -150,7 +150,7 @@ the title.
 | `thread-group` | Threads with identical stacks, the stack, and a `stackSignature` that is the same for the same stack in another dump of the same code. A single thread's stack is a group of one. |
 | `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
-| `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps. |
+| `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, and `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11). |
@@ -237,6 +237,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the diff report, written by `dumpminer diff --json`
   ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json), described in
   [Comparing dumps](diff.md#the-report));
+- the retained report, written by `dumpminer retained --json`
+  ([`retained-report.schema.json`](../schemas/0.2/retained-report.schema.json), described in
+  [Retained size and owners](retained-report.md));
 - the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
@@ -274,9 +277,16 @@ installed version. In .NET, `PublishedSchema` opens them.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
 - The error report's `code` can be `unknown-handle`, `unknown-item` or
-  `engine-crashed`, which only the MCP server returns.
-- New documents: the diff report of `dumpminer diff`, and the results of the MCP
-  server's tools, `mcp-*.schema.json`.
+  `engine-crashed`, which only the MCP server returns, or `resource-limit`.
+- New documents: the diff report of `dumpminer diff`, the retained report of
+  `dumpminer retained`, and the results of the MCP server's tools,
+  `mcp-*.schema.json`.
+- Root kind `multiple`: several roots keep an object alive and none of them
+  alone does. Only the owners of a retained report use it; an `object-path`
+  always starts at one root.
+- The `signature` of `object-path` evidence no longer includes fields, ignores
+  build-specific parts of compiler-generated type names, and counts consecutive
+  steps of one type once, so its values differ from 0.1.
 
 ### 0.1
 

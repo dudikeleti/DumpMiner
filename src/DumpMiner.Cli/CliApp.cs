@@ -230,12 +230,15 @@ internal sealed partial class CliApp
 
         ExplainCommand explain = CreateExplain([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
         DiffCommand diff = CreateDiff([dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
+        RetainedCommand retained = CreateRetained(dumpArgument, [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption], OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, modules, rules, schema, eval, mcp, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, modules, retained.Command, rules, schema, eval, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, explain.Json) || Given(parsed, evalJsonOption) || Given(parsed, diff.Json)
-            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, diff.Format);
+            || Given(parsed, retained.Json)
+            || GivenMachineFormat(parsed, formatOption) || GivenMachineFormat(parsed, explain.Format) || GivenMachineFormat(parsed, evalFormatOption) || GivenMachineFormat(parsed, diff.Format)
+            || GivenMachineFormat(parsed, retained.Format);
         if (parsed.Errors.Count > 0)
         {
             return Fail(ErrorCode.InvalidArguments, string.Join(" ", parsed.Errors.SelectMany(e => e.Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))), "Run the command with --help to see its usage.", json);

@@ -363,6 +363,10 @@
             {
               "const": "engine-crashed",
               "description": "The analysis engine process for the dump stopped while it worked on the request, for example because the runtime's DAC crashed on this dump. Other requests on the same dump may still succeed."
+            },
+            {
+              "const": "resource-limit",
+              "description": "The dump is beyond what this version can measure, such as more references than an index can number, or the temporary folder has no room for the reference graph."
             }
           ],
           "x-dumpminer-open": true
@@ -1447,6 +1451,10 @@
                           {
                             "const": "other",
                             "description": "Any other root."
+                          },
+                          {
+                            "const": "multiple",
+                            "description": "More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here."
                           }
                         ],
                         "x-dumpminer-open": true
