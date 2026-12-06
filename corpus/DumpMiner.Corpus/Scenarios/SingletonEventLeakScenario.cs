@@ -34,7 +34,7 @@ internal sealed class SingletonEventLeakScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        // On a thread that ends, so no live stack can keep a stale address of a view that a conservative scan reads.
+        // On a thread that ends, so the stack that built them, full of their addresses, is not in the dump.
         ScenarioContext.StartThread("ReportViews", () =>
         {
             for (int i = 0; i < Views; i++)
