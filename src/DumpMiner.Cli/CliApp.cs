@@ -12,6 +12,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
+using DumpMiner.Mcp;
 using DumpMiner.Modules;
 using DumpMiner.Reporting;
 using DumpMiner.Symbols;
@@ -49,7 +50,7 @@ internal sealed partial class CliApp
 
     private static readonly EvaluationJsonContext EvaluationJson = new(Relaxed(EvaluationJsonContext.Default.Options));
 
-    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema];
+    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, .. McpSchemas.All];
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
@@ -232,7 +233,8 @@ internal sealed partial class CliApp
         FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
         FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
 
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, rules, schema, eval };
+        Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, rules, schema, eval, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
         FormattedCommand[] formatted = [explain, memory, diff];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
@@ -411,7 +413,7 @@ internal sealed partial class CliApp
         using (session)
         {
             var extractor = new ModuleExtractor(session);
-            List<DumpModule> selected = [.. extractor.Modules.Where(m => names.Length == 0 || names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+            IReadOnlyList<DumpModule> selected = extractor.Select(names);
             List<ModuleExtraction> extractions = [];
             if (extractTo is not null)
             {
@@ -540,7 +542,7 @@ internal sealed partial class CliApp
                     {
                         return DumpDiff.Compare(seriesCase.StepPaths, new DiffOptions { Dump = options, Top = 0 }, index => current = index, cancellationToken);
                     }
-                    catch (Exception ex) when (IsUnreadableDump(ex))
+                    catch (Exception ex) when (DumpSession.IsUnreadable(ex))
                     {
                         throw new IOException($"Cannot read {seriesCase.StepPaths[current]}: {ex.Message}", ex);
                     }
@@ -666,14 +668,11 @@ internal sealed partial class CliApp
         : options.DacPath is { } dac && !File.Exists(dac) ? Fail(ErrorCode.DacNotFound, $"DAC not found: {dac}", null, json)
         : null;
 
-    private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : IsUnreadableDump(ex);
+    private bool IsOpenFailure(Exception ex) => ex is OperationCanceledException ? _cancellationToken.IsCancellationRequested : DumpSession.IsUnreadable(ex);
 
     private int OpenFailed(FileInfo dump, Exception ex, bool json) => ex is OperationCanceledException
         ? Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete)
         : Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
-
-    private static bool IsUnreadableDump(Exception ex) =>
-        ex is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
 
     private int Fail(ErrorCode code, string message, string? hint, bool json, int exitCode = UsageError)
     {

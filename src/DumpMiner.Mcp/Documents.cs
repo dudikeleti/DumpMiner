@@ -1,0 +1,206 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Modules;
+
+namespace DumpMiner.Mcp;
+
+/// <summary>Result of <c>open_dump</c>: the handle that the other tools take, and what the dump contains.</summary>
+public sealed record OpenedDump
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the open dump, valid until it is closed or the server stops.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// The dump, the runtimes in it and whether they could be opened. Paths are reduced to file names unless the
+    /// server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>close_dump</c>.</summary>
+public sealed record ClosedDump
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The handle, which is no longer valid.</summary>
+    public required string Handle { get; init; }
+}
+
+/// <summary>
+/// Result of <c>analyze_dump</c>: the analysis report without the evidence's content. Verdict, findings, links and
+/// rules are those of <c>dumpminer analyze --json</c> after the server's privacy settings are applied;
+/// <c>get_finding</c> and <c>get_evidence</c> return the evidence.
+/// </summary>
+public sealed record AnalysisOverview
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the analysed dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Whether every selected rule ran to a conclusion.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>One-sentence conclusion built from the findings by fixed templates, never by a model.</summary>
+    public required Verdict Verdict { get; init; }
+
+    /// <summary>Problems and facts the rules found, in the order the rules ran.</summary>
+    public required IReadOnlyList<Finding> Findings { get; init; }
+
+    /// <summary>Cause-and-effect links between findings.</summary>
+    public required IReadOnlyList<CausalLink> Links { get; init; }
+
+    /// <summary>One entry per selected rule, including rules that ruled their problem out.</summary>
+    public required IReadOnlyList<RuleRun> Rules { get; init; }
+
+    /// <summary>The evidence that findings and rules cite, by ID, without its content.</summary>
+    public required IReadOnlyDictionary<string, EvidenceSummary> Evidence { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>What an evidence item is, without its content.</summary>
+public sealed record EvidenceSummary
+{
+    /// <summary>The evidence kind, as in the analysis report, such as <c>thread-group</c>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>One-line description of the evidence.</summary>
+    public required string Title { get; init; }
+}
+
+/// <summary>Result of <c>get_finding</c>: a finding with the rule that reported it and all the evidence it cites.</summary>
+public sealed record FindingDetail
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the analysed dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The finding.</summary>
+    public required Finding Finding { get; init; }
+
+    /// <summary>The outcome of the rule that reported the finding.</summary>
+    public required RuleRun Rule { get; init; }
+
+    /// <summary>The evidence the finding and its message cite, by ID.</summary>
+    public required IReadOnlyDictionary<string, Evidence> Evidence { get; init; }
+
+    /// <summary>Cause-and-effect links from or to the finding.</summary>
+    public required IReadOnlyList<CausalLink> Links { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>get_evidence</c>.</summary>
+public sealed record EvidenceList
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the analysed dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The requested evidence, by ID.</summary>
+    public required IReadOnlyDictionary<string, Evidence> Evidence { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_modules</c>: one page of the dump's PE modules, by address.</summary>
+public sealed record ModuleList
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Where this page is in the whole list.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The modules on this page.</summary>
+    public required IReadOnlyList<DumpModule> Modules { get; init; }
+
+    /// <summary>Names of modules the runtime lists without a PE image in memory, such as those emitted at run time.</summary>
+    public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Where a page of results is in the whole list.</summary>
+public sealed record Page
+{
+    /// <summary>Number of items in the whole list.</summary>
+    public required int Total { get; init; }
+
+    /// <summary>Whether items follow this page.</summary>
+    public required bool Truncated { get; init; }
+
+    /// <summary>Pass as <c>cursor</c> to get the next page; null on the last page.</summary>
+    public string? NextCursor { get; init; }
+}
+
+/// <summary>What a result leaves out, so the caller knows it is not the whole picture.</summary>
+public sealed record Redactions
+{
+    /// <summary>
+    /// Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path
+    /// becomes <c>&lt;path&gt;</c>. The user can start the server with <c>--include-paths</c> to keep them.
+    /// </summary>
+    public required bool Paths { get; init; }
+
+    /// <summary>
+    /// Number of exception messages, including those of failed rules, that were left out. They are text from the
+    /// process's memory; the user can start the server with <c>--include-exception-messages</c> to include them.
+    /// </summary>
+    public required int ExceptionMessages { get; init; }
+
+    /// <summary>Number of stack frames left out by the frame limit of the request.</summary>
+    public required int Frames { get; init; }
+}
+
+/// <summary>A tool call that usually comes next, with its arguments filled in.</summary>
+public sealed record NextCall
+{
+    /// <summary>The tool to call.</summary>
+    public required string Tool { get; init; }
+
+    /// <summary>Its arguments.</summary>
+    public required JsonObject Arguments { get; init; }
+
+    /// <summary>Why it is worth calling.</summary>
+    public required string Reason { get; init; }
+}

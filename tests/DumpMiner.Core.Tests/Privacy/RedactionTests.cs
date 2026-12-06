@@ -1,0 +1,76 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+using DumpMiner.Privacy;
+
+namespace DumpMiner.Tests.Privacy;
+
+public sealed class RedactionTests
+{
+    [Theory]
+    [InlineData(@"Cannot open C:\Users\Jane Doe\x.dmp", "Cannot open <path>")]
+    [InlineData(@"Cannot open \\server\share\x.dmp", "Cannot open <path>")]
+    [InlineData("Cannot open /home/jane/x.dmp: denied", "Cannot open <path> denied")]
+    [InlineData("See https://example.com/a/b for help", "See https://example.com/a/b for help")]
+    [InlineData("read and/or write", "read and/or write")]
+    [InlineData("Shop.Orders+<Run>d__1.MoveNext", "Shop.Orders+<Run>d__1.MoveNext")]
+    [InlineData("Loaded file:///home/jdoe/app/Shop.dll", "Loaded <path>")]
+    [InlineData("Share //server/share/jdoe/x.dmp", "Share <path>")]
+    [InlineData("path:/home/jdoe/x.so", "path:<path>")]
+    [InlineData("Load ~jdoe/app/x.dll now", "Load <path> now")]
+    [InlineData(@"x_C:\Users\jdoe\a", "x_<path>")]
+    [InlineData("Cannot open /home/Jane Doe/app/x.so", "Cannot open <path>")]
+    [InlineData("// not a path", "// not a path")]
+    [InlineData(@"copy C:\Users\jdoe\a.dll to C:\Users\jdoe\b.dll", "copy <path> <path>")]
+    [InlineData(@"start 'C:\Users\jdoe\tools\dumpminer.exe' in 'C:\Users\jdoe\src'", "start '<path>' in '<path>'")]
+    [InlineData(@"Cannot open C:\Users\O'Brien\x.dmp", "Cannot open <path>")]
+    [InlineData(@"Opened \Device\HarddiskVolume3\Users\jdoe\x.dmp", "Opened <path>")]
+    [InlineData(@"Rooted \Users\jdoe\x.dmp here", "Rooted <path> here")]
+    [InlineData(@"An escape \n is not a path", @"An escape \n is not a path")]
+    [InlineData("Loaded FILE:///home/jdoe/app/Shop.dll", "Loaded <path>")]
+    [InlineData(@"PATH=C:\Windows;C:\Users\jdoe\bin", "PATH=<path>")]
+    [InlineData(@"Opened \\?\C:\Users\Jane Doe\x.dmp", "Opened <path>")]
+    [InlineData(@"Opened \\?\UNC\srv\share\Jane Doe\x.dmp", "Opened <path>")]
+    [InlineData(@"Opened \??\UNC\host\share\Jane Doe\x.dmp", "Opened <path>")]
+    [InlineData(@"Opened \Device\HarddiskVolume3\Users\Jane Doe\x.dmp", "Opened <path>")]
+    [InlineData(@"Could not load 'file:///C:\Users\Jane Doe\app\x.dll'.", "Could not load '<path>'.")]
+    public void Absolute_paths_are_replaced(string text, string expected) =>
+        Assert.Equal(expected, Redaction.WithoutPaths(text));
+
+    [Theory]
+    [InlineData(@"C:\Users\jdoe", @"Load C:\Users\jdoe\source\repos\Contoso\x.dll now", "Load <path> now")]
+    [InlineData(@"C:\Users\jdoe", @"Load C:\Users\jdoe.CORP\x.dll", "Load <path>")]
+    [InlineData(@"C:\Users\Jane Doe", @"Load c:\users\jane doe\x.dll", "Load <path>")]
+    [InlineData("/Users/Jane Doe", "Home is /Users/Jane Doe", "Home is <path>")]
+    [InlineData("/Users/Jane Doe", "Open /Users/Jane Doe/src/x.cs and more", "Open <path> and more")]
+    [InlineData("/home/jdoe", "Not /home/jdoex/a", "Not <path>")]
+    public void The_home_directory_is_replaced_with_the_rest_of_its_path(string home, string text, string expected) =>
+        Assert.Equal(expected, Redaction.WithoutPaths(text, Redaction.HomePattern(home)));
+
+    [Theory]
+    [InlineData(@"C:\dumps\x.dmp", true)]
+    [InlineData("/tmp/corpus/x.dmp", true)]
+    [InlineData("Shop.Orders+<Run>d__1.MoveNext", false)]
+    [InlineData("read and/or write", false)]
+    public void Paths_are_detected(string text, bool expected) => Assert.Equal(expected, Redaction.HasPath(text));
+
+    [Theory]
+    [InlineData("System.IO.IOException: Disk full at /data", "System.IO.IOException: (message withheld)")]
+    [InlineData("no type", "(message withheld)")]
+    public void Exception_messages_are_withheld_but_the_type_is_kept(string message, string expected) =>
+        Assert.Equal(expected, Redaction.WithoutExceptionMessage(message));
+
+    [Fact]
+    public void Every_string_value_in_a_json_tree_is_redacted_but_names_are_kept()
+    {
+        JsonNode node = JsonNode.Parse("""{"/home/jdoe/a/b": "/home/jdoe/x.dmp", "list": ["ok", {"inner": "at /usr/lib/x/libcoreclr.so"}], "n": 3}""")!;
+
+        Redaction.RemovePaths(node);
+
+        Assert.Equal("<path>", (string?)node["/home/jdoe/a/b"]);
+        Assert.Equal("ok", (string?)node["list"]![0]);
+        Assert.Equal("at <path>", (string?)node["list"]![1]!["inner"]);
+        Assert.Equal(3, (int)node["n"]!);
+    }
+}

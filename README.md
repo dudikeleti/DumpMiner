@@ -84,6 +84,10 @@ downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access
 `explain` has a language model, local by default, explain the report in plain
 words; every statement must cite the report's evidence, and DumpMiner shows the
 ones it does not support as rejected ([details](docs/ai.md)).
+`mcp` serves the same analysis to AI agents such as Claude Code over the Model
+Context Protocol, with paths and exception messages left out by default
+([details](docs/mcp.md)). [AGENTS.md](AGENTS.md) tells agents how to diagnose a
+dump with DumpMiner and how to work on this repository.
 
 ## Contributing
 

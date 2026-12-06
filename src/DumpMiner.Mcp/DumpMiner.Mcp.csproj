@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>DumpMiner.Mcp</RootNamespace>
+    <Description>Model Context Protocol server that lets AI agents open and analyse .NET memory dumps with DumpMiner.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../../schemas/*/mcp-*.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DumpMiner.Mcp.Tests" />
+  </ItemGroup>
+
+</Project>

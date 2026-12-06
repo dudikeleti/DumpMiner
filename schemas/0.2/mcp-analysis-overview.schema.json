@@ -1,0 +1,599 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-analysis-overview.schema.json",
+  "title": "DumpMiner MCP analyze_dump result",
+  "description": "Result of analyze_dump: the analysis report without the evidence's content. Verdict, findings, links and rules are those of dumpminer analyze --json after the server's privacy settings are applied; get_finding and get_evidence return the evidence.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "Handle of the analysed dump.",
+      "type": "string"
+    },
+    "status": {
+      "description": "Whether every selected rule ran to a conclusion.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "verdict": {
+      "description": "One-sentence conclusion built from the findings by fixed templates, never by a model.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "How firm the conclusion is.",
+          "oneOf": [
+            {
+              "const": "diagnosed",
+              "description": "A cause was found with high confidence."
+            },
+            {
+              "const": "inconclusive",
+              "description": "Findings exist, but none is a cause with high confidence, and the verdict names the best candidate; or there is no finding, but some rules could not rule their problem out because the dump lacks heap data, and the verdict says what is missing."
+            },
+            {
+              "const": "no-findings",
+              "description": "No rule found its problem, and none was inconclusive. This does not mean the process was healthy, only that the problems the rules look for were ruled out or not checked; the text says which."
+            },
+            {
+              "const": "not-analyzed",
+              "description": "The dump could not be analysed; the text says why."
+            }
+          ]
+        },
+        "text": {
+          "description": "The conclusion as one or two sentences.",
+          "type": "string"
+        },
+        "findingIds": {
+          "description": "The findings the verdict is built from, most important first.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "findingIds"
+      ]
+    },
+    "findings": {
+      "description": "Problems and facts the rules found, in the order the rules ran.",
+      "type": "array",
+      "items": {
+        "description": "Something a rule found in the dump.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Identifier within the report: F1, F2, ...",
+            "type": "string"
+          },
+          "ruleId": {
+            "description": "Stable ID of the rule that found it, such as DM0001.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "The kind of problem, in kebab case, such as deadlock. Each rule detects one kind. New kinds are added without a schema change, so treat an unknown value as an opaque name.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The part this finding plays in the story of the failure.",
+            "oneOf": [
+              {
+                "const": "cause",
+                "description": "The root cause."
+              },
+              {
+                "const": "mechanism",
+                "description": "How the cause turned into the failure, such as thread-pool starvation behind a deadlock."
+              },
+              {
+                "const": "symptom",
+                "description": "What was observed, such as requests that time out."
+              },
+              {
+                "const": "contributing",
+                "description": "Made the failure worse or more likely, but did not cause it."
+              },
+              {
+                "const": "separate",
+                "description": "A real problem that is unrelated to the main failure."
+              },
+              {
+                "const": "info",
+                "description": "A fact worth knowing that is not a problem."
+              }
+            ]
+          },
+          "severity": {
+            "description": "How much harm the problem does, independent of how sure the rule is.",
+            "oneOf": [
+              {
+                "const": "info",
+                "description": "Not a problem."
+              },
+              {
+                "const": "low",
+                "description": "Minor or local impact."
+              },
+              {
+                "const": "medium",
+                "description": "Degrades the process, such as slow requests or growing memory."
+              },
+              {
+                "const": "high",
+                "description": "Breaks a significant part of the process, such as a stuck request pipeline."
+              },
+              {
+                "const": "critical",
+                "description": "The process crashed, hangs, or will run out of a resource."
+              }
+            ]
+          },
+          "confidence": {
+            "description": "How strongly the evidence supports the finding.",
+            "oneOf": [
+              {
+                "const": "low",
+                "description": "A heuristic match; other explanations are as likely."
+              },
+              {
+                "const": "medium",
+                "description": "Strong indicators, but at least one alternative explanation is not excluded."
+              },
+              {
+                "const": "high",
+                "description": "The evidence proves the finding, such as a cycle in the lock wait-for graph."
+              }
+            ]
+          },
+          "message": {
+            "description": "The finding as a sentence, rendered from the rule's template.",
+            "type": "object",
+            "properties": {
+              "text": {
+                "description": "The rendered sentence.",
+                "type": "string"
+              },
+              "template": {
+                "description": "The template the text was rendered from, one of the rule's message templates: {0}, {1}, ... stand for the arguments in order, and {{ and }} for literal braces. A viewer finds where each argument sits in the text from it.",
+                "type": "string"
+              },
+              "arguments": {
+                "description": "The values inserted into the template, in argument order.",
+                "type": "array",
+                "items": {
+                  "description": "A value inserted into a message template.",
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "description": "The inserted text.",
+                      "type": "string"
+                    },
+                    "evidenceId": {
+                      "description": "Evidence that shows this value, so a viewer can open it from the sentence; null when there is none.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "evidenceId"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "text",
+              "template",
+              "arguments"
+            ]
+          },
+          "subjects": {
+            "description": "The threads, types, methods and objects the finding is about, in machine-readable form.",
+            "type": "array",
+            "items": {
+              "description": "A machine-readable reference to something a finding is about.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "description": "What kind of thing the subject is.",
+                  "oneOf": [
+                    {
+                      "const": "thread",
+                      "description": "A managed thread."
+                    },
+                    {
+                      "const": "type",
+                      "description": "A type."
+                    },
+                    {
+                      "const": "method",
+                      "description": "A method."
+                    },
+                    {
+                      "const": "object",
+                      "description": "A heap object."
+                    },
+                    {
+                      "const": "field",
+                      "description": "A field, usually a static field that keeps objects alive."
+                    },
+                    {
+                      "const": "module",
+                      "description": "A loaded module."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
+                "id": {
+                  "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ]
+            }
+          },
+          "evidenceIds": {
+            "description": "Evidence that supports the finding.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notChecked": {
+            "description": "Problems the finding could also be that the rule did not check, and why. A UI thread blocked on a task, for example, is also a deadlock when the task needs a callback queued to that thread, which only the heap shows. An empty list means the rule names no such problem; it does not rule any other problem out.",
+            "type": "array",
+            "items": {
+              "description": "A problem a finding could also be, which its rule did not check.",
+              "type": "object",
+              "properties": {
+                "problem": {
+                  "description": "The problem, named as a finding's own problem is, such as deadlock.",
+                  "type": "string"
+                },
+                "reasonCode": {
+                  "description": "Why the rule did not check it.",
+                  "oneOf": [
+                    {
+                      "const": "heap-not-in-dump",
+                      "description": "The dump does not hold the whole managed heap, or was written during a garbage collection. Same as a rule's heap-not-in-dump: a new dump that includes the heap can decide."
+                    },
+                    {
+                      "const": "synchronization-context-not-found",
+                      "description": "The thread's Thread object, which holds its synchronization context, was not found, or its fields are not the ones DumpMiner reads or cannot be read."
+                    },
+                    {
+                      "const": "no-synchronization-context",
+                      "description": "The thread has no synchronization context, so there is no queue to read. A continuation queued through a context the thread had before, such as one an await captured before the code removed it, is not seen."
+                    },
+                    {
+                      "const": "waiter-not-on-stack",
+                      "description": "The thread's stack does not show the task it waits for together with the waiter that Task.Wait or Task.WaitAll registers on it, as while Task.Wait still spins before it registers the waiter. A dump taken a moment later can decide."
+                    },
+                    {
+                      "const": "unsupported-synchronization-context",
+                      "description": "DumpMiner does not read the queue of the thread's kind of synchronization context."
+                    },
+                    {
+                      "const": "search-limit",
+                      "description": "What the check must read is larger than DumpMiner reads."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                }
+              },
+              "required": [
+                "problem",
+                "reasonCode"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "ruleId",
+          "problem",
+          "role",
+          "severity",
+          "confidence",
+          "message",
+          "subjects",
+          "evidenceIds",
+          "notChecked"
+        ]
+      }
+    },
+    "links": {
+      "description": "Cause-and-effect links between findings.",
+      "type": "array",
+      "items": {
+        "description": "A cause-and-effect link between two findings.",
+        "type": "object",
+        "properties": {
+          "from": {
+            "description": "ID of the finding the link starts at.",
+            "type": "string"
+          },
+          "to": {
+            "description": "ID of the finding the link points to.",
+            "type": "string"
+          },
+          "relation": {
+            "description": "How the first finding affects the second.",
+            "oneOf": [
+              {
+                "const": "causes",
+                "description": "The first finding causes the second."
+              },
+              {
+                "const": "contributes-to",
+                "description": "The first finding makes the second worse or more likely."
+              }
+            ],
+            "x-dumpminer-open": true
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "relation"
+        ]
+      }
+    },
+    "rules": {
+      "description": "One entry per selected rule, including rules that ruled their problem out.",
+      "type": "array",
+      "items": {
+        "description": "What one rule concluded about a dump.",
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "description": "Stable rule ID, such as DM0001.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Short name of the rule.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "The kind of problem the rule detects, in kebab case.",
+            "type": "string"
+          },
+          "cost": {
+            "description": "How much of the dump the rule has to read.",
+            "oneOf": [
+              {
+                "const": "stacks",
+                "description": "Reads runtime state and thread stacks; seconds even on large dumps."
+              },
+              {
+                "const": "heap",
+                "description": "Walks the managed heap; grows with the number of objects."
+              }
+            ]
+          },
+          "helpUri": {
+            "description": "Documentation of the rule: what it detects, its evidence, and how to fix the problem.",
+            "type": "string",
+            "format": "uri"
+          },
+          "outcome": {
+            "description": "What the rule concluded.",
+            "oneOf": [
+              {
+                "const": "found",
+                "description": "The rule found its problem and reported findings."
+              },
+              {
+                "const": "ruled-out",
+                "description": "The rule looked for its problem and showed that it is not present."
+              },
+              {
+                "const": "not-applicable",
+                "description": "The problem cannot occur in this dump, for example because a feature it needs is not in use."
+              },
+              {
+                "const": "inconclusive",
+                "description": "The rule found nothing, but the dump does not hold all the data it reads, so its problem is neither confirmed nor ruled out. ReasonCode says what is missing."
+              },
+              {
+                "const": "failed",
+                "description": "The rule threw an error; its problem is neither confirmed nor ruled out."
+              },
+              {
+                "const": "skipped",
+                "description": "The rule was not run: its cost is above the limit the caller set, or no runtime could be opened."
+              },
+              {
+                "const": "cancelled",
+                "description": "The analysis was cancelled before the rule finished."
+              }
+            ]
+          },
+          "message": {
+            "description": "Why the problem was ruled out, why the rule does not apply or could not decide, or why it failed, was skipped or was cancelled. When the rule found its problem: what findings of earlier rules already report of it, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasonCode": {
+            "description": "Why the rule was skipped or could not decide, for programs; null for the other outcomes.",
+            "oneOf": [
+              {
+                "const": "cost-limit",
+                "description": "The rule's cost is above the limit the caller set."
+              },
+              {
+                "const": "no-runtime",
+                "description": "No .NET runtime in the dump could be opened."
+              },
+              {
+                "const": "heap-not-in-dump",
+                "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+              },
+              {
+                "const": "heap-contents-partial",
+                "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+              },
+              {
+                "const": "memory-map-not-in-dump",
+                "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+              },
+              {
+                "const": "memory-not-in-dump",
+                "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "findingIds": {
+            "description": "Findings that report the rule's problem: the ones it reported, then findings of rules that ran earlier that already report part of what it found, which it does not report again.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidenceIds": {
+            "description": "Evidence for the outcome, such as what a rule examined before it ruled its problem out.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subjects": {
+            "description": "What the rule examined, when it ruled its problem out.",
+            "type": "array",
+            "items": {
+              "description": "A machine-readable reference to something a finding is about.",
+              "$ref": "#/properties/findings/items/properties/subjects/items"
+            }
+          }
+        },
+        "required": [
+          "ruleId",
+          "title",
+          "problem",
+          "cost",
+          "helpUri",
+          "outcome",
+          "message",
+          "reasonCode",
+          "findingIds",
+          "evidenceIds",
+          "subjects"
+        ]
+      }
+    },
+    "evidence": {
+      "description": "The evidence that findings and rules cite, by ID, without its content.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "What an evidence item is, without its content.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "The evidence kind, as in the analysis report, such as thread-group.",
+            "type": "string"
+          },
+          "title": {
+            "description": "One-line description of the evidence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ]
+      }
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "status",
+    "verdict",
+    "findings",
+    "links",
+    "rules",
+    "evidence",
+    "redactions",
+    "next"
+  ]
+}

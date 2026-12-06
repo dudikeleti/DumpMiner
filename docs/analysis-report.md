@@ -1,7 +1,7 @@
 # The analysis report
 
 Every DumpMiner front end reads the same report: the command-line tool's JSON
-output, the in-process .NET API, and later the MCP server and the desktop app.
+output, the in-process .NET API, the MCP server, and later the desktop app.
 It is a public contract, published as a JSON Schema in
 [`schemas/0.2/analysis-report.schema.json`](../schemas/0.2/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
@@ -223,7 +223,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 ## Other JSON documents
 
-Seven other documents share the report's `schemaVersion` and conventions:
+Other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
   ([`rule-catalog.schema.json`](../schemas/0.2/rule-catalog.schema.json));
@@ -242,7 +242,9 @@ Seven other documents share the report's `schemaVersion` and conventions:
   [Memory composition](memory.md));
 - the diff report, written by `dumpminer diff --json`
   ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json), described in
-  [Comparing dumps](diff.md#the-report)).
+  [Comparing dumps](diff.md#the-report));
+- the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
+  in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
 `dumpminer schema <name>` writes the schema of any of these documents for the
 installed version. In .NET, `PublishedSchema` opens them.
@@ -280,7 +282,10 @@ installed version. In .NET, `PublishedSchema` opens them.
 - `reasonCode` can be `memory-map-not-in-dump` or `memory-not-in-dump`, for a
   rule that reads the process's memory as a whole (DM0200), and the memory
   report joins the documents that share the version.
-- New document: the diff report of `dumpminer diff`.
+- The error report's `code` can be `unknown-handle`, `unknown-item` or
+  `engine-crashed`, which only the MCP server returns.
+- New documents: the diff report of `dumpminer diff`, and the results of the MCP
+  server's tools, `mcp-*.schema.json`.
 
 ### 0.1
 
