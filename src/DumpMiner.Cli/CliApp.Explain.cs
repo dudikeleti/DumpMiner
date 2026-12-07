@@ -16,7 +16,7 @@ namespace DumpMiner.Cli;
 /// <summary>The <c>explain</c> command: a language model explains a report, and every statement is checked against its evidence.</summary>
 internal sealed partial class CliApp
 {
-    private FormattedCommand CreateExplain(Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
+    private FormattedCommand CreateExplain(Option[] dumpOptions, Option<int> timeLimitOption, Func<ParseResult, DumpOpenOptions> openOptions)
     {
         var input = new Argument<FileInfo>("input") { Description = "A dump, or an analysis report written by dumpminer analyze --json." };
         var question = new Option<string?>("--question", "-q") { Description = "What to ask about the report. Default: explain the verdict and each finding." };
@@ -72,6 +72,7 @@ internal sealed partial class CliApp
             json,
             output,
         };
+        command.Options.Add(timeLimitOption);
         foreach (Option option in dumpOptions)
         {
             command.Options.Add(option);
@@ -90,7 +91,7 @@ internal sealed partial class CliApp
             parse.GetValue(dryRun),
             parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
             parse.GetValue(output),
-            openOptions(parse)));
+            new AnalysisOptions { Dump = openOptions(parse), TimeLimit = TimeLimit(parse.GetValue(timeLimitOption)) }));
         return new FormattedCommand(command, json, format);
     }
 
@@ -101,14 +102,14 @@ internal sealed partial class CliApp
         bool dryRun,
         bool json,
         FileInfo? output,
-        DumpOpenOptions openOptions)
+        AnalysisOptions analysis)
     {
         if (!input.Exists)
         {
             return Fail(ErrorCode.DumpNotFound, $"Not found: {input.FullName}", null, json);
         }
 
-        if (output is not null && IsInput(output, input, openOptions))
+        if (output is not null && IsInput(output, input, analysis.Dump))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input.", "Choose another --output file.", json);
         }
@@ -142,11 +143,11 @@ internal sealed partial class CliApp
                 return failed;
             }
         }
-        else if (CheckInputs(input, openOptions, json) is { } inputError)
+        else if (CheckInputs(input, analysis.Dump, json) is { } inputError)
         {
             return inputError;
         }
-        else if (!TryAnalyze(input, new AnalysisOptions { Dump = openOptions }, json, out report, out failed))
+        else if (!TryAnalyze(input, analysis, json, out report, out failed))
         {
             return failed;
         }

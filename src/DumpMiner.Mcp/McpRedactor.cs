@@ -45,7 +45,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public RuleRun Rule(RuleRun run)
     {
-        if (run.Outcome != RuleOutcome.Failed || includeExceptionMessages || run.Message is not { } message)
+        // The message of a rule that failed because the engine crashed is DumpMiner's own text.
+        if (run.Outcome != RuleOutcome.Failed || run.ReasonCode is OutcomeReason.EngineCrashed || includeExceptionMessages || run.Message is not { } message)
         {
             return run;
         }

@@ -317,7 +317,7 @@
             },
             {
               "const": "failed",
-              "description": "The rule threw an error; its problem is neither confirmed nor ruled out."
+              "description": "The rule threw an error, or the engine process that ran it crashed (EngineCrashed); its problem is neither confirmed nor ruled out."
             },
             {
               "const": "skipped",
@@ -325,7 +325,7 @@
             },
             {
               "const": "cancelled",
-              "description": "The analysis was cancelled before the rule finished."
+              "description": "The analysis was cancelled, ran past its time limit (TimeLimit), or lost its engine process (EngineCrashed) before the rule finished."
             }
           ]
         },
@@ -337,7 +337,7 @@
           ]
         },
         "reasonCode": {
-          "description": "Why the rule was skipped or could not decide, for programs; null for the other outcomes.",
+          "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit or an engine crash. A cancellation the caller asked for has none.",
           "oneOf": [
             {
               "const": "cost-limit",
@@ -362,6 +362,14 @@
             {
               "const": "memory-not-in-dump",
               "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+            },
+            {
+              "const": "time-limit",
+              "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
+            },
+            {
+              "const": "engine-crashed",
+              "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
             },
             {
               "type": "null"

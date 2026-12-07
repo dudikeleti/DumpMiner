@@ -11,6 +11,7 @@ using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Engine;
 using DumpMiner.Evaluation;
 using DumpMiner.Mcp;
 using DumpMiner.Modules;
@@ -126,6 +127,7 @@ internal sealed partial class CliApp
         };
         maxCostOption.AcceptOnlyFromAmong("stacks", "heap");
         var analyzeJsonOption = new Option<bool>("--json") { Description = "Same as --format json." };
+        Option<int> timeLimitOption = CreateTimeLimitOption("the analysis");
         var analyze = new Command("analyze", "Analyse a dump: find problems, show the evidence, and say what was ruled out.")
         {
             dumpArgument,
@@ -134,6 +136,7 @@ internal sealed partial class CliApp
             outputOption,
             ruleOption,
             maxCostOption,
+            timeLimitOption,
             dacOption,
             noVerifyOption,
             symbolServerOption,
@@ -144,9 +147,7 @@ internal sealed partial class CliApp
             parse.GetRequiredValue(dumpArgument),
             parse.GetValue(analyzeJsonOption) ? JsonFormat : parse.GetRequiredValue(formatOption),
             parse.GetValue(outputOption),
-            RuleIds(parse),
-            MaxCost(parse),
-            OpenOptions(parse)));
+            Options(OpenOptions(parse), RuleIds(parse), MaxCost(parse), TimeLimit(parse.GetValue(timeLimitOption)))));
 
         var corpusArgument = new Argument<DirectoryInfo>("corpus") { Description = "Folder of a labelled dump corpus, such as the corpus generator writes." };
         var evalFormatOption = new Option<string>("--format")
@@ -160,6 +161,7 @@ internal sealed partial class CliApp
         {
             Description = "Also write the report as Markdown to this file, for example for a CI job summary.",
         };
+        Option<int> evalTimeLimitOption = CreateTimeLimitOption("the analysis of each dump");
         var eval = new Command("eval", "Measure the precision and recall of the rules on a labelled dump corpus, per rule, OS and runtime.")
         {
             corpusArgument,
@@ -169,6 +171,7 @@ internal sealed partial class CliApp
             markdownOutputOption,
             ruleOption,
             maxCostOption,
+            evalTimeLimitOption,
             noVerifyOption,
             symbolServerOption,
             symbolCacheOption,
@@ -179,9 +182,7 @@ internal sealed partial class CliApp
             parse.GetValue(evalJsonOption) ? JsonFormat : parse.GetRequiredValue(evalFormatOption),
             parse.GetValue(outputOption),
             parse.GetValue(markdownOutputOption),
-            RuleIds(parse),
-            MaxCost(parse),
-            OpenOptions(parse)));
+            Options(OpenOptions(parse), RuleIds(parse), MaxCost(parse), TimeLimit(parse.GetValue(evalTimeLimitOption)))));
 
         var extractOption = new Option<DirectoryInfo?>("--extract") { Description = "Write the modules as files into this new or empty folder." };
         var nameOption = new Option<string[]>("--name") { Description = "Only modules whose file name contains this text; repeat the option for several." };
@@ -229,7 +230,7 @@ internal sealed partial class CliApp
         }
 
         Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
-        FormattedCommand explain = CreateExplain(dumpOptions, OpenOptions);
+        FormattedCommand explain = CreateExplain(dumpOptions, timeLimitOption, OpenOptions);
         FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
         FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
         FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
@@ -308,25 +309,25 @@ internal sealed partial class CliApp
         return summary.Runtimes.Any(r => r.Error is not null) ? Incomplete : Success;
     }
 
-    private int Analyze(FileInfo dump, string format, FileInfo? output, string[] ruleIds, RuleCost maxCost, DumpOpenOptions options)
+    private int Analyze(FileInfo dump, string format, FileInfo? output, AnalysisOptions analysis)
     {
         bool json = format is JsonFormat or Sarif;
-        if (CheckRules(ruleIds, json) is { } unknown)
+        if (CheckRules(analysis.RuleIds, json) is { } unknown)
         {
             return unknown;
         }
 
-        if (CheckInputs(dump, options, json) is { } failed)
+        if (CheckInputs(dump, analysis.Dump, json) is { } failed)
         {
             return failed;
         }
 
-        if (output is not null && IsInput(output, dump, options))
+        if (output is not null && IsInput(output, dump, analysis.Dump))
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to overwrite {output.FullName}: it is an input of the analysis.", "Choose another --output file.", json);
         }
 
-        if (!TryAnalyze(dump, Options(options, ruleIds, maxCost), json, out AnalysisReport? report, out int notAnalyzed))
+        if (!TryAnalyze(dump, analysis, json, out AnalysisReport? report, out int notAnalyzed))
         {
             return notAnalyzed;
         }
@@ -359,34 +360,23 @@ internal sealed partial class CliApp
         exitCode = Success;
         try
         {
-            report = RunAnalysis(dump.FullName, analysis, string.Empty, _cancellationToken);
+            report = RunAnalysis(dump.FullName, analysis, _cancellationToken);
             return true;
         }
-        catch (Exception ex) when (IsOpenFailure(ex))
+        catch (EngineException ex)
         {
+            // A crash or a time limit during the analysis ends with a partial report instead; this is the engine failing
+            // to start, to open the dump, or to accept the analysis.
             report = null;
-            exitCode = OpenFailed(dump, ex, json);
+            exitCode = Fail(ex.Error.Code, ex.Error.Message, ex.Error.Hint, json, ExitCodeOf(ex.Error));
             return false;
         }
-    }
-
-    private AnalysisReport RunAnalysis(string dump, AnalysisOptions options, string context, CancellationToken cancellationToken)
-    {
-        AnalysisReport? report = null;
-        foreach (AnalysisUpdate update in _runner.Run(dump, options, cancellationToken))
+        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
-            switch (update.Value)
-            {
-                case RuleCompleted { Error: { } error } completed:
-                    _error.WriteLine($"{context}Rule {completed.Run.RuleId} failed: {error}");
-                    break;
-                case AnalysisCompleted completed:
-                    report = completed.Report;
-                    break;
-            }
+            report = null;
+            exitCode = Fail(ErrorCode.Cancelled, "Cancelled while the dump was being opened.", null, json, Incomplete);
+            return false;
         }
-
-        return report ?? throw new InvalidOperationException("The analysis ended without a report.");
     }
 
     private int Modules(FileInfo dump, DumpOpenOptions options, DirectoryInfo? extractTo, string[] names, bool json)
@@ -464,10 +454,10 @@ internal sealed partial class CliApp
         }
     }
 
-    private int Eval(DirectoryInfo corpus, string format, FileInfo? output, FileInfo? markdownOutput, string[] ruleIds, RuleCost maxCost, DumpOpenOptions options)
+    private int Eval(DirectoryInfo corpus, string format, FileInfo? output, FileInfo? markdownOutput, AnalysisOptions analysis)
     {
         bool json = format == JsonFormat;
-        if (CheckRules(ruleIds, json) is { } unknown)
+        if (CheckRules(analysis.RuleIds, json) is { } unknown)
         {
             return unknown;
         }
@@ -495,7 +485,7 @@ internal sealed partial class CliApp
         }
 
         // A diff walks the heap, so series are left out when only rules that read stacks may run.
-        IReadOnlyList<SeriesCase> series = maxCost == RuleCost.Heap ? allSeries : [];
+        IReadOnlyList<SeriesCase> series = analysis.MaxCost == RuleCost.Heap ? allSeries : [];
         if (cases.Count == 0 && series.Count == 0)
         {
             return Fail(ErrorCode.InvalidArguments, "The corpus holds only series, and comparing them walks the heap, which --max-cost stacks rules out.", "Run without --max-cost stacks.", json);
@@ -522,10 +512,10 @@ internal sealed partial class CliApp
             }
         }
 
-        AnalysisOptions analysis = Options(options, ruleIds, maxCost);
         int analysed = 0;
         int total = cases.Count + series.Count;
         EvaluationReport report;
+        var engines = new AnalysisEngines(EngineLaunch, TextWriter.Synchronized(_error));
         try
         {
             report = Evaluator.Evaluate(
@@ -533,7 +523,8 @@ internal sealed partial class CliApp
                 (corpusCase, cancellationToken) =>
                 {
                     _error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{++analysed}/{total}] {corpusCase.Labels.Case}"));
-                    return RunAnalysis(corpusCase.DumpPath, analysis, $"{corpusCase.Labels.Case}: ", cancellationToken);
+                    engines.Context = $"{corpusCase.Labels.Case}: ";
+                    return RunAnalysis(corpusCase.DumpPath, analysis, engines, cancellationToken);
                 },
                 series,
                 (seriesCase, cancellationToken) =>
@@ -542,7 +533,7 @@ internal sealed partial class CliApp
                     int current = 0;
                     try
                     {
-                        return DumpDiff.Compare(seriesCase.StepPaths, new DiffOptions { Dump = options, Top = 0 }, index => current = index, cancellationToken);
+                        return DumpDiff.Compare(seriesCase.StepPaths, new DiffOptions { Dump = analysis.Dump, Top = 0 }, index => current = index, cancellationToken);
                     }
                     catch (Exception ex) when (DumpSession.IsUnreadable(ex))
                     {
@@ -555,6 +546,10 @@ internal sealed partial class CliApp
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
             return Fail(ErrorCode.Cancelled, "Cancelled before every case was analysed.", null, json, Incomplete);
+        }
+        finally
+        {
+            engines.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
         // The Markdown file first: if it fails, standard output gets only the error.
@@ -646,10 +641,10 @@ internal sealed partial class CliApp
         return Success;
     }
 
-    private int? CheckRules(string[] ruleIds, bool json)
+    private int? CheckRules(IEnumerable<string>? ruleIds, bool json)
     {
         HashSet<string> known = [.. _runner.Rules.Select(r => r.Id)];
-        string[] unknown = [.. ruleIds.Where(id => !known.Contains(id)).Distinct(StringComparer.Ordinal)];
+        string[] unknown = [.. (ruleIds ?? []).Where(id => !known.Contains(id)).Distinct(StringComparer.Ordinal)];
         return unknown switch
         {
             [] => null,
@@ -658,9 +653,10 @@ internal sealed partial class CliApp
         };
     }
 
-    private static AnalysisOptions Options(DumpOpenOptions dump, string[] ruleIds, RuleCost maxCost) => new()
+    private static AnalysisOptions Options(DumpOpenOptions dump, string[] ruleIds, RuleCost maxCost, TimeSpan? timeLimit) => new()
     {
         Dump = dump,
+        TimeLimit = timeLimit,
         RuleIds = ruleIds.Length == 0 ? null : ruleIds.ToHashSet(StringComparer.Ordinal),
         MaxCost = maxCost,
     };

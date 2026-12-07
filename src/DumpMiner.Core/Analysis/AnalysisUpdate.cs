@@ -18,6 +18,12 @@ public sealed record DumpOpened(DumpSummary Dump);
 /// <param name="Evidence">Evidence it added, keyed by ID; evidence that an earlier rule added keeps its earlier ID.</param>
 public sealed record RuleCompleted(RuleRun Run, IReadOnlyList<Finding> Findings, IReadOnlyDictionary<string, Evidence> Evidence)
 {
+    /// <summary>The causal links the rule reported.</summary>
+    public IReadOnlyList<CausalLink> Links { get; init; } = [];
+
+    /// <summary>How long the rule ran, in milliseconds; null when it did not run.</summary>
+    public double? Ms { get; init; }
+
     /// <summary>The exception the rule threw, with its stack trace, when it failed; the report keeps only its message.</summary>
     public Exception? Error { get; init; }
 }

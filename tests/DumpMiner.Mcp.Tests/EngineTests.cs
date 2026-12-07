@@ -18,7 +18,7 @@ public sealed class EngineTests
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
 
-        EngineInfo info = await engine.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation);
+        EngineInfo info = await engine.RequestAsync(EngineProtocol.Initialize, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.EngineInfo, null, Cancellation);
 
         Assert.Equal(EngineInfo.Current, info with { Methods = EngineInfo.Current.Methods });
         Assert.Equal(EngineProtocol.Methods, info.Methods);
@@ -43,7 +43,37 @@ public sealed class EngineTests
         var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest(), EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation));
         Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code);
 
-        await engine.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation);
+        await engine.RequestAsync(EngineProtocol.Initialize, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.EngineInfo, null, Cancellation);
+    }
+
+    [Fact]
+    public async Task Closing_its_dump_lets_an_engine_open_another()
+    {
+        string[] dumps = [.. CorpusToolTests.CorpusDumps().Take(2)];
+        Assert.SkipWhen(dumps.Length < 2, $"Set {CorpusToolTests.CorpusVariable} to a folder created by 'DumpMiner.Corpus generate'.");
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dumps[0]);
+
+        var refused = await Assert.ThrowsAsync<EngineException>(() => Open(engine, dumps[1]));
+        await Close(engine);
+        DumpInfo second = await Open(engine, dumps[1]);
+        AnalysisReport report = await engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest { Rules = ["DM0001"] }, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation);
+
+        Assert.Equal(ErrorCode.InvalidArguments, refused.Error.Code);
+        Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
+        Assert.Equal(Path.GetFullPath(dumps[1]), report.Dump.Path);
+    }
+
+    [Fact]
+    public async Task Closing_with_no_dump_open_does_nothing()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        await Close(engine);
+        await Close(engine);
+        var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest(), EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation));
+
+        Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code);
     }
 
     [Fact]
@@ -51,7 +81,7 @@ public sealed class EngineTests
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
 
-        var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync("format-disk", new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, Cancellation));
+        var error = await Assert.ThrowsAsync<EngineException>(() => engine.RequestAsync("format-disk", new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.EngineInfo, null, Cancellation));
 
         Assert.Contains("format-disk", error.Message, StringComparison.Ordinal);
     }
@@ -128,6 +158,9 @@ public sealed class EngineTests
         Assert.Equal(2, answers[1].GetProperty("id").GetInt32());
         Assert.Equal("cancelled", answers[1].GetProperty("error").GetProperty("data").GetProperty("code").GetString());
     }
+
+    private static Task<Empty> Close(EngineClient engine) =>
+        engine.RequestAsync(EngineProtocol.Close, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.Empty, null, Cancellation);
 
     private static Task<DumpInfo> Open(EngineClient engine, string path) =>
         engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);

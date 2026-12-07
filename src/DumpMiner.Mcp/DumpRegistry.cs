@@ -64,13 +64,14 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
 
     /// <summary>
     /// Runs <paramref name="action"/> with the engine of <paramref name="handle"/>, after the requests already
-    /// running on it, and starts the engine again first if it crashed. The action's token is
-    /// <paramref name="cancellationToken"/> limited to <see cref="McpServerSettings.CallTimeLimit"/>.
+    /// running on it, and starts the engine again first if it crashed. The action gets
+    /// <paramref name="cancellationToken"/> limited to <see cref="McpServerSettings.CallTimeLimit"/>, and the part of the
+    /// limit that is left when it starts.
     /// </summary>
     /// <exception cref="EngineException">
     /// The handle is unknown or was closed, the engine could not start again, the action failed, or it ran out of time.
     /// </exception>
-    public async Task<T> UseAsync<T>(string handle, Func<OpenDump, EngineClient, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
+    public async Task<T> UseAsync<T>(string handle, Func<OpenDump, EngineClient, CallBudget, Task<T>> action, CancellationToken cancellationToken)
     {
         OpenDump dump = Find(handle);
         await dump.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -82,12 +83,16 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
             }
 
             dump.Touch(Tick());
+            long started = TimeProvider.System.GetTimestamp();
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(settings.CallTimeLimit);
             try
             {
                 EngineClient engine = dump.Engine is { HasEnded: false } running ? running : await RestartAsync(dump, limit.Token).ConfigureAwait(false);
-                return await action(dump, engine, limit.Token).ConfigureAwait(false);
+                T result = await action(dump, engine, new CallBudget(settings.CallTimeLimit - TimeProvider.System.GetElapsedTime(started), limit.Token)).ConfigureAwait(false);
+
+                // Closing ends the engine, and an analysis then reports its rules as stopped instead of failing.
+                return dump.IsClosed ? throw UnknownHandle(handle, closedWhileRunning: true) : result;
             }
             catch (EngineException) when (dump.IsClosed)
             {
@@ -300,7 +305,7 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         settings.Log($"Stopped {what} after the call time limit of {seconds} s: {ex.Message}");
         return new EngineException(new ErrorDetail
         {
-            Code = ex is EngineCrashedException ? ErrorCode.EngineCrashed : ErrorCode.Cancelled,
+            Code = ErrorCode.TimeLimit,
             Message = ex is EngineCrashedException
                 ? $"The dump's engine was ended because {what} ran longer than the server's limit of {seconds} seconds and did not stop when cancelled."
                 : $"{char.ToUpperInvariant(what[0])}{what[1..]} was cancelled because it ran longer than the server's limit of {seconds} seconds.",
@@ -418,3 +423,6 @@ internal sealed class OpenDump(string handle, string path, OpenRequest request, 
         }
     }
 }
+
+/// <summary>What a request on an open dump may spend: <see cref="Token"/> ends at the call time limit, and <see cref="Remaining"/> is the time left when the request started.</summary>
+internal readonly record struct CallBudget(TimeSpan Remaining, CancellationToken Token);

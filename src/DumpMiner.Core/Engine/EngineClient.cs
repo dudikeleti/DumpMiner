@@ -47,7 +47,7 @@ public sealed class EngineCrashedException : EngineException
         {
             Code = ErrorCode.EngineCrashed,
             Message = string.Create(CultureInfo.InvariantCulture, $"The analysis engine for this dump stopped (exit code {exitCode}) during {method}."),
-            Hint = "The runtime's DAC may have crashed on this dump, or the engine was stopped because it did not end a cancelled request. Other requests may still work.",
+            Hint = "The runtime's DAC may have crashed on this dump, or the engine was stopped because it did not end a cancelled request.",
         })
     {
         ExitCode = exitCode;
@@ -146,14 +146,15 @@ public sealed class EngineClient : IAsyncDisposable
         var client = new EngineClient(process, log, launch.CancelGracePeriod);
         try
         {
-            EngineInfo info = await client.RequestAsync(EngineProtocol.Initialize, new EmptyRequest(), EngineJsonContext.Default.EmptyRequest, EngineJsonContext.Default.EngineInfo, null, cancellationToken).ConfigureAwait(false);
-            if (info.ProtocolVersion != EngineProtocol.Version)
+            EngineInfo info = await client.RequestAsync(EngineProtocol.Initialize, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.EngineInfo, null, cancellationToken).ConfigureAwait(false);
+            // Hosts and engines exchange documents of one build, such as analysis progress, that have no published schema.
+            if (info.ProtocolVersion != EngineProtocol.Version || info.EngineVersion != ToolInfo.Current.Version)
             {
                 throw new EngineException(new ErrorDetail
                 {
                     Code = ErrorCode.InternalError,
-                    Message = $"The analysis engine speaks protocol version {info.ProtocolVersion}, not {EngineProtocol.Version}.",
-                    Hint = "Use an engine from the same DumpMiner version.",
+                    Message = $"The analysis engine is DumpMiner {info.EngineVersion} with protocol version {info.ProtocolVersion}, not {ToolInfo.Current.Version} with {EngineProtocol.Version}.",
+                    Hint = "Use the engine of the same DumpMiner build.",
                 });
             }
 

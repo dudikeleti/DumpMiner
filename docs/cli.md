@@ -34,6 +34,7 @@ problems it ruled out.
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be the dump or the DAC. |
 | `--rule <id>` | Run only this rule. Repeat the option to run several: `--rule DM0001 --rule DM0002`. Default: all rules. |
 | `--max-cost stacks\|heap` | `stacks` runs only the rules that read thread stacks, which is fast on any dump; `heap` (default) also runs the rules that walk the heap. |
+| `--time-limit <seconds>` | The most time the analysis may take, opening the dump included. Default: 1800 (30 minutes); `0` for no limit. See [Damaged dumps](#damaged-dumps). |
 | `--dac <file>` | The DAC library to use instead of searching for one. |
 | `--no-verify-dac-signature` | Do not check the DAC signature on Windows. Use it only for dumps from a trusted source. |
 | `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
@@ -43,17 +44,38 @@ SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
 not-applicable and inconclusive rules are `pass`, `notApplicable` and `open`
 results; and rules that failed, were skipped or were cancelled are tool
 notifications. The role, confidence, subjects and `notChecked` of a finding
-are in its `properties`, and so is the `reasonCode` of a rule that was skipped
-or inconclusive.
+are in its `properties`, and so is the `reasonCode` of a rule that has one.
 
 Ctrl+C cancels the analysis. The report is still written: the rules that did not
 finish are marked `cancelled`, and the exit code is 1. If the dump is still being
 opened, there is no report yet, and the command ends with the error `cancelled`.
 A second Ctrl+C ends the process at once.
 
-A badly damaged dump can crash the process inside the .NET runtime's data access
-library (DAC), which DumpMiner cannot catch. The exit code is then the operating
-system's code for a crash, and nothing is written to standard output.
+#### Damaged dumps
+
+The .NET runtime's data access library (DAC), which reads the dump, can crash or
+loop forever on a damaged dump, and neither can be caught or cancelled inside
+the process that calls it. So `analyze`, `explain` and `eval` run each analysis
+in a separate engine process (`dumpminer engine`, see
+[The engine protocol](engine.md)), and an analysis never crashes or hangs the
+command. `info`, `modules`, `diff`, `retained`, `whatif`, `memory` and the series
+cases of `eval`, which compare dumps, still read dumps in their own process and
+have no time limit.
+
+- When the analysis runs past `--time-limit`, the rule that is running is asked
+  to stop. A rule stuck in the DAC does not stop, so 5 seconds later DumpMiner
+  cancels the request, and 10 seconds after that it ends the engine process. The
+  report keeps every rule that finished. The rule that was running and the rules
+  after it are `cancelled` with `reasonCode` `time-limit`.
+- When the engine process crashes, the report keeps every rule that finished.
+  The rule that was running is `failed` and the rules after it are `cancelled`,
+  all with `reasonCode` `engine-crashed`.
+
+In both cases the report's status is `partial`, its verdict is never
+`no-findings`, and the exit code is 1. If opening the dump runs past the limit,
+there is no report, and the command ends with the error `time-limit` (exit code
+1); if the engine crashes while it opens the dump, the error is `engine-crashed`
+(exit code 2).
 
 Reports contain absolute paths on the machine that ran the analysis (the dump,
 the runtime module, the DAC), which can include a user name. Review a report
@@ -87,8 +109,8 @@ Asks a language model, on this machine by default, to explain a dump's analysis
 or a report written by `analyze --json`. Every statement must cite the report's
 evidence; statements the evidence does not support are shown as rejected.
 Exception messages and file paths are not sent unless asked for, and
-`--dry-run` shows exactly what would be. A dump is opened with the same DAC and
-symbol options as `analyze`. [Explanations by a language model](ai.md) describes
+`--dry-run` shows exactly what would be. A dump is opened and analysed with the
+same DAC, symbol and `--time-limit` options as `analyze`. [Explanations by a language model](ai.md) describes
 the options, the providers, what is sent and how statements are checked.
 
 ### `info <dump>`
@@ -231,6 +253,7 @@ truth that DumpMiner finds today.
 | `--markdown-output <file>` | Also write the Markdown report to a file, for example for a CI job summary. |
 | `--rule <id>` | Run only this rule; repeat the option to run several. The other rules count as not applicable. |
 | `--max-cost stacks\|heap` | As for `analyze`. |
+| `--time-limit <seconds>` | As for `analyze`, for each case's analysis. A case cut short by the limit or by a crash is analysed partially. The cases share one engine process, and the next case gets a new one after an engine crashed or was ended. |
 | `--no-verify-dac-signature` | As for `analyze`. |
 
 Output files cannot be in a case or series folder, which holds only the inputs.
@@ -273,7 +296,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -312,7 +335,9 @@ program that expects JSON always gets it:
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained` or `whatif` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |
 | `cancelled` | The command was cancelled before it had a result. Exit code 1. |
+| `time-limit` | Opening the dump took longer than `--time-limit`. Exit code 1. |
+| `engine-crashed` | The engine process crashed while it opened the dump, usually because the DAC crashed on a damaged dump. Exit code 2. |
 | `internal-error` | DumpMiner failed unexpectedly. Exit code 3. |
-| `unknown-handle`, `unknown-item`, `engine-crashed` | Only in the results of the MCP server; see [Serving AI agents over MCP](mcp.md#results). |
+| `unknown-handle`, `unknown-item` | Only in the results of the MCP server; see [Serving AI agents over MCP](mcp.md#results). |
 
 New codes may be added; treat an unknown code as a generic failure.

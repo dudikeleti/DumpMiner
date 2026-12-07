@@ -16,4 +16,14 @@ public sealed record AnalysisOptions
 
     /// <summary>The most expensive rules to run; more expensive rules are reported as skipped.</summary>
     public RuleCost MaxCost { get; init; } = RuleCost.Heap;
+
+    /// <summary>
+    /// The most time the analysis may take, opening the dump included when the runner opens it; null for no limit.
+    /// The runner stops the rule that is running when it passes, if the rule observes cancellation, and reports it and
+    /// the rules after it as cancelled with <see cref="OutcomeReason.TimeLimit"/>.
+    /// </summary>
+    public TimeSpan? TimeLimit { get; init; }
+
+    /// <summary>The longest <see cref="TimeLimit"/>, about 24 days.</summary>
+    public static TimeSpan MaxTimeLimit { get; } = TimeSpan.FromMilliseconds(int.MaxValue);
 }

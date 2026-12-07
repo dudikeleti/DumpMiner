@@ -4,6 +4,7 @@
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Engine;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -19,11 +20,11 @@ public sealed class AnalysisTests
     public void Analysis_completes_and_the_report_round_trips(string id)
     {
         var corpusCase = CorpusCase.Load(id);
+        var runner = AnalysisRunner.CreateDefault();
+        var options = new AnalysisOptions { Dump = corpusCase.OpenOptions };
 
-        var report = AnalysisRunner.CreateDefault().Analyze(
-            corpusCase.DumpPath,
-            new AnalysisOptions { Dump = corpusCase.OpenOptions },
-            TestContext.Current.CancellationToken);
+        List<AnalysisUpdate> updates = [.. runner.Run(corpusCase.DumpPath, options, TestContext.Current.CancellationToken)];
+        AnalysisReport report = Assert.IsType<AnalysisCompleted>(updates[^1].Value).Report;
 
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
@@ -32,6 +33,11 @@ public sealed class AnalysisTests
         Assert.NotNull(report.Timing.FirstVerdictMs);
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
         Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport), AnalysisJsonContext.Default.AnalysisReport));
+
+        // A host that runs the analysis in an engine process builds the same report from the progress the engine sends,
+        // so that it can still build one, partial, when the engine crashes or hangs.
+        AnalysisRecorder recorder = EngineProgress.Replay(runner.Record(report.Dump, options, TimeSpan.Zero), updates);
+        Assert.Equal(EngineProgress.WithoutTimes(report), EngineProgress.WithoutTimes(recorder.Complete()));
     }
 
     [Theory]

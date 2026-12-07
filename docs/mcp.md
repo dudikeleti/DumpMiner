@@ -46,9 +46,9 @@ change them.
 | Option | Meaning |
 |---|---|
 | `--include-paths` | Keep file paths in results and error reports. By default the dump's, the runtime's and the DAC's paths become file names, and any other absolute path becomes `<path>`, because paths can contain user and machine names. |
-| `--include-exception-messages` | Include exception messages and the messages of rules that failed. They are text from the process's memory and can contain personal data or secrets. |
+| `--include-exception-messages` | Include exception messages and the messages of rules that failed with an error. They are text from the process's memory and can contain personal data or secrets. |
 | `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
-| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. A call that runs longer is cancelled: an analysis then returns the rules that finished, marking the others `cancelled`, and an engine that does not stop within 10 seconds is ended, which fails the call with `engine-crashed`. |
+| `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
 | `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
 
 There is no `--dac` option: a DAC is a native library that the engine loads, so an
@@ -107,7 +107,8 @@ results use:
 |---|---|
 | `unknown-handle` | The handle was not issued by this server, or its dump was closed. Open the dump again. |
 | `unknown-item` | The finding or evidence ID is not in the handle's latest analysis. |
-| `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a request that was cancelled or ran past the call time limit within 10 seconds. The handle stays valid, and the next call starts a new engine. |
+| `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a cancelled request within 10 seconds. The handle stays valid, and the next call starts a new engine. `analyze_dump` does not fail this way once its rules run: it returns the rules that finished, with the rule that was running `failed` and the others `cancelled`, all with `reasonCode` `engine-crashed`. |
+| `time-limit` | The call ran past `--call-time-limit`, for example while the dump was opened; when the engine did not stop, it was ended, and the handle stays valid. |
 
 ## Privacy and untrusted data
 
@@ -116,8 +117,10 @@ talked to the process could have written. The server follows the same privacy
 rules as [`explain`](ai.md#what-is-sent):
 
 - Paths are reduced or replaced, unless the server runs with `--include-paths`.
-- Exception messages, and the messages of rules that failed, are withheld unless
-  the server runs with `--include-exception-messages`. The exception's type stays.
+- Exception messages, and the messages of rules that failed with an error, are
+  withheld unless the server runs with `--include-exception-messages`. The
+  exception's type stays. A rule that failed because the engine crashed
+  (`reasonCode` `engine-crashed`) keeps its message, which is DumpMiner's own text.
 - Names read from the dump, such as types, methods, modules and fields, are sent
   as they are, because an agent needs exact names to cite them. The server's
   instructions and the sentence before each result say that they were written by
@@ -132,8 +135,10 @@ server without a review.
 
 Each open dump is analysed in its own engine process, which the server talks to
 with the [engine protocol](engine.md). A damaged dump can crash the DAC inside that
-process, or make it loop; the server then returns `engine-crashed`, after the call
-time limit for a loop, and keeps serving the other dumps. `close_dump` ends a dump's
+process, or make it loop. `analyze_dump` then returns a partial report that keeps
+the rules that finished (see [rule outcomes](analysis-report.md#rule-outcomes)),
+other calls return `engine-crashed`, or `time-limit` for a loop, and the server
+keeps serving the other dumps. `close_dump` ends a dump's
 engine without waiting for the request it serves, which then fails with
 `unknown-handle`. CI opens, analyses and
 lists the modules of 50 truncated and corrupted copies of corpus dumps through one
