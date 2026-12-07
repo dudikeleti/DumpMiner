@@ -45,6 +45,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                 }
 
                 await Call("list_modules", new { handle });
+                await Call("list_threads", new { handle });
                 await Call("close_dump", new { handle });
             }
 
@@ -77,8 +78,10 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
             else
             {
                 JsonElement document = result.StructuredContent!.Value;
-                string status = document.TryGetProperty("status", out JsonElement state) ? $", status {state.GetString()}, {document.GetProperty("findings").GetArrayLength()} findings" : "";
-                TestContext.Current.TestOutputHelper?.WriteLine($"{tool}: ok{status}");
+                string status = document.TryGetProperty("status", out JsonElement state) ? $", status {state.GetString()}" : "";
+                string count = document.TryGetProperty("findings", out JsonElement findings) ? $", {findings.GetArrayLength()} findings"
+                    : document.TryGetProperty("groups", out JsonElement groups) ? $", {groups.GetArrayLength()} groups of threads" : "";
+                TestContext.Current.TestOutputHelper?.WriteLine($"{tool}: ok{status}{count}");
             }
 
             return result;

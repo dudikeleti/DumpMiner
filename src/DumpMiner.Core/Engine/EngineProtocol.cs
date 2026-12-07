@@ -28,6 +28,9 @@ public static class EngineProtocol
     /// <summary>Lists the open dump's modules: <see cref="ModulesRequest"/> in, <see cref="Modules.ModuleReport"/> out.</summary>
     public const string Modules = "modules";
 
+    /// <summary>Reads the open dump's live managed threads grouped by stack: no parameters, <see cref="ThreadReport"/> out.</summary>
+    public const string Threads = "threads";
+
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
@@ -56,7 +59,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>

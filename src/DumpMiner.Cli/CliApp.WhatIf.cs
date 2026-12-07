@@ -75,5 +75,5 @@ internal sealed partial class CliApp
     }
 
     private int WhatIf(FileInfo dump, HeapCut[] cuts, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions) =>
-        MeasureHeap(dump, json, output, openOptions, session => WhatIfAnalysis.Measure(session, cuts, options, _cancellationToken), Json.WhatIfReport, MarkdownWhatIfWriter.Write, report => report.Status);
+        ReadDump(dump, json, output, openOptions, session => WhatIfAnalysis.Measure(session, cuts, options, _cancellationToken), Json.WhatIfReport, MarkdownWhatIfWriter.Write, report => report.Status);
 }

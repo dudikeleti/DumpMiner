@@ -141,7 +141,7 @@ public static class MarkdownReportWriter
         }
     }
 
-    private static void WriteStack(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound, string? header, TextWriter writer)
+    internal static void WriteStack(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound, string? header, TextWriter writer)
     {
         List<string> lines = header is null ? [] : [header];
         lines.AddRange(frames.Select(f => f.Kind == FrameKind.Managed ? $"   at {f.Name} ({f.Module ?? "?"})" : $"   [{f.Name}]"));
@@ -208,5 +208,5 @@ public static class MarkdownReportWriter
         }
     }
 
-    private static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
+    internal static string Thread(ThreadRef thread) => string.Create(Invariant, $"{thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})");
 }

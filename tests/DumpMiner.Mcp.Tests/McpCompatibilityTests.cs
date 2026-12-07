@@ -129,6 +129,20 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.ModuleList),
+            "mcp-thread-list" => Serialize(
+                new ThreadList
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Threads = 3,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Groups = [(ThreadGroupEvidence)redactor.Evidence(report.Evidence["E1"], maxFrames: 2)],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_threads", "More groups of threads follow.", ("cursor", "c1"), ("maxItems", 1), ("maxFrames", 2))],
+                },
+                McpJsonContext.Default.ThreadList),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

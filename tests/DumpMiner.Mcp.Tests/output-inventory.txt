@@ -137,6 +137,11 @@ Subject.kind                             generated
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated
 ThreadGroupEvidence.stackSignature       generated
+ThreadList.handle                        generated
+ThreadList.reasonCode                    generated
+ThreadList.schemaVersion                 generated
+ThreadList.status                        generated
+ThreadList.threads                       generated
 ThreadRef.managedThreadId                dump-name
 ThreadRef.osThreadId                     dump-name
 Verdict.findingIds                       generated

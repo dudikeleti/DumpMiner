@@ -235,11 +235,12 @@ internal sealed partial class CliApp
         FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
         FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand whatIf = CreateWhatIf(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand threads = CreateThreads(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, retained.Command, whatIf.Command, rules, schema, eval, mcp, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, rules, schema, eval, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, memory, diff, retained, whatIf];
+        FormattedCommand[] formatted = [explain, memory, diff, retained, whatIf, threads];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)

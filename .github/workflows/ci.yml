@@ -82,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -125,6 +125,7 @@ jobs:
             # What freeing the root that retains the most would do, when one retains at least the default minimum.
             $root = @((Get-Content (Join-Path $out retained "$name.json") -Raw | ConvertFrom-Json).roots.items)[0]
             if ($root) { Invoke-DumpMiner 0 (Join-Path $out whatif "$name.json") @('whatif', $dump.FullName, '--cut', "root:$($root.name)", '--json') }
+            Invoke-DumpMiner 0 '' @('threads', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out threads "$name.json"))
             # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
             Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
@@ -187,6 +188,7 @@ jobs:
           Test-Output memory-report (Get-ChildItem (Join-Path $out memory) -Filter *.json).FullName
           Test-Output retained-report (Get-ChildItem (Join-Path $out retained) -Filter *.json).FullName
           Test-Output whatif-report (Get-ChildItem (Join-Path $out whatif) -Filter *.json).FullName
+          Test-Output thread-report (Get-ChildItem (Join-Path $out threads) -Filter *.json).FullName
           Test-Output rule-catalog (Join-Path $out rules.json)
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
