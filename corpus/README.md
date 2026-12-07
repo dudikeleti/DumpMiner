@@ -14,7 +14,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 
 | Scenario | Problem | How the dump is taken |
 |---|---|---|
-| `idle` | none (control case: any finding is a false positive) | live |
+| `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |

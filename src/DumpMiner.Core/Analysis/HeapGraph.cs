@@ -69,10 +69,14 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly Dictionary<ulong, TypeTally>? _census;
+    private readonly HashSet<ulong> _walkedSegments = [];
     private readonly CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
+
+    // The objects a walk of each segment in _walkedSegments found; needed only while the graph is built.
+    private ObjectMarks? _objectStarts;
     private long _steps;
     private int _rootedInstantiations;
 
@@ -104,6 +108,8 @@ internal sealed class HeapGraph
         AddInstantiationThreadStaticRoots(threads, pending);
         AddThreadStorageRoots(runtime, threads, pending);
         _threadStatics = null;
+        _objectStarts = null;
+        _walkedSegments.Clear();
     }
 
     /// <summary>Bytes of the live objects.</summary>
@@ -764,7 +770,7 @@ internal sealed class HeapGraph
             ReferenceCount += children.Length;
             foreach (ulong child in children)
             {
-                if ((!checkChildren || IsObject(child)) && _marks.AddReference(child) == Reach.First)
+                if ((!checkChildren || _marks.IsReached(child) || IsObject(child)) && _marks.AddReference(child) == Reach.First)
                 {
                     pending.Push(new MarkFrame(child, address, Unvisited));
                 }
@@ -843,7 +849,36 @@ internal sealed class HeapGraph
         return cursor.IsDone ? [] : NextReferences(cursor.Address, ref cursor.Next, cursor.References, out _);
     }
 
-    private bool IsObject(ulong address) => _heap.GetObjectType(address) is { IsFree: false };
+    /// <summary>
+    /// Whether an object that is not free space starts at <paramref name="address"/>, which a stack word or a stale
+    /// object supplied and can be anywhere: only where a walk of its segment finds one. Asking the runtime for the type
+    /// at any other address takes whatever is there for a method table, which can crash the runtime's data access
+    /// library, or pass stale contents off as an object. Objects past a bad object in the segment are not taken.
+    /// </summary>
+    private bool IsObject(ulong address)
+    {
+        if (_heap.GetSegmentByAddress(address) is not { } segment)
+        {
+            return false;
+        }
+
+        ObjectMarks starts = _objectStarts ??= new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
+        if (_walkedSegments.Add(segment.ObjectRange.Start))
+        {
+            // Not carefully: after a bad object, a careful walk asks the runtime about every word until it finds a
+            // method table, which is the call that crashes.
+            foreach (ClrObject obj in segment.EnumerateObjects(carefully: false))
+            {
+                ThrowIfCancellationDue();
+                if (obj.Type is { IsFree: false })
+                {
+                    starts.AddReference(obj.Address);
+                }
+            }
+        }
+
+        return starts.IsReached(address);
+    }
 
     /// <summary>
     /// The next references of an object, at most a chunk: the elements of an array of references from element

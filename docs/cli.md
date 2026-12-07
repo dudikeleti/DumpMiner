@@ -443,7 +443,7 @@ program that expects JSON always gets it:
 |---|---|
 | `invalid-arguments` | An unknown option, a missing argument or a malformed value, or fewer than two dumps for `diff`. |
 | `dump-not-found` | The dump file does not exist. |
-| `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. |
+| `dump-unreadable` | The file is not a dump, or it is damaged or cannot be opened. This includes ClrMD failing while it reads the dump: the message names the exception and the ClrMD method that threw it, and standard error has the stack trace. |
 | `dac-not-found` | The file given with `--dac` does not exist. |
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `corpus-not-found` | The corpus folder given to `eval` does not exist. |

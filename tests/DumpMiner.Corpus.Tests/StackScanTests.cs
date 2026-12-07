@@ -157,6 +157,71 @@ public sealed class StackScanTests
         Assert.True(threads > 0);
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_stack_word_into_a_buffer_is_not_taken_for_the_object_its_contents_look_like(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "idle")
+        {
+            return;
+        }
+
+        var facts = corpusCase.Facts;
+        using OpenDump dump = corpusCase.Open();
+        ClrThread worker = dump.Thread(facts["worker"]!["managedThreadId"]!.GetValue<int>());
+        ulong lookalike = facts["lookalikeAddress"]!.GetValue<ulong>();
+        Assert.Contains(lookalike, StackWords(dump.Runtime.DataTarget.DataReader, worker.OSThreadId));
+
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+
+        Assert.False(heap.IsLive(lookalike));
+        Assert.DoesNotContain(heap.RootReferences, r => r.Object == lookalike);
+
+        // An object only the stack references is still found.
+        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(), o => o.Type?.Name == facts["stackOnlyType"]!.GetValue<string>()).Address;
+        Assert.True(heap.IsLive(item));
+        Assert.Contains(heap.Roots, r => r.Object == item && r.Kind == RootKind.Stack && r.Name == $"stack of thread {worker.ManagedThreadId}");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_stack_word_is_taken_for_an_object_only_where_one_starts(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+
+        ClrHeap clrHeap = dump.Runtime.Heap;
+        var words = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).Select(static r => r.Object).ToHashSet();
+        Assert.NotEmpty(words);
+        foreach (var bySegment in words.GroupBy(clrHeap.GetSegmentByAddress))
+        {
+            Assert.NotNull(bySegment.Key);
+            HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects().Select(static o => o.Address)];
+            Assert.All(bySegment, word => Assert.True(starts.Contains(word), $"No object starts at {word:x}."));
+        }
+    }
+
+    // The thread's registers and the words of its stack up to 256 KiB above its stack pointer.
+    private static ulong[] StackWords(IDataReader reader, uint osThreadId)
+    {
+        const int Bytes = 256 * 1024;
+        byte[] context = new byte[ThreadRegisters.ContextSize];
+        var (stackPointer, registers) = ThreadRegisters.Read(reader, osThreadId, context) ?? throw new InvalidOperationException($"No context for OS thread {osThreadId}.");
+        byte[] stack = new byte[Bytes];
+        int read = 0;
+        while (read < Bytes && reader.Read(stackPointer + (ulong)read, stack.AsSpan(read)) is > 0 and var count)
+        {
+            read += count;
+        }
+
+        Span<byte> words = stack.AsSpan(0, read / reader.PointerSize * reader.PointerSize);
+        return reader.PointerSize == sizeof(ulong)
+            ? [.. registers, .. MemoryMarshal.Cast<byte, ulong>(words)]
+            : [.. registers, .. MemoryMarshal.Cast<byte, uint>(words).ToArray().Select(static w => (ulong)w)];
+    }
+
     private static ulong? StackPointer(IDataReader reader, uint osThreadId)
     {
         byte[] context = new byte[Math.Max(Unsafe.SizeOf<AMD64Context>(), Unsafe.SizeOf<Arm64Context>())];

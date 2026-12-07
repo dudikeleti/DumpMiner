@@ -100,11 +100,17 @@ internal sealed partial class CliApp
             }
             catch (InvalidDataException ex)
             {
+                // Before the ClrMD catch below, so that an InvalidDataException from ClrMD keeps its message.
                 return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
             }
             catch (UnknownObjectException ex)
             {
                 return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
+            }
+            catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
+            {
+                _error.WriteLine(ex);
+                return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {failure}.", DumpSession.ClrMDFailureHint, json);
             }
             catch (UnmatchedCutException ex)
             {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using DumpMiner.Memory;
 using DumpMiner.Symbols;
@@ -133,6 +134,77 @@ public sealed partial class DumpSession : IDisposable
     /// </summary>
     public static bool IsUnreadable(Exception exception) =>
         exception is InvalidDataException or IOException or NotSupportedException or UnauthorizedAccessException or BadImageFormatException;
+
+    /// <summary>The hint that goes with an error that <see cref="ClrMDFailure"/> names.</summary>
+    public const string ClrMDFailureHint = "The dump is probably damaged; other reads of it may still work. If it is intact, please report this at https://github.com/dudikeleti/DumpMiner/issues.";
+
+    /// <summary>
+    /// Describes an exception that ClrMD threw while it read the dump, such as <c>ClrMD failed with
+    /// NullReferenceException in ClrType.CacheFields</c>, or returns <see langword="null"/> for any other. ClrMD reads
+    /// whatever the dump holds, so damaged metadata or memory makes it fail in ways it does not document: the dump cannot
+    /// be read, which is not a DumpMiner bug. An ArgumentException or InvalidOperationException that a public ClrMD type
+    /// throws itself, such as for a field name the type lacks or an object that is not valid, is DumpMiner's bug, and
+    /// does not count; running out of memory or a disposed object is no sign of damage either.
+    /// </summary>
+    /// <remarks>
+    /// The innermost frame outside the framework decides, so an exception that a collection throws on ClrMD's
+    /// behalf counts as ClrMD's.
+    /// </remarks>
+    public static string? ClrMDFailure(Exception exception)
+    {
+        if (exception is OperationCanceledException or OutOfMemoryException or ObjectDisposedException)
+        {
+            return null;
+        }
+
+        bool thrownByClrMD = true;
+        foreach (StackFrame frame in new StackTrace(exception, fNeedFileInfo: false).GetFrames())
+        {
+            if (frame.GetMethod() is not { DeclaringType: { } type } method)
+            {
+                continue;
+            }
+
+            if (type.Assembly == typeof(ClrRuntime).Assembly)
+            {
+                (Type source, string name) = Source(type, method);
+                return thrownByClrMD && source.IsVisible && exception is ArgumentException or InvalidOperationException
+                    ? null
+                    : $"ClrMD failed with {exception.GetType().Name} in {source.Name.Split('`')[0]}.{name}";
+            }
+
+            if (!IsFramework(type.Assembly))
+            {
+                return null;
+            }
+
+            // ArgumentNullException.ThrowIfNull and its like throw for the method that calls them. Other framework
+            // methods, also the throw helpers that inlining leaves right under a ClrMD frame, throw on ClrMD's behalf.
+            thrownByClrMD &= type.IsSubclassOf(typeof(Exception));
+        }
+
+        return null;
+
+        static bool IsFramework(Assembly assembly) =>
+            assembly.GetName().Name is { } name && (name is "mscorlib" or "netstandard" or "System" || name.StartsWith("System.", StringComparison.Ordinal));
+
+        // An iterator's, an async method's or a lambda's code runs in a type or method that the compiler generated and
+        // named <Method>... after the method it came from.
+        static (Type Type, string Method) Source(Type type, MethodBase method)
+        {
+            string name = Inside(method.Name) ?? method.Name;
+            while (type.Name.StartsWith('<') && type.DeclaringType is { } outer)
+            {
+                name = Inside(type.Name) ?? name;
+                type = outer;
+            }
+
+            return (type, name);
+        }
+
+        static string? Inside(string name) =>
+            name.StartsWith('<') && name.TrimStart('<') is var inner && inner.IndexOf('>') is > 0 and var end ? inner[..end] : null;
+    }
 
     /// <summary>
     /// The product version of a .NET runtime loaded from a shared framework folder,

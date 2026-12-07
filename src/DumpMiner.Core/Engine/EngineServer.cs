@@ -291,8 +291,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (InvalidDataException ex)
         {
-            // A damaged part of an open dump, found while it is read.
+            // A damaged part of an open dump, found while it is read; before the next catch, to keep ClrMD's message.
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
+        {
+            _log.WriteLine($"The {method} request failed in ClrMD: {ex}");
+            await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {failure}.", DumpSession.ClrMDFailureHint).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

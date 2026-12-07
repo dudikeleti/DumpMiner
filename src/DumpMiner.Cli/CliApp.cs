@@ -266,6 +266,11 @@ internal sealed partial class CliApp
                 ProcessTerminationTimeout = null,
             });
         }
+        catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
+        {
+            _error.WriteLine(ex);
+            return Fail(ErrorCode.DumpUnreadable, $"Cannot read the dump: {failure}.", DumpSession.ClrMDFailureHint, json);
+        }
         catch (Exception ex)
         {
             _error.WriteLine(ex);

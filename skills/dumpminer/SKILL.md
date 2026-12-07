@@ -28,10 +28,11 @@ without claiming more than the evidence shows.
 ## Workflow
 
 1. `open_dump(path)`. If it fails, report the error `code` and `hint` and stop;
-   `dump-unreadable` means the file is not a dump, or is damaged or cut short. If
-   a runtime in `dump.runtimes` has an `errorCode`, such as `dac-not-found`, it
-   could not be opened and its rules will not run: tell the user, with its
-   `error` and `dacNotes` (where DumpMiner looked for the DAC).
+   `dump-unreadable` means the file is not a dump, or is damaged or cut short; a
+   later call returns it when it reads a damaged part, and other calls may still
+   work. If a runtime in `dump.runtimes` has an `errorCode`, such as
+   `dac-not-found`, it could not be opened and its rules will not run: tell the
+   user, with its `error` and `dacNotes` (where DumpMiner looked for the DAC).
 2. `analyze_dump(handle)`. Read `status` and `verdict` first.
 3. For each finding in `verdict.findingIds`, call `get_finding` and read its
    evidence before explaining it. Follow `links` to see which finding causes which.
