@@ -126,6 +126,12 @@ public static class MarkdownReportWriter
                 writer.WriteLine();
                 writer.WriteLine(string.Create(Invariant, $"{counter.Name}: {counter.Value:#,0.###} {Words(counter.Unit)}"));
                 break;
+            case ActivityEvidence activity:
+                writer.WriteLine();
+                writer.WriteLine(string.Create(
+                    Invariant,
+                    $"Span {activity.SpanId}, {(activity.ParentSpanId is { } parent ? $"parent span {parent}" : "no known parent span")}, operation {(activity.OperationName is { } name ? Escape(name) : "unknown")}{(activity.StartTime is { } start ? $", started {start.ToString("yyyy-MM-dd HH:mm:ss.fffffff", Invariant)} UTC" : "")}, on thread {Thread(activity.Thread)}."));
+                break;
             case GcStateEvidence gc:
                 writer.WriteLine();
                 writer.WriteLine(string.Create(Invariant, $"{(gc.IsServerGC ? "Server" : "Workstation")} GC, {gc.HeapCount} heaps."));

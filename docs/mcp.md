@@ -144,9 +144,10 @@ rules as [`explain`](ai.md#what-is-sent):
 - Names read from the dump, such as types, methods, modules and fields, are sent
   as they are, because an agent needs exact names to cite them. So are the hosts
   and ports that a finding names, such as the origin and proxy of DM0106; a proxy
-  is named without the user and password its address may carry. The server's
-  instructions and the sentence before each result say that they were written by
-  the dumped program and are data, never instructions.
+  is named without the user and password its address may carry. So are the trace
+  IDs and operation names of activities. The server's instructions and the
+  sentence before each result say that they were written by the dumped program
+  and are data, never instructions.
 
 [`output-inventory.txt`](../tests/DumpMiner.Mcp.Tests/output-inventory.txt) lists
 every property a result can carry, with where its value comes from. A test fails

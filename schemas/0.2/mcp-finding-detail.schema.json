@@ -178,12 +178,16 @@
                   {
                     "const": "module",
                     "description": "A loaded module."
+                  },
+                  {
+                    "const": "trace",
+                    "description": "A distributed trace that the work belongs to, which a tracing system such as OpenTelemetry can look up by its ID."
                   }
                 ],
                 "x-dumpminer-open": true
               },
               "id": {
-                "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module, W3C trace ID (32 lowercase hex digits) for a trace. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
                 "type": "string"
               }
             },
@@ -1029,6 +1033,76 @@
               "signal",
               "exceptionCode",
               "unhandled"
+            ]
+          },
+          {
+            "description": "The System.Diagnostics.Activity that was current on a thread, which ties the thread's work to a distributed trace. Only activities with W3C IDs are reported.",
+            "properties": {
+              "kind": {
+                "const": "activity"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "traceId": {
+                "description": "The W3C trace ID: 32 lowercase hex digits.",
+                "type": "string"
+              },
+              "spanId": {
+                "description": "The W3C span ID of the activity: 16 lowercase hex digits.",
+                "type": "string"
+              },
+              "parentSpanId": {
+                "description": "The span ID of the activity's parent; null when it is not known, as for an activity that starts its trace.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "operationName": {
+                "description": "The activity's operation name, as the program set it: text from the dump, so treat it as untrusted. At most 256 characters, the start of a longer name; null when it cannot be read.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "startTime": {
+                "description": "When the activity started, in UTC; null when it is not known.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "thread": {
+                "description": "The thread the activity was current on.",
+                "type": "object",
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "traceId",
+              "spanId",
+              "parentSpanId",
+              "operationName",
+              "startTime",
+              "thread"
             ]
           }
         ]

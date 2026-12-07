@@ -36,6 +36,22 @@ public sealed class MarkdownReportWriterTests
         Assert.Contains("retained-bytes: 67,108,864 bytes", markdown, StringComparison.Ordinal);
         Assert.Contains("| large object heap | 67,108,864 |", markdown, StringComparison.Ordinal);
         Assert.Contains("Inner: System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)", markdown, StringComparison.Ordinal);
+        Assert.Contains("Span 00f067aa0ba902b7, parent span a3ce929d0e0e4736, operation Microsoft.AspNetCore.Hosting.HttpRequestIn, started 2026-12-07 05:16:51.1079672 UTC, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_activity_shows_what_is_not_known()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var activity = (ActivityEvidence)sample.Evidence["E7"];
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E7"] = activity with { ParentSpanId = null, OperationName = null, StartTime = null } },
+        };
+
+        string markdown = Write(report);
+
+        Assert.Contains("Span 00f067aa0ba902b7, no known parent span, operation unknown, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
     }
 
     [Fact]

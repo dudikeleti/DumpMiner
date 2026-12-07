@@ -86,6 +86,8 @@ public sealed class AnalysisTests
 
     // A rule that reads no heap must reach the same result without it. A rule that does must not rule its problem out
     // on a dump whose heap it cannot walk: on a minidump it either still finds the problem or says it cannot decide.
+    // The traces the runner adds to findings that name threads are read from the heap: a minidump may lack some or all
+    // of them, but must never show one the full dump does not.
     [Theory]
     [MemberData(nameof(Variants))]
     public void Rules_report_the_same_on_a_minidump_unless_they_read_the_heap(string id)
@@ -93,8 +95,9 @@ public sealed class AnalysisTests
         var (corpusCase, variant) = CorpusCase.LoadVariant(id);
         var runner = AnalysisRunner.CreateDefault();
 
-        var full = Results(runner, corpusCase.DumpPath, corpusCase.OpenOptions);
-        var mini = Results(runner, variant.Path, corpusCase.OpenOptions);
+        var (full, fullTraces) = Results(runner, corpusCase.DumpPath, corpusCase.OpenOptions);
+        var (mini, miniTraces) = Results(runner, variant.Path, corpusCase.OpenOptions);
+        Assert.Subset(fullTraces, miniTraces);
 
         Assert.All(runner.Rules, rule =>
         {
@@ -113,13 +116,18 @@ public sealed class AnalysisTests
         });
     }
 
-    private static Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Results(AnalysisRunner runner, string dump, DumpOpenOptions options)
+    private static (Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Rules, HashSet<string> Traces) Results(
+        AnalysisRunner runner, string dump, DumpOpenOptions options)
     {
         var report = runner.Analyze(dump, new AnalysisOptions { Dump = options }, TestContext.Current.CancellationToken);
-        return report.Rules.ToDictionary(
+        var rules = report.Rules.ToDictionary(
             r => r.RuleId,
             r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(s => $"{s.Kind}:{s.Id}"))}]"))));
+                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Where(s => s.Kind != SubjectKind.Trace).Select(s => $"{s.Kind}:{s.Id}"))}]"))));
+        var traces = report.Findings
+            .SelectMany(f => f.EvidenceIds.Select(id => report.Evidence[id]).OfType<ActivityEvidence>().Select(a => $"{f.Id} {a}"))
+            .ToHashSet(StringComparer.Ordinal);
+        return (rules, traces);
     }
 
     [Theory]

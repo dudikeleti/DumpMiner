@@ -196,8 +196,9 @@ public sealed partial record Subject
     /// <summary>
     /// The subject's identity: managed thread ID for a thread, full type name for a type,
     /// <c>Namespace.Type.Method</c> for a method, address for an object, <c>Namespace.Type.Field</c> for a field,
-    /// file name for a module. An async method or iterator is named as written, such as
-    /// <c>Shop.Notifier.OnShipped</c>, not by the <c>Shop.Notifier+&lt;OnShipped&gt;d__0.MoveNext</c> that stacks show.
+    /// file name for a module, W3C trace ID (32 lowercase hex digits) for a trace. An async method or iterator is named
+    /// as written, such as <c>Shop.Notifier.OnShipped</c>, not by the <c>Shop.Notifier+&lt;OnShipped&gt;d__0.MoveNext</c>
+    /// that stacks show.
     /// </summary>
     public required string Id { get; init; }
 
@@ -222,6 +223,15 @@ public sealed partial record Subject
 
     /// <summary>Creates a module subject.</summary>
     public static Subject Module(string fileName) => Create(SubjectKind.Module, fileName);
+
+    /// <summary>Creates a trace subject from a W3C trace ID: 32 lowercase hex digits, not all zero.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="traceId"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="traceId"/> is not a W3C trace ID.</exception>
+    public static Subject Trace(string traceId)
+    {
+        ArgumentNullException.ThrowIfNull(traceId);
+        return ThreadTraces.IsW3CId(traceId, 32) ? Create(SubjectKind.Trace, traceId) : throw new ArgumentException($"'{traceId}' is not a W3C trace ID.", nameof(traceId));
+    }
 
     private static Subject Create(SubjectKind kind, string id, [CallerArgumentExpression(nameof(id))] string? name = null)
     {
@@ -258,6 +268,11 @@ public enum SubjectKind
 
     /// <summary>A loaded module.</summary>
     Module,
+
+    /// <summary>
+    /// A distributed trace that the work belongs to, which a tracing system such as OpenTelemetry can look up by its ID.
+    /// </summary>
+    Trace,
 }
 
 /// <summary>A cause-and-effect link between two findings.</summary>

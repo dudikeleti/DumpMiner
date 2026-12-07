@@ -1,0 +1,34 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// The managed <c>System.Threading.Thread</c> objects, found through the strong handles the runtime keeps to them.
+/// </summary>
+internal static class ThreadObjects
+{
+    /// <summary>
+    /// Each <c>Thread</c> object by the address of its native thread (<see cref="ClrThread.Address"/>). A managed
+    /// thread ID would not do: the runtime reuses the ID of a thread that ended, whose object a program can still hold.
+    /// </summary>
+    public static Dictionary<ulong, ClrObject> Read(ClrRuntime runtime, IEnumerable<ClrHandle> handles, CancellationToken cancellationToken)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        Dictionary<ulong, ClrObject> threads = [];
+        foreach (ClrHandle handle in handles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (handle.HandleKind == ClrHandleKind.Strong &&
+                handle.Object is { IsValid: true, Type: { Name: "System.Threading.Thread" } type } thread &&
+                (type.GetFieldByName("_DONT_USE_InternalThread") ?? type.GetFieldByName("DONT_USE_InternalThread")) is { } native)
+            {
+                threads.TryAdd(memory.ReadPointer(native.GetAddress(thread.Address)), thread);
+            }
+        }
+
+        return threads;
+    }
+}
