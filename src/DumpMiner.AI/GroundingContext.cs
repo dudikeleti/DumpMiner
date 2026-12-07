@@ -45,6 +45,7 @@ internal sealed class GroundingContext
             [typeof(CounterEvidence)] = static (e, _) => Node(e),
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
+            [typeof(ActivityEvidence)] = static (e, _) => Node(e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;

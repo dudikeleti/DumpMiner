@@ -17,6 +17,9 @@ namespace DumpMiner.Analysis;
 /// </summary>
 public sealed class RuleContext
 {
+    /// <summary>How many traces <see cref="AttachTraces"/> adds to a finding at most.</summary>
+    internal const int MaxTraces = 16;
+
     private readonly AnalysisState _state;
     private readonly Dictionary<Evidence, string> _evidenceIds = new(ReferenceEqualityComparer.Instance);
     private readonly List<(string Id, Evidence Evidence)> _added = [];
@@ -172,6 +175,82 @@ public sealed class RuleContext
         _created.Add(finding);
         return finding;
     }
+
+    /// <summary>
+    /// Adds to each finding the rule created the traces its threads were working for: for each thread it names, as a
+    /// subject or in a thread group it cites, the activity current on the thread, as a <c>trace</c> subject and
+    /// <c>activity</c> evidence. At most <see cref="MaxTraces"/> traces per finding, in the order of the threads, each
+    /// with the activity of the first of its threads. The activities are read only when a finding names a thread.
+    /// </summary>
+    internal void AttachTraces()
+    {
+        List<(int Index, int[] Threads)> named = [];
+        for (int i = 0; i < _created.Count; i++)
+        {
+            if (ThreadsNamedBy(_created[i]).ToArray() is { Length: > 0 } threads)
+            {
+                named.Add((i, threads));
+            }
+        }
+
+        if (named.Count == 0)
+        {
+            return;
+        }
+
+        ThreadTraces traces = _state.Traces;
+        foreach ((int index, int[] threads) in named)
+        {
+            Finding finding = _created[index];
+            HashSet<string> traceIds = new(finding.Subjects.Where(static s => s.Kind == SubjectKind.Trace).Select(static s => s.Id), StringComparer.Ordinal);
+            List<Subject> subjects = [];
+            List<string> evidenceIds = [];
+            foreach (int thread in threads)
+            {
+                if (traceIds.Count >= MaxTraces)
+                {
+                    break;
+                }
+
+                if (traces.Of(thread) is { } activity && traceIds.Add(activity.TraceId))
+                {
+                    subjects.Add(Subject.Trace(activity.TraceId));
+                    evidenceIds.Add(AddEvidence(activity));
+                }
+            }
+
+            if (subjects.Count > 0)
+            {
+                _created[index] = finding with { Subjects = [.. finding.Subjects, .. subjects], EvidenceIds = [.. finding.EvidenceIds, .. evidenceIds] };
+            }
+        }
+    }
+
+    /// <summary>The managed IDs of the threads a finding names, in order: its thread subjects, then the threads of the thread groups it cites.</summary>
+    private IEnumerable<int> ThreadsNamedBy(Finding finding)
+    {
+        foreach (Subject subject in finding.Subjects)
+        {
+            if (subject.Kind == SubjectKind.Thread && int.TryParse(subject.Id, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
+            {
+                yield return id;
+            }
+        }
+
+        foreach (string evidenceId in finding.EvidenceIds)
+        {
+            if (EvidenceOf(evidenceId) is ThreadGroupEvidence group)
+            {
+                foreach (ThreadRef thread in group.Threads)
+                {
+                    yield return thread.ManagedThreadId;
+                }
+            }
+        }
+    }
+
+    private Evidence? EvidenceOf(string id) =>
+        _state.Evidence.TryGetValue(id, out Evidence? evidence) ? evidence : _added.FirstOrDefault(a => a.Id == id).Evidence;
 
     /// <summary>
     /// Returns the result for a rule that cannot decide because the dump lacks what <paramref name="access"/> reads, or

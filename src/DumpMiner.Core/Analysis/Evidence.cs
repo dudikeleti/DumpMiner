@@ -18,6 +18,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(CounterEvidence), "counter")]
 [JsonDerivedType(typeof(GcStateEvidence), "gc-state")]
 [JsonDerivedType(typeof(CrashEvidence), "crash")]
+[JsonDerivedType(typeof(ActivityEvidence), "activity")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -311,6 +312,34 @@ public sealed record CrashEvidence : Evidence
     /// an exception.
     /// </summary>
     public bool? Unhandled { get; init; }
+}
+
+/// <summary>
+/// The <c>System.Diagnostics.Activity</c> that was current on a thread, which ties the thread's work to a distributed
+/// trace. Only activities with W3C IDs are reported.
+/// </summary>
+public sealed record ActivityEvidence : Evidence
+{
+    /// <summary>The W3C trace ID: 32 lowercase hex digits.</summary>
+    public required string TraceId { get; init; }
+
+    /// <summary>The W3C span ID of the activity: 16 lowercase hex digits.</summary>
+    public required string SpanId { get; init; }
+
+    /// <summary>The span ID of the activity's parent; null when it is not known, as for an activity that starts its trace.</summary>
+    public string? ParentSpanId { get; init; }
+
+    /// <summary>
+    /// The activity's operation name, as the program set it: text from the dump, so treat it as untrusted. At most 256
+    /// characters, the start of a longer name; null when it cannot be read.
+    /// </summary>
+    public string? OperationName { get; init; }
+
+    /// <summary>When the activity started, in UTC; null when it is not known.</summary>
+    public DateTimeOffset? StartTime { get; init; }
+
+    /// <summary>The thread the activity was current on.</summary>
+    public required ThreadRef Thread { get; init; }
 }
 
 /// <summary>A reference to a managed thread.</summary>

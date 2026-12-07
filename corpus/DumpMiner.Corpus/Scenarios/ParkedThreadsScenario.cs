@@ -3,6 +3,8 @@
 
 using System.Text.Json.Nodes;
 using DumpMiner.Corpus.Scenarios.Connections;
+using Activity = System.Diagnostics.Activity;
+using ActivityIdFormat = System.Diagnostics.ActivityIdFormat;
 
 namespace DumpMiner.Corpus.Scenarios;
 
@@ -20,7 +22,11 @@ internal sealed class ParkedThreadsScenario : Scenario
         "next message: a thread for each client, which is the excessive-threads problem. " +
         "Their stacks take much of the process's memory, but thread stacks account for it, so it is not native memory " +
         "that nothing accounts for. The threads wait on an event, not on a lock, and none of them is a thread-pool " +
-        "thread, so no lock, deadlock or starvation finding is correct either.";
+        "thread, so no lock, deadlock or starvation finding is correct either. " +
+        "Each thread works for a trace: odd clients continue the trace of the request that opened them, two clients " +
+        "to a trace, and the server starts one for the others, which waits in a child activity. The activities of every " +
+        "tenth client have hierarchical IDs, which no trace subject can name, so a finding names the other traces the " +
+        "parked threads hold up. Besides the activity, most threads hold 2, 6 or 20 async locals of request state.";
 
     public override string Problem => "excessive-threads";
 
@@ -37,6 +43,25 @@ internal sealed class ParkedThreadsScenario : Scenario
             ["connectionThreads"] = Clients,
             ["stackBytes"] = ConnectionServer.StackBytes,
             ["threadMethod"] = "DumpMiner.Corpus.Scenarios.Connections.ConnectionServer.Serve",
+            ["traces"] = new JsonArray([.. server.Traces.OrderBy(static t => t.Key).Select(static t => Trace(t.Key, t.Value))]),
+        };
+    }
+
+    /// <summary>The activity current on a connection thread; IDs only for an activity with W3C IDs, as the analysis reports it.</summary>
+    private static JsonObject Trace(int thread, ConnectionTrace trace)
+    {
+        Activity activity = trace.Activity;
+        bool w3c = activity.IdFormat == ActivityIdFormat.W3C;
+        return new()
+        {
+            ["thread"] = thread,
+            ["idFormat"] = activity.IdFormat.ToString(),
+            ["traceId"] = w3c ? activity.TraceId.ToHexString() : null,
+            ["spanId"] = w3c ? activity.SpanId.ToHexString() : null,
+            ["parentSpanId"] = trace.ParentSpanId,
+            ["operationName"] = activity.OperationName,
+            ["asyncLocals"] = trace.AsyncLocals,
+            ["startTime"] = new DateTimeOffset(activity.StartTimeUtc, TimeSpan.Zero),
         };
     }
 

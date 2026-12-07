@@ -76,8 +76,10 @@ contains:
 - the findings, their links, and the outcome, message and reason code of every
   rule, including the problems it ruled out;
 - the evidence those findings and rules cite: thread groups, exceptions, lock
-  tables, object paths, counters, GC state and crash details (the crashing
-  thread, signal and exception code). A stack keeps its 12 innermost frames.
+  tables, object paths, counters, GC state, crash details (the crashing
+  thread, signal and exception code) and activities (the trace and span IDs,
+  operation name and start time of the work a thread was doing). A stack keeps
+  its 12 innermost frames.
 
 It never contains the dump, any memory that the report does not already
 describe, or the paths of the dump, its modules and the DAC. Unless you ask for
@@ -94,9 +96,9 @@ them, it also leaves out:
 
 Type, method and module names, thread IDs and object addresses are sent: the
 explanation is about them. So are the hosts and ports that a finding names, such
-as the origin and proxy of DM0106 (a proxy without its user and password). If
-your code's names or your network's host names are confidential, use a model on
-your own machine.
+as the origin and proxy of DM0106 (a proxy without its user and password), and
+the trace IDs and operation names of activities. If your code's names or your
+network's host names are confidential, use a model on your own machine.
 
 `--dry-run` prints exactly what would be sent, and needs no API key. The JSON
 output of every run records it under `sent`, with the number of exception

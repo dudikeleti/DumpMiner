@@ -230,6 +230,11 @@ public sealed class AnalysisRunner
                 Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
+
+            if (run.Outcome == RuleOutcome.Found)
+            {
+                AttachTraces(context, deadline);
+            }
         }
         catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested)
         {
@@ -248,6 +253,26 @@ public sealed class AnalysisRunner
         }
 
         return new RuleCompleted(run, context.CreatedFindings, evidence) { Links = links };
+    }
+
+    /// <summary>
+    /// Adds the traces of the threads the rule's findings name. The traces only add context, so the findings stay as
+    /// they are, without traces, when the dump's activities cannot be read or the analysis stops while they are read.
+    /// </summary>
+    private static void AttachTraces(RuleContext context, AnalysisDeadline deadline)
+    {
+        try
+        {
+            context.AttachTraces();
+        }
+        catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested)
+        {
+            // The rule completed; the next one sees that the analysis stopped.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // An unreadable dump structure: the findings keep their own subjects and evidence.
+        }
     }
 
     private double Elapsed(long started) => Math.Round(_time.GetElapsedTime(started).TotalMilliseconds, 3);

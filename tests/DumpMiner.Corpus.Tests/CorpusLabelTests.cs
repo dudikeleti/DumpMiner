@@ -503,6 +503,24 @@ public sealed class CorpusLabelTests
                     var parked = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(method)).ToList();
                     Assert.Equal(facts["connectionThreads"]!.GetValue<int>(), parked.Count);
                     Assert.All(parked, t => Assert.Empty(dump.LockWaits(t)));
+
+                    // Each parked thread has its activity, and the dump holds the activities with the IDs and names the facts give.
+                    var traces = facts["traces"]!.AsArray();
+                    Assert.Equal(parked.Select(static t => t.ManagedThreadId).Order(), traces.Select(static t => t!["thread"]!.GetValue<int>()).Order());
+                    string? Text(ClrObject activity, string field) => activity.ReadObjectField(field) is { IsNull: false } text ? text.AsString() : null;
+                    var activities = dump.Objects("System.Diagnostics.Activity")
+                        .Select(a => (Trace: Text(a, "_traceId"), Span: Text(a, "_spanId"), Name: Text(a, "<OperationName>k__BackingField")))
+                        .ToList();
+                    var w3c = traces.Where(static t => t!["idFormat"]!.GetValue<string>() == "W3C").ToList();
+                    Assert.All(w3c, t => Assert.Contains((t!["traceId"]!.GetValue<string>(), t["spanId"]!.GetValue<string>(), t["operationName"]!.GetValue<string>()), activities));
+
+                    // A hierarchical trace's activity and its child have no W3C IDs.
+                    Assert.Equal(2 * (traces.Count - w3c.Count), activities.Count(static a => a.Trace is null && a.Span is null));
+
+                    // The threads' async locals are in each kind of map the runtime keeps them in: fields, an array, a dictionary.
+                    Assert.All(
+                        ["ThreeElementAsyncLocalValueMap", "MultiElementAsyncLocalValueMap", "ManyElementAsyncLocalValueMap"],
+                        map => Assert.NotEmpty(dump.Objects($"System.Threading.AsyncLocalValueMap+{map}")));
                     break;
                 }
 

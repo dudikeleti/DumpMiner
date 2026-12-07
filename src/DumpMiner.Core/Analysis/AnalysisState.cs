@@ -22,18 +22,23 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
     private readonly Lazy<HeapDominators> _dominators;
+    private readonly Lazy<IReadOnlyDictionary<ulong, ClrObject>> _threadObjects;
     private readonly Lazy<SynchronizationContexts> _synchronizationContexts;
+    private readonly Lazy<ThreadTraces> _traces;
     private readonly Lazy<(MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed)> _memory;
     private readonly Lazy<DumpMemoryMap?> _memoryMap;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
 
     public AnalysisState(DumpSummary dump, ClrRuntime runtime, CancellationToken cancellationToken)
-        : this(dump, runtime, () => new SynchronizationContexts(runtime, cancellationToken), cancellationToken)
+        : this(dump, runtime, synchronizationContexts: null, cancellationToken)
     {
     }
 
-    /// <summary>A test seam: <paramref name="synchronizationContexts"/> can create an index that reads less of the dump.</summary>
-    internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts> synchronizationContexts, CancellationToken cancellationToken)
+    /// <summary>
+    /// A test seam: <paramref name="synchronizationContexts"/> can create an index that reads less of the dump, and
+    /// <paramref name="traces"/> can supply activities without reading the dump.
+    /// </summary>
+    internal AnalysisState(DumpSummary dump, ClrRuntime runtime, Func<SynchronizationContexts>? synchronizationContexts, CancellationToken cancellationToken, Func<ThreadTraces>? traces = null)
     {
         Dump = dump;
         HeapState = HeapState.Of(dump);
@@ -45,7 +50,11 @@ internal sealed class AnalysisState : IDisposable
         _heap = new(() => new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _dominators = new(() => HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
-        _synchronizationContexts = new(synchronizationContexts, LazyThreadSafetyMode.None);
+        _threadObjects = new(() => ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken), LazyThreadSafetyMode.None);
+        _synchronizationContexts = new(
+            synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
+            LazyThreadSafetyMode.None);
+        _traces = new(traces ?? (() => ThreadTraces.Read(runtime, () => _threadObjects.Value, cancellationToken)), LazyThreadSafetyMode.None);
 
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
 
@@ -109,6 +118,9 @@ internal sealed class AnalysisState : IDisposable
     public HeapDominators Dominators => _dominators.Value;
 
     public SynchronizationContexts SynchronizationContexts => _synchronizationContexts.Value;
+
+    /// <summary>The activity current on each thread, which the runner adds to the findings that name the thread.</summary>
+    public ThreadTraces Traces => _traces.Value;
 
     /// <summary>Where the process's committed memory goes, and the native memory nothing claims.</summary>
     public (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Memory => _memory.Value;
