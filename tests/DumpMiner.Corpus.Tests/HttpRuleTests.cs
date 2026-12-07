@@ -5,15 +5,15 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
 /// <summary>DM0106 on the corpus: handlers made per request and dropped, and handlers in use, kept apart on purpose, or dropped for another reason.</summary>
 public sealed class HttpRuleTests
 {
-    // Dropped handlers that a stale pointer on a stack may keep, at most, so that they count as in use.
-    private const int StaleReferences = 2;
-
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -50,6 +50,7 @@ public sealed class HttpRuleTests
         var facts = corpusCase.Facts;
         string[] origins = [.. facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Dropped", StringComparison.Ordinal)).Select(static key => key[..^"Dropped".Length])];
         AnalysisReport report = Analyze(corpusCase);
+        (int stale, int revived, int staleHeld) = StackBounds(corpusCase);
 
         Assert.NotEmpty(origins);
         Assert.Equal(origins.Length, report.Findings.Count);
@@ -70,12 +71,15 @@ public sealed class HttpRuleTests
             Assert.Equal([Subject.Type("System.Net.Http.HttpClient"), Subject.Method(method)], finding.Subjects);
             CounterEvidence[] counters = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()];
 
-            // The stack scan is conservative: a stale pointer on a stack can keep a dropped handler, which then counts as in use.
+            // The stack scan is conservative: a stale word on a stack can keep a handler that was dropped, also in
+            // generation 2, which then counts as in use, or the pool manager of a handler that was freed or dropped in
+            // generation 2, which then counts as dropped or in use.
             double found = Assert.Single(counters, c => c.Name == "dropped-handlers").Value;
-            Assert.InRange(found, dropped - StaleReferences, dropped);
-            Assert.Equal(dropped + inUse, found + Assert.Single(counters, c => c.Name == "handlers-in-use").Value);
+            double foundInUse = Assert.Single(counters, c => c.Name == "handlers-in-use").Value;
+            AssertBetween(found, dropped - stale - revived, dropped + revived, $"{origin} dropped", finding.Message.Text);
+            AssertBetween(found + foundInUse - (dropped + inUse), 0, stale + revived, $"{origin} handlers", finding.Message.Text);
             int held = facts[$"{origin}Held"]!.GetValue<int>();
-            Assert.InRange(Assert.Single(counters, c => c.Name == "handlers-held-by-running-method").Value, held - StaleReferences, held);
+            AssertBetween(Assert.Single(counters, c => c.Name == "handlers-held-by-running-method").Value, held - staleHeld, held, $"{origin} held", finding.Message.Text);
             Assert.Equal($"{found} HttpClient handlers, each with its own connection pool to {named}, were dropped: a handler made for each use, whose connections no other request reuses.", finding.Message.Text);
         }
 
@@ -101,6 +105,7 @@ public sealed class HttpRuleTests
 
         var facts = corpusCase.Facts;
         AnalysisReport report = Analyze(corpusCase);
+        (int stale, int revived, _) = StackBounds(corpusCase);
 
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
@@ -117,17 +122,116 @@ public sealed class HttpRuleTests
         Assert.True(message.Success, run.Message);
         int Count(string name) => int.Parse(message.Groups[name].Value, CultureInfo.InvariantCulture);
 
+        // Handlers whose stages stale stack words keep, or whose HttpClientHandler they reference, count as in use instead;
+        // handlers whose pool manager they keep count as their connections say.
         int rotations = facts["rotations"]!.GetValue<int>();
-        Assert.InRange(Count("uploads"), facts["uploads"]!.GetValue<int>() - StaleReferences, facts["uploads"]!.GetValue<int>());
-        Assert.InRange(Count("tenants"), facts["tenants"]!.GetValue<int>() - StaleReferences, facts["tenants"]!.GetValue<int>());
+        int uploads = facts["uploads"]!.GetValue<int>();
+        int tenants = facts["tenants"]!.GetValue<int>();
+        AssertBetween(Count("uploads"), uploads - stale - revived, uploads + revived, "uploads", run.Message);
+        AssertBetween(Count("tenants"), tenants - stale - revived, tenants + revived, "tenants", run.Message);
 
         // In use: the shared catalog and inventory handlers, the routes, the shipping client's current handler, and the
         // handlers of the price streams, whose connections serve the streams.
         int inUse = 3 + facts["clusters"]!.GetValue<int>() + facts["streams"]!.GetValue<int>();
-        Assert.InRange(Count("inUse"), inUse, inUse + StaleReferences);
-        Assert.InRange(Count("old"), rotations - StaleReferences, rotations);
+        AssertBetween(Count("inUse"), inUse, inUse + stale + revived, "in use", run.Message);
+        AssertBetween(Count("old"), rotations - stale - revived, rotations, "old", run.Message);
+
+        // A handler that stack words make in use leaves the dropped or old ones for the ones in use; only one whose pool
+        // manager they keep can leave them for dropped ones.
+        int moved = uploads - Count("uploads") + tenants - Count("tenants") + rotations - Count("old");
+        Assert.True(Count("inUse") - inUse + revived >= moved, run.Message);
         Assert.Equal(facts["sockets"]!.GetValue<int>(), Count("sockets"));
         Assert.Equal(2 * facts["gatewayNames"]!.GetValue<int>(), Count("rotated"));
+    }
+
+    private static void AssertBetween(double actual, double low, double high, string what, string? report) =>
+        Assert.True(actual >= low && actual <= high, string.Create(CultureInfo.InvariantCulture, $"{what}: {actual} is not in [{low}, {high}]. {report}"));
+
+    /// <summary>
+    /// At most how many handlers stack words alone move between the counts. The stack scan is conservative, so a stale
+    /// word on a thread's stack, such as one an idle thread-pool thread still holds to the continuation of a finished
+    /// request or to a handler's stages, keeps what it points to and gives it another referrer. <c>Stale</c>: handlers
+    /// taken for in use because only stacks keep their live stages, or a stack reference gives their HttpClientHandler a
+    /// second referrer. <c>Revived</c>: the other handlers whose pool manager only stacks keep, so that the counts of
+    /// their connections decide. <c>StaleHeld</c>: handlers of the object an async call runs for, when a stack word, or an
+    /// object only stacks keep, references that object too; the rule then takes them for the object's own.
+    /// </summary>
+    private static (int Stale, int Revived, int StaleHeld) StackBounds(CorpusCase corpusCase)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        ClrHeap clrHeap = runtime.Heap;
+        var heap = new HeapGraph(runtime, cancellationToken);
+        var instances = new HeapInstances(clrHeap, cancellationToken);
+        HeapRoot[] stackRoots = [.. heap.RootReferences.Where(static r => r.Kind == RootKind.Stack)];
+        HashSet<ulong> reached = Reach(heap.RootReferences.Where(static r => r.Kind != RootKind.Stack), static _ => true);
+        HashSet<ulong> stackOnly = Reach(stackRoots, address => !reached.Contains(address));
+        HashSet<ulong> stackReferenced = [.. stackRoots.Select(static r => r.Object), .. stackOnly.SelectMany(a => Children(clrHeap.GetObject(a)).Select(static c => c.Address))];
+
+        // The handlers the rule classifies: by pool manager, with what the manager's pools do, as the rule reads them.
+        Dictionary<ulong, ConnectionUse> uses = ClrHttp.Pools(instances).Pools
+            .GroupBy(static p => p.Manager.Address)
+            .ToDictionary(static g => g.Key, static g => g.Max(static p => ClrHttp.Use(p.Pool) ?? ConnectionUse.Unknown));
+
+        IReadOnlySet<ulong> rotated = ClrHttp.RotatedFactoryManagers(instances).Managers;
+        IReadOnlyDictionary<ulong, List<ClrObject>> stages = ClrHttp.Stages(instances).ByManager;
+        int stale = 0;
+        int revived = 0;
+        foreach ((ulong manager, ConnectionUse use) in uses)
+        {
+            // Stack words change neither a rotated handler nor one that never reuses a connection.
+            if (rotated.Contains(manager) || ClrHttp.Settings(clrHeap.GetObject(manager)) is not { } settings || ClrHttp.NeverReuses(settings) != false)
+            {
+                continue;
+            }
+
+            ulong[] live = stages.TryGetValue(manager, out List<ClrObject>? own) ? [.. own.Select(static s => s.Address).Where(heap.IsLive)] : [];
+            ulong? front = ClrHttp.OwnClientHandler(settings)?.Address;
+            if (live.Length > 0 && !(front is { } single && heap.HasSingleReferrer(single)))
+            {
+                stale += live.All(stackOnly.Contains) || (front is { } referenced && stackReferenced.Contains(referenced)) ? 1 : 0;
+            }
+            else if (stackOnly.Contains(manager) && use is ConnectionUse.Serving or ConnectionUse.Idle)
+            {
+                revived++;
+            }
+        }
+
+        HashSet<ulong> held = [];
+        foreach (ClrObject task in instances.Of(InstanceKind.Task).Where(t => heap.IsLive(t.Address)))
+        {
+            if (HttpClientMisuseRule.Instance(task) is { IsValid: true } instance && stackReferenced.Contains(instance.Address))
+            {
+                held.UnionWith(Children(instance).Prepend(instance)
+                    .Where(static o => o.Type is { } type && ClrHttp.IsInvokerOrHandler(type))
+                    .Select(static o => ClrHttp.Manager(o)?.Address ?? 0)
+                    .Where(static a => a != 0));
+            }
+        }
+
+        return (stale, revived, held.Count);
+
+        HashSet<ulong> Reach(IEnumerable<HeapRoot> roots, Func<ulong, bool> within)
+        {
+            HashSet<ulong> seen = [];
+            Stack<ulong> pending = new(roots.Select(static r => r.Object));
+            while (pending.TryPop(out ulong address))
+            {
+                if (heap.IsLive(address) && within(address) && seen.Add(address))
+                {
+                    foreach (ClrObject child in Children(clrHeap.GetObject(address)))
+                    {
+                        pending.Push(child.Address);
+                    }
+                }
+            }
+
+            return seen;
+        }
+
+        static IEnumerable<ClrObject> Children(ClrObject obj) =>
+            obj.Type is { ContainsPointers: true } ? obj.EnumerateReferences(carefully: true, considerDependantHandles: true) : [];
     }
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
