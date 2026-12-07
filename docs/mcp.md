@@ -144,9 +144,10 @@ with the [engine protocol](engine.md). A damaged dump can crash the DAC inside t
 process, or make it loop. `analyze_dump` then returns a partial report that keeps
 the rules that finished (see [rule outcomes](analysis-report.md#rule-outcomes)),
 other calls return `engine-crashed`, or `time-limit` for a loop, and the server
-keeps serving the other dumps. `close_dump` ends a dump's
-engine without waiting for the request it serves, which then fails with
-`unknown-handle`. CI opens, analyses and
+keeps serving the other dumps. When ClrMD fails on a damaged part of the dump
+instead, the call returns `dump-unreadable`, and other calls may still work.
+`close_dump` ends a dump's engine without waiting for the request it serves,
+which then fails with `unknown-handle`. CI opens, analyses and
 lists the modules of 50 truncated and corrupted copies of corpus dumps through one
 server, and checks that each call returns a result or an error report other than
 `internal-error`, and that the server outlives them all.
