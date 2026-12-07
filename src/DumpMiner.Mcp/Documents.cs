@@ -160,6 +160,37 @@ public sealed record ModuleList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>list_threads</c>: one page of the dump's live managed threads, grouped by identical stack.</summary>
+public sealed record ThreadList
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the threads were not read: <c>no-runtime</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Number of live managed threads in all groups.</summary>
+    public required int Threads { get; init; }
+
+    /// <summary>Where this page is in the whole list of groups.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The groups on this page, most threads first. A group's stack signature is also in the evidence of <c>analyze_dump</c>.</summary>
+    public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Where a page of results is in the whole list.</summary>
 public sealed record Page
 {

@@ -53,15 +53,29 @@ public sealed class EngineTests
         Assert.SkipWhen(dumps.Length < 2, $"Set {CorpusToolTests.CorpusVariable} to a folder created by 'DumpMiner.Corpus generate'.");
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dumps[0]);
+        ThreadReport firstThreads = await Threads(engine);
 
         var refused = await Assert.ThrowsAsync<EngineException>(() => Open(engine, dumps[1]));
         await Close(engine);
         DumpInfo second = await Open(engine, dumps[1]);
         AnalysisReport report = await engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest { Rules = ["DM0001"] }, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation);
+        ThreadReport secondThreads = await Threads(engine);
 
         Assert.Equal(ErrorCode.InvalidArguments, refused.Error.Code);
         Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
         Assert.Equal(Path.GetFullPath(dumps[1]), report.Dump.Path);
+        Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstThreads.Dump.Path, secondThreads.Dump.Path));
+    }
+
+    [Fact]
+    public async Task Threads_before_open_fail_and_the_engine_keeps_serving()
+    {
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+
+        var error = await Assert.ThrowsAsync<EngineException>(() => Threads(engine));
+
+        Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code);
+        await Close(engine);
     }
 
     [Fact]
@@ -161,6 +175,9 @@ public sealed class EngineTests
 
     private static Task<Empty> Close(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Close, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.Empty, null, Cancellation);
+
+    private static Task<ThreadReport> Threads(EngineClient engine) =>
+        engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
 
     private static Task<DumpInfo> Open(EngineClient engine, string path) =>
         engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);

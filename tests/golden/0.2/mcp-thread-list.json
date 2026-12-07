@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "threads": 3,
+  "page": {
+    "total": 2,
+    "truncated": true,
+    "nextCursor": "c1"
+  },
+  "groups": [
+    {
+      "title": "2 threads blocked in Monitor.Enter",
+      "stackSignature": "0123456789abcdef",
+      "threads": [
+        {
+          "managedThreadId": 4,
+          "osThreadId": 1234
+        },
+        {
+          "managedThreadId": 5,
+          "osThreadId": 1235
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "HelperMethodFrame",
+          "module": null,
+          "instructionPointer": "0x0"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f00001000"
+        }
+      ],
+      "frameCount": 4096,
+      "frameCountIsLowerBound": true
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 1
+  },
+  "next": [
+    {
+      "tool": "list_threads",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c1",
+        "maxItems": 1,
+        "maxFrames": 2
+      },
+      "reason": "More groups of threads follow."
+    }
+  ]
+}

@@ -56,6 +56,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_modules", "List modules",
                 "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
+            Define("list_threads", "List threads",
+                "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
+                McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
@@ -169,7 +172,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Rules = [.. report.Rules.Select(redactor.Rule)],
             Evidence = evidence,
             Redactions = redactor.Redactions,
-            Next = [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", arguments.Handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))],
+            Next = report.Verdict.FindingIds.Count > 0
+                ? [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", arguments.Handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))]
+                : report.Verdict.Kind is VerdictKind.NotAnalyzed
+                    ? []
+                    : [Next("list_threads", arguments.Handle, "No finding explains the dump: see what every thread was doing.")],
         };
         return Success(document, McpJsonContext.Default.AnalysisOverview, redactor);
     }
@@ -252,6 +259,36 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 : [],
         };
         return Success(document, McpJsonContext.Default.ModuleList, redactor);
+    }
+
+    private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
+        string query = $"list_threads\n{arguments.Handle}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        ThreadReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        ThreadGroupEvidence[] page = [.. report.Groups.Skip(offset).Take(maxItems).Select(g => (ThreadGroupEvidence)redactor.Evidence(g, maxFrames))];
+        Page position = Paging.PageOf(report.Groups.Count, offset, page.Length, query);
+        var document = new ThreadList
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Threads = report.Threads,
+            Page = position,
+            Groups = page,
+            Redactions = redactor.Redactions,
+            Next = position.NextCursor is { } cursor
+                ? [Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                : [],
+        };
+        return Success(document, McpJsonContext.Default.ThreadList, redactor);
     }
 
     private Task<ToolResult> ListRulesAsync(NoArguments arguments, ToolCall call, CancellationToken cancellationToken) =>

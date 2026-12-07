@@ -47,9 +47,10 @@ processes that crashed because their memory was corrupt.
   this way, with a time limit that covers opening the dump. The planned desktop
   app will use the same protocol and the same .NET client, `EngineClient`, with
   `EngineAnalysis` to build the partial report. The command line's `info`,
-  `modules`, `diff`, `retained`, `whatif`, `memory` and the series cases of
+  `modules`, `threads`, `diff`, `retained`, `whatif`, `memory` and the series cases of
   `eval` still read dumps in the command's own process; they move to the engine when their documents can cross
-  the protocol.
+  the protocol. The engine already serves the documents of `modules` and
+  `threads`, for the MCP server.
 
 ## Consequences
 

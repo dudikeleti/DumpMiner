@@ -52,10 +52,11 @@ internal sealed partial class CliApp
     }
 
     private int Retained(FileInfo dump, bool json, FileInfo? output, RetainedOptions options, DumpOpenOptions openOptions) =>
-        MeasureHeap(dump, json, output, openOptions, session => RetainedAnalysis.Measure(session, options, _cancellationToken), Json.RetainedReport, MarkdownRetainedWriter.Write, report => report.Status);
+        ReadDump(dump, json, output, openOptions, session => RetainedAnalysis.Measure(session, options, _cancellationToken), Json.RetainedReport, MarkdownRetainedWriter.Write, report => report.Status);
 
-    // Opens the dump, measures its heap with measure, and writes the report: the commands that walk the whole heap.
-    private int MeasureHeap<TReport>(
+    // Opens the dump, reads it with measure, and writes the report: the commands that read a dump in this process and
+    // write one report of it. reading names the work for the message of a cancelled command.
+    private int ReadDump<TReport>(
         FileInfo dump,
         bool json,
         FileInfo? output,
@@ -63,7 +64,8 @@ internal sealed partial class CliApp
         Func<DumpSession, TReport> measure,
         JsonTypeInfo<TReport> jsonType,
         Action<TReport, TextWriter> writeMarkdown,
-        Func<TReport, AnalysisStatus> status)
+        Func<TReport, AnalysisStatus> status,
+        string reading = "the heap was being measured")
     {
         if (CheckInputs(dump, openOptions, json) is { } failed)
         {
@@ -94,7 +96,7 @@ internal sealed partial class CliApp
             }
             catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
             {
-                return Fail(ErrorCode.Cancelled, "Cancelled while the heap was being measured.", null, json, Incomplete);
+                return Fail(ErrorCode.Cancelled, $"Cancelled while {reading}.", null, json, Incomplete);
             }
             catch (UnmatchedCutException ex)
             {

@@ -64,6 +64,8 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 
         JsonElement overview = await Call("analyze_dump", McpSchemas.AnalysisOverview.Name, new { handle });
         AssertSameAnalysisAsCli(dump, overview);
+        string[] nextTools = [.. overview.GetProperty("next").EnumerateArray().Select(n => n.GetProperty("tool").GetString()!)];
+        Assert.Equal(overview.GetProperty("verdict").GetProperty("findingIds").GetArrayLength() > 0 ? "get_finding" : "list_threads", nextTools.Distinct().Single());
 
         foreach (JsonElement finding in overview.GetProperty("findings").EnumerateArray())
         {
@@ -91,6 +93,23 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
         while (cursor is not null);
         Assert.Equal(total, modules);
+
+        // Two groups a page, so that most dumps take more than one.
+        var groups = new JsonArray();
+        cursor = null;
+        JsonElement threads;
+        do
+        {
+            threads = await Call("list_threads", McpSchemas.ThreadList.Name, cursor is null ? new { handle, maxItems = 2, maxFrames = Limits.MaxFrames } : new { handle, maxItems = 2, maxFrames = Limits.MaxFrames, cursor });
+            foreach (JsonElement group in threads.GetProperty("groups").EnumerateArray())
+            {
+                groups.Add(JsonNode.Parse(group.GetRawText()));
+            }
+
+            cursor = threads.GetProperty("page").GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+        AssertSameThreadsAsCli(dump, threads, groups);
 
         await Call("list_rules", PublishedSchema.RuleCatalog.Name, new { });
         await Call("close_dump", McpSchemas.ClosedDump.Name, new { handle });
@@ -132,6 +151,25 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 
         Assert.Equal(expected.ToJsonString(), actual.ToJsonString());
         Assert.Equal(report.Evidence.Keys, overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name));
+    }
+
+    // list_threads pages the report of the CLI's threads command, redacted as evidence is.
+    private static void AssertSameThreadsAsCli(string dump, JsonElement lastPage, JsonArray groups)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["threads", dump, "--json"], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        ThreadReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ThreadReport)!;
+
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        IReadOnlyList<ThreadGroupEvidence> redacted = [.. report.Groups.Select(g => (ThreadGroupEvidence)redactor.Evidence(g, Limits.MaxFrames))];
+        JsonNode expected = redactor.Finish(JsonSerializer.SerializeToNode(redacted, McpJsonContext.Default.IReadOnlyListThreadGroupEvidence)!);
+
+        Assert.Equal(expected.ToJsonString(), groups.ToJsonString());
+        Assert.Equal(report.Threads, lastPage.GetProperty("threads").GetInt32());
+        Assert.Equal(report.Groups.Count, lastPage.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
 
     // Exception messages are free text the dumped program wrote; the server withholds them by default.

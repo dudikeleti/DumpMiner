@@ -75,6 +75,22 @@ internal sealed record ListModulesArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>list_threads</c>.</summary>
+internal sealed record ListThreadsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Most groups of threads to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("Most stack frames to return per group, innermost first (1-200, default 30).")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 

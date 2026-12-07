@@ -46,7 +46,11 @@ without claiming more than the evidence shows.
    rules that were `cancelled`, leaving out a rule that `failed` with
    `engine-crashed`, which will crash the engine again. A rule that is cut off
    again stays not checked: report its problem that way.
-5. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+5. When the user asks what the process was doing, or no finding explains a hang,
+   call `list_threads(handle)`: every live managed thread, grouped by identical
+   stack, most threads first. A group that no finding cites is not a diagnosis:
+   what you conclude from its stack is your inference, so label it.
+6. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
    for more items.
 
 ## Reading the result

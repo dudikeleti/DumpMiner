@@ -78,6 +78,14 @@ public sealed class ToolErrorTests : IAsyncLifetime
     public async Task An_out_of_range_page_size_is_rejected() =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_modules", new { handle = "zzzz-1", maxItems = 0 }));
 
+    [Theory]
+    [InlineData(0, 30)]
+    [InlineData(201, 30)]
+    [InlineData(20, 0)]
+    [InlineData(20, 201)]
+    public async Task An_out_of_range_thread_page_is_rejected(int maxItems, int maxFrames) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_threads", new { handle = "zzzz-1", maxItems, maxFrames }));
+
     [Fact]
     public async Task An_unknown_tool_is_a_protocol_error()
     {
@@ -106,6 +114,19 @@ public sealed class EngineCrashTests
         Assert.Equal("engine-crashed", await server.CallFailingAsync("open_dump", new { path = typeof(EngineCrashTests).Assembly.Location }));
 
         await server.CallOkAsync("list_rules");
+    }
+
+    [Fact]
+    public async Task An_engine_that_crashes_reading_the_threads_leaves_the_handle_usable()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
+            environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.CrashOnVariable] = DumpMiner.Engine.EngineProtocol.Threads });
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+
+        Assert.Equal("engine-crashed", await server.CallFailingAsync("list_threads", new { handle }));
+
+        await server.CallOkAsync("list_modules", new { handle });
     }
 
     [Fact]

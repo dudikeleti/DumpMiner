@@ -13,6 +13,7 @@ dumpminer explain crash.dmp                 # a language model explains the repo
 dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
+dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -58,7 +59,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -207,6 +208,26 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. A cut that matches no reference in the dump fails with
 `invalid-arguments` and exit code 2.
 
+### `threads <dump>`
+
+Shows what every live managed thread was doing, also where no rule found a
+problem: the threads grouped by identical stack, most threads first, each group
+with its stack, innermost frame first. A group is the `thread-group` evidence
+that rules cite in the [analysis report](analysis-report.md#evidence), with the
+same `stackSignature`, which is the same for the same stack in another dump of
+the same code.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`thread-report.schema.json`](../schemas/0.2/thread-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
+`failed` report that has no groups and the `reasonCode` `no-runtime`, when no
+runtime could be opened; and 1, with a `partial` report, when the threads were
+read but another runtime in the dump could not be opened.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -287,9 +308,9 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`retained-report`, `whatif-report`, `thread-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`.
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`.
 
 ## Exit codes
 
