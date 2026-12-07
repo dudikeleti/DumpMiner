@@ -12,7 +12,8 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The heap graph scans a thread's stack only up to where the stack ends. On Linux the memory past a thread's stack
-/// can be a malloc arena the kernel merged with it, and words there would make dead objects look live.
+/// can be a malloc arena the kernel merged with it, and on macOS a region of the managed heap, and words there would
+/// make dead objects look live.
 /// </summary>
 public sealed class StackScanTests
 {
@@ -64,6 +65,49 @@ public sealed class StackScanTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_stack_bounds_the_runtime_caches_are_found_where_it_does_not_publish_them(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.IsNetFramework)
+        {
+            Assert.Skip("Only .NET runtimes are searched for the stack bounds they cache; .NET Framework runs on Windows, whose dumps record them.");
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        List<(ulong Thread, ulong StackPointer)> threads = [];
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive && t.OSThreadId != 0))
+        {
+            if (StackPointer(reader, thread.OSThreadId) is { } stackPointer)
+            {
+                threads.Add((thread.Address, stackPointer));
+            }
+        }
+
+        Assert.NotEmpty(threads);
+        int? found = HeapGraph.ScanCachedStackBounds(reader, threads);
+        Assert.NotNull(found);
+
+        // From .NET 11 on, the search must find the offsets the runtime publishes.
+        if (RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
+        {
+            Assert.True(descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset));
+            Assert.True(descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset));
+            Assert.Equal(baseOffset, found);
+            Assert.Equal(limitOffset, found + reader.PointerSize);
+        }
+
+        foreach ((ulong thread, ulong stackPointer) in threads)
+        {
+            Assert.True(reader.ReadPointer(thread + (ulong)found.Value, out ulong stackBase));
+            Assert.True(reader.ReadPointer(thread + (ulong)(found.Value + reader.PointerSize), out ulong stackLimit));
+            Assert.NotEqual(0UL, stackBase);
+            Assert.InRange(stackPointer, stackLimit, stackBase - 1);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void A_thread_control_block_ends_each_stack_but_the_main_thread_one(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -72,13 +116,19 @@ public sealed class StackScanTests
             Assert.Skip("Only x64 glibc is searched for the thread control block at the top of the stack.");
         }
 
-        // .NET 11 publishes where each stack ends, which the control block must agree with; before it, the heap graph
-        // relies on the control block alone.
+        // The stack base the runtime caches, which .NET 11 publishes and the heap graph finds before it, must agree with
+        // the control block.
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
-        int? baseOffset = RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        int? published = RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
             descriptor.TryGetOffset("Thread", "CachedStackBase", out int offset) ? offset : null;
-        Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, baseOffset is not null);
+        Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, published is not null);
+        int? baseOffset = published ?? HeapGraph.ScanCachedStackBounds(reader, [.. dump.Runtime.Threads
+            .Where(static t => t.IsAlive && t.OSThreadId != 0)
+            .Select(t => (t.Address, StackPointer: StackPointer(reader, t.OSThreadId)))
+            .Where(static t => t.StackPointer is not null)
+            .Select(static t => (t.Address, t.StackPointer!.Value))]);
+        Assert.NotNull(baseOffset);
 
         int threads = 0;
         foreach (ClrThread thread in dump.Runtime.Threads)
@@ -97,12 +147,9 @@ public sealed class StackScanTests
             }
 
             Assert.InRange(controlBlock, stackPointer + 1, stackPointer + MaxStackBytes);
-            if (baseOffset is { } cached)
-            {
-                Assert.True(reader.ReadPointer(thread.Address + (ulong)cached, out ulong stackBase));
-                Assert.InRange(controlBlock, stackPointer + 1, stackBase - 1);
-                Assert.True(stackBase - controlBlock <= MaxThreadDescriptorBytes, $"Thread {thread.ManagedThreadId}: control block {controlBlock:x}, stack base {stackBase:x}.");
-            }
+            Assert.True(reader.ReadPointer(thread.Address + (ulong)baseOffset.Value, out ulong stackBase));
+            Assert.InRange(controlBlock, stackPointer + 1, stackBase - 1);
+            Assert.True(stackBase - controlBlock <= MaxThreadDescriptorBytes, $"Thread {thread.ManagedThreadId}: control block {controlBlock:x}, stack base {stackBase:x}.");
 
             threads++;
         }

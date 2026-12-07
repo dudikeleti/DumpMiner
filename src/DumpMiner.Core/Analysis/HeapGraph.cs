@@ -35,7 +35,8 @@ internal sealed class HeapGraph
     // The runtime's own smaller arrays there hold static fields and get no owner.
     private const ulong MinLargeObjectBytes = 8000;
 
-    // How far into the runtime's native thread object to look for its thread-local data, where no descriptor says.
+    // How far into the runtime's native thread object to look for its thread-local data and cached stack bounds, where
+    // no descriptor says.
     private const int MaxThreadObjectScan = 2048;
 
     // References are followed this many at a time, so a huge array never floods the work stack.
@@ -851,39 +852,41 @@ internal sealed class HeapGraph
     /// </summary>
     private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         byte[] context = new byte[ThreadRegisters.ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
-        CachedStackBounds? cachedBounds = RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
-            descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset) &&
-            descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset)
-            ? new CachedStackBounds(baseOffset, limitOffset)
-            : null;
+        List<(ClrThread Thread, ulong StackPointer, ulong[] Registers)> stacks = [];
+        foreach (ClrThread thread in runtime.Threads)
+        {
+            if (!thread.IsAlive || thread.OSThreadId == 0)
+            {
+                continue;
+            }
+
+            if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
+            {
+                // A thread the dump holds no OS thread for had exited, and its stack is gone with it.
+                if (osThreads?.Contains(thread.OSThreadId) == false)
+                {
+                    ExitedThreads++;
+                }
+                else
+                {
+                    _unscannedThreads.Add(thread);
+                }
+
+                continue;
+            }
+
+            stacks.Add((thread, stackPointer, registers));
+        }
+
+        CachedStackBounds? cachedBounds = FindCachedStackBounds(runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         HashSet<ulong> referenced = [];
         try
         {
-            foreach (ClrThread thread in runtime.Threads)
+            foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
-                if (!thread.IsAlive || thread.OSThreadId == 0)
-                {
-                    continue;
-                }
-
-                if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
-                {
-                    // A thread the dump holds no OS thread for had exited, and its stack is gone with it.
-                    if (osThreads?.Contains(thread.OSThreadId) == false)
-                    {
-                        ExitedThreads++;
-                    }
-                    else
-                    {
-                        _unscannedThreads.Add(thread);
-                    }
-
-                    continue;
-                }
-
                 string rootName = $"stack of thread {thread.ManagedThreadId}";
                 referenced.Clear();
                 foreach (ulong register in registers)
@@ -938,8 +941,9 @@ internal sealed class HeapGraph
     /// Where the stack of <paramref name="thread"/> ends above <paramref name="stackPointer"/>; 0 when not known. A
     /// Windows dump records it in the thread's environment block. Other dumps do not, and memory past a thread's stack
     /// can be another mapping the kernel merged with it, such as a malloc arena that holds the finalization queue, so a
-    /// scan to the first missing page would make every object such memory points to look live. The runtime publishes
-    /// the bounds it cached for each thread from .NET 11 on; on x64 Linux the thread's control block ends the stack.
+    /// scan to the first missing page would make every object such memory points to look live. The runtime caches the
+    /// bounds of each thread's stack (see <see cref="FindCachedStackBounds"/>); on x64 Linux the thread's control block
+    /// also ends the stack.
     /// </summary>
     private ulong StackEnd(ClrThread thread, CachedStackBounds? cachedBounds, ulong stackPointer)
     {
@@ -961,6 +965,74 @@ internal sealed class HeapGraph
             : 0;
 
         bool IsStackEnd(ulong value) => value > stackPointer && value - stackPointer <= MaxStackBytes;
+    }
+
+    /// <summary>
+    /// Where the runtime keeps the stack bounds it cached for each thread in its native thread object: where its data
+    /// descriptor says, from .NET 11 on, else where <see cref="ScanCachedStackBounds"/> finds them.
+    /// </summary>
+    private CachedStackBounds? FindCachedStackBounds(ClrRuntime runtime, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
+    {
+        if (RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+            descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset) && descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset))
+        {
+            return new CachedStackBounds(baseOffset, limitOffset);
+        }
+
+        return runtime.ClrInfo.Flavor == ClrFlavor.Core && ScanCachedStackBounds(_reader, threads) is { } found
+            ? new CachedStackBounds(found, found + _pointerSize)
+            : null;
+    }
+
+    /// <summary>
+    /// The offset in the runtime's native thread object of the stack base it caches, followed by the stack limit; null
+    /// when no single offset fits. It is the only offset where every thread holds either nothing or two page-aligned
+    /// addresses no more than <see cref="MaxStackBytes"/> apart, the base above the limit, and where the stack pointers
+    /// of more than half the threads lie between them: not all, since a thread can run on another stack, such as a
+    /// signal handler's.
+    /// </summary>
+    internal static int? ScanCachedStackBounds(IMemoryReader memory, IReadOnlyList<(ulong ThreadAddress, ulong StackPointer)> threads)
+    {
+        int pointerSize = memory.PointerSize;
+        int? found = null;
+        for (int offset = 0; offset + (2 * pointerSize) <= MaxThreadObjectScan; offset += pointerSize)
+        {
+            int around = 0;
+            bool consistent = true;
+            foreach ((ulong threadAddress, ulong stackPointer) in threads)
+            {
+                if (!memory.ReadPointer(threadAddress + (ulong)offset, out ulong stackBase) || !memory.ReadPointer(threadAddress + (ulong)(offset + pointerSize), out ulong stackLimit))
+                {
+                    consistent = false;
+                    break;
+                }
+
+                if (stackBase == 0 && stackLimit == 0)
+                {
+                    continue;
+                }
+
+                if (stackBase <= stackLimit || stackBase - stackLimit > MaxStackBytes || stackBase % PageSize != 0 || stackLimit % PageSize != 0)
+                {
+                    consistent = false;
+                    break;
+                }
+
+                around += stackLimit <= stackPointer && stackPointer < stackBase ? 1 : 0;
+            }
+
+            if (consistent && around * 2 > threads.Count)
+            {
+                if (found is not null)
+                {
+                    return null;
+                }
+
+                found = offset;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>
