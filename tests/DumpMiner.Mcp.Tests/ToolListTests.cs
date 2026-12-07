@@ -20,6 +20,7 @@ public sealed class ToolListTests
         ["list_modules"] = McpSchemas.ModuleList,
         ["list_threads"] = McpSchemas.ThreadList,
         ["list_types"] = McpSchemas.TypeList,
+        ["get_object"] = McpSchemas.ObjectView,
         ["list_rules"] = PublishedSchema.RuleCatalog,
         ["close_dump"] = McpSchemas.ClosedDump,
     };

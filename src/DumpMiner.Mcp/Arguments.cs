@@ -110,6 +110,25 @@ internal sealed record ListTypesArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_object</c>.</summary>
+internal sealed record GetObjectArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Address { get; init; }
+
+    [Description("Most elements of an array to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("Most characters of a string to return (1-65536, default 1024), when the server includes object contents.")]
+    public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
+
+    [Description("nextCursor of the previous page of an array's elements, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 
@@ -121,4 +140,5 @@ internal static class Limits
     public const int DefaultFrames = 30;
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;
+    public const int MaxTextLength = 65_536;
 }

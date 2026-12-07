@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Engine;
 
 namespace DumpMiner.Tests.Mcp;
@@ -99,6 +100,35 @@ public sealed class EngineTests
         Assert.Equal(all.Timing, strings.Timing);
         Assert.Equal(all.Types!.Items.Where(t => t.Type.Contains("string", StringComparison.OrdinalIgnoreCase)).Take(1), strings.Types!.Items);
         Assert.Equal(all.Heap!.TypeCount, all.Types.Total);
+    }
+
+    [Fact]
+    public async Task An_object_request_reads_what_the_library_reads_and_rejects_what_is_not_an_object()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = "0x1000" }));
+        await Open(engine, dump);
+        ulong address;
+        ObjectReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            address = session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.IsArray == true && o.AsArray().Length > 3).Address;
+            expected = ObjectReport.Read(session, address, new ObjectOptions { ElementOffset = 1, MaxElements = 2 }, Cancellation);
+        }
+
+        ObjectReport actual = await ReadObject(engine, new ObjectRequest { Address = $"0x{address:X}", ElementOffset = 1, MaxElements = 2 });
+        var inside = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = $"0x{address + 8:x}" }));
+        var malformed = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = "1000" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = "0x1000", MaxElements = -1 }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.ObjectReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.ObjectReport));
+        Assert.Equal([1, 2], actual.Elements!.Items.Select(e => e.Index));
+        Assert.Equal(ErrorCode.UnknownObject, inside.Error.Code);
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (malformed.Error.Code, negative.Error.Code));
     }
 
     [Fact]
@@ -201,6 +231,9 @@ public sealed class EngineTests
 
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
+
+    private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
+        engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);
 
     private static Task<TypeReport> Types(EngineClient engine, TypeOptions options) =>
         engine.RequestAsync(EngineProtocol.Types, options, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, Cancellation);

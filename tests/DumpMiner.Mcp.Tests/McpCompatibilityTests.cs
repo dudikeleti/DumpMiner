@@ -157,6 +157,28 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_types", "More types follow.", ("cursor", "c2"), ("maxItems", 2), ("minBytes", 0))],
                 },
                 McpJsonContext.Default.TypeList),
+            "mcp-object-view" => Serialize(
+                new ObjectView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c01d2e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                    Fields =
+                    [
+                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                    ],
+                    Page = null,
+                    Elements = null,
+                    Text = null,
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.ObjectView),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

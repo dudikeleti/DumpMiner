@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -13,13 +14,50 @@ namespace DumpMiner.Mcp;
 /// Applies the server's privacy settings to what a tool returns, and counts what it left out. Each tool result gets
 /// its own instance.
 /// </summary>
-internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessages)
+internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessages, bool includeObjectContents = false)
 {
     private int _exceptionMessages;
     private int _frames;
+    private int _objectContents;
+
+    /// <summary>The element types, as dumps name them, of the arrays whose elements <see cref="Elements"/> withholds.</summary>
+    private static readonly FrozenSet<string> PrimitiveTypes = FrozenSet.Create(StringComparer.Ordinal,
+        "System.Boolean", "System.Char", "System.SByte", "System.Byte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32",
+        "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.IntPtr", "System.UIntPtr");
 
     /// <summary>What this instance left out so far.</summary>
-    public Redactions Redactions => new() { Paths = !includePaths, ExceptionMessages = _exceptionMessages, Frames = _frames };
+    public Redactions Redactions => new() { Paths = !includePaths, ExceptionMessages = _exceptionMessages, Frames = _frames, ObjectContents = _objectContents };
+
+    /// <summary>
+    /// A string's text withheld, unless object contents are included. The length stays, so the caller knows what was
+    /// left out.
+    /// </summary>
+    public StringText? Text(StringText? text)
+    {
+        if (text is null || includeObjectContents || text.Value is not { Length: > 0 })
+        {
+            return text;
+        }
+
+        _objectContents++;
+        return text with { Value = null, Truncated = false };
+    }
+
+    /// <summary>
+    /// The elements of an array of numbers, characters or Booleans withheld, unless object contents are included: such
+    /// arrays hold text, keys, big integers and buffers. The length stays. Arrays of references, enums and structs are
+    /// sent.
+    /// </summary>
+    public ArrayElements? Elements(ArrayElements? elements)
+    {
+        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !PrimitiveTypes.Contains(elements.ElementType ?? string.Empty))
+        {
+            return elements;
+        }
+
+        _objectContents++;
+        return elements with { Items = [], Truncated = false };
+    }
 
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with

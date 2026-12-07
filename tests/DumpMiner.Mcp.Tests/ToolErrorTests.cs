@@ -90,6 +90,22 @@ public sealed class ToolErrorTests : IAsyncLifetime
     public async Task A_negative_type_size_is_rejected() =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_types", new { handle = "zzzz-1", minBytes = -1 }));
 
+    [Theory]
+    [InlineData("1000")]
+    [InlineData("0x")]
+    [InlineData("0x12345678901234567")]
+    [InlineData("0xzz")]
+    public async Task An_address_that_is_not_0x_and_hex_digits_is_rejected(string address) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_object", new { handle = "zzzz-1", address }));
+
+    [Theory]
+    [InlineData(0, 1024)]
+    [InlineData(201, 1024)]
+    [InlineData(20, 0)]
+    [InlineData(20, 65_537)]
+    public async Task An_out_of_range_object_page_is_rejected(int maxItems, int maxTextLength) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_object", new { handle = "zzzz-1", address = "0x1000", maxItems, maxTextLength }));
+
     [Fact]
     public async Task An_unknown_tool_is_a_protocol_error()
     {

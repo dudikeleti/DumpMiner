@@ -74,11 +74,15 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
 
         string[] evidenceIds = [.. overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name)];
+        var objects = new List<string>();
         foreach (string[] chunk in evidenceIds.Chunk(50))
         {
             JsonElement evidence = await Call("get_evidence", McpSchemas.EvidenceList.Name, new { handle, evidenceIds = chunk });
             Assert.Equal(chunk, evidence.GetProperty("evidence").EnumerateObject().Select(p => p.Name));
             Assert.All(evidence.GetProperty("evidence").EnumerateObject(), item => AssertExceptionMessagesWithheld(item.Value));
+            objects.AddRange(evidence.GetProperty("evidence").EnumerateObject()
+                .Where(item => item.Value.GetProperty("kind").GetString() == "object-path")
+                .SelectMany(item => item.Value.GetProperty("steps").EnumerateArray().Select(step => step.GetProperty("address").GetString()!)));
         }
 
         int modules = 0;
@@ -122,6 +126,25 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
         while (cursor is not null);
         AssertSameTypesAsCli(dump, typePage, types);
+
+        // The objects on the paths the analysis cites, an array's elements two pages of 50 at most.
+        foreach (string address in objects.Distinct().Take(10))
+        {
+            var elements = new List<ArrayElement>();
+            JsonElement view = default;
+            cursor = null;
+            for (int page = 0; page < 2 && (page == 0 || cursor is not null); page++)
+            {
+                view = await Call("get_object", McpSchemas.ObjectView.Name, cursor is null ? new { handle, address, maxItems = 50 } : new { handle, address, maxItems = 50, cursor });
+                if (view.GetProperty("elements").ValueKind == JsonValueKind.Object)
+                {
+                    elements.AddRange(view.GetProperty("elements").GetProperty("items").Deserialize(AnalysisJsonContext.Default.IReadOnlyListArrayElement)!);
+                    cursor = view.GetProperty("page").GetProperty("nextCursor").GetString();
+                }
+            }
+
+            AssertSameObjectAsCli(dump, address, view, elements);
+        }
 
         await Call("list_rules", PublishedSchema.RuleCatalog.Name, new { });
         await Call("close_dump", McpSchemas.ClosedDump.Name, new { handle });
@@ -196,6 +219,27 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(report.Types?.Items ?? [], types);
         Assert.Equal(report.Heap, lastPage.GetProperty("heap").Deserialize(AnalysisJsonContext.Default.LiveHeapTotals));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
+    }
+
+    // get_object reads what the CLI's object command reads; string text and the elements of arrays of primitives are withheld.
+    private static void AssertSameObjectAsCli(string dump, string address, JsonElement lastPage, List<ArrayElement> elements)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["object", dump, address, "--json", "--max-elements", "100"], output, error, TestContext.Current.CancellationToken);
+        Assert.Equal(CliApp.Success, exitCode);
+        ObjectReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ObjectReport)!;
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+
+        Assert.Equal(report.Target, lastPage.GetProperty("target").Deserialize(AnalysisJsonContext.Default.HeapObject));
+        Assert.Equal(
+            JsonSerializer.Serialize(report.Fields, AnalysisJsonContext.Default.IReadOnlyListObjectField),
+            JsonSerializer.Serialize(lastPage.GetProperty("fields").Deserialize(AnalysisJsonContext.Default.IReadOnlyListObjectField), AnalysisJsonContext.Default.IReadOnlyListObjectField));
+        Assert.Equal(
+            JsonSerializer.Serialize(redactor.Elements(report.Elements)?.Items ?? [], AnalysisJsonContext.Default.IReadOnlyListArrayElement),
+            JsonSerializer.Serialize<IReadOnlyList<ArrayElement>>(elements, AnalysisJsonContext.Default.IReadOnlyListArrayElement));
+        Assert.Equal(redactor.Text(report.Text), lastPage.GetProperty("text").Deserialize(AnalysisJsonContext.Default.StringText));
+        Assert.Equal(redactor.Redactions.ObjectContents, lastPage.GetProperty("redactions").GetProperty("objectContents").GetInt32());
     }
 
     // Exception messages are free text the dumped program wrote; the server withholds them by default.

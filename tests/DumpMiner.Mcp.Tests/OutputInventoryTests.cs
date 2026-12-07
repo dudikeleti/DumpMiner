@@ -23,6 +23,7 @@ public sealed class OutputInventoryTests
         "generated-text",   // DumpMiner's own sentence, which can quote names read from the dump.
         "dump-name",        // A name, number or address read from the dump: verbatim, framed as untrusted data.
         "dump-text",        // Free text the dumped program wrote: withheld unless --include-exception-messages.
+        "dump-contents",    // The text of a string or the bytes of an array: withheld unless --include-object-contents.
         "path",             // A file path: file name or <path> unless --include-paths.
     ];
 

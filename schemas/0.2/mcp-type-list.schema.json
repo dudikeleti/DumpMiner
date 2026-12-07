@@ -171,12 +171,20 @@
         "frames": {
           "description": "Number of stack frames left out by the frame limit of the request.",
           "type": "integer"
+        },
+        "objectContents": {
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "paths",
         "exceptionMessages",
-        "frames"
+        "frames",
+        "objectContents"
       ]
     },
     "next": {

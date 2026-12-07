@@ -252,6 +252,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Types:
                     await WriteResultAsync(id, CountTypes(Read(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.ReadObject:
+                    await WriteResultAsync(id, ReadObject(Read(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Close:
                     Close();
                     await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
@@ -360,6 +363,29 @@ public sealed class EngineServer : IDisposable
 
         DumpSession session = SessionOrFail();
         return (_types ??= TypeCensus.Take(session, cancellationToken)).Report(options);
+    }
+
+    private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)
+    {
+        if (!ObjectReport.TryParseAddress(request.Address, out ulong address))
+        {
+            throw new InvalidParamsException($"address must be {ObjectReport.AddressFormat}.");
+        }
+
+        if (request.ElementOffset < 0 || request.MaxElements < 0 || request.MaxTextLength < 0)
+        {
+            throw new InvalidParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
+        }
+
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength };
+        try
+        {
+            return ObjectReport.Read(SessionOrFail(), address, options, cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
     }
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)

@@ -222,6 +222,46 @@ public sealed record TypeList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// Result of <c>get_object</c>: one object of the dump's heap, with its fields, one page of an array's elements, or a
+/// string's text.
+/// </summary>
+public sealed record ObjectView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the object was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object; null when it was not read.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
+    public required IReadOnlyList<ObjectField>? Fields { get; init; }
+
+    /// <summary>Where this page is in an array's elements; null for any other object.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The elements of an array on this page; null for any other object.</summary>
+    public required ArrayElements? Elements { get; init; }
+
+    /// <summary>The text of a string; null for any other object.</summary>
+    public required StringText? Text { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Where a page of results is in the whole list.</summary>
 public sealed record Page
 {
@@ -252,6 +292,13 @@ public sealed record Redactions
 
     /// <summary>Number of stack frames left out by the frame limit of the request.</summary>
     public required int Frames { get; init; }
+
+    /// <summary>
+    /// Number of objects whose contents were left out: the text of a string, the elements of an array of numbers,
+    /// characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with
+    /// <c>--include-object-contents</c> to include them. Null in results of versions before <c>get_object</c>.
+    /// </summary>
+    public int? ObjectContents { get; init; }
 }
 
 /// <summary>A tool call that usually comes next, with its arguments filled in.</summary>

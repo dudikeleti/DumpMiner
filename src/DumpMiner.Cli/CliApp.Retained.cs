@@ -102,6 +102,10 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
             }
+            catch (UnknownObjectException ex)
+            {
+                return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
+            }
             catch (UnmatchedCutException ex)
             {
                 return Fail(ErrorCode.InvalidArguments, ex.Message, "Take root names, fields and owner signatures from dumpminer retained on this dump; a field cut names a field that holds a reference.", json);

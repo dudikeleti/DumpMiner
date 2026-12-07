@@ -23,6 +23,12 @@ public sealed record McpServerSettings
     /// <summary>Whether results include exception messages, which are text from the process's memory.</summary>
     public bool IncludeExceptionMessages { get; init; }
 
+    /// <summary>
+    /// Whether <c>get_object</c> includes the text of strings and the elements of arrays of numbers, characters and
+    /// Booleans, which can hold passwords, keys and personal data.
+    /// </summary>
+    public bool IncludeObjectContents { get; init; }
+
     /// <summary>Whether DAC signatures are checked on Windows.</summary>
     public bool VerifyDacSignature { get; init; } = true;
 

@@ -52,7 +52,7 @@ public sealed class McpRedactorTests
         Assert.Null(evidence.Exception.InnerException!.Message);
         Assert.Equal(2, evidence.Exception.Frames.Count);
         Assert.Equal(2, evidence.Exception.InnerException.Frames.Count);
-        Assert.Equal(new Redactions { Paths = true, ExceptionMessages = 2, Frames = 6 }, redactor.Redactions);
+        Assert.Equal(new Redactions { Paths = true, ExceptionMessages = 2, Frames = 6, ObjectContents = 0 }, redactor.Redactions);
     }
 
     [Fact]
@@ -65,7 +65,49 @@ public sealed class McpRedactorTests
 
         Assert.Equal("Order 42 for jane@example.com failed", evidence.Exception.Message);
         Assert.Equal("/home/jane/dumps/crash.dmp", redactor.Dump(dump).Path);
-        Assert.Equal(new Redactions { Paths = false, ExceptionMessages = 0, Frames = 0 }, redactor.Redactions);
+        Assert.Equal(new Redactions { Paths = false, ExceptionMessages = 0, Frames = 0, ObjectContents = 0 }, redactor.Redactions);
+    }
+
+    [Fact]
+    public void String_text_and_the_elements_of_primitive_arrays_are_withheld_and_counted()
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        ArrayElement[] values = [Element(0, "112"), Element(1, "119")];
+
+        // Nothing withheld says that more could be read.
+        Assert.Equal(new StringText(9, null, false), redactor.Text(new StringText(9, "hunt", true)));
+        foreach (string type in (string[])["System.Byte", "System.SByte", "System.Char", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.Double", "System.Boolean", "System.IntPtr"])
+        {
+            Assert.Equal(new ArrayElements(9, type, false, []), redactor.Elements(new ArrayElements(9, type, true, values)));
+        }
+
+        Assert.Equal(new StringText(0, string.Empty, false), redactor.Text(new StringText(0, string.Empty, false)));
+        Assert.Equal(11, redactor.Redactions.ObjectContents);
+    }
+
+    [Fact]
+    public void The_elements_of_reference_enum_and_struct_arrays_are_sent()
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        ArrayElement[] values = [Element(0, "2")];
+
+        foreach (string? type in (string?[])["System.String", "System.Threading.Tasks.TaskStatus", "System.Collections.Generic.Dictionary<System.String, System.Int32>+Entry", null])
+        {
+            Assert.Equal(values, redactor.Elements(new ArrayElements(1, type, false, values))!.Items);
+        }
+
+        Assert.Equal(0, redactor.Redactions.ObjectContents);
+    }
+
+    [Fact]
+    public void Object_contents_stay_when_the_server_includes_them()
+    {
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false, includeObjectContents: true);
+        ArrayElement[] bytes = [Element(0, "112")];
+
+        Assert.Equal("hunter2", redactor.Text(new StringText(7, "hunter2", false))!.Value);
+        Assert.Equal(bytes, redactor.Elements(new ArrayElements(1, "System.Byte", false, bytes))!.Items);
+        Assert.Equal(0, redactor.Redactions.ObjectContents);
     }
 
     [Fact]
@@ -87,4 +129,7 @@ public sealed class McpRedactorTests
 
         Assert.Equal(expected, new McpRedactor(includePaths: false, includeExceptionMessages: false).Rule(run).Message);
     }
+
+    private static ArrayElement Element(int index, string value) =>
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
 }

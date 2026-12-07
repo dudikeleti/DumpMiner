@@ -100,6 +100,10 @@
             {
               "const": "time-limit",
               "description": "The command or request ran out of the time it was allowed before it had a result, for example while the dump was opened. A larger limit may help; a dump that runs past a generous limit may be damaged."
+            },
+            {
+              "const": "unknown-object",
+              "description": "No object of the dump's managed heap starts at the address given: it is inside an object, in free space, or outside the heap."
             }
           ],
           "x-dumpminer-open": true

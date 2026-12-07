@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","types","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","types","object","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -39,6 +39,7 @@ started with.
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
 | `threads` | none | The [thread report](../schemas/0.2/thread-report.schema.json) of `dumpminer threads --json`. The engine reads the stacks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine walks the heap once per open dump and lists that census again with each request's parameters. |
+| `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. |
 | `close` | none | `{}`. Closes the open dump, if any, so that the engine can open another, as `dumpminer eval` does to analyse a corpus with one engine. |
 
 Results are DumpMiner's JSON documents as the command-line tool writes them, with
@@ -111,7 +112,7 @@ A request that cannot be served gets a JSON-RPC error. For the codes -32602 and
 | -32700, -32600 | The line is not JSON, or not a JSON-RPC request. No `data`. |
 | -32601 | The engine does not serve the method. No `data`. |
 | -32602 | The parameters are not valid, including unknown properties and an empty `rules` list (`invalid-arguments`). |
-| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads` and `types` before `open`. |
+| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types` and `object` before `open`. |
 
 When the engine process ends while requests wait for an answer, `EngineClient`
 fails them with `EngineCrashedException`: the error code `engine-crashed`, the exit

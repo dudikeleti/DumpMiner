@@ -15,6 +15,7 @@ dumpminer retained app.dmp                  # what keeps the heap alive, by root
 dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer types app.dmp                     # the live objects by type, most bytes first
+dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -60,7 +61,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `types`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `types`, `object`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -249,6 +250,47 @@ load contexts add up.
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
 
+### `object <dump> <address>`
+
+Shows one object of the heap: its type, its size, the part of the heap it is in,
+and
+
+- for an object that is neither an array nor a string, its fields, those of its
+  base types included: a number, Boolean, character, enum or pointer as its
+  value (an enum also by its member's name), a reference as the address and
+  type of the object it references, and a struct held inline as its own fields,
+  `field.inner`;
+- for an array, its elements, in storage order;
+- for a string, its text.
+
+The address is where the object starts, `0x` and hexadecimal digits, as
+findings, evidence and other objects' fields give it. An address inside an object,
+in free space or outside the heap is the error `unknown-object`. The object
+does not have to be live: `object` reads what is at the address, and
+[`retained`](#retained-dump) measures what is live.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--max-elements <n>` | Show at most this many elements of an array; 0 shows all. Default: 100. |
+| `--element-offset <n>` | Start at this element of an array. Default: 0. |
+| `--max-text <n>` | Show at most this many characters of a string; 0 shows all. Default: 1024. |
+
+The report shows the process's data as it is, strings and arrays included,
+because the person who runs the command reads it; the MCP server withholds them
+by default ([Privacy](mcp.md#privacy-and-untrusted-data)). In Markdown, control
+characters and characters that reorder text are written as `U+XXXX`, so that a
+string cannot act on the terminal. Memory a dump leaves out because the process
+never wrote it, as macOS dumps do, reads as zeros, which is what it held.
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when the heap could not be read (for example
+`failed` with `heap-not-in-dump` for a minidump) or another runtime could not be
+opened; and with 2 for `unknown-object` or an address that is not `0x` and 1 to
+16 hexadecimal digits.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -329,17 +371,18 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `type-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`retained-report`, `whatif-report`, `thread-report`, `type-report`, `object-report`,
+`evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`,
-`mcp-type-list`.
+`mcp-type-list`, `mcp-object-view`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif` or `types` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types` or `object` reads, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -374,6 +417,7 @@ program that expects JSON always gets it:
 | `corpus-invalid` | The corpus folder has no `labels.json` or `series.json`, or one cannot be read. |
 | `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
+| `unknown-object` | No object of the heap starts at the address given to `object`: it is inside an object, in free space, or outside the heap. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained` or `whatif` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

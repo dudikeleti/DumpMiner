@@ -258,6 +258,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the type report, written by `dumpminer types --json`
   ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json), described in
   [the command-line tool](cli.md#types-dump));
+- the object report, written by `dumpminer object --json`
+  ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
+  [the command-line tool](cli.md#object-dump-address));
 - the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
@@ -298,8 +301,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   rule that reads the process's memory as a whole (DM0200), and the memory
   report joins the documents that share the version.
 - The error report's `code` can be `unknown-handle` or `unknown-item`, which
-  only the MCP server returns, or `engine-crashed`, `time-limit` or
-  `resource-limit`.
+  only the MCP server returns, or `engine-crashed`, `time-limit`,
+  `resource-limit` or `unknown-object`.
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial
@@ -309,7 +312,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, and the results
+  of `dumpminer types`, the object report of `dumpminer object`, and the results
   of the MCP server's tools, `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`

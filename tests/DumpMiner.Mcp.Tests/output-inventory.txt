@@ -7,12 +7,23 @@
 #   dump-name       A name, number or address read from the dump. Sent verbatim: the server instructions and each
 #                   result's preamble say it is data written by the dumped program.
 #   dump-text       Free text the dumped program wrote. Withheld unless the server runs with --include-exception-messages.
+#   dump-contents   The text of a string, or the elements of an array of numbers, characters or Booleans. Withheld
+#                   unless the server runs with --include-object-contents.
 #   path            A file path. Reduced to its file name or replaced by <path> unless the server runs with --include-paths.
 #
 AnalysisOverview.evidence{key}           generated
 AnalysisOverview.handle                  generated
 AnalysisOverview.schemaVersion           generated
 AnalysisOverview.status                  generated
+ArrayElement.address                     dump-name
+ArrayElement.enumMember                  dump-name
+ArrayElement.index                       generated
+ArrayElement.kind                        generated
+ArrayElement.objectType                  dump-name
+ArrayElement.value                       dump-name        # the elements of arrays of numbers, characters and Booleans are withheld like dump-contents
+ArrayElements.elementType                dump-name
+ArrayElements.length                     dump-name
+ArrayElements.truncated                  generated
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated
@@ -74,6 +85,10 @@ GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
 GenerationSize.generation                generated
 GenerationSize.sizeBytes                 generated
+HeapObject.address                       dump-name
+HeapObject.generation                    generated
+HeapObject.size                          dump-name
+HeapObject.type                          dump-name
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -92,9 +107,21 @@ NextCall.reason                          generated-text
 NextCall.tool                            generated
 NotCheckedProblem.problem                generated
 NotCheckedProblem.reasonCode             generated
+ObjectField.address                      dump-name
+ObjectField.declaringType                dump-name
+ObjectField.enumMember                   dump-name
+ObjectField.kind                         generated
+ObjectField.name                         dump-name
+ObjectField.objectType                   dump-name
+ObjectField.type                         dump-name
+ObjectField.value                        dump-name
 ObjectPathEvidence.signature             generated
 ObjectRef.address                        dump-name
 ObjectRef.type                           dump-name
+ObjectView.handle                        generated
+ObjectView.reasonCode                    generated
+ObjectView.schemaVersion                 generated
+ObjectView.status                        generated
 OpenedDump.handle                        generated
 OpenedDump.schemaVersion                 generated
 Page.nextCursor                          generated
@@ -107,6 +134,7 @@ PathStep.field                           dump-name
 PathStep.type                            dump-name
 Redactions.exceptionMessages             generated
 Redactions.frames                        generated
+Redactions.objectContents                generated
 Redactions.paths                         generated
 RuleCatalog.schemaVersion                generated
 RuleInfo.cost                            generated
@@ -139,6 +167,9 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+StringText.length                        dump-name
+StringText.truncated                     generated
+StringText.value                         dump-contents
 Subject.id                               dump-name
 Subject.kind                             generated
 ThreadGroupEvidence.frameCount           generated

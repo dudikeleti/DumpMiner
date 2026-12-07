@@ -1,0 +1,196 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Cli;
+using static DumpMiner.Tests.Cli.CliRunner;
+
+namespace DumpMiner.Tests.Cli;
+
+/// <summary>Runs <c>object</c> on real dumps from the generated corpus; skipped when there is none.</summary>
+public sealed class ObjectCommandTests
+{
+    // HeapGraph names each step's field from ClrMD's reference enumeration; the object reader reads fields one by one.
+    // The two must agree on every step of every path the analysis cites.
+    [Theory]
+    [InlineData("event-handler-leak.net11.0")]
+    [InlineData("event-handler-leak.net10.0")]
+    [InlineData("singleton-event-leak.net11.0")]
+    [InlineData("singleton-event-leak.net10.0")]
+    [InlineData("loh-fragmentation.net11.0")]
+    [InlineData("bounded-cache.net11.0")]
+    public void Each_object_on_a_cited_path_references_the_next_by_the_named_field_or_an_element(string corpusCase)
+    {
+        string dump = CorpusDump(corpusCase);
+        var (exitCode, json, error) = Run("analyze", dump, "--json");
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error);
+        ObjectPathEvidence[] paths = [.. JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>()];
+        Assert.NotEmpty(paths);
+
+        foreach (ObjectPathEvidence path in paths)
+        {
+            for (int i = 0; i < path.Steps.Count; i++)
+            {
+                PathStep step = path.Steps[i];
+                ObjectReport report = Read(dump, step.Address, "--max-elements", "0");
+                Assert.Equal((step.Address, step.Type), (report.Target!.Address, report.Target.Type));
+                if (i + 1 == path.Steps.Count)
+                {
+                    continue;
+                }
+
+                PathStep next = path.Steps[i + 1];
+                if (report.Elements is { } elements)
+                {
+                    Assert.Contains(elements.Items, e => e.Address == next.Address || (e.Fields ?? []).Any(f => f.Address == next.Address));
+                }
+                else if (next.Field is { } field)
+                {
+                    Assert.Contains(report.Fields!, f => f.Name == field && f.Address == next.Address && f.ObjectType == next.Type);
+                }
+                else
+                {
+                    // A path names no field for a reference held in a struct, which the report lists as field.inner.
+                    Assert.Contains(report.Fields!, f => f.Address == next.Address);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void A_dictionary_shows_its_count_and_entries_their_keys_and_values()
+    {
+        string dump = CorpusDump("dictionary-cache.net11.0");
+        int sessions = Facts("dictionary-cache.net11.0")["entryCount"]!.GetValue<int>();
+        string dictionary = CitedPaths(dump).Single().Steps[0].Address;
+
+        ObjectReport report = Read(dump, dictionary);
+
+        Assert.Null(report.Elements);
+        Assert.Null(report.Text);
+        Assert.Contains(report.Fields!, f => f is { Name: "_count", Kind: ObjectValueKind.Value } && f.Value == sessions.ToString(CultureInfo.InvariantCulture));
+        ObjectField entries = Assert.Single(report.Fields!, f => f.Name == "_entries");
+        Assert.Equal(ObjectValueKind.Reference, entries.Kind);
+
+        // Nothing was removed, so the entries are in insertion order: session i has the ID i in hex.
+        ObjectReport page = Read(dump, entries.Address!, "--element-offset", "1", "--max-elements", "2");
+        Assert.True(page.Elements!.Length >= sessions);
+        Assert.Equal([1, 2], page.Elements.Items.Select(e => e.Index));
+        Assert.True(page.Elements.Truncated);
+        ArrayElement second = page.Elements.Items[0];
+        Assert.Equal(ObjectValueKind.Struct, second.Kind);
+        ObjectField key = Assert.Single(second.Fields!, f => f.Name == "key");
+        ObjectField value = Assert.Single(second.Fields!, f => f.Name == "value");
+        Assert.Equal(("System.String", "DumpMiner.Corpus.Scenarios.Sessions.SessionState"), (key.ObjectType, value.ObjectType));
+
+        ObjectReport text = Read(dump, key.Address!);
+        Assert.Equal(new StringText(8, "00000001", Truncated: false), text.Text);
+        Assert.Null(text.Fields);
+
+        // SessionState.Id is a property, named after it rather than its backing field, and is the same string.
+        ObjectReport session = Read(dump, value.Address!);
+        Assert.Contains(session.Fields!, f => f.Name == "Id" && f.Address == key.Address);
+        ObjectField payload = Assert.Single(session.Fields!, f => f.Name == "Payload");
+        ObjectReport bytes = Read(dump, payload.Address!, "--max-elements", "3");
+        Assert.Equal(("System.Byte", 2048, 3), (bytes.Elements!.ElementType, bytes.Elements.Length, bytes.Elements.Items.Count));
+        Assert.All(bytes.Elements.Items, e => Assert.Equal((ObjectValueKind.Value, "0"), (e.Kind, e.Value)));
+
+        // An offset past the end reads nothing, and nothing follows.
+        ObjectReport past = Read(dump, payload.Address!, "--element-offset", "5000");
+        Assert.Equal((2048, 0, false), (past.Elements!.Length, past.Elements.Items.Count, past.Elements.Truncated));
+    }
+
+    [Fact]
+    public void A_long_string_is_cut_to_the_requested_length()
+    {
+        string dump = CorpusDump("dictionary-cache.net11.0");
+        string dictionary = CitedPaths(dump).Single().Steps[0].Address;
+        ObjectField entries = Read(dump, dictionary).Fields!.Single(f => f.Name == "_entries");
+        string key = Read(dump, entries.Address!, "--max-elements", "1").Elements!.Items[0].Fields!.Single(f => f.Name == "key").Address!;
+
+        Assert.Equal(new StringText(8, "000", Truncated: true), Read(dump, key, "--max-text", "3").Text);
+        Assert.Equal(new StringText(8, "00000000", Truncated: false), Read(dump, key, "--max-text", "0").Text);
+    }
+
+    [Fact]
+    public void An_address_inside_an_object_or_outside_the_heap_is_an_unknown_object()
+    {
+        string dump = CorpusDump("dictionary-cache.net11.0");
+        ulong dictionary = ulong.Parse(CitedPaths(dump).Single().Steps[0].Address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+
+        foreach (ulong address in (ulong[])[dictionary + 8, dictionary + 16, 0x1000])
+        {
+            var (exitCode, json, _) = Run("object", dump, $"0x{address:x}", "--json");
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            ErrorDetail error = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error;
+            Assert.Equal(ErrorCode.UnknownObject, error.Code);
+            Assert.Contains($"0x{address:x}", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_dump_without_the_heap_gives_a_failed_report_without_the_object()
+    {
+        var (exitCode, json, _) = Run("object", CorpusDump("dictionary-cache.net11.0", "dump.mini.dmp"), "0x1000", "--json");
+
+        Assert.Equal(CliApp.Incomplete, exitCode);
+        ObjectReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!;
+        Assert.Equal((AnalysisStatus.Failed, OutcomeReason.HeapNotInDump), (report.Status, report.ReasonCode));
+        Assert.Equal((null, null, null, null), (report.Target, report.Fields, report.Elements, report.Text));
+    }
+
+    [Fact]
+    public void The_markdown_report_shows_the_fields_as_a_table()
+    {
+        string dump = CorpusDump("dictionary-cache.net11.0");
+        PathStep dictionary = CitedPaths(dump).Single().Steps[0];
+
+        var (exitCode, markdown, _) = Run("object", dump, dictionary.Address);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains($" at {dictionary.Address}\n", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("| Field | Type | Value |", markdown, StringComparison.Ordinal);
+        Assert.Contains(@"| \_count | System.Int32 |", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1000")]
+    [InlineData("0x")]
+    [InlineData("0x12345678901234567")]
+    [InlineData("0xzz")]
+    public void An_address_that_is_not_0x_and_hex_digits_is_a_usage_error(string address)
+    {
+        var (exitCode, json, _) = Run("object", "missing.dmp", address, "--json");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+    }
+
+    private static ObjectReport Read(string dump, string address, params string[] options)
+    {
+        var (exitCode, json, error) = Run(["object", dump, address, "--json", .. options]);
+        Assert.True(exitCode == CliApp.Success, error);
+        return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!;
+    }
+
+    private static ObjectPathEvidence[] CitedPaths(string dump)
+    {
+        var (exitCode, json, error) = Run("analyze", dump, "--json", "--rule", "DM0101");
+        Assert.True(exitCode is CliApp.Success, error);
+        return [.. JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>()];
+    }
+
+    private static JsonNode Facts(string corpusCase) =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(CorpusDump(corpusCase))!, "labels.json")))!["facts"]!;
+
+    private static string CorpusDump(string corpusCase, string file = "dump.dmp")
+    {
+        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
+        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
+        return Path.Combine(root, corpusCase, file);
+    }
+}

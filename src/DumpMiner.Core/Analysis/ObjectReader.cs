@@ -1,0 +1,305 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
+using ClrGeneration = Microsoft.Diagnostics.Runtime.Generation;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>Reads the fields, elements and text of single heap objects for an <see cref="ObjectReport"/>.</summary>
+internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationToken)
+{
+    /// <summary>How deep the fields of structs held inline are listed: a struct in a struct in a struct, and no deeper.</summary>
+    private const int MaxStructDepth = 3;
+
+    /// <summary>The initial capacity of a list of elements, so that reading all of a huge array grows it as it goes.</summary>
+    private const int MaxInitialElements = 4096;
+
+    private readonly IDataReader _memory = heap.Runtime.DataTarget.DataReader;
+    private readonly Dictionary<ClrType, EnumValues?> _enums = [];
+
+    /// <summary>
+    /// The object that starts at <paramref name="address"/>, its type and its segment; null when none does, as for an
+    /// address inside an object, of a free block, or outside the managed heap.
+    /// </summary>
+    public static (ClrObject Object, ClrType Type, ClrSegment Segment)? At(ClrHeap heap, ulong address)
+    {
+        if (heap.GetSegmentByAddress(address) is not { } segment || !segment.ObjectRange.Contains(address))
+        {
+            return null;
+        }
+
+        // The object found by stepping from the one before the address must start at it. This comes first: asking for
+        // the type of what is not an object hands the runtime's DAC an arbitrary pointer as a method table, which can
+        // crash it.
+        ulong previous = heap.FindPreviousObjectOnSegment(address, carefully: true);
+        ulong start = previous == 0 ? segment.FirstObjectAddress : heap.FindNextObjectOnSegment(previous, carefully: true);
+        if (start != address)
+        {
+            return null;
+        }
+
+        return heap.GetObject(address) is { IsValid: true, IsFree: false, Type: { } type } obj ? (obj, type, segment) : null;
+    }
+
+    /// <summary>The part of the heap the object at <paramref name="address"/> is in; null when the segment does not say.</summary>
+    public static ObjectGeneration? Generation(ClrSegment segment, ulong address) => segment.GetGeneration(address) switch
+    {
+        ClrGeneration.Generation0 => ObjectGeneration.Gen0,
+        ClrGeneration.Generation1 => ObjectGeneration.Gen1,
+        ClrGeneration.Generation2 => ObjectGeneration.Gen2,
+        ClrGeneration.Large => ObjectGeneration.Large,
+        ClrGeneration.Pinned => ObjectGeneration.Pinned,
+        ClrGeneration.Frozen => ObjectGeneration.Frozen,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The text of a string object, up to <paramref name="maxLength"/> characters (0 for all). Only those characters are
+    /// read, so a huge string costs no more than its first characters.
+    /// </summary>
+    public StringText Text(ClrObject obj, int maxLength)
+    {
+        // A string is its method table, its length as an int, then its characters.
+        if (!_memory.Read(obj.Address + (ulong)_memory.PointerSize, out int length) || length < 0)
+        {
+            return new StringText(0, null, Truncated: false);
+        }
+
+        int count = maxLength == 0 ? length : Math.Min(length, maxLength);
+        string? text = count == 0 ? string.Empty : obj.AsString(count);
+        return text is null ? new StringText(length, null, Truncated: false) : new StringText(length, Sanitize(text), text.Length < length);
+    }
+
+    /// <summary>The fields of the object or struct at <paramref name="address"/>, those of structs held inline flattened.</summary>
+    /// <param name="type">The type of the object or struct.</param>
+    /// <param name="address">The object's address, or the address of the struct's first field when <paramref name="interior"/>.</param>
+    /// <param name="interior">Whether <paramref name="address"/> is a struct held inline rather than an object.</param>
+    public List<ObjectField> Fields(ClrType type, ulong address, bool interior)
+    {
+        List<ObjectField> fields = [];
+        AddFields(fields, type, address, interior, prefix: string.Empty, depth: 0);
+        return fields;
+    }
+
+    /// <summary>The elements of an array from <see cref="ObjectOptions.ElementOffset"/> on.</summary>
+    /// <param name="obj">The array.</param>
+    /// <param name="options">Which elements to read.</param>
+    public ArrayElements Elements(ClrObject obj, ObjectOptions options)
+    {
+        ClrArray array = obj.AsArray();
+        ClrType arrayType = array.Type;
+        int length = array.Length;
+        ClrType? elementType = arrayType.ComponentType;
+        ClrElementType kind = elementType?.ElementType ?? UnknownElementKind(arrayType);
+        int first = Math.Min(options.ElementOffset, length);
+        int end = options.MaxElements == 0 ? length : (int)Math.Min(length, (long)first + options.MaxElements);
+
+        // Element addresses are counted from the first one in 64 bits: ClrMD computes an element's offset as an int,
+        // which overflows 2 GB into an array, and gives a meaningless address when the runtime cannot say where the
+        // elements start. Then every element reads as unreadable.
+        ulong start = length == 0 ? 0 : arrayType.GetArrayElementAddress(array.Address, 0);
+        ulong componentSize = (ulong)arrayType.ComponentSize;
+        bool located = start > obj.Address && componentSize > 0 && start - obj.Address + (componentSize * (ulong)length) <= obj.Size;
+
+        List<ArrayElement> items = new(Math.Min(end - first, MaxInitialElements));
+        for (int index = first; index < end; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ulong address = located ? start + (componentSize * (ulong)index) : 0;
+            items.Add(Element(kind, elementType, index, address, checkTarget: elementType is null));
+        }
+
+        return new ArrayElements(length, elementType?.Name, end < length, items);
+    }
+
+    /// <summary>
+    /// How to read the elements of an array whose element type the dump does not describe: as references only when each
+    /// element is a single pointer the garbage collector follows; anything else, such as a struct, is unreadable.
+    /// </summary>
+    private ClrElementType UnknownElementKind(ClrType arrayType) =>
+        arrayType.ContainsPointers && arrayType.ComponentSize == _memory.PointerSize ? ClrElementType.Class : ClrElementType.Unknown;
+
+    /// <param name="kind">What the element holds.</param>
+    /// <param name="elementType">The array's element type; null when the dump does not describe it.</param>
+    /// <param name="index">The element's index.</param>
+    /// <param name="address">Where the element is; 0 when that is not known.</param>
+    /// <param name="checkTarget">Whether to check that a reference points at the start of an object before reading its type.</param>
+    private ArrayElement Element(ClrElementType kind, ClrType? elementType, int index, ulong address, bool checkTarget)
+    {
+        if (IsReference(kind))
+        {
+            ulong reference = address != 0 && _memory.ReadPointer(address, out ulong pointer) ? pointer : 0;
+            ClrObject target = reference == 0 ? default
+                : checkTarget ? At(heap, reference)?.Object ?? default
+                : heap.GetObject(reference);
+            (string? targetAddress, string? objectType) = Describe(target);
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType, Fields = null };
+        }
+
+        if (kind == ClrElementType.Struct && !(elementType?.IsEnum ?? false))
+        {
+            IReadOnlyList<ObjectField>? fields = elementType is null || address == 0 ? null : Fields(elementType, address, interior: true);
+            return new ArrayElement { Index = index, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null, Fields = fields };
+        }
+
+        (string? value, string? member) = address == 0 ? (null, null) : Value(kind, elementType, address);
+        return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null };
+    }
+
+    private void AddFields(List<ObjectField> fields, ClrType type, ulong address, bool interior, string prefix, int depth)
+    {
+        // A field can hide a base type's field of the same name; then both say which type declares them. A struct has
+        // no base type, so only an object's own fields can.
+        HashSet<string>? hidden = interior ? null : HiddenNames(type);
+        foreach (ClrInstanceField field in type.Fields)
+        {
+            string fieldName = HeapGraph.FieldName(field.Name);
+            string name = prefix + fieldName;
+            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : null;
+            ClrType? fieldType = field.Type;
+            if (IsReference(field.ElementType))
+            {
+                // No declared type: for a field of a generic type, ClrMD names it with the type's arguments or with
+                // placeholders depending on which types it has already met, so the name would depend on what was read
+                // before. The referenced object's own type is exact.
+                (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+            }
+            else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
+            {
+                int listed = fields.Count;
+                if (fieldType is not null && depth < MaxStructDepth)
+                {
+                    AddFields(fields, fieldType, field.GetAddress(address, interior), interior: true, name + ".", depth + 1);
+                }
+
+                // A struct nested too deep, of a type the dump does not describe, or without fields appears whole.
+                if (fields.Count == listed)
+                {
+                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                }
+            }
+            else
+            {
+                (string? value, string? member) = Value(field.ElementType, fieldType, field.GetAddress(address, interior));
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null });
+            }
+        }
+    }
+
+    /// <summary>Names, as reports show them, that more than one of the type's fields has; null when there are none.</summary>
+    private static HashSet<string>? HiddenNames(ClrType type)
+    {
+        HashSet<string> seen = [];
+        HashSet<string>? hidden = null;
+        foreach (ClrInstanceField field in type.Fields)
+        {
+            string name = HeapGraph.FieldName(field.Name);
+            if (!seen.Add(name))
+            {
+                (hidden ??= []).Add(name);
+            }
+        }
+
+        return hidden;
+    }
+
+    private static bool IsReference(ClrElementType kind) => kind is ClrElementType.Class or ClrElementType.String or ClrElementType.Object
+        or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation;
+
+    private static (string? Address, string? ObjectType) Describe(ClrObject target) =>
+        target.Address == 0 ? (null, null) : (Hex.Address(target.Address), target.Type?.Name ?? HeapGraph.UnknownType);
+
+    private (string? Value, string? EnumMember) Value(ClrElementType kind, ClrType? type, ulong address)
+    {
+        if (type is not { IsEnum: true } || EnumOf(type) is not { } values)
+        {
+            return (Format(kind, address), null);
+        }
+
+        // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
+        string? value = Format(values.Kind == ClrElementType.Unknown ? kind : values.Kind, address);
+        return (value, value is null ? null : values.Members.GetValueOrDefault(value));
+    }
+
+    private EnumValues? EnumOf(ClrType type)
+    {
+        if (!_enums.TryGetValue(type, out EnumValues? values))
+        {
+            values = type.AsEnum() is { } enumType ? EnumValues.Of(enumType) : null;
+            _enums.Add(type, values);
+        }
+
+        return values;
+    }
+
+    private string? Format(ClrElementType kind, ulong address) => kind switch
+    {
+        ClrElementType.Boolean => _memory.Read(address, out byte b) ? (b != 0 ? "true" : "false") : null,
+        ClrElementType.Char => _memory.Read(address, out char c) ? Character(c) : null,
+        ClrElementType.Int8 => _memory.Read(address, out sbyte i8) ? i8.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.UInt8 => _memory.Read(address, out byte u8) ? u8.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.Int16 => _memory.Read(address, out short i16) ? i16.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.UInt16 => _memory.Read(address, out ushort u16) ? u16.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.Int32 => _memory.Read(address, out int i32) ? i32.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.UInt32 => _memory.Read(address, out uint u32) ? u32.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.Int64 => _memory.Read(address, out long i64) ? i64.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.UInt64 => _memory.Read(address, out ulong u64) ? u64.ToString(CultureInfo.InvariantCulture) : null,
+        ClrElementType.Float => _memory.Read(address, out float f) ? f.ToString("R", CultureInfo.InvariantCulture) : null,
+        ClrElementType.Double => _memory.Read(address, out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : null,
+        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer =>
+            _memory.ReadPointer(address, out ulong pointer) ? Hex.Address(pointer) : null,
+        _ => null,
+    };
+
+    private static string Character(char c) =>
+        char.IsControl(c) || char.IsSurrogate(c) ? string.Create(CultureInfo.InvariantCulture, $"U+{(int)c:X4}") : c.ToString();
+
+    /// <summary>The text with each half of a surrogate pair that has no other half replaced by U+FFFD.</summary>
+    internal static string Sanitize(string text)
+    {
+        if (!text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            return text;
+        }
+
+        return string.Create(text.Length, text, static (span, text) =>
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    span[i] = c;
+                    span[i + 1] = text[i + 1];
+                    i++;
+                }
+                else
+                {
+                    span[i] = char.IsSurrogate(c) ? '\uFFFD' : c;
+                }
+            }
+        });
+    }
+
+    /// <summary>An enum's underlying type and the name of each value, by its invariant text.</summary>
+    private sealed record EnumValues(ClrElementType Kind, Dictionary<string, string> Members)
+    {
+        public static EnumValues Of(ClrEnum type)
+        {
+            Dictionary<string, string> members = [];
+            foreach ((string name, object? value) in type.EnumerateValues())
+            {
+                if (value is not null)
+                {
+                    members.TryAdd(Convert.ToString(value, CultureInfo.InvariantCulture)!, name);
+                }
+            }
+
+            return new EnumValues(type.ElementType, members);
+        }
+    }
+}

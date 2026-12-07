@@ -114,4 +114,10 @@ public enum ErrorCode
     /// opened. A larger limit may help; a dump that runs past a generous limit may be damaged.
     /// </summary>
     TimeLimit,
+
+    /// <summary>
+    /// No object of the dump's managed heap starts at the address given: it is inside an object, in free space, or
+    /// outside the heap.
+    /// </summary>
+    UnknownObject,
 }
