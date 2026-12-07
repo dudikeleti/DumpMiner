@@ -157,6 +157,59 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_types", "More types follow.", ("cursor", "c2"), ("maxItems", 2), ("minBytes", 0))],
                 },
                 McpJsonContext.Default.TypeList),
+            "mcp-object-view" => Serialize(
+                new ObjectView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c01d2e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                    Fields =
+                    [
+                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                    ],
+                    Page = null,
+                    Elements = null,
+                    Text = null,
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.ObjectView),
+            "mcp-root-path-view" => Serialize(
+                new RootPathView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c01d2e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                    Live = true,
+                    UnscannedThreadStacks = 0,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Roots =
+                    [
+                        new RootPath
+                        {
+                            Root = new PathRoot { Kind = RootKind.StaticField, Name = "Shop.Cache.Entries" },
+                            Length = 3,
+                            Steps =
+                            [
+                                new PathStep { Address = "0x7f3a2c000100", Type = "System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>", Field = null },
+                                new PathStep { Address = "0x7f3a2c004000", Type = "System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>+Entry[]", Field = "_entries" },
+                                new PathStep { Address = "0x7f3a2c01d2e8", Type = "Shop.CacheEntry", Field = null },
+                            ],
+                            OmittedAfter = null,
+                            Signature = "05a8be1074ad9528",
+                        },
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_roots", "More roots follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 1), ("maxSteps", 30))],
+                },
+                McpJsonContext.Default.RootPathView),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

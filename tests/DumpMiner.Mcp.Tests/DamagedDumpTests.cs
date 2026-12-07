@@ -42,8 +42,20 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                 CallToolResult analysis = await Call("analyze_dump", new { handle });
                 if (analysis.IsError != true && analysis.StructuredContent!.Value.GetProperty("findings").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } finding)
                 {
-                    await Call("get_finding", new { handle, findingId = finding.GetProperty("id").GetString() });
+                    CallToolResult detail = await Call("get_finding", new { handle, findingId = finding.GetProperty("id").GetString() });
+                    if (detail.IsError != true)
+                    {
+                        // The objects a finding cites, read from damaged memory.
+                        foreach (JsonProperty evidence in detail.StructuredContent!.Value.GetProperty("evidence").EnumerateObject().Where(e => e.Value.GetProperty("kind").GetString() == "object-path"))
+                        {
+                            await Call("get_object", new { handle, address = evidence.Value.GetProperty("steps")[0].GetProperty("address").GetString() });
+                            await Call("find_roots", new { handle, address = evidence.Value.GetProperty("steps")[0].GetProperty("address").GetString() });
+                        }
+                    }
                 }
+
+                await Call("get_object", new { handle, address = "0x1000" });
+                await Call("find_roots", new { handle, address = "0x1000" });
 
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });

@@ -8,8 +8,8 @@ on this repository. People should start with the [README](README.md) and
 
 Prefer the MCP server: `dumpminer mcp` ([setup and tools](docs/mcp.md)). Without
 MCP, the [command-line tool](docs/cli.md) never prompts, and its commands that
-report (`analyze`, `info`, `modules`, `threads`, `types`, `rules`, `explain`, `eval`) write JSON with
-`--json`; unlike the MCP server, that output keeps full paths and exception messages. The [`skills/dumpminer`](skills/dumpminer/SKILL.md) skill describes the
+report (`analyze`, `info`, `modules`, `threads`, `types`, `object`, `roots`, `rules`, `explain`, `eval`) write JSON with
+`--json`; unlike the MCP server, that output keeps full paths, exception messages and object contents. The [`skills/dumpminer`](skills/dumpminer/SKILL.md) skill describes the
 workflow for an agent; in short:
 
 1. `open_dump(path)`, then `analyze_dump(handle)`. Read the `verdict` first.

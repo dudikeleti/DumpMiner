@@ -37,6 +37,19 @@ public static class EngineProtocol
     /// </summary>
     public const string Types = "types";
 
+    /// <summary>
+    /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
+    /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string ReadObject = "object";
+
+    /// <summary>
+    /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
+    /// <see cref="RootPathReport"/> out. The first request walks the heap; later ones reuse the walk until
+    /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string Roots = "roots";
+
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
@@ -65,7 +78,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -140,6 +153,35 @@ public sealed record ModulesRequest
     public IReadOnlyList<string> Names { get; init; } = [];
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Roots"/>.</summary>
+public sealed record RootsRequest
+{
+    /// <summary>Where the object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Most roots listed, each with its chain; 0 for all.</summary>
+    public int MaxPaths { get; init; } = RootPathOptions.DefaultMaxPaths;
+
+    /// <summary>Most steps listed of each chain; 0 for all.</summary>
+    public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
+public sealed record ObjectRequest
+{
+    /// <summary>Where the object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The first array element read.</summary>
+    public int ElementOffset { get; init; }
+
+    /// <summary>Most array elements read; 0 for all.</summary>
+    public int MaxElements { get; init; } = ObjectOptions.DefaultMaxElements;
+
+    /// <summary>Most characters of a string read; 0 for all.</summary>
+    public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
+}
+
 /// <summary>
 /// Progress of an analysis, sent as <see cref="EngineProtocol.AnalyzeProgressNotification"/>: either a rule's
 /// outcome, or the verdict at the end of a stage of rules of one cost.
@@ -186,6 +228,8 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
 [JsonSerializable(typeof(TypeOptions))]
+[JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(AnalyzeProgress))]
 [JsonSerializable(typeof(ErrorDetail))]
 [JsonSerializable(typeof(Empty))]

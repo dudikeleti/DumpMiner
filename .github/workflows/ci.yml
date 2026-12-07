@@ -154,7 +154,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -199,6 +199,13 @@ jobs:
             if ($root) { Invoke-DumpMiner 0 (Join-Path $out whatif "$name.json") @('whatif', $dump.FullName, '--cut', "root:$($root.name)", '--json') }
             Invoke-DumpMiner 0 '' @('threads', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out threads "$name.json"))
             Invoke-DumpMiner 0 '' @('types', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out types "$name.json"))
+            # The object at the end of the first object path the analysis cites, when it cites one, and what keeps it alive.
+            $path = (Get-Content (Join-Path $out analysis "$name.json") -Raw | ConvertFrom-Json).evidence.PSObject.Properties.Value |
+              Where-Object kind -eq 'object-path' | Select-Object -First 1
+            if ($path) {
+              Invoke-DumpMiner 0 '' @('object', $dump.FullName, $path.steps[-1].address, '--offline', '--json', '--output', (Join-Path $out object "$name.json"))
+              Invoke-DumpMiner 0 '' @('roots', $dump.FullName, $path.steps[-1].address, '--offline', '--json', '--output', (Join-Path $out roots "$name.json"))
+            }
             # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
             Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
@@ -219,6 +226,9 @@ jobs:
           Invoke-DumpMiner 1 (Join-Path $out retained "$($mini.Directory.Name).mini.json") @('retained', $mini.FullName, '--json')
           Invoke-DumpMiner 1 (Join-Path $out whatif "$($mini.Directory.Name).mini.json") @('whatif', $mini.FullName, '--cut', 'root:A.B', '--json')
           Invoke-DumpMiner 1 (Join-Path $out types "$($mini.Directory.Name).mini.json") @('types', $mini.FullName, '--json')
+          Invoke-DumpMiner 1 (Join-Path $out object "$($mini.Directory.Name).mini.json") @('object', $mini.FullName, '0x1000', '--json')
+          Invoke-DumpMiner 1 (Join-Path $out roots "$($mini.Directory.Name).mini.json") @('roots', $mini.FullName, '0x1000', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error unknown-object.json) @('object', $dumps[0].FullName, '0x1000', '--offline', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
@@ -236,7 +246,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, rules, error, explanation, diff, evaluation
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}

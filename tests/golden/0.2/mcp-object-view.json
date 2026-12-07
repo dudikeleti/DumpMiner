@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a2c01d2e8",
+    "type": "Shop.CacheEntry",
+    "size": 48,
+    "generation": "gen2"
+  },
+  "fields": [
+    {
+      "name": "Key",
+      "declaringType": null,
+      "type": null,
+      "kind": "reference",
+      "value": null,
+      "enumMember": null,
+      "address": "0x7f3a2c01d318",
+      "objectType": "System.String"
+    },
+    {
+      "name": "_state",
+      "declaringType": null,
+      "type": "Shop.EntryState",
+      "kind": "value",
+      "value": "2",
+      "enumMember": "Expired",
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "Created._dateData",
+      "declaringType": null,
+      "type": "System.UInt64",
+      "kind": "value",
+      "value": "5249575839128473600",
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "_next",
+      "declaringType": null,
+      "type": null,
+      "kind": "reference",
+      "value": null,
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    }
+  ],
+  "page": null,
+  "elements": null,
+  "text": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": []
+}

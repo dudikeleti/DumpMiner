@@ -253,7 +253,8 @@
   "redactions": {
     "paths": true,
     "exceptionMessages": 1,
-    "frames": 0
+    "frames": 0,
+    "objectContents": 0
   },
   "next": [
     {

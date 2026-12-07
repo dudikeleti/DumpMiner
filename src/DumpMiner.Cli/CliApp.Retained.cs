@@ -100,8 +100,12 @@ internal sealed partial class CliApp
             }
             catch (InvalidDataException ex)
             {
-                // Before the next catch, so that one from ClrMD keeps its message.
+                // Before the ClrMD catch below, so that an InvalidDataException from ClrMD keeps its message.
                 return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
+            }
+            catch (UnknownObjectException ex)
+            {
+                return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
             }
             catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
             {
@@ -118,7 +122,7 @@ internal sealed partial class CliApp
             }
             catch (IOException ex)
             {
-                return Fail(ErrorCode.ResourceLimit, ex.Message, "Free space in the temporary folder, or point TMPDIR (TEMP on Windows) to a larger disk.", json);
+                return Fail(ErrorCode.ResourceLimit, ex.Message, RetainedAnalysis.TemporarySpaceHint, json);
             }
         }
 

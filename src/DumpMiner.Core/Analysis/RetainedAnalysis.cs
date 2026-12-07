@@ -9,6 +9,9 @@ namespace DumpMiner.Analysis;
 /// <summary>Measures what keeps a dump's live objects alive: one call per dump, for the command line, agents and dump comparison.</summary>
 public static class RetainedAnalysis
 {
+    /// <summary>The hint for a temporary folder without room for a reference graph.</summary>
+    public const string TemporarySpaceHint = "Free space in the temporary folder, or point TMPDIR (TEMP on Windows) to a larger disk.";
+
     /// <summary>
     /// The retained sizes of the roots and owners of the first runtime in <paramref name="session"/> that opened. A dump
     /// whose heap a walk cannot see whole gives a partial report without a heap.

@@ -140,7 +140,8 @@
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,
-    "frames": 1
+    "frames": 1,
+    "objectContents": 0
   },
   "next": []
 }

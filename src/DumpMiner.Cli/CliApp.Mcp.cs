@@ -22,6 +22,10 @@ internal sealed partial class CliApp
         {
             Description = "Include exception messages in results. They are text from the process's memory and can contain personal data or secrets.",
         };
+        var includeObjectContents = new Option<bool>("--include-object-contents")
+        {
+            Description = "Include the text of strings and the elements of arrays of numbers, characters and Booleans in get_object results. They are the process's data and can contain passwords, tokens and personal data.",
+        };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {
             Description = "Most dumps open at once, each in its own engine process; opening another closes the one used least recently.",
@@ -52,6 +56,7 @@ internal sealed partial class CliApp
         {
             includePaths,
             includeExceptionMessages,
+            includeObjectContents,
             maxOpenDumps,
             callTimeLimit,
             noVerifyOption,
@@ -68,6 +73,7 @@ internal sealed partial class CliApp
                 Log = log.WriteLine,
                 IncludePaths = parse.GetValue(includePaths),
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
+                IncludeObjectContents = parse.GetValue(includeObjectContents),
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),

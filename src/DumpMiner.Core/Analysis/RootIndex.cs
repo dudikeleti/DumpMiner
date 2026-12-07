@@ -1,0 +1,291 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// Finds the roots that keep objects of a dump alive by searching back from an object over the references of the live
+/// heap. Building it walks the heap and turns its references around once; each search then visits only what reaches
+/// the object. Its graph is memory-mapped when large: dispose it to release it. A search is not thread-safe.
+/// </summary>
+public sealed class RootIndex : IDisposable
+{
+    private readonly DumpSummary _dump;
+    private readonly OutcomeReason? _reason;
+    private readonly SearchState? _index;
+    private bool _disposed;
+
+    private RootIndex(DumpSummary dump, OutcomeReason? reason, SearchState? index)
+    {
+        _dump = dump;
+        _reason = reason;
+        _index = index;
+    }
+
+    /// <summary>Walks the heap of an open dump and indexes who references each live object.</summary>
+    /// <param name="session">The open dump; it must stay open while the index is used.</param>
+    /// <param name="cancellationToken">Cancels the walk.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="NotSupportedException">The heap has more live objects or references than an index can number.</exception>
+    /// <exception cref="IOException">The temporary folder has no room for the index.</exception>
+    public static RootIndex Build(DumpSession session, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        if (RetainedAnalysis.Shortfall(session) is { } shortfall)
+        {
+            return new RootIndex(dump, shortfall, index: null);
+        }
+
+        var heap = new HeapGraph(session.Runtime!, cancellationToken);
+        using ReferenceGraph graph = ReferenceGraph.Build(heap, cancellationToken);
+        CompressedGraph referrers = graph.Graph.Reverse(cancellationToken);
+        return new RootIndex(dump, null, new SearchState(session.Runtime!.Heap, heap, [.. graph.Roots], graph.FirstObject, referrers));
+    }
+
+    /// <summary>
+    /// The roots that reach the object that starts at <paramref name="address"/>, checking the address before the heap
+    /// is walked, for a single search.
+    /// </summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
+    /// <param name="options">How many roots, and how many steps of each chain, to list.</param>
+    /// <param name="cancellationToken">Cancels the walk and the search.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="NotSupportedException">The heap has more live objects or references than an index can number.</exception>
+    /// <exception cref="IOException">The temporary folder has no room for the index.</exception>
+    public static RootPathReport Find(DumpSession session, ulong address, RootPathOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        RootPathOptions.Validate(options);
+        ThrowIfNoObjectAt(session, address);
+        using RootIndex index = Build(session, cancellationToken);
+        return index.Find(address, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// Fails fast, before an index is built, when the dump's heap can be read and no object of it starts at
+    /// <paramref name="address"/>.
+    /// </summary>
+    /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    public static void ThrowIfNoObjectAt(DumpSession session, ulong address)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (RetainedAnalysis.Shortfall(session) is null && ObjectReader.At(session.Runtime!.Heap, address) is null)
+        {
+            throw new UnknownObjectException(address);
+        }
+    }
+
+    /// <summary>The roots that reach the object that starts at <paramref name="address"/>.</summary>
+    /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
+    /// <param name="options">How many roots, and how many steps of each chain, to list.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public RootPathReport Find(ulong address, RootPathOptions options, CancellationToken cancellationToken = default)
+    {
+        RootPathOptions.Validate(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_index is not { } index)
+        {
+            return Report(target: null, live: null, roots: null);
+        }
+
+        (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(index.ClrHeap, address) ?? throw new UnknownObjectException(address);
+        HeapObject target = ObjectReader.Describe(obj, type, segment);
+        int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
+        if (node < 0)
+        {
+            return Report(target, live: false, new RootPaths(0, Truncated: false, []));
+        }
+
+        Span<int> toward = index.Toward.Span;
+        Span<int> queue = index.Queue.Span;
+        int visited = 0;
+        try
+        {
+            List<(int Node, int Distance)> reaching = RootsReaching(index.Referrers, index.FirstObject, node, toward, queue, ref visited, cancellationToken);
+            (int Node, int Distance)[] listed = [.. reaching
+                .OrderBy(r => r.Distance)
+                .ThenBy(r => index.Root(r.Node).Kind)
+                .ThenBy(r => index.Root(r.Node).Name, StringComparer.Ordinal)
+                .ThenBy(r => r.Node)
+                .Take(options.MaxPaths == 0 ? int.MaxValue : options.MaxPaths)];
+            List<RootPath> paths = new(listed.Length);
+            foreach ((int root, int distance) in listed)
+            {
+                paths.Add(Path(index, root, distance, node, toward, options.MaxSteps, cancellationToken));
+            }
+
+            return Report(target, live: reaching.Count > 0, new RootPaths(reaching.Count, listed.Length < reaching.Count, paths));
+        }
+        finally
+        {
+            // Only the nodes the search met were written: clear them for the next search instead of the whole array.
+            foreach (int met in queue[..visited])
+            {
+                toward[met] = 0;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _index?.Dispose();
+    }
+
+    /// <summary>
+    /// The root nodes from which <paramref name="target"/> can be reached, each with its distance in edges, nearest
+    /// first. For each node met, <paramref name="toward"/> gets one more than the next node on a shortest chain to the
+    /// target, and <paramref name="queue"/> lists the nodes met up to <paramref name="visited"/>, also when the search
+    /// is cancelled; <paramref name="toward"/> must be zero, and both as long as the graph has nodes.
+    /// </summary>
+    /// <param name="referrers">The reversed graph: the edges of each node lead to the nodes that reference it.</param>
+    /// <param name="firstObject">The first object node; the nodes before it are the virtual root and the roots.</param>
+    /// <param name="target">The object node.</param>
+    /// <param name="toward">Gets the chains back to the target.</param>
+    /// <param name="queue">Room for the search.</param>
+    /// <param name="visited">Gets the number of nodes met.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    internal static List<(int Node, int Distance)> RootsReaching(CompressedGraph referrers, int firstObject, int target, Span<int> toward, Span<int> queue, ref int visited, CancellationToken cancellationToken)
+    {
+        List<(int Node, int Distance)> roots = [];
+        ReadOnlySpan<int> offsets = referrers.Offsets;
+        ReadOnlySpan<int> sources = referrers.Targets;
+        toward[target] = target + 1;
+        queue[0] = target;
+        visited = 1;
+        int head = 0;
+        int levelEnd = 1;
+        int distance = 0;
+        while (head < visited)
+        {
+            if (head == levelEnd)
+            {
+                distance++;
+                levelEnd = visited;
+            }
+
+            if ((head & 0x3FFF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            int current = queue[head++];
+            if (current < firstObject)
+            {
+                // A root ends the chain: its only referrer is the virtual root.
+                roots.Add((current, distance));
+                continue;
+            }
+
+            for (int edge = offsets[current]; edge < offsets[current + 1]; edge++)
+            {
+                int referrer = sources[edge];
+                if (referrer != ReferenceGraph.VirtualRoot && toward[referrer] == 0)
+                {
+                    toward[referrer] = current + 1;
+                    queue[visited++] = referrer;
+                }
+            }
+        }
+
+        return roots;
+    }
+
+    // Describes only the steps that are listed; the signature needs the type of every step.
+    private static RootPath Path(SearchState index, int rootNode, int length, int target, ReadOnlySpan<int> toward, int maxSteps, CancellationToken cancellationToken)
+    {
+        var chain = new ulong[length];
+        var types = new string[length];
+        int step = 0;
+        for (int node = toward[rootNode] - 1; ; node = toward[node] - 1)
+        {
+            if ((step & 0x3FF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            ulong address = ReferenceGraph.AddressOf(index.Heap.Marks, index.FirstObject, node);
+            chain[step] = address;
+            types[step++] = index.ClrHeap.GetObjectType(address)?.Name ?? HeapGraph.UnknownType;
+            if (node == target)
+            {
+                break;
+            }
+        }
+
+        GraphRoot graphRoot = index.Root(rootNode);
+        var root = new HeapRoot(graphRoot.Kind, graphRoot.Name, chain[0]);
+        var pathRoot = new PathRoot { Kind = root.Kind, Name = root.Name };
+        string signature = OwnerSignature.Compute(root.Kind, root.Name, types);
+        if (maxSteps == 0 || length <= maxSteps)
+        {
+            return new RootPath { Root = pathRoot, Length = length, Steps = index.Heap.DescribePath(root, chain, title: string.Empty).Steps, OmittedAfter = null, Signature = signature };
+        }
+
+        // The step before the first one listed near the object names the field that references it; it is dropped.
+        int nearRoot = maxSteps / 3;
+        int nearObject = maxSteps - nearRoot;
+        IReadOnlyList<PathStep> fromRoot = index.Heap.DescribePath(root, chain.AsSpan(0, nearRoot).ToArray(), title: string.Empty).Steps;
+        IReadOnlyList<PathStep> toObject = index.Heap.DescribePath(root, chain.AsSpan(length - nearObject - 1).ToArray(), title: string.Empty).Steps;
+        return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature };
+    }
+
+    private RootPathReport Report(HeapObject? target, bool? live, RootPaths? roots) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Tool = ToolInfo.Current,
+        Dump = _dump,
+        Status = RetainedAnalysis.StatusOf(_dump, measured: _reason is null),
+        ReasonCode = _reason,
+        Target = target,
+        Live = live,
+        UnscannedThreadStacks = _index?.Heap.UnscannedThreads.Count,
+        Roots = roots,
+    };
+
+    // What a search reads. The forward graph is not kept: the roots, the object marks and the reversed graph are enough.
+    private sealed class SearchState(ClrHeap clrHeap, HeapGraph heap, GraphRoot[] roots, int firstObject, CompressedGraph referrers) : IDisposable
+    {
+        private LargeArray<int>? _toward;
+        private LargeArray<int>? _queue;
+
+        public ClrHeap ClrHeap { get; } = clrHeap;
+
+        public HeapGraph Heap { get; } = heap;
+
+        public int FirstObject { get; } = firstObject;
+
+        public CompressedGraph Referrers { get; } = referrers;
+
+        // Allocated on the first search and kept, so each search costs what it visits, not the size of the heap.
+        public LargeArray<int> Toward => _toward ??= LargeArray<int>.Create(Referrers.NodeCount);
+
+        public LargeArray<int> Queue => _queue ??= LargeArray<int>.Create(Referrers.NodeCount);
+
+        public GraphRoot Root(int node) => roots[node - 1];
+
+        public void Dispose()
+        {
+            ((IDisposable?)_toward)?.Dispose();
+            ((IDisposable?)_queue)?.Dispose();
+            Referrers.Dispose();
+        }
+    }
+}

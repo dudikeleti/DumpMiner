@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a2c01d2e8",
+    "type": "Shop.CacheEntry",
+    "size": 48,
+    "generation": "gen2"
+  },
+  "live": true,
+  "unscannedThreadStacks": 0,
+  "page": {
+    "total": 3,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "roots": [
+    {
+      "root": {
+        "kind": "static-field",
+        "name": "Shop.Cache.Entries"
+      },
+      "length": 3,
+      "steps": [
+        {
+          "address": "0x7f3a2c000100",
+          "type": "System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>",
+          "field": null
+        },
+        {
+          "address": "0x7f3a2c004000",
+          "type": "System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>+Entry[]",
+          "field": "_entries"
+        },
+        {
+          "address": "0x7f3a2c01d2e8",
+          "type": "Shop.CacheEntry",
+          "field": null
+        }
+      ],
+      "omittedAfter": null,
+      "signature": "05a8be1074ad9528"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "find_roots",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a2c01d2e8",
+        "cursor": "c2",
+        "maxItems": 1,
+        "maxSteps": 30
+      },
+      "reason": "More roots follow."
+    }
+  ]
+}
