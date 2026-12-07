@@ -167,6 +167,69 @@ internal static class DumpFiles
         return command;
     }
 
+    /// <summary>
+    /// A core as createdump writes it for a process on <paramref name="cpu"/>: <paramref name="threads"/> as its
+    /// LC_THREAD commands, then a segment at <paramref name="listAddress"/> whose bytes, after the commands, list each
+    /// thread's ID and stack pointer under <paramref name="signature"/>; <paramref name="lists"/> segments point at it.
+    /// </summary>
+    public static byte[] MachOCore(uint cpu, (uint Id, ulong StackPointer)[] list, byte[][] threads, ulong listAddress = 0x7FFF_FFF0_0000, string signature = "THREADINFO", int lists = 1)
+    {
+        byte[] payload = new byte[24 + (list.Length * 16)];
+        System.Text.Encoding.ASCII.GetBytes(signature).CopyTo(payload, 0);
+        BitConverter.TryWriteBytes(payload.AsSpan(20), (uint)list.Length);
+        foreach (var (index, (id, stackPointer)) in list.Index())
+        {
+            BitConverter.TryWriteBytes(payload.AsSpan(24 + (index * 16)), id);
+            BitConverter.TryWriteBytes(payload.AsSpan(32 + (index * 16)), stackPointer);
+        }
+
+        ulong at = (ulong)(32 + threads.Sum(static t => t.Length) + (72 * lists));
+        byte[] segment = Segment(listAddress, (ulong)payload.Length, (ulong)payload.Length, fileOffset: at);
+        return [.. MachO(cpu, fileType: 4, flags: 0, [.. threads, .. Enumerable.Repeat(segment, lists)]), .. payload];
+    }
+
+    /// <summary>
+    /// An LC_THREAD command laid out as createdump's ThreadCommand structure on <paramref name="cpu"/>: the
+    /// general-purpose registers, all zero but the stack pointer, the program counter, the status flags after them and
+    /// the x64 code segment, then the floating-point state, which the compiler aligns to 16 bytes on arm64 and which is not all zero.
+    /// </summary>
+    public static byte[] MachOThread(uint cpu, ulong stackPointer, ulong programCounter)
+    {
+        (uint registers, int registerWords, uint floatingPoint, int floatingWords, int sp, int pc, int flags, int floatingAt, int size) =
+            cpu == MachOX64 ? (4u, 42, 5u, 131, 56, 128, 136, 192, 720) : (6u, 68, 17u, 132, 248, 256, 264, 304, 832);
+        byte[] command = Command(cmd: 4, length: size);
+        command[16 + flags + 1] = 0x10;
+        if (cpu == MachOX64)
+        {
+            command[16 + flags + 8] = 0x2B;
+        }
+
+        BitConverter.TryWriteBytes(command.AsSpan(8), registers);
+        BitConverter.TryWriteBytes(command.AsSpan(12), (uint)registerWords);
+        BitConverter.TryWriteBytes(command.AsSpan(16 + sp), stackPointer);
+        BitConverter.TryWriteBytes(command.AsSpan(16 + pc), programCounter);
+        BitConverter.TryWriteBytes(command.AsSpan(16 + (registerWords * 4)), floatingPoint);
+        BitConverter.TryWriteBytes(command.AsSpan(20 + (registerWords * 4)), (uint)floatingWords);
+        command[floatingAt + 32] = 0x80;
+        return command;
+    }
+
+    /// <summary>An LC_THREAD command with <paramref name="states"/>, each its flavor, its size in 32-bit words, then its bytes.</summary>
+    public static byte[] MachOThread(params (uint Flavor, byte[] State)[] states)
+    {
+        byte[] command = Command(cmd: 4, length: 8 + states.Sum(static s => 8 + s.State.Length));
+        int at = 8;
+        foreach ((uint flavor, byte[] state) in states)
+        {
+            BitConverter.TryWriteBytes(command.AsSpan(at), flavor);
+            BitConverter.TryWriteBytes(command.AsSpan(at + 4), (uint)(state.Length / 4));
+            state.CopyTo(command, at + 8);
+            at += 8 + state.Length;
+        }
+
+        return command;
+    }
+
     /// <summary>A load command of <paramref name="length"/> bytes that declares <paramref name="declared"/> bytes, or its length.</summary>
     public static byte[] Command(uint cmd, int length, int? declared = null)
     {

@@ -89,6 +89,18 @@ and how it was matched to the dumped runtime in `dac.verification`:
 | `symbol-server-index` | The symbol server publishes the DAC under the runtime's build identity; nothing else could be checked. |
 | `none` | The DAC was given with `--dac`. |
 
+## macOS cores with threads saved without registers
+
+A macOS core lists each thread's saved registers and, separately, each thread's
+ID and stack pointer. ClrMD pairs the two by stack pointer, so it cannot open a
+core in which two threads were saved with the same one. `createdump` can save a
+thread whose registers are all zero but its status flags, and two such threads
+share stack pointer 0. DumpMiner opens such a core with those threads' registers
+hidden from ClrMD. Their stacks then count as not scanned, like any stack
+DumpMiner cannot read, and ClrMD reads the core without its memory-mapped
+reader, which reads a large heap faster. A core in which threads that have
+registers share a stack pointer still fails to open (`dump-unreadable`).
+
 ## Errors
 
 When a runtime cannot be opened, `info` exits with code 1, and the JSON output

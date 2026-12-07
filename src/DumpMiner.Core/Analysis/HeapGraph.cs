@@ -964,8 +964,8 @@ internal sealed class HeapGraph
 
             if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
             {
-                // A thread the dump holds no OS thread for had exited, and its stack is gone with it.
-                if (osThreads?.Contains(thread.OSThreadId) == false)
+                // A thread the dump holds no OS thread for had exited, and its stack is gone with it, unless its registers were hidden.
+                if (osThreads?.Contains(thread.OSThreadId) == false && !MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
                 {
                     ExitedThreads++;
                 }
