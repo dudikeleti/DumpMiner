@@ -46,6 +46,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
 
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
+                await Call("list_types", new { handle });
                 await Call("close_dump", new { handle });
             }
 

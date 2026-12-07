@@ -14,6 +14,7 @@ dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
+dumpminer types app.dmp                     # the live objects by type, most bytes first
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -59,7 +60,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `types`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -228,6 +229,26 @@ It takes the same DAC and symbol options as `analyze`. The exit code is 1, with 
 runtime could be opened; and 1, with a `partial` report, when the threads were
 read but another runtime in the dump could not be opened.
 
+### `types <dump>`
+
+Shows the live objects of the heap by type, most bytes first: for each type,
+how many objects are live and how many bytes they take, each counted by its own
+size. Live objects are those the garbage collector would keep, the same that
+`retained` measures; types of the same name in several application domains or
+load contexts add up.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many types; 0 lists all. Default: 50. |
+| `--min-bytes <n>` | List only types whose live objects take at least this many bytes. Default: 0. |
+| `--name <text>` | List only types whose full name contains this text, ignoring case. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`.
+
 ### `rules`
 
 Lists the rules of this version. `--json` writes them with their descriptions
@@ -308,16 +329,17 @@ the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`retained-report`, `whatif-report`, `thread-report`, `type-report`, `evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`.
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`,
+`mcp-type-list`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained` or `whatif` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif` or `types` measures, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

@@ -191,6 +191,37 @@ public sealed record ThreadList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>list_types</c>: one page of the types of the dump's live objects, most bytes first.</summary>
+public sealed record TypeList
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The whole live heap; null when it was not measured.</summary>
+    public required LiveHeapTotals? Heap { get; init; }
+
+    /// <summary>Where this page is in the list of the types that pass the filters.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The types on this page.</summary>
+    public required IReadOnlyList<LiveType> Types { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Where a page of results is in the whole list.</summary>
 public sealed record Page
 {

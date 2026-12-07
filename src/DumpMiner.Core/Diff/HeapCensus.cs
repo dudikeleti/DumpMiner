@@ -116,13 +116,7 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             }
         }
 
-        Dictionary<string, TypeTotal> types = new(StringComparer.Ordinal);
-        foreach (TypeTally tally in graph.Census!)
-        {
-            ref TypeTotal total = ref CollectionsMarshal.GetValueRefOrAddDefault(types, tally.Type.Name ?? HeapGraph.UnknownType, out _);
-            total = new(total.Count + tally.Count, total.Bytes + tally.Bytes);
-        }
-
+        Dictionary<string, TypeTotal> types = graph.CensusByName();
         int unscanned = graph.UnscannedThreads.Count;
         string? gap = unscanned == 0
             ? null

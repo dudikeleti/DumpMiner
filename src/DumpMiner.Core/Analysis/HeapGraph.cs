@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -113,6 +114,23 @@ internal sealed class HeapGraph
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
+
+    /// <summary>
+    /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
+    /// context, add up, and types without a name count as <see cref="UnknownType"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The graph was not built to take a census.</exception>
+    internal Dictionary<string, TypeTotal> CensusByName()
+    {
+        Dictionary<string, TypeTotal> types = new(StringComparer.Ordinal);
+        foreach (TypeTally tally in Census ?? throw new InvalidOperationException("The graph was not built to take a census."))
+        {
+            ref TypeTotal total = ref CollectionsMarshal.GetValueRefOrAddDefault(types, tally.Type.Name ?? UnknownType, out _);
+            total = new(total.Count + tally.Count, total.Bytes + tally.Bytes);
+        }
+
+        return types;
+    }
 
     /// <summary>
     /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only

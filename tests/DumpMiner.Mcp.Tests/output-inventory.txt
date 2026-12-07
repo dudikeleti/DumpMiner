@@ -74,6 +74,13 @@ GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
 GenerationSize.generation                generated
 GenerationSize.sizeBytes                 generated
+LiveHeapTotals.liveBytes                 generated
+LiveHeapTotals.liveObjects               generated
+LiveHeapTotals.typeCount                 generated
+LiveHeapTotals.unscannedThreadStacks     generated
+LiveType.bytes                           generated
+LiveType.count                           generated
+LiveType.type                            dump-name
 LockEntry.kind                           generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
@@ -144,6 +151,10 @@ ThreadList.status                        generated
 ThreadList.threads                       generated
 ThreadRef.managedThreadId                dump-name
 ThreadRef.osThreadId                     dump-name
+TypeList.handle                          generated
+TypeList.reasonCode                      generated
+TypeList.schemaVersion                   generated
+TypeList.status                          generated
 Verdict.findingIds                       generated
 Verdict.kind                             generated
 Verdict.text                             generated-text

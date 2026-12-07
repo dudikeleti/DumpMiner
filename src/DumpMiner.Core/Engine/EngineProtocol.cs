@@ -31,6 +31,12 @@ public static class EngineProtocol
     /// <summary>Reads the open dump's live managed threads grouped by stack: no parameters, <see cref="ThreadReport"/> out.</summary>
     public const string Threads = "threads";
 
+    /// <summary>
+    /// Counts the open dump's live objects by type: <see cref="TypeOptions"/> in, <see cref="TypeReport"/> out. The heap
+    /// is walked once per open dump; later requests list the same census with their own options.
+    /// </summary>
+    public const string Types = "types";
+
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
@@ -59,7 +65,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -179,6 +185,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
+[JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(AnalyzeProgress))]
 [JsonSerializable(typeof(ErrorDetail))]
 [JsonSerializable(typeof(Empty))]

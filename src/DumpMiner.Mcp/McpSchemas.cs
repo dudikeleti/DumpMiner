@@ -29,6 +29,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.ThreadList"/>, the result of <c>list_threads</c>.</summary>
     public static PublishedSchema ThreadList { get; } = new("mcp-thread-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_threads result", typeof(ThreadList));
 
+    /// <summary>The schema of <see cref="Mcp.TypeList"/>, the result of <c>list_types</c>.</summary>
+    public static PublishedSchema TypeList { get; } = new("mcp-type-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_types result", typeof(TypeList));
+
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList];
 }

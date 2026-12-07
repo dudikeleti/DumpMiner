@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "heap": {
+    "liveObjects": 1200000,
+    "liveBytes": 96000000,
+    "typeCount": 840,
+    "unscannedThreadStacks": 0
+  },
+  "page": {
+    "total": 840,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "types": [
+    {
+      "type": "System.Byte[]",
+      "count": 78,
+      "bytes": 67108864
+    },
+    {
+      "type": "Shop.CacheEntry",
+      "count": 4096,
+      "bytes": 196608
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0
+  },
+  "next": [
+    {
+      "tool": "list_types",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c2",
+        "maxItems": 2,
+        "minBytes": 0
+      },
+      "reason": "More types follow."
+    }
+  ]
+}

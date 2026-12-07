@@ -50,7 +50,10 @@ without claiming more than the evidence shows.
    call `list_threads(handle)`: every live managed thread, grouped by identical
    stack, most threads first. A group that no finding cites is not a diagnosis:
    what you conclude from its stack is your inference, so label it.
-6. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+6. When the user asks what takes the memory, call `list_types(handle)`: the
+   types of the live objects, most bytes first. Use `nameContains` to find a
+   type, and cite the counts and bytes as returned.
+7. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
    for more items.
 
 ## Reading the result

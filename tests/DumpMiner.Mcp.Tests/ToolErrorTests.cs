@@ -87,6 +87,10 @@ public sealed class ToolErrorTests : IAsyncLifetime
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_threads", new { handle = "zzzz-1", maxItems, maxFrames }));
 
     [Fact]
+    public async Task A_negative_type_size_is_rejected() =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_types", new { handle = "zzzz-1", minBytes = -1 }));
+
+    [Fact]
     public async Task An_unknown_tool_is_a_protocol_error()
     {
         var error = await Assert.ThrowsAsync<McpProtocolException>(() => _server.CallAsync("delete_dump", new { handle = "zzzz-1" }));

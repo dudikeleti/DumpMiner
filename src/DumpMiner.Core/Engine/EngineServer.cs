@@ -38,6 +38,7 @@ public sealed class EngineServer : IDisposable
     private readonly HashSet<string> _cancelledBeforeStart = [];
     private DumpSession? _session;
     private ThreadReport? _threads;
+    private TypeCensus? _types;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
@@ -248,6 +249,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Threads:
                     await WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Types:
+                    await WriteResultAsync(id, CountTypes(Read(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Close:
                     Close();
                     await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
@@ -334,11 +338,24 @@ public sealed class EngineServer : IDisposable
         _session?.Dispose();
         _session = null;
         _threads = null;
+        _types = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
     private ThreadReport ReadThreads(CancellationToken cancellationToken) =>
         _threads ??= ThreadReport.Read(SessionOrFail(), cancellationToken);
+
+    // As with the threads, one walk of the heap serves every page and filter.
+    private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
+    {
+        if (options.Top < 0 || options.MinBytes < 0)
+        {
+            throw new InvalidParamsException("top and minBytes must be 0 or more.");
+        }
+
+        DumpSession session = SessionOrFail();
+        return (_types ??= TypeCensus.Take(session, cancellationToken)).Report(options);
+    }
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {

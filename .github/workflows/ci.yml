@@ -82,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -126,6 +126,7 @@ jobs:
             $root = @((Get-Content (Join-Path $out retained "$name.json") -Raw | ConvertFrom-Json).roots.items)[0]
             if ($root) { Invoke-DumpMiner 0 (Join-Path $out whatif "$name.json") @('whatif', $dump.FullName, '--cut', "root:$($root.name)", '--json') }
             Invoke-DumpMiner 0 '' @('threads', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out threads "$name.json"))
+            Invoke-DumpMiner 0 '' @('types', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out types "$name.json"))
             # No model runs in CI: a dry run builds everything that would be sent. It explains the report written above,
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
             Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
@@ -145,6 +146,7 @@ jobs:
           $mini = Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.mini.dmp | Select-Object -First 1
           Invoke-DumpMiner 1 (Join-Path $out retained "$($mini.Directory.Name).mini.json") @('retained', $mini.FullName, '--json')
           Invoke-DumpMiner 1 (Join-Path $out whatif "$($mini.Directory.Name).mini.json") @('whatif', $mini.FullName, '--cut', 'root:A.B', '--json')
+          Invoke-DumpMiner 1 (Join-Path $out types "$($mini.Directory.Name).mini.json") @('types', $mini.FullName, '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
@@ -189,6 +191,7 @@ jobs:
           Test-Output retained-report (Get-ChildItem (Join-Path $out retained) -Filter *.json).FullName
           Test-Output whatif-report (Get-ChildItem (Join-Path $out whatif) -Filter *.json).FullName
           Test-Output thread-report (Get-ChildItem (Join-Path $out threads) -Filter *.json).FullName
+          Test-Output type-report (Get-ChildItem (Join-Path $out types) -Filter *.json).FullName
           Test-Output rule-catalog (Join-Path $out rules.json)
           Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
           Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName

@@ -54,17 +54,20 @@ public sealed class EngineTests
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dumps[0]);
         ThreadReport firstThreads = await Threads(engine);
+        TypeReport firstTypes = await Types(engine, new TypeOptions());
 
         var refused = await Assert.ThrowsAsync<EngineException>(() => Open(engine, dumps[1]));
         await Close(engine);
         DumpInfo second = await Open(engine, dumps[1]);
         AnalysisReport report = await engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest { Rules = ["DM0001"] }, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation);
         ThreadReport secondThreads = await Threads(engine);
+        TypeReport secondTypes = await Types(engine, new TypeOptions());
 
         Assert.Equal(ErrorCode.InvalidArguments, refused.Error.Code);
         Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
         Assert.Equal(Path.GetFullPath(dumps[1]), report.Dump.Path);
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstThreads.Dump.Path, secondThreads.Dump.Path));
+        Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstTypes.Dump.Path, secondTypes.Dump.Path));
     }
 
     [Fact]
@@ -76,6 +79,26 @@ public sealed class EngineTests
 
         Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code);
         await Close(engine);
+    }
+
+    [Fact]
+    public async Task Types_list_one_census_with_each_request_s_options()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Types(engine, new TypeOptions()));
+        await Open(engine, dump);
+
+        TypeReport all = await Types(engine, new TypeOptions { Top = 0 });
+        TypeReport strings = await Types(engine, new TypeOptions { Top = 1, NameContains = "STRING" });
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Types(engine, new TypeOptions { MinBytes = -1 }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+        Assert.Equal(all.Heap, strings.Heap);
+        Assert.Equal(all.Timing, strings.Timing);
+        Assert.Equal(all.Types!.Items.Where(t => t.Type.Contains("string", StringComparison.OrdinalIgnoreCase)).Take(1), strings.Types!.Items);
+        Assert.Equal(all.Heap!.TypeCount, all.Types.Total);
     }
 
     [Fact]
@@ -178,6 +201,9 @@ public sealed class EngineTests
 
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
+
+    private static Task<TypeReport> Types(EngineClient engine, TypeOptions options) =>
+        engine.RequestAsync(EngineProtocol.Types, options, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, Cancellation);
 
     private static Task<DumpInfo> Open(EngineClient engine, string path) =>
         engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);
