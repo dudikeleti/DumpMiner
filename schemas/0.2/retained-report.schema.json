@@ -375,7 +375,7 @@
           "type": "integer"
         },
         "rootCount": {
-          "description": "Number of roots: each static field (per application domain) and each GC handle is a root, and so is each thread's stack and the finalization queue. Handles of the same kind to the same object count once.",
+          "description": "Number of roots: each static field (per application domain), each thread's value of a thread-static field and each GC handle is a root, and so is each thread's stack and the finalization queue. Handles of the same kind to the same object count once.",
           "type": "integer"
         },
         "sharedBytes": {
@@ -437,13 +437,17 @@
                   },
                   {
                     "const": "multiple",
-                    "description": "More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here."
+                    "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                  },
+                  {
+                    "const": "thread-static",
+                    "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
                   }
                 ],
                 "x-dumpminer-open": true
               },
               "name": {
-                "description": "Namespace.Type.Field for a static field, the handle's kind and target type for a GC handle, the thread for a stack. Not unique: a static field of each application domain, and handles of the same kind to objects of the same type, share a name.",
+                "description": "Namespace.Type.Field for a static or thread-static field, the handle's kind and target type for a GC handle, the thread for a stack. Not unique: a static field of each application domain, a thread-static field's value on each thread, and handles of the same kind to objects of the same type, share a name.",
                 "type": "string"
               },
               "retainedBytes": {
@@ -531,7 +535,11 @@
                       },
                       {
                         "const": "multiple",
-                        "description": "More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here."
+                        "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                      },
+                      {
+                        "const": "thread-static",
+                        "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
                       }
                     ],
                     "x-dumpminer-open": true

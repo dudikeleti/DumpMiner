@@ -733,12 +733,16 @@
           "description": "Growth series in which every labelled type is the first growing type.",
           "type": "integer"
         },
+        "labelledOwnerFirst": {
+          "description": "Growth series in which the owner chain that holds every labelled field is the first growing chain (ownerRank 1).",
+          "type": "integer"
+        },
         "trapSeries": {
           "description": "Compared traps: series in which nothing grows.",
           "type": "integer"
         },
         "trapsWithGrowth": {
-          "description": "Traps in which the diff reported at least one growing type: false positives.",
+          "description": "Traps in which the diff reported at least one growing type or owner: false positives.",
           "type": "integer"
         },
         "results": {
@@ -790,15 +794,15 @@
                 "oneOf": [
                   {
                     "const": "growth",
-                    "description": "At least one type grew by the thresholds over the compared dumps."
+                    "description": "At least one type or owner grew by the thresholds over the compared dumps."
                   },
                   {
                     "const": "no-growth",
-                    "description": "Every dump was compared and no type grew by the thresholds."
+                    "description": "Every dump was compared and no type or owner grew by the thresholds."
                   },
                   {
                     "const": "inconclusive",
-                    "description": "No type grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
+                    "description": "No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out."
                   },
                   {
                     "type": "null"
@@ -807,6 +811,13 @@
               },
               "growingTypes": {
                 "description": "The growing types the diff reported, in its order: the type that gained the most first.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "growingOwners": {
+                "description": "The growing owner chains the diff reported, in its order, each as its top owner: its root, then the types of its steps (the first and last of a long chain). A chain is a growing owner whose parent is not growing, with the growing owners below it. Empty when owners were not compared.",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -832,7 +843,7 @@
                       }
                     },
                     "rank": {
-                      "description": "Position of the labelled type among the growing types, from 1, the lowest of several; null when one is not growing. Only type subjects are checked: the diff compares types, not the fields that hold them.",
+                      "description": "Position of the labelled type among the growing types, from 1, the lowest of several; null when one is not growing. Only type subjects count here; the field that holds them is ranked by ownerRank.",
                       "type": [
                         "integer",
                         "null"
@@ -841,13 +852,21 @@
                     "found": {
                       "description": "Whether every labelled type is growing; false when the growth names no type.",
                       "type": "boolean"
+                    },
+                    "ownerRank": {
+                      "description": "Position, from 1, of the growing owner chain that holds the labelled field among the growing chains: the best chain that holds it, and the lowest of several fields; null when a field is held by no growing owner or the growth names no field. A chain holds a field when one of its owners is rooted in that static field, or has a step that the previous step's type references by that field (Namespace.Type.Field).",
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
                     "problem",
                     "subjects",
                     "rank",
-                    "found"
+                    "found",
+                    "ownerRank"
                   ]
                 }
               },
@@ -868,6 +887,7 @@
               "status",
               "verdict",
               "growingTypes",
+              "growingOwners",
               "expected",
               "error"
             ]
@@ -882,6 +902,7 @@
         "growthSeries",
         "growthFound",
         "labelledFirst",
+        "labelledOwnerFirst",
         "trapSeries",
         "trapsWithGrowth",
         "results"

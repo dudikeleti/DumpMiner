@@ -117,12 +117,12 @@ public static class MarkdownReport
         output.WriteLine();
         output.WriteLine(string.Create(C,
             $"{series.Cases} series of dumps of one process: {series.Partial} with a dump that could not be compared and {series.Failed} failed, both left out below. Growth found in {series.GrowthFound} of {series.GrowthSeries} " +
-            $"growth series (every labelled type growing; first growing type in {series.LabelledFirst}); growth reported in " +
+            $"growth series (every labelled type growing; first growing type in {series.LabelledFirst}; labelled owner chain first in {series.LabelledOwnerFirst}); growth reported in " +
             $"{series.TrapsWithGrowth} of {series.TrapSeries} traps."));
         output.WriteLine();
         Table(
             output,
-            ["Case", "Problem", "Verdict", "Growing types", "Labelled type rank"],
+            ["Case", "Problem", "Verdict", "Growing types", "Labelled type rank", "Growing owner chains", "Labelled owner rank"],
             series.Results.Select(r => (string[])
             [
                 r.Case,
@@ -130,6 +130,8 @@ public static class MarkdownReport
                 r.Verdict is { } verdict ? Verdict(verdict) : $"failed: {r.Error}",
                 r.GrowingTypes.Count == 0 ? "none" : string.Join(", ", r.GrowingTypes.Take(3)) + (r.GrowingTypes.Count > 3 ? string.Create(C, $" and {r.GrowingTypes.Count - 3} more") : string.Empty),
                 r.Expected.Count == 0 ? "-" : string.Join(", ", r.Expected.Select(e => e.Rank is { } rank ? Number(rank) : "not growing")),
+                r.GrowingOwners.Count == 0 ? "none" : string.Join(", ", r.GrowingOwners.Take(2)) + (r.GrowingOwners.Count > 2 ? string.Create(C, $" and {r.GrowingOwners.Count - 2} more") : string.Empty),
+                r.Expected.Count == 0 ? "-" : string.Join(", ", r.Expected.Select(e => e.OwnerRank is { } rank ? Number(rank) : e.Subjects.Any(s => s.Kind == SubjectKind.Field) ? "not growing" : "-")),
             ]));
     }
 

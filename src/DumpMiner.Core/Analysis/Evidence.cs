@@ -186,8 +186,14 @@ public enum RootKind
     /// <summary>Any other root.</summary>
     Other,
 
-    /// <summary>More than one root, none of which alone keeps the object alive. Only an owner of a retained report starts here.</summary>
+    /// <summary>
+    /// More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if
+    /// or diff report, is of this kind.
+    /// </summary>
     Multiple,
+
+    /// <summary>A <c>[ThreadStatic]</c> field, which holds one value per thread; the name does not say which thread.</summary>
+    ThreadStatic,
 }
 
 /// <summary>One object on a reference chain.</summary>

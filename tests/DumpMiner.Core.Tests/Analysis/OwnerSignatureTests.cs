@@ -73,6 +73,7 @@ public sealed class OwnerSignatureTests
         Assert.Matches("^[0-9a-f]{16}$", signature);
         Assert.NotEqual(signature, OwnerSignature.Compute(RootKind.StaticField, "Shop.Cache.other", ["Shop.A", "Shop.B"]));
         Assert.NotEqual(signature, OwnerSignature.Compute(RootKind.Handle, "Shop.Cache.items", ["Shop.A", "Shop.B"]));
+        Assert.NotEqual(signature, OwnerSignature.Compute(RootKind.ThreadStatic, "Shop.Cache.items", ["Shop.A", "Shop.B"]));
         Assert.NotEqual(signature, OwnerSignature.Compute(RootKind.StaticField, "Shop.Cache.items", ["Shop.B", "Shop.A"]));
         Assert.NotEqual(signature, OwnerSignature.Compute(RootKind.StaticField, "Shop.Cache.items", ["Shop.AShop.B"]));
     }

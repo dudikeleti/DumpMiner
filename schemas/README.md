@@ -27,6 +27,7 @@ listed. To release a version, run this in `schemas/` and commit the result:
 sha256sum <version>/*.schema.json >> SHA256SUMS
 ```
 
-`tests/golden/<version>/analysis-report.json` keeps a report of each version.
-Every report of the current major version must stay readable, and CI validates
-each one against the schema of its own version.
+`tests/golden/<version>/` keeps documents of each version, each named after its
+schema: the analysis report and the result of each MCP tool. Every document of
+the current major version must stay readable, and CI validates each one against
+the schema of its own version.

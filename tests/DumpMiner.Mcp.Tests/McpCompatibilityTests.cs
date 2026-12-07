@@ -1,0 +1,171 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using DumpMiner.Analysis;
+using DumpMiner.Mcp;
+using DumpMiner.Modules;
+using DumpMiner.Serialization;
+using DumpMiner.Tests.Analysis;
+
+namespace DumpMiner.Tests.Mcp;
+
+/// <summary>
+/// Keeps a result of each MCP tool from every version, built from the sample report as the server builds it, and
+/// checks that later versions of the server's types still read them.
+/// </summary>
+public sealed class McpCompatibilityTests
+{
+    private const string Golden = "tests/golden";
+    private const string Handle = "abcd-1";
+
+    public static TheoryData<string> Schemas => [.. McpSchemas.All.Select(s => s.Name)];
+
+    [Theory]
+    [MemberData(nameof(Schemas))]
+    public void The_golden_result_of_this_version_is_what_the_sample_serializes_to(string name)
+    {
+        string path = $"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json";
+        Directory.CreateDirectory(Path.GetDirectoryName(RepositoryFiles.PathOf(path))!);
+
+        SchemaSnapshot.AssertMatches(Indented(Sample(name)), path);
+    }
+
+    [Theory]
+    [MemberData(nameof(Schemas))]
+    public void Every_golden_result_of_this_major_version_can_be_read(string name)
+    {
+        JsonTypeInfo strict = TypeInfo(name, McpJsonContext.Default.Options);
+        JsonTypeInfo tolerant = TypeInfo(name, TolerantJson.For(McpJsonContext.Default));
+        string[] results = [.. Directory.EnumerateFiles(RepositoryFiles.PathOf(Golden), $"{name}.json", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(RepositoryFiles.Root, f).Replace('\\', '/'))];
+        Assert.Contains($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json", results);
+
+        Assert.All(results.Where(r => Major(VersionOf(r)) == Major(AnalysisReport.CurrentSchemaVersion)), path =>
+        {
+            string json = RepositoryFiles.ReadText(path);
+
+            Assert.NotNull(JsonSerializer.Deserialize(json, tolerant));
+            if (VersionOf(path) == AnalysisReport.CurrentSchemaVersion)
+            {
+                Assert.Equal(json, Indented(JsonSerializer.SerializeToNode(JsonSerializer.Deserialize(json, strict), strict)!));
+            }
+        });
+    }
+
+    private static JsonNode Sample(string name)
+    {
+        AnalysisReport report = SampleReport.Create();
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        Finding finding = report.Findings[0];
+        JsonNode result = name switch
+        {
+            "mcp-opened-dump" => Serialize(
+                new OpenedDump
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Dump = redactor.Dump(report.Dump),
+                    Redactions = redactor.Redactions,
+                    Next = [Next("analyze_dump", "Find the problems in the dump, with evidence.")],
+                },
+                McpJsonContext.Default.OpenedDump),
+            "mcp-closed-dump" => Serialize(new ClosedDump { SchemaVersion = report.SchemaVersion, Handle = Handle }, McpJsonContext.Default.ClosedDump),
+            "mcp-analysis-overview" => Serialize(
+                new AnalysisOverview
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    Verdict = report.Verdict,
+                    Findings = report.Findings,
+                    Links = report.Links,
+                    Rules = [.. report.Rules.Select(redactor.Rule)],
+                    Evidence = report.Evidence.ToDictionary(e => e.Key, e => new EvidenceSummary { Kind = Kind(e.Value), Title = e.Value.Title }),
+                    Redactions = redactor.Redactions,
+                    Next = [.. report.Verdict.FindingIds.Select(id => Next("get_finding", $"See the evidence behind {id} before explaining it.", ("findingId", id)))],
+                },
+                McpJsonContext.Default.AnalysisOverview),
+            "mcp-finding-detail" => Serialize(
+                new FindingDetail
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Finding = finding,
+                    Rule = redactor.Rule(report.Rules.First(r => r.RuleId == finding.RuleId)),
+                    Evidence = finding.EvidenceIds.ToDictionary(id => id, id => redactor.Evidence(report.Evidence[id], maxFrames: 2)),
+                    Links = [.. report.Links.Where(l => l.From == finding.Id || l.To == finding.Id)],
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.FindingDetail),
+            "mcp-evidence-list" => Serialize(
+                new EvidenceList
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Evidence = report.Evidence.ToDictionary(e => e.Key, e => redactor.Evidence(e.Value, maxFrames: 2)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.EvidenceList),
+            "mcp-module-list" => Serialize(
+                new ModuleList
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Modules =
+                    [
+                        redactor.Module(new DumpModule("libcoreclr.so", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", "0x7f3a2b100000", 7_340_032, InLoaderList: true, InRuntimeList: false)),
+                        redactor.Module(new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true)),
+                    ],
+                    ModulesWithoutImage = ["libssl.so.3"],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ModuleList),
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
+        };
+        return redactor.Finish(result);
+    }
+
+    private static JsonNode Serialize<T>(T document, JsonTypeInfo<T> type) => JsonSerializer.SerializeToNode(document, type)!;
+
+    private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
+    {
+        var values = new JsonObject { ["handle"] = Handle };
+        foreach ((string name, JsonNode? value) in arguments)
+        {
+            values[name] = value;
+        }
+
+        return new NextCall { Tool = tool, Arguments = values, Reason = reason };
+    }
+
+    private static string Kind(Evidence evidence) =>
+        JsonSerializer.SerializeToNode(evidence, AnalysisJsonContext.Default.Evidence)!["kind"]!.GetValue<string>();
+
+    private static JsonTypeInfo TypeInfo(string name, JsonSerializerOptions options) =>
+        options.GetTypeInfo(McpSchemas.All.Single(s => s.Name == name).Root);
+
+    // As the server writes results, with LF line endings on every platform.
+    private static string Indented(JsonNode node)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            node.WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray()) + "\n";
+    }
+
+    private static string VersionOf(string path) => path.Split('/')[^2];
+
+    private static int Major(string version) => Version.Parse(version).Major;
+}

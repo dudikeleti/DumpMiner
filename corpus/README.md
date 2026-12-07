@@ -36,6 +36,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
+| `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
@@ -103,8 +104,9 @@ tells growth from warm-up.
 | `steady-state` | trap: every step handles 20,000 requests that leave a summary in a ring of 1,000 and garbage behind | 3 |
 | `allocation-churn` | trap: in a no-GC region, every step allocates about 9 MiB of arrays and keeps none, so the dead arrays pile up | 3 |
 
-A diff of a growth series must report each labelled type as growing; a diff of a
-trap must report no growing type. `bounded-cache-warmup` grows between the first
+A diff of a growth series must report each labelled type as growing, and the
+owner chain that holds the labelled field as the first growing chain; a diff of
+a trap must report no growing type or owner. `bounded-cache-warmup` grows between the first
 two dumps only, which a comparison of two dumps cannot tell from a leak, and
 `allocation-churn` grows only in dead objects, which a heap walk that does not
 check liveness counts. A series runs on every .NET build, like the other cases,

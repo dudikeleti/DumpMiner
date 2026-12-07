@@ -63,10 +63,13 @@ internal sealed class ObjectMarks
         return Reach.Again;
     }
 
-    /// <summary>Marks an object that was already reached as shared; an address no reference reached is ignored.</summary>
+    /// <summary>
+    /// Marks an object that was already reached as shared; an address no reference reached is ignored, also one inside
+    /// a reached object.
+    /// </summary>
     public void AddReferrer(ulong address)
     {
-        if (TryLocate(address, out int segment, out ulong slot) && Get(_reached[segment], slot))
+        if (TryLocateReached(address, out int segment, out ulong slot))
         {
             Set(ref _shared[segment], segment, slot);
         }
@@ -76,12 +79,13 @@ internal sealed class ObjectMarks
 
     public bool InHeap(ulong address) => TryLocate(address, out _, out _);
 
-    public bool IsReached(ulong address) => TryLocate(address, out int segment, out ulong slot) && Get(_reached[segment], slot);
+    /// <summary>Whether <paramref name="address"/> is where a reached object starts; false for an address inside one.</summary>
+    public bool IsReached(ulong address) => TryLocateReached(address, out _, out _);
 
     /// <summary>Reached by exactly one reference.</summary>
-    public bool IsSingle(ulong address) => TryLocate(address, out int segment, out ulong slot) && Get(_reached[segment], slot) && !Get(_shared[segment], slot);
+    public bool IsSingle(ulong address) => TryLocateReached(address, out int segment, out ulong slot) && !Get(_shared[segment], slot);
 
-    public bool IsShared(ulong address) => TryLocate(address, out int segment, out ulong slot) && Get(_shared[segment], slot);
+    public bool IsShared(ulong address) => TryLocateReached(address, out int segment, out ulong slot) && Get(_shared[segment], slot);
 
     /// <summary>Number of reached objects; known once <see cref="BuildIndex"/> has run.</summary>
     public int ReachedCount { get; private set; }
@@ -209,6 +213,11 @@ internal sealed class ObjectMarks
 
         return low;
     }
+
+    // A slot also holds addresses that are not its object's start, such as a stack word that points inside the object,
+    // so an address is a reached object's only when the object starts exactly there.
+    private bool TryLocateReached(ulong address, out int segment, out ulong slot) =>
+        TryLocate(address, out segment, out slot) && Get(_reached[segment], slot) && Address(segment, slot) == address;
 
     private bool TryLocate(ulong address, out int segment, out ulong slot)
     {

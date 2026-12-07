@@ -83,14 +83,14 @@ internal static class HeapFindings
         heap.FindPath(root.Object, target) is { } path ? heap.DescribePath(root, path, title) : null;
 
     /// <summary>
-    /// Where a recorded delegate or collection is stored: the field that references it, or the static field when
+    /// Where a recorded delegate or collection is stored: the field that references it, or the static or thread-static field when
     /// it is the root object itself; null when it is an array element or the field is unknown.
     /// </summary>
     public static string? HolderField(HeapGraph heap, HeapRoot root, ulong address, ulong referrer) => referrer == 0
-        ? root.Kind == RootKind.StaticField ? root.Name : null
+        ? root.IsField ? root.Name : null
         : heap.FieldId(referrer, address);
 
-    /// <summary>The field subjects of a holder and of the static field above it, without duplicates.</summary>
+    /// <summary>The field subjects of a holder and of the static or thread-static field above it, without duplicates.</summary>
     public static IEnumerable<Subject> FieldSubjects(string? holder, HeapRoot root)
     {
         if (holder is not null)
@@ -98,7 +98,7 @@ internal static class HeapFindings
             yield return Subject.Field(holder);
         }
 
-        if (root.Kind == RootKind.StaticField && root.Name != holder)
+        if (root.IsField && root.Name != holder)
         {
             yield return Subject.Field(root.Name);
         }

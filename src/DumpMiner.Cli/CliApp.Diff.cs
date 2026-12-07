@@ -27,21 +27,25 @@ internal sealed partial class CliApp
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
         var top = new Option<int>("--top")
         {
-            Description = "List at most this many changed types, growing ones first; 0 lists all.",
+            Description = "List at most this many changed types, and as many owners, growing ones first; 0 lists all.",
             DefaultValueFactory = _ => DiffOptions.DefaultTop,
         };
         var minBytes = new Option<long>("--min-bytes")
         {
-            Description = "A type grows when its bytes rise in every interval by their share of this many bytes.",
+            Description = "A type or an owner grows when its bytes rise in every interval by their share of this many bytes.",
             DefaultValueFactory = _ => DiffOptions.DefaultMinBytes,
         };
         var minCount = new Option<long>("--min-count")
         {
-            Description = "A type grows when its count rises in every interval by its share of this many objects.",
+            Description = "A type or an owner grows when its count rises in every interval by its share of this many objects.",
             DefaultValueFactory = _ => DiffOptions.DefaultMinCount,
         };
+        var noOwners = new Option<bool>("--no-owners")
+        {
+            Description = "Compare types only, not what keeps the objects alive; skips a second pass over each heap.",
+        };
 
-        var command = new Command("diff", "Compare dumps of one process, taken one after another, to find which types of live objects grew.")
+        var command = new Command("diff", "Compare dumps of one process, taken one after another, to find which live objects grew and what keeps them alive.")
         {
             dumps,
             format,
@@ -50,6 +54,7 @@ internal sealed partial class CliApp
             top,
             minBytes,
             minCount,
+            noOwners,
         };
         foreach (Option option in dumpOptions)
         {
@@ -66,6 +71,7 @@ internal sealed partial class CliApp
                 Top = parse.GetValue(top),
                 MinBytes = parse.GetValue(minBytes),
                 MinCount = parse.GetValue(minCount),
+                Owners = !parse.GetValue(noOwners),
             }));
         return new FormattedCommand(command, json, format);
     }
@@ -131,6 +137,8 @@ internal sealed partial class CliApp
             _error.WriteLine($"{report.Verdict.Text} Report written to {output.FullName}.");
         }
 
-        return report.Status == DiffStatus.Complete ? Success : Incomplete;
+        // Owners asked for but missing means a compared dump's owners could not be measured; its note says why.
+        bool ownersMissing = options.Owners && report.Owners is null && report.Dumps.Any(d => d.Compared);
+        return report.Status == DiffStatus.Complete && !ownersMissing ? Success : Incomplete;
     }
 }

@@ -9,7 +9,7 @@ namespace DumpMiner.Analysis;
 /// <summary>What a <see cref="HeapCut"/> removes.</summary>
 public enum HeapCutKind
 {
-    /// <summary>Every root with the name: what a static field or GC handle references stops being kept alive by it.</summary>
+    /// <summary>Every root with the name: what a static or thread-static field or a GC handle references stops being kept alive by it.</summary>
     Root,
 
     /// <summary>Every reference stored in an instance field of the live objects of a type.</summary>

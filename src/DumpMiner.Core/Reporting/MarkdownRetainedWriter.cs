@@ -99,15 +99,8 @@ public static class MarkdownRetainedWriter
         }
     }
 
-    // A static field's name is only Namespace.Type.Field; the other roots' names say what they are.
-    private static string RootName(RootKind kind, string? name) => (kind, name) switch
-    {
-        (RootKind.Stack, null) => "thread stacks",
-        (RootKind.Multiple, _) => "several roots",
-        (RootKind.StaticField, { }) => $"static field {Escape(name)}",
-        (_, { }) => Escape(name),
-        _ => Words(kind),
-    };
+    // A static or thread-static field's name is only Namespace.Type.Field; the other roots' names say what they are.
+    internal static string RootName(RootKind kind, string? name) => Escape(RootNames.Text(kind, name));
 
-    private static string Step(OwnerStep step) => step.Field is { } field ? $"{Escape(field)}: {Escape(step.Type)}" : Escape(step.Type);
+    internal static string Step(OwnerStep step) => step.Field is { } field ? $"{Escape(field)}: {Escape(step.Type)}" : Escape(step.Type);
 }

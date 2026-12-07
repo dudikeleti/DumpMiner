@@ -195,8 +195,8 @@ jobs:
           $mcp = @(Get-ChildItem (Join-Path $out mcp) -Directory)
           if ($mcp.Count -eq 0) { throw 'No MCP tool result was saved.' }
           foreach ($folder in $mcp) { Test-Output $folder.Name (Get-ChildItem $folder -Filter *.json).FullName }
-          # Reports kept from every version that later versions must still read.
-          Test-Output analysis-report (Get-ChildItem tests/golden -Recurse -Filter analysis-report.json).FullName
+          # Documents kept from every version that later versions must still read, each named after its schema.
+          Get-ChildItem tests/golden -Recurse -Filter *.json | Group-Object BaseName | ForEach-Object { Test-Output $_.Name $_.Group.FullName }
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}
