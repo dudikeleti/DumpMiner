@@ -17,6 +17,7 @@ internal static class BuiltInRules
         new BlockedFinalizerRule(),
         new SyncOverAsyncRule(),
         new ThreadPoolStarvationRule(),
+        new ExcessiveThreadsRule(),
         new UnobservedTaskExceptionRule(),
         new AsyncHangRule(),
         new EventSubscriberLeakRule(),

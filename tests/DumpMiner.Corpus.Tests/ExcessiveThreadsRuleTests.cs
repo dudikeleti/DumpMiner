@@ -1,0 +1,119 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Analysis;
+using DumpMiner.Rules;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>DM0008 on the corpus: many threads started outside the thread pool with one stack, and dedicated threads that are not too many.</summary>
+public sealed class ExcessiveThreadsRuleTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Excessive_threads_rule_reports_only_labelled_problems(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        AnalysisReport report = Analyze(corpusCase);
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        RuleRun run = Assert.Single(report.Rules);
+        var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == run.Problem).ToList();
+        Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
+        Assert.All(corpusCase.Expected.Where(f => f.Problem == run.Problem), label => Assert.Contains(report.Findings, label.IsMatchedBy));
+        Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
+        if (run.Outcome == RuleOutcome.RuledOut)
+        {
+            Assert.Matches(
+                $@"^(No thread outside the thread pool runs a method of the program\.|No two threads outside the thread pool that run methods of the program share a stack\.|At most (?:[2-9]|[1-9]\d+) threads outside the thread pool that run methods of the program share a stack, in .+; a finding needs {ExcessiveThreadsRule.MinThreads}\.)$",
+                run.Message);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_for_each_client_is_counted_and_its_stack_shown(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["connectionThreads"] is not { } connectionThreads)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        int threads = connectionThreads.GetValue<int>();
+        string method = corpusCase.Facts["threadMethod"]!.GetValue<string>();
+        Finding finding = Assert.Single(report.Findings);
+        Assert.Equal([Subject.Method(method)], finding.Subjects);
+        Assert.Equal((FindingRole.Cause, Severity.Medium, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+        Assert.Equal("{0} outside the thread pool run {1} with the same stack.", finding.Message.Template);
+        Assert.Equal([$"{threads} threads", method], finding.Message.Arguments.Select(static a => a.Text));
+
+        CounterEvidence count = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>());
+        Assert.Equal(("threads-with-one-stack", (double)threads), (count.Name, count.Value));
+        ThreadGroupEvidence stack = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>());
+        Assert.Equal(threads, stack.Threads.Count);
+        Assert.Contains(stack.Frames, f => f.Name == method);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_fixed_pool_of_workers_and_pollers_with_their_own_stacks_are_ruled_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["workers"] is not { } workers)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        string method = corpusCase.Facts["workerMethod"]!.GetValue<string>();
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"At most {workers.GetValue<int>()} threads outside the thread pool that run methods of the program share a stack, in {method}; a finding needs {ExcessiveThreadsRule.MinThreads}."),
+            run.Message);
+        ThreadGroupEvidence stack = Assert.IsType<ThreadGroupEvidence>(report.Evidence[Assert.Single(run.EvidenceIds)]);
+        Assert.Equal(workers.GetValue<int>(), stack.Threads.Count);
+        Assert.Equal([Subject.Method(method)], run.Subjects);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Thread_pool_threads_are_not_counted_however_many_share_a_stack(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["inspections"] is not { } inspections)
+        {
+            return;
+        }
+
+        // With a bar as low as the waiting pool threads, the dedicated workers and each kind of poller are reported, most
+        // threads first, then by method, but not the pool threads.
+        AnalysisReport report = Analyze(corpusCase, minThreads: inspections.GetValue<int>());
+
+        string[] dedicated =
+        [
+            corpusCase.Facts["workerMethod"]!.GetValue<string>(),
+            .. corpusCase.Facts["pollerMethods"]!.AsArray().Select(static m => m!.GetValue<string>()).Order(StringComparer.Ordinal),
+        ];
+        Assert.Equal(dedicated.Select(Subject.Method), report.Findings.Select(static f => Assert.Single(f.Subjects)));
+        Assert.DoesNotContain(report.Findings, f => f.Subjects.Contains(Subject.Method(corpusCase.Facts["inspectionMethod"]!.GetValue<string>())));
+
+        // A stack needs as many threads as the bar: the pollers of a kind of device make it, one more do not.
+        int pollers = corpusCase.Facts["pollersPerDevice"]!.GetValue<int>();
+        Assert.Equal(dedicated.Length, Analyze(corpusCase, minThreads: pollers).Findings.Count);
+        Assert.Equal([Subject.Method(dedicated[0])], Assert.Single(Analyze(corpusCase, minThreads: pollers + 1).Findings).Subjects);
+    }
+
+    private static AnalysisReport Analyze(CorpusCase corpusCase, int? minThreads = null) =>
+        (minThreads is { } bar ? new AnalysisRunner([new ExcessiveThreadsRule(bar)]) : AnalysisRunner.CreateDefault()).Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0008" }, Dump = corpusCase.OpenOptions },
+            TestContext.Current.CancellationToken);
+}
