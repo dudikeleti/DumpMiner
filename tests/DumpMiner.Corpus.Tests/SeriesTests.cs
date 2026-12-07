@@ -129,21 +129,38 @@ public sealed class SeriesTests
 
     [Theory]
     [MemberData(nameof(Ids))]
-    public void An_owner_a_static_field_or_handle_holds_keeps_its_signature_unless_its_objects_become_shared(string id)
+    public void An_owner_a_static_field_or_handle_holds_keeps_its_signature_while_the_root_remains(string id)
     {
         var series = SeriesCorpusCase.Load(id);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
 
-        OwnerCensus[] censuses = [.. series.StepPaths.Select(path => HeapCensus.Take(path, new DumpOpenOptions(), TestContext.Current.CancellationToken).Heap!.Owners!)];
+        OwnerCensus[] censuses = [.. series.StepPaths.Select(path => HeapCensus.Take(path, new DumpOpenOptions(), cancellationToken).Heap!.Owners!)];
+        HashSet<(RootKind, string)>[] roots = [.. series.StepPaths.Select(path =>
+        {
+            using DumpSession session = DumpSession.Open(path, new DumpOpenOptions(), cancellationToken);
+            return RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 0 }, cancellationToken).Roots!.Items
+                .Select(static root => RootKey(root.Kind, root.Name))
+                .ToHashSet();
+        })];
 
         // Between dumps of one process a static field or handle keeps holding the same objects. Their owner changes
         // only when another root comes to reference some of them: from then on several roots keep them alive, so they
-        // start an owner rooted in several roots whose chain is the tail of the old one.
+        // start an owner rooted in several roots whose chain is the tail of the old one. A root the program let go of
+        // (a handle it freed, a static field it cleared) takes its owners with it, so only owners whose root is still
+        // in the later dump are checked.
         List<string> lost = [];
+        int checkedOwners = 0;
         foreach ((string signature, OwnerTotal owner) in censuses[0].Items.Where(o => o.Value.Root.Kind is RootKind.StaticField or RootKind.Handle))
         {
             string[] chain = Chain(censuses[0], signature);
             for (int step = 1; step < censuses.Length; step++)
             {
+                if (!roots[step].Contains(RootKey(owner.Root.Kind, owner.Root.Name!)))
+                {
+                    continue;
+                }
+
+                checkedOwners++;
                 if (!censuses[step].Items.ContainsKey(signature)
                     && !censuses[step].Items.Any(o => o.Value.Root.Kind == RootKind.Multiple && chain.AsSpan().EndsWith(Chain(censuses[step], o.Key))))
                 {
@@ -152,8 +169,10 @@ public sealed class SeriesTests
             }
         }
 
-        Assert.True(censuses[0].Items.Count > 100, $"only {censuses[0].Items.Count} owners");
+        Assert.True(checkedOwners > 100, $"only {checkedOwners} owners checked");
         Assert.Empty(lost);
+
+        static (RootKind, string) RootKey(RootKind kind, string name) => (kind, OwnerSignature.RootKey(kind, name));
     }
 
     // Whether an owner's path names the field: the static field it is rooted in, or the field by which one step
