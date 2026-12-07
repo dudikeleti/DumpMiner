@@ -93,8 +93,10 @@ them, it also leaves out:
   `--include-exception-messages`.
 
 Type, method and module names, thread IDs and object addresses are sent: the
-explanation is about them. If your code's names are confidential, use a model
-on your own machine.
+explanation is about them. So are the hosts and ports that a finding names, such
+as the origin and proxy of DM0106 (a proxy without its user and password). If
+your code's names or your network's host names are confidential, use a model on
+your own machine.
 
 `--dry-run` prints exactly what would be sent, and needs no API key. The JSON
 output of every run records it under `sent`, with the number of exception

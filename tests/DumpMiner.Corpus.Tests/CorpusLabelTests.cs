@@ -21,7 +21,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception", "timer-leak",
+        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse",
     ];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -571,6 +571,177 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "http-client-per-request-plain":
+                {
+                    // The process never loaded the type of a handler's client certificates.
+                    Assert.All(dump.Runtime.EnumerateModules(), m => Assert.Null(m.GetTypeByName("System.Security.Cryptography.X509Certificates.X509CertificateCollection")));
+                    // A client for each request, never disposed.
+                    var stock = HttpPools(dump)[facts["stockOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["stockDropped"]!.GetValue<int>() + facts["stockInUse"]!.GetValue<int>(), stock.Count);
+                    Assert.All(stock, p => Assert.True(IsYoung(p.ManagerGeneration) && !p.Disposed));
+                    break;
+                }
+
+            case "http-client-per-request":
+                {
+                    // Each request's handler has a pool of its own. The two collections ran before the handlers that were
+                    // disposed were made, so those are young.
+                    var pools = HttpPools(dump);
+                    string[] undisposed = [facts["ledgerOrigin"]!.GetValue<string>(), facts["auditOrigin"]!.GetValue<string>()];
+                    Assert.All(pools.Where(p => !undisposed.Contains(p.Key)).SelectMany(p => p.Value), p => Assert.True(IsYoung(p.ManagerGeneration), $"{p.ManagerGeneration}"));
+
+                    // The service set its cookie in every handler that got an answer. The price history's shared handler
+                    // is in use too.
+                    var quotes = Handlers(pools[facts["quotesOrigin"]!.GetValue<string>()], facts["quotesDropped"]!.GetValue<int>(), facts["quotesInUse"]!.GetValue<int>());
+                    Assert.Equal(facts["quotesDropped"]!.GetValue<int>(), quotes.Count(p => p.Disposed && p.Settings.ReadObjectField("_cookieContainer") is { IsNull: false } cookies && cookies.ReadField<int>("m_count") == 1));
+
+                    // The rates go through the proxy (HttpConnectionKind.Proxy), whose address in the dump carries its user.
+                    var rates = Handlers(pools[$"proxy {facts["ratesProxyOrigin"]}"], facts["ratesDropped"]!.GetValue<int>(), facts["ratesInUse"]!.GetValue<int>());
+                    Assert.All(rates, p => Assert.Equal(2, p.Kind));
+                    Assert.All(rates, p => Assert.Contains($"//{facts["ratesProxyUser"]}:", StringField(p.Pool.ReadObjectField("_proxyUri"), "_string"), StringComparison.Ordinal));
+
+                    // New credentials of one account and a new certificate collection for each handler, with the same
+                    // certificate; the certificate callback is HttpClientHandler's own, on the program's class that derives from it.
+                    ClrObject[] credentials = [.. rates.Select(p => p.Settings.ReadObjectField("_credentials"))];
+                    Assert.All(credentials, c => Assert.Equal(facts["ratesAccount"]!.GetValue<string>(), StringField(c, "_userName")));
+                    Assert.Equal(rates.Count, credentials.DistinctBy(c => c.Address).Count());
+                    ClrObject[] collections = [.. rates.Select(p => p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<ClientCertificates>k__BackingField"))];
+                    Assert.Equal(rates.Count, collections.DistinctBy(c => c.Address).Count());
+                    Assert.Single(collections.Select(c => c.ReadObjectField("_list").ReadObjectField("_items").AsArray().GetObjectValue(0).Address).Distinct());
+                    ClrType callback = Assert.Single(rates.Select(p => p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type!).Distinct());
+                    Assert.EndsWith("+ServiceAccountHandler", callback.Name, StringComparison.Ordinal);
+                    Assert.Equal("System.Net.Http.HttpClientHandler", callback.BaseType?.Name);
+
+                    // The entries' clients were never disposed. Each pool reads ahead on its idle connection to notice when the
+                    // server closes it (status Started), and HttpClientHandler's own certificate callback, in the pool's
+                    // settings, leads back to the dropped client's handler, which the collections promoted to generation 2.
+                    var ledger = pools[facts["ledgerOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    int entries = facts["ledgerDropped"]!.GetValue<int>();
+                    Assert.Equal(entries + facts["ledgerInUse"]!.GetValue<int>(), ledger.Count);
+                    Assert.DoesNotContain(ledger, p => p.Disposed);
+                    HashSet<ulong> ledgerManagers = [.. ledger.Select(p => p.Manager.Address)];
+                    Assert.Equal(entries, dump.Objects("System.Net.Http.HttpConnection").Count(c =>
+                        ledgerManagers.Contains(c.ReadObjectField("_pool").ReadObjectField("_poolManager").Address) && c.ReadField<int>("_readAheadTaskStatus") == 1));
+                    Assert.All(ledger, p =>
+                    {
+                        ClrObject handler = p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target");
+                        Assert.Equal("System.Net.Http.HttpClientHandler", handler.Type?.Name);
+                        Assert.Equal(p.Manager.Address, Manager(handler.ReadObjectField("_underlyingHandler")));
+                        Assert.Equal(Generation.Generation2, GenerationOf(dump, handler));
+                    });
+
+                    // The events' handlers were never disposed either, and their pools read ahead the same way, but nothing
+                    // leads back to the handlers: they have no TLS options, so no certificate callback. The collections freed
+                    // the ones dropped before them: only the handlers in use, and the ones that the collections promoted to
+                    // generation 2 while their requests waited, still have a stage that holds a pool manager.
+                    var audit = pools[facts["auditOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    int events = facts["auditDropped"]!.GetValue<int>();
+                    int longLived = facts["auditLongLived"]!.GetValue<int>();
+                    Assert.Equal(events + facts["auditInUse"]!.GetValue<int>(), audit.Count);
+                    Assert.DoesNotContain(audit, p => p.Disposed);
+                    HashSet<ulong> auditManagers = [.. audit.Select(p => p.Manager.Address)];
+                    HashSet<ulong> readingAhead = [.. dump.Objects("System.Net.Http.HttpConnection")
+                        .Where(c => c.ReadField<int>("_readAheadTaskStatus") == 1)
+                        .Select(c => c.ReadObjectField("_pool").ReadObjectField("_poolManager").Address)
+                        .Where(auditManagers.Contains)];
+                    Assert.Equal(events, readingAhead.Count);
+                    Assert.All(audit, p => Assert.True(p.Settings.ReadObjectField("_sslOptions").IsNull));
+                    ClrObject[] stages = [.. dump.Objects("System.Net.Http.HttpConnectionHandler").Where(h => auditManagers.Contains(h.ReadObjectField("_poolManager").Address))];
+                    Assert.Equal(facts["auditInUse"]!.GetValue<int>() + longLived, stages.Length);
+                    Assert.Equal(longLived, stages.Count(h => readingAhead.Contains(h.ReadObjectField("_poolManager").Address) && GenerationOf(dump, h) == Generation.Generation2));
+
+                    // The charges are HTTPS (HttpConnectionKind.Https): the refused ones failed, the others wait for a TLS handshake.
+                    var payments = Handlers(pools[facts["paymentsOrigin"]!.GetValue<string>()], facts["paymentsDropped"]!.GetValue<int>(), facts["paymentsInUse"]!.GetValue<int>());
+                    Assert.All(payments, p => Assert.Equal(1, p.Kind));
+                    break;
+                }
+
+            case "http-clients-shared":
+                {
+                    // One handler each. Concurrent first requests can each make a pool before one is kept, so a handler
+                    // may have more than one pool object to an origin.
+                    var pools = HttpPools(dump);
+                    Assert.Single(pools[facts["catalogOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address));
+                    HttpPoolFacts inventory = Assert.Single(pools[facts["inventoryOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address));
+
+                    // One handler under a light HttpClient for each request, in use or dropped.
+                    ulong handler = dump.Objects("System.Net.Http.SocketsHttpHandler").Single(h => Manager(h) == inventory.Manager.Address).Address;
+                    Assert.Equal(facts["sharedRequests"]!.GetValue<int>(), dump.Objects("System.Net.Http.HttpClient").Count(c => c.ReadObjectField("_handler").Address == handler));
+
+                    // The replaced handlers lived through two collections, then were disposed and dropped.
+                    var shipping = pools[facts["shippingOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    int rotations = facts["rotations"]!.GetValue<int>();
+                    Assert.Equal(rotations + 1, shipping.Count);
+                    Assert.Equal(rotations, shipping.Count(p => p.Disposed));
+                    Assert.All(shipping, p => Assert.Equal(Generation.Generation2, p.ManagerGeneration));
+
+                    // Every name of IHttpClientFactory got a second handler. The factory disposed the first ones, which no
+                    // collection freed since; an expired entry, in use or dropped, still names each rotated handler. They
+                    // are young, unless the heap is made of segments, as in the .NET 10 dumps on macOS: there the collection
+                    // that freed their clients needed a new segment for the large first generation the scenario asks for,
+                    // and moved everything that survived it to generation 2.
+                    var gateway = pools[facts["gatewayOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    int names = facts["gatewayNames"]!.GetValue<int>();
+                    bool segments = dump.Heap.Segments.Any(static s => s.Kind == GCSegmentKind.Ephemeral);
+                    Assert.Equal(2 * names, gateway.Count);
+                    Assert.InRange(gateway.Count(p => p.Disposed && (IsYoung(p.ManagerGeneration) || segments)), names, 2 * names);
+                    Assert.InRange(dump.Objects("Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry").Count(), names, 2 * names);
+
+                    // Each price stream's handler has a connection that serves the stream's response: not in the pool's stack
+                    // of idle ones. The handler is HttpClientHandler, whose certificate callback the pool's settings keep.
+                    var prices = pools[facts["pricesOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["streams"]!.GetValue<int>(), prices.Count);
+                    Assert.All(prices, p =>
+                    {
+                        Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp11ConnectionCount"));
+                        Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
+                        Assert.Equal("System.Net.Http.HttpClientHandler", p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type?.Name);
+                    });
+
+                    // The routes' handlers are young, and in use.
+                    var balancer = pools[facts["balancerOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["clusters"]!.GetValue<int>(), balancer.Count);
+                    Assert.All(balancer, p => Assert.True(IsYoung(p.ManagerGeneration) && !p.Disposed));
+
+                    // Each subscriber is an origin of its own (HttpConnectionKind.SslProxyTunnel); each handler sends the
+                    // proxy CONNECT through a pool of its own (HttpConnectionKind.ProxyConnect), named by the proxy.
+                    int webhooks = facts["webhooks"]!.GetValue<int>();
+                    Assert.Equal(0, facts["webhooksDelivered"]!.GetValue<int>());
+                    var tunnels = pools.Where(p => p.Key.EndsWith(".partner.example:443", StringComparison.Ordinal)).ToList();
+                    Assert.Equal(webhooks, tunnels.Count);
+                    Assert.All(tunnels, t => Assert.Equal(4, Assert.Single(t.Value.DistinctBy(p => p.Manager.Address)).Kind));
+                    var connects = pools[facts["webhookProxyOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(webhooks, connects.Count);
+                    Assert.All(connects, p => Assert.True(p.Kind == 5 && p.Disposed && IsYoung(p.ManagerGeneration)));
+
+                    // Each WebSocket made a handler that never reuses a connection, and failed to connect.
+                    Assert.Equal(0, facts["socketsConnected"]!.GetValue<int>());
+                    var sockets = pools[facts["feedOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["sockets"]!.GetValue<int>(), sockets.Count);
+                    Assert.All(sockets, p => Assert.True(IsYoung(p.ManagerGeneration)));
+                    Assert.All(sockets, p => Assert.Equal(0, p.Settings.ReadValueTypeField(p.Settings.Type!.GetFieldByName("_pooledConnectionLifetime")!).ReadField<long>("_ticks")));
+
+                    // The tenants connect as themselves: no two share credentials, a certificate, a context or a callback's object.
+                    // The billing service is HTTPS (HttpConnectionKind.Https), so a client certificate is part of how a
+                    // connection authenticates; it is down, and every request failed.
+                    var billing = pools[facts["billingOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["tenants"]!.GetValue<int>() + facts["uploads"]!.GetValue<int>(), billing.Count);
+                    Assert.Equal((0, 0), (facts["tenantsBilled"]!.GetValue<int>(), facts["uploadsDone"]!.GetValue<int>()));
+                    Assert.All(billing, p => Assert.True(p.Kind == 1 && p.Disposed && IsYoung(p.ManagerGeneration)));
+                    ClrObject[] ssl = [.. billing.Select(p => p.Settings.ReadObjectField("_sslOptions")).Where(o => !o.IsNull)];
+                    string[] users = [.. billing.Select(p => p.Settings.ReadObjectField("_credentials")).Where(c => !c.IsNull).Select(c => StringField(c, "_userName")!)];
+                    ulong[] certificates = [.. ssl.Select(o => o.ReadObjectField("<ClientCertificates>k__BackingField")).Where(c => !c.IsNull).Select(c => c.ReadObjectField("_list").ReadObjectField("_items").AsArray().GetObjectValue(0).Address)];
+                    ulong[] contexts = [.. ssl.Select(o => o.ReadObjectField("<ClientCertificateContext>k__BackingField").Address).Where(a => a != 0)];
+                    ulong[] selectors = [.. ssl.Select(o => o.ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField")).Where(d => !d.IsNull && d.ReadObjectField("_target").Type?.Name?.StartsWith("System.Net.Http.", StringComparison.Ordinal) == false).Select(d => d.ReadObjectField("_target").Address)];
+                    Assert.Equal(facts["tenants"]!.GetValue<int>(), users.Length + certificates.Length + contexts.Length + selectors.Length);
+                    Assert.All(new[] { users.Length, certificates.Length, contexts.Length, selectors.Length }, n => Assert.True(n > 0));
+                    Assert.Equal(users.Length, users.Distinct().Count());
+                    Assert.Equal(certificates.Length, certificates.Distinct().Count());
+                    Assert.Equal(contexts.Length, contexts.Distinct().Count());
+                    Assert.Equal(selectors.Length, selectors.Distinct().Count());
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
@@ -601,6 +772,69 @@ public sealed class CorpusLabelTests
         ClrObject exceptions = holder.ReadObjectField("m_faultExceptions");
         string? type = exceptions.IsNull ? null : exceptions.ReadObjectField("_items").AsArray().GetObjectValue(0).ReadObjectField("_exception").Type?.Name;
         return (faulted, holder.ReadField<bool>("m_isHandled"), type);
+    }
+
+    /// <summary>
+    /// The connection pools of every HTTP handler in the heap, in use or not, by the origin they connect to:
+    /// <c>scheme://host:port</c>, for a proxy's CONNECT pool the proxy, and for plain HTTP through a proxy, which one pool
+    /// sends to every origin, <c>proxy scheme://host:port</c>.
+    /// </summary>
+    private static Dictionary<string, List<HttpPoolFacts>> HttpPools(OpenDump dump) =>
+        dump.Objects("System.Net.Http.HttpConnectionPool")
+            .Select(pool =>
+            {
+                ClrObject manager = pool.ReadObjectField("_poolManager");
+
+                // HttpConnectionKind, a byte: Https, SslProxyTunnel and SslSocksTunnel use TLS, and Proxy has no origin of its own.
+                byte kind = pool.ReadField<byte>("_kind");
+                string origin;
+                if (kind == 2)
+                {
+                    origin = $"proxy {new Uri(StringField(pool.ReadObjectField("_proxyUri"), "_string")!).GetComponents(UriComponents.Scheme | UriComponents.Host | UriComponents.StrongPort, UriFormat.UriEscaped)}";
+                }
+                else
+                {
+                    ClrObject authority = pool.ReadObjectField("_originAuthority");
+                    origin = $"{(kind is 1 or 4 or 7 ? "https" : "http")}://{StringField(authority, "<IdnHost>k__BackingField")}:{authority.ReadField<int>("<Port>k__BackingField")}";
+                }
+
+                return (origin, new HttpPoolFacts(pool, manager, manager.ReadObjectField("_settings"), kind, pool.ReadField<bool>("_disposed"), GenerationOf(dump, manager)));
+            })
+            .GroupBy(p => p.origin, p => p.Item2)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+    /// <summary>
+    /// The handlers of an origin's pools, which the scenario made one per request: the dropped ones are disposed, and
+    /// the ones in use are not.
+    /// </summary>
+    private static List<HttpPoolFacts> Handlers(List<HttpPoolFacts> pools, int dropped, int inUse)
+    {
+        List<HttpPoolFacts> handlers = [.. pools.DistinctBy(p => p.Manager.Address)];
+        Assert.Equal(pools.Count, handlers.Count);
+        Assert.Equal((dropped, inUse), (handlers.Count(p => p.Disposed), handlers.Count(p => !p.Disposed)));
+        return handlers;
+    }
+
+    private static bool IsYoung(Generation generation) => generation is Generation.Generation0 or Generation.Generation1;
+
+    // ReadStringField rejects a string field whose type ClrMD reads as another element type, as it does for some fields
+    // in Windows .NET 10 dumps; the referenced object's own type says it is a string.
+    private static string? StringField(ClrObject obj, string field) => obj.ReadObjectField(field).AsString();
+
+    private static Generation GenerationOf(OpenDump dump, ClrObject obj) => dump.Heap.GetSegmentByAddress(obj.Address)!.GetGeneration(obj.Address);
+
+    /// <summary>The pool manager under a <c>SocketsHttpHandler</c>, through its handler stages; 0 when it has none yet.</summary>
+    private static ulong Manager(ClrObject handler)
+    {
+        for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField("_innerHandler"))
+        {
+            if (stage.Type?.Name == "System.Net.Http.HttpConnectionHandler")
+            {
+                return stage.ReadObjectField("_poolManager").Address;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -705,3 +939,6 @@ public sealed class CorpusLabelTests
         return arrays;
     }
 }
+
+/// <summary>A connection pool: the pool, its handler's pool manager and settings, its kind, whether it is disposed, and its manager's generation.</summary>
+internal readonly record struct HttpPoolFacts(ClrObject Pool, ClrObject Manager, ClrObject Settings, byte Kind, bool Disposed, Generation ManagerGeneration);

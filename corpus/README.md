@@ -36,7 +36,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
-| `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too | live |
+| `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
 | `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
@@ -49,6 +49,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `timer-leak` | objects dropped without disposing their periodic timers, which after a full garbage collection are all that keep them alive: 300 `PriceWatcher`s, each with a `System.Threading.Timer` that calls `PriceWatcher.Refresh`; 150 `IdleSessionMonitor`s, each with a `System.Timers.Timer` whose `Elapsed` calls `IdleSessionMonitor.OnIdleCheck`; and 120 `AuditFlusher`s that subscribe to a `System.Timers.Timer` they do not keep | live |
 | `timer-leak-callbacks` | the same defect, with timers that reach their objects in other ways: 200 `HealthProbe`s whose timers call a lambda that captured the probe, 110 `StatusBadge`s whose timers call a helper's lambda that wraps `StatusBadge.Blink`, 120 `SessionHeartbeat`s that a static method gets as the timer's state, and 130 `RetryQueue`s that a lambda captured, on a `System.Timers.Timer` they do not keep | live |
 | `timers-in-use` | trap: 300 `PriceWatcher`s with running timers are pinned in `Dashboard.Pinned`, 300 more are disposed after use, 300 `ReminderNote`s keep a timer that fires once in an hour, 150 pinned `CacheJanitor`s pass their timers a weak reference to themselves, 200 pinned `ServerConnection`s ping from a lambda that captured them, schedulers keep the timers of 150 `ReportJob`s and 120 `FolderSync`s that only the timers' callbacks reference, one dropped `FeedReader` has 150 timers that share one callback, 150 dropped `CleanupJob`s hold timers that a registry also holds, 150 dropped `MessageRelay`s publish their timers' callbacks on a bus that keeps them, and a `LogTailer` in use follows 150 files on timers it does not keep, whose handlers captured the tailer and the path | live |
+| `http-client-per-request` | requests that each make an `HttpClient` handler of their own and drop it: `MarketDataClient.GetQuoteAsync` makes and disposes a new `HttpClient` for each request, so 40 handlers were dropped and 5 more wait for the service, which sets an affinity cookie on each answer, while `QuoteHistoryClient.GetHistoryAsync` shares one handler across 5 more requests that wait there, as do 3 routes of a reverse proxy with a handler each; `LedgerClient.PostEntryAsync` makes a new `HttpClient` for each entry and never disposes it, and `AuditClient.SendEventAsync` a new `SocketsHttpHandler` for each event: 25 entries and 15 events were sent more than 15 seconds before two full garbage collections, which promoted the ledger's dropped handlers, kept live through their pools' checks of idle connections, to generation 2, and freed the events' while their pools stay live, and 10 more events waited through the collections, which promoted their handlers to generation 2, before they completed; 5 more entries and 5 more events wait, the events' content still streaming; `RatesClient.GetRatesAsync` makes a new handler of the program's own for each request, with new credentials of one service account and the same client certificate, through a proxy whose address carries its user and password, so 25 were dropped and 25 more wait; and `PaymentsClient.ChargeAsync` makes a new `HttpClient` for each charge to an HTTPS service, with a handler that picks a client certificate from the user's store, which refused 25 charges and leaves 5 waiting for its TLS handshake | live |
+| `http-client-per-request-plain` | each request makes a new `StockClient`, whose own `HttpClient` it never disposes, over plain HTTP, and `StockClient.GetLevelAsync` reads the answer with `GetFromJsonAsync`, whose own async method holds the client too: 25 handlers were dropped and 5 more wait. The process never used a certificate, so the dump has no type for a handler's client certificates | live |
+| `http-clients-shared` | trap: 30 handlers that a client replaced and dropped after two garbage collections, 50 handlers of 25 `IHttpClientFactory` named clients, all of which the factory rotated out, disposing the first 25, 25 routes of a reverse proxy with a handler each to one load balancer, in use, one `HttpClient` shared by 70 requests and one handler shared by 70 light `HttpClient`s, 25 webhooks with a new `HttpClient` each to an HTTPS origin of their own through a proxy that refuses the tunnels, 25 `ClientWebSocket` connections whose handlers never reuse a connection, 25 price streams with a new `HttpClient` each that still read events over their one connection, 50 tenants with a new handler each that connects to one HTTPS service with credentials, a client certificate, a certificate context or a certificate selection of their own, and 19 uploads to that service with a new `HttpClient` each, fewer than a finding needs; the service refuses them all | live |
 | `loh-fragmentation` | an import keeps a 96 KiB thumbnail after each of 40 upload buffers, then frees the buffers: 39 MiB of holes, 91% of the large object heap | live |
 | `loh-fragmentation-oom` | the import of `loh-fragmentation` under a 64 MiB GC heap limit with the thumbnails pinned: a 24 MiB allocation that would fit next to the live objects throws `OutOfMemoryException` | crash dump written by the runtime |
 | `loh-few-holes` | trap: the same import with 3 uploads; 81% of the large object heap is free, but only 1.2 MiB | live |
@@ -64,12 +67,12 @@ a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
 blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
 sync over async, `subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
-task exception, `timers-in-use` has no timer leak, `loh-few-holes`,
-`loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
-and `parked-threads` and `in-flight-work-set` are not native memory that nothing
-accounts for (nor a lock problem, a leak or memory growth). A rule that fires on
-them is wrong, and the
-evaluation counts it as a false positive.
+task exception, `timers-in-use` has no timer leak, `http-clients-shared` does
+not create an `HttpClient` per use, `loh-few-holes`, `loh-compacted` and
+`loh-mostly-live` are not a fragmented large object heap, and `parked-threads`
+and `in-flight-work-set` are not native memory that nothing accounts for (nor a
+lock problem, a leak or memory growth). A rule that fires on them is wrong, and
+the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
 checked a dump of its own, except two that no process shows on demand: a
@@ -124,9 +127,9 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 68 heap dumps, about 8.7 GB on Linux, a minidump of about 8 MB for
-each of the 62 live cases, and 38 series dumps (19 for each .NET build), about
-3.4 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
+full run writes 74 heap dumps, about 9.7 GB on Linux, a minidump of about 8 MB for
+each of the 68 live cases, and 38 series dumps (19 for each .NET build), about
+3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
 minidump.
@@ -221,6 +224,7 @@ Problem categories:
 | `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
 | `unobserved-task-exception` | tasks faulted and no code observed their exceptions |
 | `timer-leak` | running periodic timers keep alive objects that nothing else references |
+| `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of

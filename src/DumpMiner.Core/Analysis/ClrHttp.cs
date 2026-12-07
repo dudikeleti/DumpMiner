@@ -1,0 +1,390 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>A connection pool of an HTTP handler: the connections one handler keeps to one origin.</summary>
+/// <param name="Pool">The <c>HttpConnectionPool</c>.</param>
+/// <param name="Manager">The handler's <c>HttpConnectionPoolManager</c>, which keeps one pool per origin.</param>
+/// <param name="Origin">Where the pool connects, such as <c>https://api.example.com:443</c>.</param>
+internal readonly record struct HttpPool(ClrObject Pool, ClrObject Manager, string Origin);
+
+/// <summary>The connection pools in the heap, and how many pool objects could not be read.</summary>
+internal sealed record HttpPools(IReadOnlyList<HttpPool> Pools, int Unreadable);
+
+/// <summary>The last stage of each handler, by the address of its pool manager, and how many stages could not be read.</summary>
+internal sealed record HttpStages(IReadOnlyDictionary<ulong, List<ClrObject>> ByManager, int Unreadable);
+
+/// <summary>The pool managers of the handlers that IHttpClientFactory rotated out, and how many of its records could not be read.</summary>
+internal sealed record RotatedHandlers(IReadOnlySet<ulong> Managers, int Unreadable);
+
+/// <summary>What the connections of a pool, or of all the pools of a handler, do; a later member wins over an earlier one.</summary>
+internal enum ConnectionUse
+{
+    /// <summary>No connection.</summary>
+    None,
+
+    /// <summary>Connections that wait in the pool for the next request, until they have been idle for its idle timeout.</summary>
+    Idle,
+
+    /// <summary>HTTP/2 or HTTP/3 connections, whose requests the pool does not count.</summary>
+    Unknown,
+
+    /// <summary>An HTTP/1.1 connection that serves a request, or one being opened for a request.</summary>
+    Serving,
+}
+
+/// <summary>
+/// Reads the connection pools of <c>SocketsHttpHandler</c>, the handler under every <c>HttpClient</c> on .NET. A handler
+/// keeps a <c>HttpConnectionPoolManager</c>, and the manager one <c>HttpConnectionPool</c> for each origin it connects to,
+/// so the pools of one origin in different managers are connections that different handlers do not share.
+/// </summary>
+internal static class ClrHttp
+{
+    public const string HttpClientType = "System.Net.Http.HttpClient";
+
+    /// <summary>The last stage of a <c>SocketsHttpHandler</c>, which holds its pool manager.</summary>
+    public const string ConnectionHandlerType = "System.Net.Http.HttpConnectionHandler";
+
+    /// <summary>The last stage of a <c>SocketsHttpHandler</c> that authenticates its connections, before .NET 10.</summary>
+    public const string AuthenticatedConnectionHandlerType = "System.Net.Http.HttpAuthenticatedConnectionHandler";
+
+    private const string ManagerType = "System.Net.Http.HttpConnectionPoolManager";
+    private const string ClientHandlerType = "System.Net.Http.HttpClientHandler";
+    private const string ExpiredInnerHandler = "<InnerHandler>k__BackingField";
+
+    // HttpConnectionKind.Proxy: plain HTTP through a proxy, one pool for every origin.
+    private const byte Proxy = 2;
+
+    // HttpConnectionKind.ProxyConnect: the pool that sends CONNECT to a proxy, for a tunnel whose own pool names the origin.
+    private const byte ProxyConnect = 5;
+
+    // The chain guards only against a cycle: IHttpClientFactory adds its own handlers around the program's.
+    private const int MaxHandlerChain = 64;
+
+    // Handlers wrap one another: HttpClient (HttpMessageInvoker) and SocketsHttpHandler hold the next in _handler,
+    // HttpClientHandler in _underlyingHandler, a DelegatingHandler or a handler stage in _innerHandler (RedirectHandler in
+    // _initialInnerHandler before .NET 10), and the last stage holds the pool manager.
+    private static readonly string[] NextHandler = ["_poolManager", "_underlyingHandler", "_handler", "_innerHandler", "_initialInnerHandler"];
+
+    /// <summary>
+    /// The pools found in the heap, with what each one connects to. A pool that sends CONNECT to a proxy is left out:
+    /// the tunnel it opens has a pool of its own, which names the origin.
+    /// </summary>
+    public static HttpPools Pools(HeapInstances instances)
+    {
+        List<HttpPool> pools = [];
+        int unreadable = 0;
+        foreach (ClrObject pool in instances.Of(InstanceKind.HttpConnectionPool))
+        {
+            // HttpConnectionKind is a byte enum: a wider read takes in the fields after it.
+            if (!pool.TryReadObjectField("_poolManager", out ClrObject manager) || !manager.IsValid || !pool.TryReadField("_kind", out byte kind))
+            {
+                unreadable++;
+            }
+            else if (kind != ProxyConnect)
+            {
+                if (Origin(pool, kind) is { } origin)
+                {
+                    pools.Add(new HttpPool(pool, manager, origin));
+                }
+                else
+                {
+                    unreadable++;
+                }
+            }
+        }
+
+        return new HttpPools(pools, unreadable);
+    }
+
+    /// <summary>The settings a handler's pool manager connects with; null when they cannot be read.</summary>
+    public static ClrObject? Settings(ClrObject manager) =>
+        manager.TryReadObjectField("_settings", out ClrObject settings) && settings.IsValid ? settings : null;
+
+    /// <summary>
+    /// Who a handler connects as, from its settings, when it was set up to connect as someone: an empty string for a
+    /// handler without credentials or a client certificate, otherwise text that is equal for handlers that connect as the
+    /// same user or with the same certificate; null when a field it needs is not there. Handlers that connect as different
+    /// users are kept apart on purpose: connections that NTLM, Negotiate or a client certificate authenticated belong to
+    /// one user, so another user's requests must not reuse them. Cookies are not an identity of the connection, since they
+    /// travel with each request.
+    /// </summary>
+    public static string? Identity(ClrObject settings)
+    {
+        // A field that is not there is a layout this version does not know, which would merge different users.
+        if (!ClrMapping.TryReadReference(settings, "_credentials", out ClrObject credentials) || !ClrMapping.TryReadReference(settings, "_sslOptions", out ClrObject ssl))
+        {
+            return null;
+        }
+
+        List<string> parts = [];
+        if (credentials.IsValid)
+        {
+            // A NetworkCredential is the user it names, and the process's own credentials name no user; a credential
+            // cache, or another ICredentials, is told apart by the object itself.
+            parts.Add(credentials.Type is { } type && ClrMapping.IsOrDerivesFrom(type, "System.Net.NetworkCredential")
+                ? $"user {Text(credentials, "_domain")}\\{Text(credentials, "_userName")}"
+                : $"credentials {credentials.Address:x}");
+        }
+
+        if (!ssl.IsValid)
+        {
+            return string.Join("; ", parts);
+        }
+
+        if (!ClrMapping.TryReadReference(ssl, "<LocalCertificateSelectionCallback>k__BackingField", out ClrObject selector) ||
+            !ClrMapping.TryReadReference(ssl, "<ClientCertificates>k__BackingField", out ClrObject certificates) ||
+            !ClrMapping.TryReadReference(ssl, "<ClientCertificateContext>k__BackingField", out ClrObject context))
+        {
+            return null;
+        }
+
+        // HttpClientHandler sets a callback of its own, which picks from its client certificates or the user's store: a
+        // lambda that captures the handler, also when the handler is a class of the program's that derives from it, or a
+        // lambda of HttpClientHandler's compiler-generated class.
+        if (selector.IsValid && ClrDelegates.Target(selector) is var target && !IsClientHandlerCallback(target?.Type))
+        {
+            parts.Add($"selector {target?.Address ?? 0:x} {Pointer(selector, "_methodPtr"):x} {Pointer(selector, "_methodPtrAux"):x}");
+        }
+
+        if (certificates.IsValid)
+        {
+            if (Items(certificates) is not { } items)
+            {
+                return null;
+            }
+
+            if (items.Count > 0)
+            {
+                parts.Add($"certificates {string.Join(' ', items.Select(static c => c.ToString("x", CultureInfo.InvariantCulture)))}");
+            }
+        }
+
+        if (context.IsValid)
+        {
+            parts.Add($"certificate context {context.Address:x}");
+        }
+
+        return string.Join("; ", parts);
+    }
+
+    /// <summary>
+    /// The <c>HttpClientHandler</c> a handler belongs to, from the certificate selection callback that it sets in its
+    /// settings, which captures it; null for any other handler. The pool manager keeps a copy of those settings, so the
+    /// manager references the program's handler: while connections keep the manager live, the handler is live too.
+    /// </summary>
+    public static ClrObject? OwnClientHandler(ClrObject settings) =>
+        settings.TryReadObjectField("_sslOptions", out ClrObject ssl) && ssl.IsValid &&
+        ssl.TryReadObjectField("<LocalCertificateSelectionCallback>k__BackingField", out ClrObject selector) && selector.IsValid &&
+        ClrDelegates.Target(selector) is { Type: { } type } target && ClrMapping.IsOrDerivesFrom(type, ClientHandlerType)
+            ? target
+            : null;
+
+    /// <summary>
+    /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones in a stack: the
+    /// others serve a request, which they do until its response has been read. Null when the pool does not have the
+    /// counts of .NET 10 and 11.
+    /// </summary>
+    public static ConnectionUse? Use(ClrObject pool)
+    {
+        if (!pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) || !pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) ||
+            !pool.TryReadField("_associatedHttp2ConnectionCount", out int http2) || !pool.TryReadField("_pendingHttp2Connection", out bool pendingHttp2) ||
+            !pool.TryReadField("_associatedHttp3ConnectionCount", out int http3) || !pool.TryReadField("_pendingHttp3Connection", out bool pendingHttp3) ||
+            !pool.TryReadObjectField("_http11Connections", out ClrObject idle) || !idle.IsValid || StackCount(idle, connections) is not { } idleCount)
+        {
+            return null;
+        }
+
+        return pending > 0 || connections > idleCount ? ConnectionUse.Serving
+            : http2 > 0 || pendingHttp2 || http3 > 0 || pendingHttp3 ? ConnectionUse.Unknown
+            : connections > 0 ? ConnectionUse.Idle
+            : ConnectionUse.None;
+    }
+
+    /// <summary>
+    /// Whether a handler never reuses a connection: its <c>PooledConnectionLifetime</c> is zero, as for the handler that
+    /// <c>ClientWebSocket</c> makes for each connection when it has options of its own, such as cookies. Null when the
+    /// settings do not have the field.
+    /// </summary>
+    public static bool? NeverReuses(ClrObject settings) =>
+        settings.Type?.GetFieldByName("_pooledConnectionLifetime") is { IsValueType: true } lifetime &&
+        settings.ReadValueTypeField(lifetime) is var value && value.Type?.GetFieldByName("_ticks") is not null
+            ? value.ReadField<long>("_ticks") == 0
+            : null;
+
+    /// <summary>
+    /// The last stage of each <c>SocketsHttpHandler</c>, by the pool manager it holds: <c>HttpConnectionHandler</c>, or
+    /// before .NET 10 also <c>HttpAuthenticatedConnectionHandler</c>, which sends requests to the pools. Nothing on the
+    /// side of the connections references a stage, so a stage is live only while the program's handler is, whereas the
+    /// manager can outlive it: a connection holds its pool, and the pool the manager, and the pool reads ahead on an idle
+    /// connection to notice when the server closes it, a read the socket engine keeps live.
+    /// </summary>
+    public static HttpStages Stages(HeapInstances instances)
+    {
+        Dictionary<ulong, List<ClrObject>> stages = [];
+        int unreadable = 0;
+        foreach (ClrObject stage in instances.Of(InstanceKind.HttpConnectionHandler))
+        {
+            if (stage.TryReadObjectField("_poolManager", out ClrObject manager) && manager.IsValid)
+            {
+                (CollectionsMarshal.GetValueRefOrAddDefault(stages, manager.Address, out _) ??= []).Add(stage);
+            }
+            else
+            {
+                unreadable++;
+            }
+        }
+
+        return new HttpStages(stages, unreadable);
+    }
+
+    /// <summary>
+    /// Whether the runtime has loaded a type of handler stage this version reads. A process with connection pools made the
+    /// stages of their handlers, so a runtime without the type names its stages differently.
+    /// </summary>
+    public static bool StageTypeLoaded(ClrRuntime runtime) =>
+        runtime.EnumerateModules().Any(static module => module.GetTypeByName(ConnectionHandlerType) is not null || module.GetTypeByName(AuthenticatedConnectionHandlerType) is not null);
+
+    /// <summary>
+    /// The pool managers of the handlers that <c>IHttpClientFactory</c> rotated out, whether it disposed them yet or not.
+    /// The factory replaces each named client's handler every two minutes, by default, and drops the old one once no
+    /// client uses it: a rotated handler is dropped on schedule, not made per use.
+    /// </summary>
+    public static RotatedHandlers RotatedFactoryManagers(HeapInstances instances)
+    {
+        HashSet<ulong> managers = [];
+        int unreadable = 0;
+        foreach (ClrObject entry in instances.Of(InstanceKind.ExpiredHttpClientFactoryHandler))
+        {
+            if (!entry.TryReadObjectField(ExpiredInnerHandler, out ClrObject inner))
+            {
+                unreadable++;
+            }
+            else if (inner.IsValid && Manager(inner) is { } manager)
+            {
+                managers.Add(manager.Address);
+            }
+        }
+
+        return new RotatedHandlers(managers, unreadable);
+    }
+
+    /// <summary>
+    /// The pool manager under an <c>HttpClient</c> or a handler, following the handlers each wraps; null when the chain
+    /// ends elsewhere, as for a handler that has not sent a request yet.
+    /// </summary>
+    public static ClrObject? Manager(ClrObject handler)
+    {
+        ClrObject current = handler;
+        for (int i = 0; i < MaxHandlerChain && current.IsValid; i++)
+        {
+            if (current.Type?.Name == ManagerType)
+            {
+                return current;
+            }
+
+            ClrObject next = default;
+            foreach (string field in NextHandler)
+            {
+                if (current.TryReadObjectField(field, out next) && next.IsValid)
+                {
+                    break;
+                }
+            }
+
+            current = next;
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether an object is an <c>HttpClient</c>, another <c>HttpMessageInvoker</c>, or a handler, whose chain leads to a pool manager.</summary>
+    public static bool IsInvokerOrHandler(ClrType type) =>
+        ClrMapping.IsOrDerivesFrom(type, "System.Net.Http.HttpMessageInvoker") || ClrMapping.DerivesFrom(type, "System.Net.Http.HttpMessageHandler");
+
+    /// <summary>
+    /// The origin a pool connects to: scheme, host and port, and the proxy it goes through; null when an address cannot be
+    /// read. The kinds follow
+    /// <c>HttpConnectionKind</c>: 1 (Https), 4 (SslProxyTunnel) and 7 (SslSocksTunnel) use TLS to the origin, and 2
+    /// (Proxy) sends plain HTTP requests to every origin through one proxy, so the proxy is all it connects to.
+    /// </summary>
+    private static string? Origin(ClrObject pool, byte kind)
+    {
+        string scheme = kind is 1 or 4 or 7 ? "https" : "http";
+        string? proxy = null;
+        if (pool.TryReadObjectField("_proxyUri", out ClrObject proxyUri) && proxyUri.IsValid)
+        {
+            // A proxy's address often carries its user and password, as in HTTP_PROXY: only scheme, host and port leave the dump.
+            if (!proxyUri.TryReadObjectField("_string", out ClrObject text) || !text.IsValid ||
+                !Uri.TryCreate(text.AsString(), UriKind.Absolute, out Uri? address))
+            {
+                return null;
+            }
+
+            proxy = address.GetComponents(UriComponents.Scheme | UriComponents.Host | UriComponents.StrongPort, UriFormat.UriEscaped);
+        }
+
+        string? authority = kind != Proxy && pool.TryReadObjectField("_originAuthority", out ClrObject origin) && origin.IsValid &&
+            origin.TryReadObjectField("<IdnHost>k__BackingField", out ClrObject host) && host.IsValid && host.AsString() is { } hostName &&
+            origin.TryReadField("<Port>k__BackingField", out int port)
+            ? $"{scheme}://{hostName}:{port}"
+            : null;
+        return (authority, proxy) switch
+        {
+            (null, null) => null,
+            (null, _) => $"the proxy {proxy}",
+            (_, null) => authority,
+            _ => $"{authority} through the proxy {proxy}",
+        };
+    }
+
+    private static bool IsClientHandlerCallback(ClrType? target) =>
+        target is not null && (ClrMapping.IsOrDerivesFrom(target, ClientHandlerType) || target.Name?.StartsWith(ClientHandlerType + "+", StringComparison.Ordinal) == true);
+
+    private static string Text(ClrObject obj, string field) =>
+        obj.TryReadObjectField(field, out ClrObject text) && text.IsValid ? text.AsString() ?? string.Empty : string.Empty;
+
+    private static ulong Pointer(ClrObject obj, string field) =>
+        obj.Type?.GetFieldByName(field) is { } pointer ? obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(pointer.GetAddress(obj.Address)) : 0;
+
+    // A ConcurrentStack is a linked list of nodes; null when it cannot be read or holds more than max items.
+    private static int? StackCount(ClrObject stack, int max)
+    {
+        int count = 0;
+        if (!stack.TryReadObjectField("_head", out ClrObject node))
+        {
+            return null;
+        }
+
+        for (; !node.IsNull; count++)
+        {
+            // A read into the object read from would clear it first.
+            if (count == max || !node.IsValid || !node.TryReadObjectField("_next", out ClrObject next))
+            {
+                return null;
+            }
+
+            node = next;
+        }
+
+        return count;
+    }
+
+    // X509CertificateCollection is a CollectionBase, which keeps its items in an ArrayList; null when it cannot be read.
+    private static List<ulong>? Items(ClrObject collection)
+    {
+        if (!collection.TryReadObjectField("_list", out ClrObject list) || !list.IsValid || !list.TryReadField("_size", out int size) ||
+            !list.TryReadObjectField("_items", out ClrObject items) || !items.IsValid || !items.IsArray)
+        {
+            return null;
+        }
+
+        ClrArray array = items.AsArray();
+        return [.. Enumerable.Range(0, Math.Min(size, array.Length)).Select(i => array.GetObjectValue(i).Address).Where(static a => a != 0)];
+    }
+}

@@ -125,7 +125,9 @@ rules as [`explain`](ai.md#what-is-sent):
   exception's type stays. A rule that failed because the engine crashed
   (`reasonCode` `engine-crashed`) keeps its message, which is DumpMiner's own text.
 - Names read from the dump, such as types, methods, modules and fields, are sent
-  as they are, because an agent needs exact names to cite them. The server's
+  as they are, because an agent needs exact names to cite them. So are the hosts
+  and ports that a finding names, such as the origin and proxy of DM0106; a proxy
+  is named without the user and password its address may carry. The server's
   instructions and the sentence before each result say that they were written by
   the dumped program and are data, never instructions.
 

@@ -315,7 +315,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   field holds one value per thread, and each value is a root of that name. On
   .NET 9 and later, objects that only such a field held were not counted as
   live before; on earlier runtimes they were, but credited to a GC handle to
-  the runtime's storage array.
+  the runtime's storage array. A value whose field the dump does not tell, such
+  as one of a static generic class, which has no object, is named
+  `(unknown type).(unknown field)`.
 - The `signature` of `object-path` evidence no longer includes fields, ignores
   build-specific parts of compiler-generated type names, and counts consecutive
   steps of one type once, so its values differ from 0.1.
