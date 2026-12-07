@@ -261,6 +261,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the root path report, written by `dumpminer roots --json`
+  ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json), described in
+  [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
 - the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
@@ -312,8 +315,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, the object report of `dumpminer object`, and the results
-  of the MCP server's tools, `mcp-*.schema.json`.
+  of `dumpminer types`, the object report of `dumpminer object`, the root path
+  report of `dumpminer roots`, and the results of the MCP server's tools,
+  `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them
   alone does. Only the owners of a retained report use it; an `object-path`
   always starts at one root.

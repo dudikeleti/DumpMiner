@@ -75,13 +75,19 @@ internal sealed class ReferenceGraph : IDisposable
     public HeapGraph Heap => _heap;
 
     /// <summary>The node of the live object at <paramref name="address"/>; -1 when no live object starts there.</summary>
-    public int NodeOf(ulong address)
-    {
-        ObjectMarks marks = _heap.Marks;
-        return marks.IndexOf(address) is >= 0 and var index && marks.AddressOf(index) == address ? FirstObject + index : -1;
-    }
+    public int NodeOf(ulong address) => NodeOf(_heap.Marks, FirstObject, address);
 
-    public ulong Address(int node) => IsObject(node) ? _heap.Marks.AddressOf(node - FirstObject) : 0;
+    public ulong Address(int node) => IsObject(node) ? AddressOf(_heap.Marks, FirstObject, node) : 0;
+
+    /// <summary>
+    /// The node of the live object at <paramref name="address"/> in a graph of these marks whose objects start at
+    /// <paramref name="firstObject"/>; -1 when no live object starts there.
+    /// </summary>
+    internal static int NodeOf(ObjectMarks marks, int firstObject, ulong address) =>
+        marks.IndexOf(address) is >= 0 and var index && marks.AddressOf(index) == address ? firstObject + index : -1;
+
+    /// <summary>The address of an object node in a graph of these marks whose objects start at <paramref name="firstObject"/>.</summary>
+    internal static ulong AddressOf(ObjectMarks marks, int firstObject, int node) => marks.AddressOf(node - firstObject);
 
     /// <summary>Builds the graph from a heap whose marking is complete. Reads every live object's references once more.</summary>
     public static ReferenceGraph Build(HeapGraph heap, CancellationToken cancellationToken)
@@ -267,7 +273,8 @@ internal sealed class ReferenceGraph : IDisposable
         typeArray = [.. typeList];
     }
 
-    private sealed class Storage(params IDisposable[] parts) : IDisposable
+    /// <summary>Releases the arrays behind a graph together.</summary>
+    internal sealed class Storage(params IDisposable[] parts) : IDisposable
     {
         public void Dispose()
         {

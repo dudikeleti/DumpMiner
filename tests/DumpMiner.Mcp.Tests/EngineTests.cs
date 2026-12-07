@@ -132,6 +132,54 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_roots_request_finds_what_the_library_finds()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        ulong[] addresses;
+        RootPathReport[] expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            // Two objects that roots reach and, when the first objects hold one, one that none reaches.
+            using RootIndex index = RootIndex.Build(session, Cancellation);
+            var picked = new List<(ulong Address, RootPathReport Report)>();
+            foreach (var obj in session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Take(2000))
+            {
+                RootPathReport report = index.Find(obj.Address, new RootPathOptions { MaxPaths = 2, MaxSteps = 4 }, Cancellation);
+                if (picked.Count(p => p.Report.Live == report.Live) < (report.Live == true ? 2 : 1))
+                {
+                    picked.Add((obj.Address, report));
+                }
+
+                if (picked.Count == 3)
+                {
+                    break;
+                }
+            }
+
+            Assert.Equal(2, picked.Count(p => p.Report.Live == true));
+            addresses = [.. picked.Select(p => p.Address)];
+            expected = [.. picked.Select(p => p.Report)];
+        }
+
+        // One request after another, so the later ones reuse the walk of the first.
+        var actual = new List<RootPathReport>();
+        foreach (ulong address in addresses)
+        {
+            actual.Add(await FindRoots(engine, new RootsRequest { Address = $"0x{address:x}", MaxPaths = 2, MaxSteps = 4 }));
+        }
+
+        var inside = await Assert.ThrowsAsync<EngineException>(() => FindRoots(engine, new RootsRequest { Address = $"0x{addresses[0] + 8:x}" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => FindRoots(engine, new RootsRequest { Address = "0x1000", MaxSteps = -1 }));
+
+        Assert.Equal(
+            expected.Select(r => JsonSerializer.Serialize(r with { Tool = actual[0].Tool, Dump = actual[0].Dump }, AnalysisJsonContext.Default.RootPathReport)),
+            actual.Select(r => JsonSerializer.Serialize(r, AnalysisJsonContext.Default.RootPathReport)));
+        Assert.Equal((ErrorCode.UnknownObject, ErrorCode.InvalidArguments), (inside.Error.Code, negative.Error.Code));
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -231,6 +279,9 @@ public sealed class EngineTests
 
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
+
+    private static Task<RootPathReport> FindRoots(EngineClient engine, RootsRequest request) =>
+        engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, Cancellation);
 
     private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
         engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);

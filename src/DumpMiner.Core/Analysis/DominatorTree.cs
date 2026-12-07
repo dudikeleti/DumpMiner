@@ -364,6 +364,62 @@ internal sealed class CompressedGraph : IDisposable
         offsets[NodeCount] = count;
     }
 
+    /// <summary>
+    /// The graph with every edge turned around: the targets of node <c>n</c> are the nodes with an edge to <c>n</c>, in
+    /// node order, once per edge. Its arrays are memory-mapped when large, as <see cref="LargeArray{T}"/> decides.
+    /// </summary>
+    public CompressedGraph Reverse(CancellationToken cancellationToken)
+    {
+        LargeArray<int>? offsetStorage = null;
+        LargeArray<int>? sourceStorage = null;
+        try
+        {
+            offsetStorage = LargeArray<int>.Create(NodeCount + 1);
+            sourceStorage = LargeArray<int>.Create(EdgeCount);
+            Span<int> offsets = offsetStorage.Span;
+            Span<int> sources = sourceStorage.Span;
+            ReadOnlySpan<int> forwardOffsets = Offsets;
+            ReadOnlySpan<int> targets = Targets;
+            foreach (int target in targets)
+            {
+                offsets[target + 1]++;
+            }
+
+            for (int node = 0; node < NodeCount; node++)
+            {
+                offsets[node + 1] += offsets[node];
+            }
+
+            // Each node's offset serves as its write position, which leaves it at the next node's start.
+            for (int node = 0; node < NodeCount; node++)
+            {
+                if ((node & 0xFFFF) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                for (int edge = forwardOffsets[node]; edge < forwardOffsets[node + 1]; edge++)
+                {
+                    sources[offsets[targets[edge]]++] = node;
+                }
+            }
+
+            for (int node = NodeCount - 1; node > 0; node--)
+            {
+                offsets[node] = offsets[node - 1];
+            }
+
+            offsets[0] = 0;
+            return new CompressedGraph(offsetStorage.Memory, sourceStorage.Memory, new ReferenceGraph.Storage(offsetStorage, sourceStorage));
+        }
+        catch
+        {
+            ((IDisposable?)offsetStorage)?.Dispose();
+            ((IDisposable?)sourceStorage)?.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Builds a graph from an edge list, keeping the order of each node's edges.</summary>
     public static CompressedGraph FromEdges(int nodeCount, IEnumerable<(int From, int To)> edges)
     {

@@ -27,11 +27,7 @@ public static class MarkdownObjectWriter
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
         if (report.Target is { } heapObject)
         {
-            string generation = heapObject.Generation is { } g ? $", in {Location(g)}" : string.Empty;
-            string size = heapObject.Size < 1024
-                ? string.Create(Invariant, $"{heapObject.Size:N0} bytes")
-                : string.Create(Invariant, $"{HeapFindings.Bytes(heapObject.Size)} ({heapObject.Size:N0} bytes)");
-            writer.WriteLine($"- Size: {size}{generation}");
+            writer.WriteLine($"- Size: {SizeAndPlace(heapObject)}");
         }
 
         if (report.Fields is { } fields)
@@ -101,17 +97,6 @@ public static class MarkdownObjectWriter
             writer.WriteLine($"| {Escape(name)} | {Escape(type)} | {Value(field.Kind, field.Value, field.EnumMember, field.Address, field.ObjectType)} |");
         }
     }
-
-    private static string Location(ObjectGeneration generation) => generation switch
-    {
-        ObjectGeneration.Gen0 => "generation 0",
-        ObjectGeneration.Gen1 => "generation 1",
-        ObjectGeneration.Gen2 => "generation 2",
-        ObjectGeneration.Large => "the large object heap",
-        ObjectGeneration.Pinned => "the pinned object heap",
-        ObjectGeneration.Frozen => "a frozen segment",
-        _ => Words(generation),
-    };
 
     // "0x7f12 (System.String)", "null", "2 (Running)", "42", "(struct)".
     private static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType) => kind switch

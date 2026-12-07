@@ -39,6 +39,7 @@ public sealed class EngineServer : IDisposable
     private DumpSession? _session;
     private ThreadReport? _threads;
     private TypeCensus? _types;
+    private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
@@ -75,6 +76,7 @@ public sealed class EngineServer : IDisposable
     public void Dispose()
     {
         _sessionCancellation.Cancel();
+        _roots?.Dispose();
         _session?.Dispose();
         _sessionCancellation.Dispose();
         _writeLock.Dispose();
@@ -255,6 +257,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.ReadObject:
                     await WriteResultAsync(id, ReadObject(Read(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Roots:
+                    await WriteResultAsync(id, FindRoots(Read(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Close:
                     Close();
                     await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
@@ -343,6 +348,8 @@ public sealed class EngineServer : IDisposable
 
     private void Close()
     {
+        _roots?.Dispose();
+        _roots = null;
         _session?.Dispose();
         _session = null;
         _threads = null;
@@ -367,11 +374,7 @@ public sealed class EngineServer : IDisposable
 
     private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)
     {
-        if (!ObjectReport.TryParseAddress(request.Address, out ulong address))
-        {
-            throw new InvalidParamsException($"address must be {ObjectReport.AddressFormat}.");
-        }
-
+        ulong address = AddressOf(request.Address);
         if (request.ElementOffset < 0 || request.MaxElements < 0 || request.MaxTextLength < 0)
         {
             throw new InvalidParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
@@ -387,6 +390,43 @@ public sealed class EngineServer : IDisposable
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
         }
     }
+
+    // The first request walks the heap and turns its references around; every later object reuses them.
+    private RootPathReport FindRoots(RootsRequest request, CancellationToken cancellationToken)
+    {
+        ulong address = AddressOf(request.Address);
+        if (request.MaxPaths < 0 || request.MaxSteps < 0)
+        {
+            throw new InvalidParamsException("maxPaths and maxSteps must be 0 or more.");
+        }
+
+        DumpSession session = SessionOrFail();
+        try
+        {
+            if (_roots is null)
+            {
+                RootIndex.ThrowIfNoObjectAt(session, address);
+                _roots = RootIndex.Build(session, cancellationToken);
+            }
+
+            return _roots.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.ResourceLimit, ex.Message));
+        }
+        catch (IOException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.ResourceLimit, ex.Message, RetainedAnalysis.TemporarySpaceHint));
+        }
+    }
+
+    private static ulong AddressOf(string text) =>
+        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new InvalidParamsException($"address must be {ObjectReport.AddressFormat}.");
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {

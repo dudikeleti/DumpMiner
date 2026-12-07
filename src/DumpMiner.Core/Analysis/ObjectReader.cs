@@ -44,6 +44,10 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return heap.GetObject(address) is { IsValid: true, IsFree: false, Type: { } type } obj ? (obj, type, segment) : null;
     }
 
+    /// <summary>The object's address, type, size and generation, as reports show them.</summary>
+    public static HeapObject Describe(ClrObject obj, ClrType type, ClrSegment segment) =>
+        new(Hex.Address(obj.Address), type.Name ?? HeapGraph.UnknownType, checked((long)obj.Size), Generation(segment, obj.Address));
+
     /// <summary>The part of the heap the object at <paramref name="address"/> is in; null when the segment does not say.</summary>
     public static ObjectGeneration? Generation(ClrSegment segment, ulong address) => segment.GetGeneration(address) switch
     {

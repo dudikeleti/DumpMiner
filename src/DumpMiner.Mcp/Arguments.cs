@@ -129,6 +129,25 @@ internal sealed record GetObjectArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>find_roots</c>.</summary>
+internal sealed record FindRootsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Address { get; init; }
+
+    [Description("Most roots to return, each with its shortest chain (1-200, default 10).")]
+    public int MaxItems { get; init; } = RootPathOptions.DefaultMaxPaths;
+
+    [Description("Most steps of each chain to return, a third nearest the root and the rest nearest the object (1-200, default 30).")]
+    public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
+
+    [Description("nextCursor of the previous page of roots, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 
@@ -141,4 +160,7 @@ internal static class Limits
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;
     public const int MaxTextLength = 65_536;
+
+    /// <summary>Most steps of a chain that <c>find_roots</c> returns.</summary>
+    public const int MaxSteps = 200;
 }

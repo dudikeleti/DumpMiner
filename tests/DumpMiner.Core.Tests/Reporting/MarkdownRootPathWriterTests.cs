@@ -1,0 +1,77 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Reporting;
+using HeapObject = DumpMiner.Analysis.HeapObject;
+
+namespace DumpMiner.Tests.Reporting;
+
+public sealed class MarkdownRootPathWriterTests
+{
+    private static readonly HeapObject Entry = new("0x40", "Shop.CacheEntry", 48, ObjectGeneration.Gen2);
+
+    [Fact]
+    public void A_cut_chain_numbers_its_steps_by_their_place_in_the_whole_chain()
+    {
+        RootPath path = new()
+        {
+            Root = new PathRoot { Kind = RootKind.StaticField, Name = "Shop.Cache.Entries" },
+            Length = 4,
+            Steps = [Step("0x10", "Shop.Cache", null), Step("0x30", "Shop.Node", "_next"), Step("0x40", "Shop.CacheEntry", "_value")],
+            OmittedAfter = 1,
+            Signature = "05a8be1074ad9528",
+        };
+
+        string markdown = Write(Report(Entry, live: true, new RootPaths(3, Truncated: true, [path])));
+
+        Assert.Contains("- Live: yes, 3 roots reach it; the 1 nearest are shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("## 1. static field Shop.Cache.Entries, 4 steps\n\n1. Shop.Cache at 0x10\n- (1 step left out)\n3. Shop.Node at 0x30, referenced by field \\_next\n4. Shop.CacheEntry at 0x40, referenced by field \\_value\n", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("Signature `05a8be1074ad9528`.", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_object_no_root_reaches_is_garbage_unless_it_is_frozen()
+    {
+        string garbage = Write(Report(Entry, live: false, new RootPaths(0, Truncated: false, [])) with { UnscannedThreadStacks = 2 });
+        string frozen = Write(Report(Entry with { Generation = ObjectGeneration.Frozen }, live: false, new RootPaths(0, Truncated: false, [])));
+
+        Assert.Contains("- Live: no. No root reaches it: it is garbage, which a collection of its generation frees, after running its finalizer if it has one.", garbage, StringComparison.Ordinal);
+        Assert.Contains("- Unscanned threads: 2.", garbage, StringComparison.Ordinal);
+        Assert.Contains("- Live: no root reaches it, but it is in a frozen segment, which the garbage collector never frees.", frozen, StringComparison.Ordinal);
+        Assert.DoesNotContain("## ", garbage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_dump_without_the_heap_says_why_and_lists_nothing()
+    {
+        string markdown = Write(Report(target: null, live: null, roots: null) with { Status = AnalysisStatus.Failed, ReasonCode = OutcomeReason.HeapNotInDump });
+
+        Assert.StartsWith("# Roots of an object in app.dmp", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Status: failed, heap not in dump", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Live:", markdown, StringComparison.Ordinal);
+    }
+
+    private static PathStep Step(string address, string type, string? field) => new() { Address = address, Type = type, Field = field };
+
+    private static RootPathReport Report(HeapObject? target, bool? live, RootPaths? roots) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Tool = ToolInfo.Current,
+        Dump = new DumpSummary("/dumps/app.dmp", DumpOS.Linux, "X64", []),
+        Status = AnalysisStatus.Complete,
+        ReasonCode = null,
+        Target = target,
+        Live = live,
+        UnscannedThreadStacks = target is null ? null : 0,
+        Roots = roots,
+    };
+
+    private static string Write(RootPathReport report)
+    {
+        using var writer = new StringWriter();
+        MarkdownRootPathWriter.Write(report, writer);
+        return writer.ToString();
+    }
+}

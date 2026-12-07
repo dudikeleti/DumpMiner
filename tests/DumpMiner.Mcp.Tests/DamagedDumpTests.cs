@@ -49,11 +49,13 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                         foreach (JsonProperty evidence in detail.StructuredContent!.Value.GetProperty("evidence").EnumerateObject().Where(e => e.Value.GetProperty("kind").GetString() == "object-path"))
                         {
                             await Call("get_object", new { handle, address = evidence.Value.GetProperty("steps")[0].GetProperty("address").GetString() });
+                            await Call("find_roots", new { handle, address = evidence.Value.GetProperty("steps")[0].GetProperty("address").GetString() });
                         }
                     }
                 }
 
                 await Call("get_object", new { handle, address = "0x1000" });
+                await Call("find_roots", new { handle, address = "0x1000" });
 
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });

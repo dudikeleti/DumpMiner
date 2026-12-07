@@ -136,6 +136,15 @@ Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
 Redactions.paths                         generated
+RootPath.length                          generated
+RootPath.omittedAfter                    generated
+RootPath.signature                       generated
+RootPathView.handle                      generated
+RootPathView.live                        generated
+RootPathView.reasonCode                  generated
+RootPathView.schemaVersion               generated
+RootPathView.status                      generated
+RootPathView.unscannedThreadStacks       generated
 RuleCatalog.schemaVersion                generated
 RuleInfo.cost                            generated
 RuleInfo.description                     generated-text

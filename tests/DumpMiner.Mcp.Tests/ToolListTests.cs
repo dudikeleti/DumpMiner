@@ -21,6 +21,7 @@ public sealed class ToolListTests
         ["list_threads"] = McpSchemas.ThreadList,
         ["list_types"] = McpSchemas.TypeList,
         ["get_object"] = McpSchemas.ObjectView,
+        ["find_roots"] = McpSchemas.RootPathView,
         ["list_rules"] = PublishedSchema.RuleCatalog,
         ["close_dump"] = McpSchemas.ClosedDump,
     };

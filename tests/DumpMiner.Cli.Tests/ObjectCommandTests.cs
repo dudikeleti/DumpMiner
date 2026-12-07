@@ -65,7 +65,7 @@ public sealed class ObjectCommandTests
     {
         string dump = CorpusDump("dictionary-cache.net11.0");
         int sessions = Facts("dictionary-cache.net11.0")["entryCount"]!.GetValue<int>();
-        string dictionary = CitedPaths(dump).Single().Steps[0].Address;
+        string dictionary = CitedPaths(dump, "DM0101").Single().Steps[0].Address;
 
         ObjectReport report = Read(dump, dictionary);
 
@@ -107,7 +107,7 @@ public sealed class ObjectCommandTests
     public void A_long_string_is_cut_to_the_requested_length()
     {
         string dump = CorpusDump("dictionary-cache.net11.0");
-        string dictionary = CitedPaths(dump).Single().Steps[0].Address;
+        string dictionary = CitedPaths(dump, "DM0101").Single().Steps[0].Address;
         ObjectField entries = Read(dump, dictionary).Fields!.Single(f => f.Name == "_entries");
         string key = Read(dump, entries.Address!, "--max-elements", "1").Elements!.Items[0].Fields!.Single(f => f.Name == "key").Address!;
 
@@ -119,7 +119,7 @@ public sealed class ObjectCommandTests
     public void An_address_inside_an_object_or_outside_the_heap_is_an_unknown_object()
     {
         string dump = CorpusDump("dictionary-cache.net11.0");
-        ulong dictionary = ulong.Parse(CitedPaths(dump).Single().Steps[0].Address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        ulong dictionary = ulong.Parse(CitedPaths(dump, "DM0101").Single().Steps[0].Address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
 
         foreach (ulong address in (ulong[])[dictionary + 8, dictionary + 16, 0x1000])
         {
@@ -147,7 +147,7 @@ public sealed class ObjectCommandTests
     public void The_markdown_report_shows_the_fields_as_a_table()
     {
         string dump = CorpusDump("dictionary-cache.net11.0");
-        PathStep dictionary = CitedPaths(dump).Single().Steps[0];
+        PathStep dictionary = CitedPaths(dump, "DM0101").Single().Steps[0];
 
         var (exitCode, markdown, _) = Run("object", dump, dictionary.Address);
 
@@ -177,20 +177,6 @@ public sealed class ObjectCommandTests
         return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!;
     }
 
-    private static ObjectPathEvidence[] CitedPaths(string dump)
-    {
-        var (exitCode, json, error) = Run("analyze", dump, "--json", "--rule", "DM0101");
-        Assert.True(exitCode is CliApp.Success, error);
-        return [.. JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>()];
-    }
-
     private static JsonNode Facts(string corpusCase) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(CorpusDump(corpusCase))!, "labels.json")))!["facts"]!;
-
-    private static string CorpusDump(string corpusCase, string file = "dump.dmp")
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, corpusCase, file);
-    }
 }

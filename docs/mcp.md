@@ -67,6 +67,7 @@ agent must not be able to choose one.
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap. |
 | `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
+| `find_roots` | `handle`, `address`, `maxItems` (default 10), `maxSteps` (default 30, at most 200), `cursor` | Why the object at the address is alive: each root that reaches it, nearest first, with a shortest chain of references from the root and the chain's `signature`, computed like the signature of a finding's object path, as `dumpminer roots --json` ([schema](../schemas/0.2/mcp-root-path-view.schema.json)). `live` false means no root reaches it: the object is garbage, unless it is in a frozen segment. The first call builds the heap's reference graph. |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
 
@@ -74,10 +75,11 @@ agent must not be able to choose one.
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
 `list_threads`, `list_types` and the elements of an array in `get_object` are
-paged: `maxItems` (default 20, at most 200) and an opaque `cursor`, which only
-works with the same query; each page says its `total`, whether it was
-`truncated`, and the `nextCursor`. The engine reads a dump's threads and counts
-its types once, so their pages are consistent.
+paged, and so are the roots of `find_roots`: `maxItems` (default 20, or 10
+for `find_roots`, at most 200) and an opaque `cursor`, which only works with
+the same query; each page says its `total`, whether it was `truncated`, and the
+`nextCursor`. The engine reads a dump's threads, counts its types and builds
+its reference graph once, so their pages are consistent.
 
 No tool changes the dump. Unless the server runs with `--offline`, the tools that
 read a dump can download the runtime's DAC and module images that the dump lacks
@@ -115,7 +117,7 @@ results use:
 |---|---|
 | `unknown-handle` | The handle was not issued by this server, or its dump was closed. Open the dump again. |
 | `unknown-item` | The finding or evidence ID is not in the handle's latest analysis. |
-| `unknown-object` | No object of the heap starts at the address given to `get_object`: it is inside an object, in free space, or outside the heap. |
+| `unknown-object` | No object of the heap starts at the address given to `get_object` or `find_roots`: it is inside an object, in free space, or outside the heap. |
 | `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a cancelled request within 10 seconds. The handle stays valid, and the next call starts a new engine. `analyze_dump` does not fail this way once its rules run: it returns the rules that finished, with the rule that was running `failed` and the others `cancelled`, all with `reasonCode` `engine-crashed`. |
 | `time-limit` | The call ran past `--call-time-limit`, for example while the dump was opened; when the engine did not stop, it was ended, and the handle stays valid. |
 

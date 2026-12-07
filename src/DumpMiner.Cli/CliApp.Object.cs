@@ -13,21 +13,7 @@ internal sealed partial class CliApp
 {
     private FormattedCommand CreateObject(Argument<FileInfo> dump, Option[] dumpOptions, Func<ParseResult, DumpOpenOptions> openOptions)
     {
-        var address = new Argument<ulong>("address")
-        {
-            Description = "Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.",
-            CustomParser = result =>
-            {
-                string text = result.Tokens is [var token] ? token.Value : "";
-                if (ObjectReport.TryParseAddress(text, out ulong value))
-                {
-                    return value;
-                }
-
-                result.AddError($"The address must be {ObjectReport.AddressFormat}, not '{text}'.");
-                return 0;
-            },
-        };
+        Argument<ulong> address = AddressArgument();
         var format = new Option<string>("--format")
         {
             Description = "Report format: markdown for people, json for programs (schema: dumpminer schema object-report).",
@@ -78,4 +64,21 @@ internal sealed partial class CliApp
         });
         return new FormattedCommand(command, json, format);
     }
+
+    // The address of an object, as findings, paths and fields give it: 0x and hexadecimal digits.
+    private static Argument<ulong> AddressArgument() => new("address")
+    {
+        Description = "Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.",
+        CustomParser = result =>
+        {
+            string text = result.Tokens is [var token] ? token.Value : "";
+            if (ObjectReport.TryParseAddress(text, out ulong value))
+            {
+                return value;
+            }
+
+            result.AddError($"The address must be {ObjectReport.AddressFormat}, not '{text}'.");
+            return 0;
+        },
+    };
 }

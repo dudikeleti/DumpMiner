@@ -95,8 +95,11 @@ public sealed class ToolErrorTests : IAsyncLifetime
     [InlineData("0x")]
     [InlineData("0x12345678901234567")]
     [InlineData("0xzz")]
-    public async Task An_address_that_is_not_0x_and_hex_digits_is_rejected(string address) =>
+    public async Task An_address_that_is_not_0x_and_hex_digits_is_rejected(string address)
+    {
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_object", new { handle = "zzzz-1", address }));
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("find_roots", new { handle = "zzzz-1", address }));
+    }
 
     [Theory]
     [InlineData(0, 1024)]
@@ -105,6 +108,14 @@ public sealed class ToolErrorTests : IAsyncLifetime
     [InlineData(20, 65_537)]
     public async Task An_out_of_range_object_page_is_rejected(int maxItems, int maxTextLength) =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_object", new { handle = "zzzz-1", address = "0x1000", maxItems, maxTextLength }));
+
+    [Theory]
+    [InlineData(0, 30)]
+    [InlineData(201, 30)]
+    [InlineData(10, 0)]
+    [InlineData(10, 201)]
+    public async Task An_out_of_range_roots_page_is_rejected(int maxItems, int maxSteps) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("find_roots", new { handle = "zzzz-1", address = "0x1000", maxItems, maxSteps }));
 
     [Fact]
     public async Task An_unknown_tool_is_a_protocol_error()

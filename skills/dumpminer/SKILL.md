@@ -61,7 +61,13 @@ without claiming more than the evidence shows.
    live. String text and the elements of arrays of numbers, characters
    and Booleans are withheld unless the user started the server with
    `--include-object-contents`.
-8. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+8. To find out why an object is still alive, call `find_roots(handle, address)`:
+   each root that reaches it, nearest first, with a shortest chain of
+   references and its `signature`, computed like the signature of a finding's
+   object path. `live` false means no root reaches it: it is garbage, not what
+   keeps memory in use, unless `unscannedThreadStacks` is more than 0 and one of
+   those threads held it.
+9. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
    for more items.
 
 ## Reading the result

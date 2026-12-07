@@ -5,6 +5,8 @@ using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Rules;
 
 namespace DumpMiner.Reporting;
 
@@ -38,6 +40,26 @@ internal static class Markdown
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>An object's size and the part of the heap it is in: "80 bytes, in generation 0".</summary>
+    public static string SizeAndPlace(HeapObject heapObject)
+    {
+        string size = heapObject.Size < 1024
+            ? string.Create(CultureInfo.InvariantCulture, $"{heapObject.Size:N0} bytes")
+            : string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Bytes(heapObject.Size)} ({heapObject.Size:N0} bytes)");
+        string place = heapObject.Generation switch
+        {
+            null => string.Empty,
+            ObjectGeneration.Gen0 => ", in generation 0",
+            ObjectGeneration.Gen1 => ", in generation 1",
+            ObjectGeneration.Gen2 => ", in generation 2",
+            ObjectGeneration.Large => ", in the large object heap",
+            ObjectGeneration.Pinned => ", in the pinned object heap",
+            ObjectGeneration.Frozen => ", in a frozen segment",
+            { } other => $", in {Words(other)}",
+        };
+        return size + place;
     }
 
     /// <summary>A code fence longer than any run of backticks in <paramref name="text"/>, so that the text cannot end it.</summary>

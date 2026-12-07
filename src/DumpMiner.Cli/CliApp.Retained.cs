@@ -116,7 +116,7 @@ internal sealed partial class CliApp
             }
             catch (IOException ex)
             {
-                return Fail(ErrorCode.ResourceLimit, ex.Message, "Free space in the temporary folder, or point TMPDIR (TEMP on Windows) to a larger disk.", json);
+                return Fail(ErrorCode.ResourceLimit, ex.Message, RetainedAnalysis.TemporarySpaceHint, json);
             }
         }
 

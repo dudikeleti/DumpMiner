@@ -35,6 +35,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.ObjectView"/>, the result of <c>get_object</c>.</summary>
     public static PublishedSchema ObjectView { get; } = new("mcp-object-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_object result", typeof(ObjectView));
 
+    /// <summary>The schema of <see cref="Mcp.RootPathView"/>, the result of <c>find_roots</c>.</summary>
+    public static PublishedSchema RootPathView { get; } = new("mcp-root-path-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP find_roots result", typeof(RootPathView));
+
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView];
 }

@@ -66,8 +66,11 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ObjectReport"/>.</summary>
     public static PublishedSchema ObjectReport { get; } = new("object-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object report", typeof(ObjectReport));
 
+    /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
+    public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
+
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, TypeReport, ObjectReport];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, TypeReport, ObjectReport, RootPathReport];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

@@ -90,7 +90,7 @@ public sealed record ObjectReport
             Dump = dump,
             Status = RetainedAnalysis.StatusOf(dump, measured: true),
             ReasonCode = null,
-            Target = new HeapObject(Hex.Address(address), type.Name ?? HeapGraph.UnknownType, checked((long)obj.Size), ObjectReader.Generation(segment, address)),
+            Target = ObjectReader.Describe(obj, type, segment),
             Fields = type.IsString || type.IsArray ? null : reader.Fields(type, address, interior: false),
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,

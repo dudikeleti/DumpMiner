@@ -262,6 +262,43 @@ public sealed record ObjectView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>The result of <c>find_roots</c>: one page of the roots that keep an object alive, each with a shortest chain.</summary>
+public sealed record RootPathView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the roots were not searched, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object; null when the roots were not searched.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>Whether a root reaches the object; one that none reaches is garbage. Null when the roots were not searched.</summary>
+    public required bool? Live { get; init; }
+
+    /// <summary>Threads whose stacks could not be read, so an object only their locals hold reads as not live; null when the roots were not searched.</summary>
+    public required int? UnscannedThreadStacks { get; init; }
+
+    /// <summary>Where this page is in the roots that reach the object; null when the roots were not searched.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The roots on this page, nearest first, each with a shortest chain from it to the object.</summary>
+    public required IReadOnlyList<RootPath> Roots { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Where a page of results is in the whole list.</summary>
 public sealed record Page
 {
