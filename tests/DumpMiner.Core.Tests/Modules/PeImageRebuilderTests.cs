@@ -204,6 +204,26 @@ public sealed class PeImageRebuilderTests
     }
 
     [Fact]
+    public void A_flat_image_whose_bytes_at_the_CLI_headers_address_read_as_a_CLI_header_is_still_flat()
+    {
+        // Where a loaded image has its CLI header, a flat one has other bytes of the file, which can parse as a CLI
+        // header too. Here they are one whose metadata is at that same address, as code can happen to read.
+        const ulong Base = 0x7f00_0000_0000;
+        byte[] file = [.. Assembly];
+        int cliAddress = Headers.PEHeader!.CorHeaderTableDirectory.RelativeVirtualAddress;
+        int cliSize = Headers.PEHeader.CorHeaderTableDirectory.Size;
+        Assert.True(cliAddress + cliSize <= Headers.MetadataStartOffset || cliAddress >= Headers.MetadataStartOffset + Headers.MetadataSize);
+        file.AsSpan(Headers.CorHeaderStartOffset, cliSize).CopyTo(file.AsSpan(cliAddress));
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(cliAddress + 8), cliAddress);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(cliAddress + 12), cliSize);
+
+        var image = PeImageRebuilder.Rebuild(FakeMemory.Flat(file, Base).Read, Base);
+
+        Assert.Equal(ImageLayout.Flat, image.Layout);
+        Assert.Equal(file, image.File);
+    }
+
+    [Fact]
     public void A_missing_page_becomes_zeros_and_is_counted_without_shifting_later_data()
     {
         SectionHeader text = Headers.SectionHeaders.First(s => s.Name == ".text");
