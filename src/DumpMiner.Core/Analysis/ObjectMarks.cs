@@ -93,10 +93,15 @@ internal sealed class ObjectMarks
     /// <summary>
     /// Numbers the reached objects from 0 in address order, for <see cref="IndexOf"/> and <see cref="AddressOf"/>.
     /// Marking must be over: a reference added afterwards is not numbered. Costs one int per 64 slots of the heap, a
-    /// 256th of its size on 64-bit and a 128th on 32-bit.
+    /// 256th of its size on 64-bit and a 128th on 32-bit, once: a second call keeps the index.
     /// </summary>
     public void BuildIndex()
     {
+        if (_segmentRanks is not null)
+        {
+            return;
+        }
+
         _segmentRanks = new int[_segments.Length + 1];
         _wordRanks = new int[]?[_segments.Length];
         long count = 0;

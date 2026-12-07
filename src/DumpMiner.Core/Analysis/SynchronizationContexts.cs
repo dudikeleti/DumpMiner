@@ -271,9 +271,10 @@ internal sealed class SynchronizationContexts
     /// <summary>
     /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task, the
     /// target of a callback, the state machine a .NET Framework runner resumes, the continuation that a wrapper for
-    /// tracing runs, the task a state machine completes, and the action or task of a continuation.
+    /// tracing runs, the task a state machine completes, and the action or task of a continuation. Of a task's list of
+    /// continuations, the first <paramref name="maxContinuations"/>.
     /// </summary>
-    private static IEnumerable<ChainLink> Resumes(ClrObject obj)
+    internal static IEnumerable<ChainLink> Resumes(ClrObject obj, int maxContinuations = MaxVisited)
     {
         if (obj.Type is not { } type)
         {
@@ -330,7 +331,7 @@ internal sealed class SynchronizationContexts
                 yield return items;
             }
         }
-        else if (type.Name == "System.Object[]" && ClrCollections.Elements(obj, MaxVisited) is { } elements)
+        else if (type.Name == "System.Object[]" && ClrCollections.Elements(obj, maxContinuations) is { } elements)
         {
             foreach (ClrObject element in elements)
             {
@@ -548,10 +549,10 @@ internal sealed class SynchronizationContexts
     /// <summary>
     /// Whether a task can complete without the task whose continuation it is: the promises of <c>WhenAny</c> and
     /// <c>WaitAny</c>, which any of several tasks completes, the promise of <c>WaitAsync</c>, which a timeout or a
-    /// token ends, and a continuation that a cancellation token can cancel before it starts. Once started, a task
-    /// scheduled on the context runs there even when canceled.
+    /// token ends, and a continuation that a cancellation token can cancel before it starts. A continuation that has
+    /// started runs to its end even when its token is canceled.
     /// </summary>
-    private static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
+    internal static bool CanCompleteWithoutItsAntecedent(ClrObject task) =>
         task.Type?.Name is { } name &&
         (name.StartsWith("System.Threading.Tasks.Task+TwoTaskWhenAnyPromise<", StringComparison.Ordinal) ||
             name.StartsWith("System.Threading.Tasks.TaskFactory+CompleteOnInvokePromise", StringComparison.Ordinal) ||
