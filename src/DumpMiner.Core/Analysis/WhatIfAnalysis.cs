@@ -14,6 +14,9 @@ namespace DumpMiner.Analysis;
 /// </summary>
 public static class WhatIfAnalysis
 {
+    /// <summary>The hint for a cut that matches no reference.</summary>
+    public const string CutHint = "Take root names, fields and owner signatures from a retained report of this dump (dumpminer retained, or get_retained over MCP); a field cut names a field that holds a reference.";
+
     private const int CancellationInterval = 1 << 16;
 
     /// <summary>
@@ -63,7 +66,7 @@ public static class WhatIfAnalysis
         // Declared after the graph, so disposed before it: it shares the graph's nodes.
         using HeapDominators after = HeapDominators.Compute(graph.Without(cutting.Removed, cancellationToken), cancellationToken);
         (HeapTotals afterTotals, FreedObjects freed) = Compare(cutting, after, options, cancellationToken);
-        RetainedOwners owners = RetainedAnalysis.ListOwners(HeapOwners.Compute(after, cancellationToken), heap, options);
+        RetainedOwners owners = RetainedAnalysis.ListOwners(HeapOwners.Compute(after, cancellationToken), heap, options, cancellationToken);
         double totalMs = RetainedAnalysis.Elapsed(start);
 
         return new WhatIfReport

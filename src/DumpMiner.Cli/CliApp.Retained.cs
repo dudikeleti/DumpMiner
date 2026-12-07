@@ -114,7 +114,7 @@ internal sealed partial class CliApp
             }
             catch (UnmatchedCutException ex)
             {
-                return Fail(ErrorCode.InvalidArguments, ex.Message, "Take root names, fields and owner signatures from dumpminer retained on this dump; a field cut names a field that holds a reference.", json);
+                return Fail(ErrorCode.InvalidArguments, ex.Message, WhatIfAnalysis.CutHint, json);
             }
             catch (NotSupportedException ex)
             {

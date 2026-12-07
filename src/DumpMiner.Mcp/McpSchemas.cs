@@ -38,6 +38,12 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.RootPathView"/>, the result of <c>find_roots</c>.</summary>
     public static PublishedSchema RootPathView { get; } = new("mcp-root-path-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP find_roots result", typeof(RootPathView));
 
+    /// <summary>The schema of <see cref="Mcp.RetainedView"/>, the result of <c>get_retained</c>.</summary>
+    public static PublishedSchema RetainedView { get; } = new("mcp-retained-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_retained result", typeof(RetainedView));
+
+    /// <summary>The schema of <see cref="Mcp.WhatIfView"/>, the result of <c>what_if</c>.</summary>
+    public static PublishedSchema WhatIfView { get; } = new("mcp-whatif-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP what_if result", typeof(WhatIfView));
+
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView, RetainedView, WhatIfView];
 }

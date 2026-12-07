@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
@@ -18,6 +19,9 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 {
     public const string CorpusVariable = "DUMPMINER_CORPUS";
     public const string SampleVariable = "DUMPMINER_SAMPLE_OUTPUT";
+
+    // Small enough that most corpus dumps list owners over several pages.
+    private const long RetainedMinBytes = 64 << 10;
 
     public static TheoryData<string> Cases()
     {
@@ -168,6 +172,74 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             AssertSameRootsAsCli(dump, address, rootPage, found);
         }
 
+        // Who holds the memory: the owners and the roots of 64 KiB or more, from one measurement of the heap, a few
+        // a page so that most dumps take more than one.
+        var owners = new List<RetainedOwner>();
+        var retainedRoots = new List<RetainedRoot>();
+        var totals = new Dictionary<string, int>();
+        var whatIfHints = new Dictionary<string, JsonElement>();
+        JsonElement ownerPage = default;
+        foreach ((string list, int maxItems) in ((string, int)[])[("owners", 7), ("roots", 2)])
+        {
+            cursor = null;
+            do
+            {
+                JsonElement page = await Call("get_retained", McpSchemas.RetainedView.Name, cursor is null ? new { handle, list, minBytes = RetainedMinBytes, maxItems } : new { handle, list, minBytes = RetainedMinBytes, maxItems, cursor });
+                if (cursor is null)
+                {
+                    if (page.GetProperty("next").EnumerateArray().FirstOrDefault(n => n.GetProperty("tool").GetString() == "what_if") is { ValueKind: JsonValueKind.Object } hint)
+                    {
+                        whatIfHints[list] = hint.GetProperty("arguments").Clone();
+                    }
+
+                    if (page.GetProperty("page") is { ValueKind: JsonValueKind.Object } first && first.GetProperty("nextCursor").GetString() is { } firstCursor)
+                    {
+                        // A cursor only continues the query it came from: the list and the minimum are part of it.
+                        string other = list == "owners" ? "roots" : "owners";
+                        Assert.Equal("invalid-arguments", await server.CallFailingAsync("get_retained", new { handle, list = other, minBytes = RetainedMinBytes, maxItems, cursor = firstCursor }));
+                        Assert.Equal("invalid-arguments", await server.CallFailingAsync("get_retained", new { handle, list, minBytes = RetainedMinBytes * 2, maxItems, cursor = firstCursor }));
+                    }
+                }
+
+                if (list == "owners")
+                {
+                    ownerPage = page;
+                    owners.AddRange(page.GetProperty("owners").Deserialize(AnalysisJsonContext.Default.IReadOnlyListRetainedOwner) ?? []);
+                }
+                else
+                {
+                    retainedRoots.AddRange(page.GetProperty("roots").Deserialize(AnalysisJsonContext.Default.IReadOnlyListRetainedRoot) ?? []);
+                }
+
+                (cursor, totals[list]) = page.GetProperty("page") is { ValueKind: JsonValueKind.Object } position
+                    ? (position.GetProperty("nextCursor").GetString(), position.GetProperty("total").GetInt32())
+                    : (null, -1);
+            }
+            while (cursor is not null);
+        }
+
+        AssertSameRetainedAsCli(dump, ownerPage, owners, retainedRoots, totals);
+
+        // The first owner page suggests what_if on its largest owner: call it as suggested.
+        if (owners is [var largest, ..])
+        {
+            JsonElement arguments = whatIfHints["owners"];
+            Assert.Equal($"owner:{largest.Signature}", Assert.Single(arguments.GetProperty("cuts").EnumerateArray()).GetString());
+            Assert.Equal(RetainedMinBytes, arguments.GetProperty("minBytes").GetInt64());
+            JsonElement whatIf = await Call("what_if", McpSchemas.WhatIfView.Name, arguments);
+            AssertSameWhatIfAsCli(dump, $"owner:{largest.Signature}", whatIf);
+        }
+
+        // The first root page suggests a cut of its largest static field or GC handle, which a program can let go of.
+        RetainedRoot? releasable = retainedRoots.Take(2).FirstOrDefault(r => r.Kind is RootKind.StaticField or RootKind.ThreadStatic or RootKind.Handle);
+        Assert.Equal(releasable is not null, whatIfHints.TryGetValue("roots", out JsonElement rootHint));
+        if (releasable is not null)
+        {
+            string cut = Assert.Single(rootHint.GetProperty("cuts").EnumerateArray()).GetString()!;
+            Assert.True(HeapCut.TryParse(cut, out HeapCut? parsed, out string? parseError), parseError);
+            Assert.Equal((HeapCutKind.Root, releasable.Name), (parsed.Kind, parsed.Target));
+        }
+
         await Call("list_rules", PublishedSchema.RuleCatalog.Name, new { });
         await Call("close_dump", McpSchemas.ClosedDump.Name, new { handle });
         Assert.Equal("unknown-handle", await server.CallFailingAsync("analyze_dump", new { handle }));
@@ -260,6 +332,52 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             JsonSerializer.Serialize<IReadOnlyList<RootPath>>(paths, AnalysisJsonContext.Default.IReadOnlyListRootPath));
     }
 
+    // get_retained pages the report of the CLI's retained command, measured once with every item listed.
+    private static void AssertSameRetainedAsCli(string dump, JsonElement lastOwnerPage, List<RetainedOwner> owners, List<RetainedRoot> roots, Dictionary<string, int> totals)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["retained", dump, "--json", "--top", "0", "--min-bytes", RetainedMinBytes.ToString(CultureInfo.InvariantCulture)], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        RetainedReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.RetainedReport)!;
+
+        Assert.Equal(
+            JsonSerializer.Serialize(report.Owners?.Items ?? [], AnalysisJsonContext.Default.IReadOnlyListRetainedOwner),
+            JsonSerializer.Serialize<IReadOnlyList<RetainedOwner>>(owners, AnalysisJsonContext.Default.IReadOnlyListRetainedOwner));
+        Assert.Equal(report.Roots?.Items ?? [], roots);
+        Assert.Equal((report.Owners?.Total ?? -1, report.Roots?.Total ?? -1), (totals["owners"], totals["roots"]));
+        Assert.Equal(report.Heap, lastOwnerPage.GetProperty("heap").Deserialize(AnalysisJsonContext.Default.RetainedHeap));
+        Assert.Equal(report.Owners?.SignatureVersion, lastOwnerPage.GetProperty("signatureVersion").GetString());
+        Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastOwnerPage.GetProperty("status").GetRawText());
+    }
+
+    // what_if measures what the CLI's whatif command measures.
+    private static void AssertSameWhatIfAsCli(string dump, string cut, JsonElement view)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["whatif", dump, "--cut", cut, "--json", "--top", "20", "--min-bytes", RetainedMinBytes.ToString(CultureInfo.InvariantCulture)], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        WhatIfReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.WhatIfReport)!;
+
+        var expected = new JsonObject
+        {
+            ["cuts"] = JsonSerializer.SerializeToNode(report.Cuts, AnalysisJsonContext.Default.IReadOnlyListWhatIfCut),
+            ["before"] = JsonSerializer.SerializeToNode(report.Before, AnalysisJsonContext.Default.HeapTotals),
+            ["after"] = JsonSerializer.SerializeToNode(report.After, AnalysisJsonContext.Default.HeapTotals),
+            ["freed"] = JsonSerializer.SerializeToNode(report.Freed, AnalysisJsonContext.Default.FreedObjects),
+            ["owners"] = JsonSerializer.SerializeToNode(report.Owners, AnalysisJsonContext.Default.RetainedOwners),
+        };
+        var actual = new JsonObject();
+        foreach (string name in (string[])["cuts", "before", "after", "freed", "owners"])
+        {
+            actual[name] = JsonNode.Parse(view.GetProperty(name).GetRawText());
+        }
+
+        Assert.Equal(expected.ToJsonString(), actual.ToJsonString());
+        Assert.True(report.Freed!.Bytes > 0, $"Cutting {cut} frees nothing.");
+    }
+
     // get_object reads what the CLI's object command reads; string text and the elements of arrays of primitives are withheld.
     private static void AssertSameObjectAsCli(string dump, string address, JsonElement lastPage, List<ArrayElement> elements)
     {
@@ -305,6 +423,27 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, $"{id}.{index}.json"), group.Text[(DumpMinerTools.Preamble.Length + 1)..]);
         }
+    }
+
+    /// <summary>A minidump has no heap: the heap tools say so, with nothing to page and no call to follow.</summary>
+    [Fact]
+    public async Task A_minidump_has_no_heap_to_measure()
+    {
+        string mini = CorpusDumps().Select(d => Path.Combine(Path.GetDirectoryName(d)!, "dump.mini.dmp")).FirstOrDefault(File.Exists) ?? throw SkipNoCorpus();
+        McpServerProcess server = fixture.Server;
+        string handle = (await server.CallOkAsync("open_dump", new { path = mini })).GetProperty("handle").GetString()!;
+
+        JsonElement retained = await server.CallOkAsync("get_retained", new { handle });
+        JsonElement whatIf = await server.CallOkAsync("what_if", new { handle, cuts = (string[])["root:Shop.Cache.Entries"] });
+        await server.CallOkAsync("close_dump", new { handle });
+
+        Assert.Equal(("failed", "heap-not-in-dump"), (retained.GetProperty("status").GetString(), retained.GetProperty("reasonCode").GetString()));
+        Assert.All((string[])["heap", "signatureVersion", "page", "owners", "roots"], name => Assert.Equal(JsonValueKind.Null, retained.GetProperty(name).ValueKind));
+        Assert.Empty(retained.GetProperty("next").EnumerateArray());
+        Assert.Equal(("failed", "heap-not-in-dump"), (whatIf.GetProperty("status").GetString(), whatIf.GetProperty("reasonCode").GetString()));
+        Assert.All((string[])["before", "after", "freed", "owners"], name => Assert.Equal(JsonValueKind.Null, whatIf.GetProperty(name).ValueKind));
+        JsonElement cut = Assert.Single(whatIf.GetProperty("cuts").EnumerateArray());
+        Assert.Equal(("root:Shop.Cache.Entries", JsonValueKind.Null), (cut.GetProperty("cut").GetString(), cut.GetProperty("matchedReferences").ValueKind));
     }
 
     internal static Exception SkipNoCorpus() => Xunit.Sdk.SkipException.ForSkip($"Set {CorpusVariable} to a generated corpus to run this test.");

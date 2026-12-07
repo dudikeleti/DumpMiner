@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "cuts": [
+    {
+      "cut": "owner:05a8be1074ad9528",
+      "matchedReferences": 1
+    }
+  ],
+  "before": {
+    "liveObjects": 1200000,
+    "liveBytes": 96000000
+  },
+  "after": {
+    "liveObjects": 1148000,
+    "liveBytes": 32000000
+  },
+  "freed": {
+    "objects": 52000,
+    "bytes": 64000000,
+    "types": {
+      "total": 3,
+      "truncated": true,
+      "items": [
+        {
+          "type": "System.Byte[]",
+          "objects": 1998,
+          "bytes": 61000000
+        },
+        {
+          "type": "Shop.CacheEntry",
+          "objects": 50000,
+          "bytes": 2400000
+        }
+      ]
+    }
+  },
+  "owners": {
+    "signatureVersion": "dumpminer-owner-1",
+    "total": 1,
+    "truncated": false,
+    "items": [
+      {
+        "signature": "1b7c0e5f2a9d4c61",
+        "parent": null,
+        "root": {
+          "kind": "stack",
+          "name": null
+        },
+        "steps": [
+          {
+            "type": "Shop.Worker",
+            "field": null
+          }
+        ],
+        "retainedBytes": 2000000,
+        "shallowBytes": 2000000,
+        "objectCount": 900
+      }
+    ]
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": []
+}

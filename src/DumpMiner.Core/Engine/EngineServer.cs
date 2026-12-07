@@ -40,6 +40,7 @@ public sealed class EngineServer : IDisposable
     private ThreadReport? _threads;
     private TypeCensus? _types;
     private RootIndex? _roots;
+    private RetainedReport? _retained;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
@@ -260,6 +261,12 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Roots:
                     await WriteResultAsync(id, FindRoots(Read(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Retained:
+                    await WriteResultAsync(id, MeasureRetained(Read(parameters, EngineJsonContext.Default.RetainedOptions), cancellationToken), AnalysisJsonContext.Default.RetainedReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.WhatIf:
+                    await WriteResultAsync(id, MeasureWhatIf(Read(parameters, EngineJsonContext.Default.WhatIfRequest), cancellationToken), AnalysisJsonContext.Default.WhatIfReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Close:
                     Close();
                     await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
@@ -359,6 +366,7 @@ public sealed class EngineServer : IDisposable
         _session = null;
         _threads = null;
         _types = null;
+        _retained = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -368,10 +376,7 @@ public sealed class EngineServer : IDisposable
     // As with the threads, one walk of the heap serves every page and filter.
     private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
     {
-        if (options.Top < 0 || options.MinBytes < 0)
-        {
-            throw new InvalidParamsException("top and minBytes must be 0 or more.");
-        }
+        ThrowIfNegative(options.Top, options.MinBytes);
 
         DumpSession session = SessionOrFail();
         return (_types ??= TypeCensus.Take(session, cancellationToken)).Report(options);
@@ -408,25 +413,87 @@ public sealed class EngineServer : IDisposable
         DumpSession session = SessionOrFail();
         try
         {
-            if (_roots is null)
+            return OrResourceLimit(() =>
             {
-                RootIndex.ThrowIfNoObjectAt(session, address);
-                _roots = RootIndex.Build(session, cancellationToken);
-            }
+                if (_roots is null)
+                {
+                    RootIndex.ThrowIfNoObjectAt(session, address);
+                    _roots = RootIndex.Build(session, cancellationToken);
+                }
 
-            return _roots.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken);
+                return _roots.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken);
+            });
         }
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
         }
-        catch (NotSupportedException ex)
+    }
+
+    // A page with a larger minimum lists from the measurement of a smaller one, so paging measures the heap once. That
+    // measurement keeps every owner of its minimum until the dump closes.
+    private RetainedReport MeasureRetained(RetainedOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegative(options.Top, options.MinBytes);
+
+        DumpSession session = SessionOrFail();
+        if (_retained is not { } measured || measured.Thresholds.MinBytes > options.MinBytes)
+        {
+            _retained = measured = OrResourceLimit(() => RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = options.MinBytes }, cancellationToken));
+        }
+
+        return RetainedAnalysis.Narrow(measured, options);
+    }
+
+    // Each request measures the heap again: the graph depends on the cuts.
+    private WhatIfReport MeasureWhatIf(WhatIfRequest request, CancellationToken cancellationToken)
+    {
+        ThrowIfNegative(request.Top, request.MinBytes);
+        if (request.Cuts is not { Count: > 0 } texts || texts.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new InvalidParamsException("cuts lists no cut or an empty one.");
+        }
+
+        List<HeapCut> cuts = [];
+        foreach (string text in texts)
+        {
+            cuts.Add(HeapCut.TryParse(text, out HeapCut? cut, out string? error) ? cut : throw new InvalidParamsException(error));
+        }
+
+        DumpSession session = SessionOrFail();
+        try
+        {
+            return OrResourceLimit(() => WhatIfAnalysis.Measure(session, cuts, new RetainedOptions { Top = request.Top, MinBytes = request.MinBytes }, cancellationToken));
+        }
+        catch (UnmatchedCutException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, WhatIfAnalysis.CutHint));
+        }
+    }
+
+    // A heap too large to index in memory, or a temporary folder too small for its graph. ClrMD failing on a damaged
+    // dump can throw the same types: those go on to be reported as an unreadable dump.
+    private static T OrResourceLimit<T>(Func<T> measure)
+    {
+        try
+        {
+            return measure();
+        }
+        catch (NotSupportedException ex) when (DumpSession.ClrMDFailure(ex) is null)
         {
             throw new RequestFailedException(Detail(ErrorCode.ResourceLimit, ex.Message));
         }
-        catch (IOException ex)
+        catch (IOException ex) when (DumpSession.ClrMDFailure(ex) is null)
         {
             throw new RequestFailedException(Detail(ErrorCode.ResourceLimit, ex.Message, RetainedAnalysis.TemporarySpaceHint));
+        }
+    }
+
+    private static void ThrowIfNegative(int top, long minBytes)
+    {
+        if (top < 0 || minBytes < 0)
+        {
+            throw new InvalidParamsException("top and minBytes must be 0 or more.");
         }
     }
 

@@ -117,6 +117,41 @@ public sealed class ToolErrorTests : IAsyncLifetime
     public async Task An_out_of_range_roots_page_is_rejected(int maxItems, int maxSteps) =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("find_roots", new { handle = "zzzz-1", address = "0x1000", maxItems, maxSteps }));
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(201, 0)]
+    [InlineData(20, -1)]
+    public async Task An_out_of_range_retained_page_is_rejected(int maxItems, long minBytes) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_retained", new { handle = "zzzz-1", maxItems, minBytes }));
+
+    [Fact]
+    public async Task An_unknown_retained_list_is_rejected() =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_retained", new { handle = "zzzz-1", list = "types" }));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(17)]
+    public async Task What_if_takes_1_to_16_cuts(int count) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("what_if", new { handle = "zzzz-1", cuts = Enumerable.Repeat("root:Shop.Cache.Entries", count).ToArray() }));
+
+    [Theory]
+    [InlineData("Shop.Cache.Entries")]
+    [InlineData("root:")]
+    [InlineData("field:Entries")]
+    [InlineData("owner:05A8BE1074AD9528")]
+    [InlineData("owner:05a8")]
+    [InlineData(" ")]
+    [InlineData(null)]
+    public async Task A_cut_that_is_not_root_field_or_owner_text_is_rejected(string? cut) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("what_if", new { handle = "zzzz-1", cuts = (string?[])[cut] }));
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(201, 0)]
+    [InlineData(20, -1)]
+    public async Task An_out_of_range_what_if_list_is_rejected(int maxItems, long minBytes) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("what_if", new { handle = "zzzz-1", cuts = (string[])["root:Shop.Cache.Entries"], maxItems, minBytes }));
+
     [Fact]
     public async Task An_unknown_tool_is_a_protocol_error()
     {

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
+using DumpMiner.Serialization;
 
 namespace DumpMiner.Mcp;
 
@@ -148,6 +150,52 @@ internal sealed record FindRootsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_retained</c>.</summary>
+internal sealed record GetRetainedArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("owners, the default, lists who keeps memory alive: a root and the chain of types below it; roots lists the roots themselves.")]
+    public RetainedList List { get; init; } = RetainedList.Owners;
+
+    [Description("Only owners or roots that retain at least this many bytes (default 1048576, 1 MiB).")]
+    public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
+
+    [Description("Most owners or roots to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>The list that <c>get_retained</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<RetainedList>))]
+internal enum RetainedList
+{
+    /// <summary>Owners: a root and a chain of types by which it keeps objects alive.</summary>
+    Owners,
+
+    /// <summary>Roots and the bytes each alone keeps alive.</summary>
+    Roots,
+}
+
+/// <summary>Arguments of <c>what_if</c>.</summary>
+internal sealed record WhatIfArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("References to remove together (1-16): owner:<signature>, root:<name> or field:<Type>.<field>, as get_retained names them; for a field, a step's field with the type of the step before it.")]
+    public required IReadOnlyList<string> Cuts { get; init; }
+
+    [Description("Only freed types, and owners after the cut, of at least this many bytes (default 1048576, 1 MiB).")]
+    public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
+
+    [Description("Most freed types, and most owners after the cut, to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 
@@ -163,4 +211,7 @@ internal static class Limits
 
     /// <summary>Most steps of a chain that <c>find_roots</c> returns.</summary>
     public const int MaxSteps = 200;
+
+    /// <summary>Most cuts of one <c>what_if</c> call.</summary>
+    public const int MaxCuts = 16;
 }

@@ -68,18 +68,25 @@ agent must not be able to choose one.
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap. |
 | `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
 | `find_roots` | `handle`, `address`, `maxItems` (default 10), `maxSteps` (default 30, at most 200), `cursor` | Why the object at the address is alive: each root that reaches it, nearest first, with a shortest chain of references from the root and the chain's `signature`, computed like the signature of a finding's object path, as `dumpminer roots --json` ([schema](../schemas/0.2/mcp-root-path-view.schema.json)). `live` false means no root reaches it: the object is garbage, unless it is in a frozen segment. The first call builds the heap's reference graph. |
+| `get_retained` | `handle`, `list` (`owners`, the default, or `roots`), `minBytes` (default 1 MiB), `maxItems`, `cursor` | What keeps the live objects alive, largest first, as `dumpminer retained --json` ([schema](../schemas/0.2/mcp-retained-view.schema.json)): the owners, each a root and the chain of types by which it holds objects, with the bytes it retains, its own bytes and objects, and a `signature` that is the same for the same ownership in another dump of the same program; or the roots and the bytes each alone retains. Owners nest: an owner's bytes include those of the owners below it, and `parent` names the owner one step up. The first call builds the heap's reference graph and its dominator tree. |
+| `what_if` | `handle`, `cuts` (1 to 16 of `owner:<signature>`, `root:<name>` or `field:<Type>.<field>`, where an owner's chain gives a step's `field` and the `type` of the step before it), `minBytes` (default 1 MiB), `maxItems` (default 20, at most 200) | The heap as if those references were gone, as `dumpminer whatif --json` ([schema](../schemas/0.2/mcp-whatif-view.schema.json)): how many references each cut matched, the live heap before and after, the objects and bytes the garbage collector would free with the types that free the most, and the owners that keep the rest alive, in one `owners` object with its `total` (where `get_retained` has an `owners` array and a `page`). A cut that matches nothing is `invalid-arguments`. Each call walks the whole heap. |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
 
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_types` and the elements of an array in `get_object` are
-paged, and so are the roots of `find_roots`: `maxItems` (default 20, or 10
-for `find_roots`, at most 200) and an opaque `cursor`, which only works with
-the same query; each page says its `total`, whether it was `truncated`, and the
-`nextCursor`. The engine reads a dump's threads, counts its types and builds
-its reference graph once, so their pages are consistent.
+`list_threads`, `list_types`, `get_retained` and the elements of an array in
+`get_object` are paged, and so are the roots of `find_roots`: `maxItems`
+(default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
+only works with the same query; each page says its `total`, whether it was
+`truncated`, and the `nextCursor`. The engine reads a dump's threads, counts its
+types, builds its reference graph and measures what is retained once, so their
+pages are consistent; `get_retained` measures again only for a smaller
+`minBytes` than any before on the handle, and keeps every owner and root of at
+least that size until the dump closes, so a small `minBytes` on a large dump
+costs time and memory. `what_if` is not paged: `maxItems` bounds its freed types
+and its owners.
 
 No tool changes the dump. Unless the server runs with `--offline`, the tools that
 read a dump can download the runtime's DAC and module images that the dump lacks
@@ -104,7 +111,8 @@ except those of `close_dump` and `list_rules` also has:
 - `next`: calls that usually come next, with their arguments filled in:
   `analyze_dump` after `open_dump`, `get_finding` for the first findings of the
   verdict or for linked findings, `list_threads` when the verdict cites no
-  finding, or the next page.
+  finding, `what_if` on the largest owner (or static field or GC handle) of a
+  `get_retained` page, or the next page.
 
 A tool that fails returns a result marked as an error, without structured content.
 Its text is an [error report](cli.md#errors) with a `code`, a `message` and often a
@@ -163,9 +171,10 @@ other calls return `engine-crashed`, or `time-limit` for a loop, and the server
 keeps serving the other dumps. When ClrMD fails on a damaged part of the dump
 instead, the call returns `dump-unreadable`, and other calls may still work.
 `close_dump` ends a dump's engine without waiting for the request it serves,
-which then fails with `unknown-handle`. CI opens, analyses and
-lists the modules of 50 truncated and corrupted copies of corpus dumps through one
-server, and checks that each call returns a result or an error report other than
+which then fails with `unknown-handle`. CI calls the tools on 50 truncated and
+corrupted copies of corpus dumps through one server (`get_object` and
+`find_roots` on the first object of a cited path, `what_if` on the largest owner),
+and checks that each call returns a result or an error report other than
 `internal-error`, and that the server outlives them all.
 
 ## For agent authors

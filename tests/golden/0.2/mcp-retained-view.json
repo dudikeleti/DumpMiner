@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "heap": {
+    "liveObjects": 1200000,
+    "liveBytes": 96000000,
+    "rootCount": 3150,
+    "sharedBytes": 2400000
+  },
+  "signatureVersion": "dumpminer-owner-1",
+  "page": {
+    "total": 12,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "owners": [
+    {
+      "signature": "05a8be1074ad9528",
+      "parent": null,
+      "root": {
+        "kind": "static-field",
+        "name": "Shop.Cache.Entries"
+      },
+      "steps": [
+        {
+          "type": "System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>",
+          "field": null
+        }
+      ],
+      "retainedBytes": 64000000,
+      "shallowBytes": 4200000,
+      "objectCount": 52000
+    }
+  ],
+  "roots": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "get_retained",
+      "arguments": {
+        "handle": "abcd-1",
+        "list": "owners",
+        "cursor": "c2",
+        "maxItems": 1,
+        "minBytes": 1048576
+      },
+      "reason": "More owners follow."
+    },
+    {
+      "tool": "what_if",
+      "arguments": {
+        "handle": "abcd-1",
+        "cuts": [
+          "owner:05a8be1074ad9528"
+        ]
+      },
+      "reason": "Measure what the largest owner on this page would free, and who would keep the rest alive."
+    }
+  ]
+}

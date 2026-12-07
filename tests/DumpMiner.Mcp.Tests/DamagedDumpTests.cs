@@ -60,6 +60,12 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
                 await Call("list_types", new { handle });
+                CallToolResult retained = await Call("get_retained", new { handle });
+                if (retained.IsError != true && retained.StructuredContent!.Value.GetProperty("owners") is { ValueKind: JsonValueKind.Array } owners && owners.GetArrayLength() > 0)
+                {
+                    await Call("what_if", new { handle, cuts = (string[])[$"owner:{owners[0].GetProperty("signature").GetString()}"] });
+                }
+
                 await Call("close_dump", new { handle });
                 handle = null;
             }

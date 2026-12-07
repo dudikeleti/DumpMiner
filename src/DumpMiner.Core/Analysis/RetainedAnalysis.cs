@@ -39,12 +39,58 @@ public static class RetainedAnalysis
         double graphMs = Elapsed(start);
         using HeapDominators dominators = HeapDominators.Compute(graph, cancellationToken);
         HeapOwners owners = HeapOwners.Compute(dominators, cancellationToken);
-        Measured measured = List(dominators, owners, heap, options);
+        Measured measured = List(dominators, owners, heap, options, cancellationToken);
         double totalMs = Elapsed(start);
         return Report(dump, options, shortfall: null, measured, new RetainedTiming(totalMs, graphMs, totalMs - graphMs));
     }
 
-    private static Measured List(HeapDominators dominators, HeapOwners owners, HeapGraph heap, RetainedOptions options)
+    /// <summary>
+    /// The report that measuring with <paramref name="options"/> gives, except for its timing, which is that of
+    /// <paramref name="report"/>: listed from <paramref name="report"/>, which was measured with no limit on the items
+    /// and a minimum of at most that of <paramref name="options"/>. The items are sorted largest first, so those that
+    /// retain the minimum come first.
+    /// </summary>
+    internal static RetainedReport Narrow(RetainedReport report, RetainedOptions options)
+    {
+        Validate(options);
+        if (report.Thresholds is not { Top: 0, MinBytes: var measuredMin } || measuredMin > options.MinBytes)
+        {
+            throw new ArgumentException("The report lists fewer items than the options ask for.", nameof(report));
+        }
+
+        return report with
+        {
+            Thresholds = new RetainedThresholds(options.Top, options.MinBytes),
+            Roots = report.Roots is { } roots ? NarrowRoots(roots, options) : null,
+            Owners = report.Owners is { } owners ? NarrowOwners(owners, options) : null,
+        };
+
+        static RetainedRoots NarrowRoots(RetainedRoots roots, RetainedOptions options)
+        {
+            (int total, int listed) = Counts(roots.Items, r => r.RetainedBytes, options);
+            return roots with { Total = total, Truncated = listed < total, Items = [.. roots.Items.Take(listed)] };
+        }
+
+        static RetainedOwners NarrowOwners(RetainedOwners owners, RetainedOptions options)
+        {
+            (int total, int listed) = Counts(owners.Items, o => o.RetainedBytes, options);
+            return owners with { Total = total, Truncated = listed < total, Items = [.. owners.Items.Take(listed)] };
+        }
+    }
+
+    // How many of the items, largest first, retain at least the minimum, and how many of those the options list.
+    private static (int Total, int Listed) Counts<T>(IReadOnlyList<T> items, Func<T, long> bytes, RetainedOptions options)
+    {
+        int total = 0;
+        while (total < items.Count && bytes(items[total]) >= options.MinBytes)
+        {
+            total++;
+        }
+
+        return (total, options.Top > 0 ? Math.Min(options.Top, total) : total);
+    }
+
+    private static Measured List(HeapDominators dominators, HeapOwners owners, HeapGraph heap, RetainedOptions options, CancellationToken cancellationToken)
     {
         ReferenceGraph graph = dominators.Graph;
         List<RetainedRoot> roots = [];
@@ -67,11 +113,11 @@ public static class RetainedAnalysis
         return new Measured(
             new RetainedHeap(graph.ObjectCount, dominators.LiveBytes, graph.Roots.Count, dominators.LiveBytes - rootBytes),
             new RetainedRoots(roots.Count, options.Top > 0 && roots.Count > options.Top, options.Top > 0 ? roots[..Math.Min(options.Top, roots.Count)] : roots),
-            ListOwners(owners, heap, options));
+            ListOwners(owners, heap, options, cancellationToken));
     }
 
     /// <summary>The owners that retain at least the minimum, largest first, then by signature, at most <see cref="RetainedOptions.Top"/>.</summary>
-    internal static RetainedOwners ListOwners(HeapOwners owners, HeapGraph heap, RetainedOptions options)
+    internal static RetainedOwners ListOwners(HeapOwners owners, HeapGraph heap, RetainedOptions options, CancellationToken cancellationToken)
     {
         var signatures = new string?[owners.Owners.Count];
         var steps = new OwnerStep?[owners.Owners.Count];
@@ -88,18 +134,25 @@ public static class RetainedAnalysis
             listed.RemoveRange(options.Top, listed.Count - options.Top);
         }
 
-        List<RetainedOwner> items = [.. listed.Select(owner =>
+        // A small minimum can list millions of owners, each with its chain: let the caller stop it.
+        var items = new List<RetainedOwner>(listed.Count);
+        foreach (HeapOwner owner in listed)
         {
+            if ((items.Count & 0xFFFF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             (RootKind kind, string? name) = owners.Root(owner);
-            return new RetainedOwner(
+            items.Add(new RetainedOwner(
                 SignatureOf(owner),
                 owner.Parent >= 0 ? SignatureOf(owners.Owners[owner.Parent]) : null,
                 new OwnerRoot(kind, name),
                 [.. owners.Chain(owner).Select(StepOf)],
                 owner.RetainedBytes,
                 owner.ShallowBytes,
-                owner.ObjectCount);
-        })];
+                owner.ObjectCount));
+        }
 
         return new RetainedOwners(OwnerSignature.Version, total, items.Count < total, items);
     }
