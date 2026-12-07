@@ -128,6 +128,41 @@ public sealed class ToolErrorTests : IAsyncLifetime
     public async Task An_unknown_retained_list_is_rejected() =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_retained", new { handle = "zzzz-1", list = "types" }));
 
+    // 5 is more dumps than the server keeps open (4 by default), so they cannot all be open.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(9)]
+    public async Task Diff_dumps_refuses_too_few_or_too_many_handles(int count) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("diff_dumps", new { handles = Enumerable.Range(1, count).Select(i => $"zzzz-{i}").ToArray() }));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Diff_dumps_refuses_an_empty_handle(string? handle) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("diff_dumps", new { handles = (string?[])["zzzz-1", handle] }));
+
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(201, 0, 0)]
+    [InlineData(20, -1, 0)]
+    [InlineData(20, 0, -1)]
+    public async Task An_out_of_range_diff_page_is_rejected(int maxItems, long minBytes, long minCount) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("diff_dumps", new { handles = (string[])["zzzz-1", "zzzz-2"], maxItems, minBytes, minCount }));
+
+    [Fact]
+    public async Task An_unknown_diff_list_is_rejected() =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("diff_dumps", new { handles = (string[])["zzzz-1", "zzzz-2"], list = "roots" }));
+
+    [Fact]
+    public async Task Owners_that_are_not_measured_cannot_be_listed() =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("diff_dumps", new { handles = (string[])["zzzz-1", "zzzz-2"], list = "owners", owners = false }));
+
+    [Fact]
+    public async Task A_diff_of_handles_that_are_not_open_fails() =>
+        Assert.Equal("unknown-handle", await _server.CallFailingAsync("diff_dumps", new { handles = (string[])["zzzz-1", "zzzz-2"] }));
+
     [Theory]
     [InlineData(0)]
     [InlineData(17)]

@@ -44,6 +44,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.WhatIfView"/>, the result of <c>what_if</c>.</summary>
     public static PublishedSchema WhatIfView { get; } = new("mcp-whatif-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP what_if result", typeof(WhatIfView));
 
+    /// <summary>The schema of <see cref="Mcp.DiffView"/>, the result of <c>diff_dumps</c>.</summary>
+    public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
+
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView, RetainedView, WhatIfView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView, RetainedView, WhatIfView, DiffView];
 }

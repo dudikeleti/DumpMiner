@@ -24,6 +24,7 @@ public sealed class ToolListTests
         ["find_roots"] = McpSchemas.RootPathView,
         ["get_retained"] = McpSchemas.RetainedView,
         ["what_if"] = McpSchemas.WhatIfView,
+        ["diff_dumps"] = McpSchemas.DiffView,
         ["list_rules"] = PublishedSchema.RuleCatalog,
         ["close_dump"] = McpSchemas.ClosedDump,
     };

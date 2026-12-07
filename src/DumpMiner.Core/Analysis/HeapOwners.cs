@@ -59,7 +59,7 @@ internal sealed class HeapOwners
     public string Signature(HeapOwner owner)
     {
         OwnerGroup group = _groups[owner.Group];
-        return OwnerSignature.Compute(group.Kind, group.Name, Chain(owner).Select(o => _typeNames[o.Type]));
+        return OwnerSignature.ComputeNormalized(group.Kind, group.Name, Chain(owner).Select(o => _typeNames[o.Type]));
     }
 
     /// <summary>The type of the first object of an owner, as the dump names it.</summary>
@@ -129,9 +129,10 @@ internal sealed class HeapOwners
 
         public void Run(CancellationToken cancellationToken)
         {
-            // Types with the same normalized name are one type here, so that owners and signatures agree.
+            // An owner is keyed by the normalized name of its type, the name its signature hashes, objects without a type
+            // included: so no two owners have one signature.
             _normalizedTypes = [.. _graph.Types.Select(type => TypeNumber(OwnerSignature.NormalizeType(type.Name ?? HeapGraph.UnknownType)))];
-            _unknownType = TypeNumber(HeapGraph.UnknownType);
+            _unknownType = TypeNumber(OwnerSignature.NormalizeType(HeapGraph.UnknownType));
             _rootGroups = [.. _graph.Roots.Select(root => GroupNumber(root.Kind, root.Name))];
             _multipleGroup = GroupNumber(RootKind.Multiple, string.Empty);
 

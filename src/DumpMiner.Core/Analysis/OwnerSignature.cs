@@ -23,15 +23,22 @@ internal static class OwnerSignature
         Compute(root.Kind, root.Name, steps.Select(static step => step.Type));
 
     /// <summary>The signature of a root and the chain of types below it, as 16 lowercase hex digits.</summary>
-    public static string Compute(RootKind rootKind, string rootName, IEnumerable<string> types)
+    public static string Compute(RootKind rootKind, string rootName, IEnumerable<string> types) =>
+        ComputeNormalized(rootKind, rootName, types.Select(NormalizeType));
+
+    /// <summary>
+    /// <see cref="Compute(RootKind, string, IEnumerable{string})"/> of types that <see cref="NormalizeType"/> already
+    /// normalized. Normalizing twice can change a malformed name, which a damaged dump can hold, so a caller that groups
+    /// by normalized name hashes those names as they are.
+    /// </summary>
+    public static string ComputeNormalized(RootKind rootKind, string rootName, IEnumerable<string> normalizedTypes)
     {
         var text = new StringBuilder(Version).Append('\n');
         text.Append(AnalysisJsonContext.Wire(rootKind)).Append('\n');
         text.Append(RootKey(rootKind, rootName)).Append('\n');
         string? previous = null;
-        foreach (string type in types)
+        foreach (string normalized in normalizedTypes)
         {
-            string normalized = NormalizeType(type);
             if (normalized != previous)
             {
                 text.Append(normalized).Append('\n');

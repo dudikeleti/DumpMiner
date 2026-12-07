@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Mcp;
 using DumpMiner.Modules;
 using DumpMiner.Serialization;
@@ -266,6 +267,59 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.WhatIfView),
+            "mcp-diff-view" => Serialize(
+                new DiffView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Status = DiffStatus.Complete,
+                    Verdict = new DiffVerdict
+                    {
+                        Kind = DiffVerdictKind.Growth,
+                        Text = "1 type grew over the 3 dumps compared; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field Shop.Cache.Entries > System.Collections.Generic.List<Shop.CacheEntry>, by 3.8 MiB and 2,000 objects.",
+                    },
+                    SameProcess = true,
+                    Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },
+                    Dumps =
+                    [
+                        .. new (long Objects, long Bytes)[] { (1_100_000, 90_000_000), (1_150_000, 93_000_000), (1_200_000, 96_000_000) }.Select((heap, i) => new DiffDumpView
+                        {
+                            Handle = $"{Handle[..^1]}{i + 1}",
+                            ProcessId = 4242,
+                            Compared = true,
+                            LiveObjects = heap.Objects,
+                            LiveBytes = heap.Bytes,
+                            UnscannedStacks = 0,
+                            ReasonCode = null,
+                            Note = null,
+                        }),
+                    ],
+                    SignatureVersion = "dumpminer-owner-1",
+                    Page = new Page { Total = 1, Truncated = false },
+                    Types = null,
+                    Owners =
+                    [
+                        new OwnerChange
+                        {
+                            Signature = "05a8be1074ad9528",
+                            Parent = null,
+                            Root = new OwnerRoot(RootKind.StaticField, "Shop.Cache.Entries"),
+                            Steps = [new OwnerStep("System.Collections.Generic.List<Shop.CacheEntry>", null)],
+                            Counts = [1_000, 2_000, 3_000],
+                            Bytes = [2_000_000, 4_000_000, 6_000_000],
+                            CountDelta = 2_000,
+                            BytesDelta = 4_000_000,
+                            BytesTrend = Trend.Grew,
+                            CountTrend = Trend.Grew,
+                            Growing = true,
+                        },
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("what_if", "Measure what letting go of the first growing owner on this page would free in the last dump.", ("handle", $"{Handle[..^1]}3"), ("cuts", new JsonArray("owner:05a8be1074ad9528"))),
+                    ],
+                },
+                McpJsonContext.Default.DiffView),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

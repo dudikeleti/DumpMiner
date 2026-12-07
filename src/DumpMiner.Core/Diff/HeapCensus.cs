@@ -100,8 +100,8 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             return NotCompared(NotComparedReason.HeapWalkFailed, $"It was not compared because its heap could not be walked: {ex.GetType().Name}: {ex.Message}");
         }
 
-        // The owners take a graph of the heap: more objects than it can number, or no room for it in the temporary
-        // folder, leaves this dump's owners out but keeps its types.
+        // The owners take a graph of the heap: more objects than it can number, no room for it in the temporary folder,
+        // or ClrMD failing on a damaged part of the dump leaves this dump's owners out but keeps its types.
         OwnerCensus? ownerCensus = null;
         string? ownersMissing = null;
         if (owners)
@@ -110,9 +110,9 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             {
                 ownerCensus = OwnerCensus.Of(RetainedAnalysis.Measure(summary, graph, AllOwners, start, cancellationToken).Owners ?? throw new UnreachableException());
             }
-            catch (Exception ex) when (ex is NotSupportedException or IOException)
+            catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException || DumpSession.ClrMDFailure(ex) is not null)
             {
-                ownersMissing = $"What keeps its objects alive was not measured: {ex.Message}";
+                ownersMissing = $"What keeps its objects alive was not measured: {DumpSession.ClrMDFailure(ex) ?? ex.Message}";
             }
         }
 

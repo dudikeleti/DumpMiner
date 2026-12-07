@@ -60,11 +60,17 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
                 await Call("list_types", new { handle });
-                CallToolResult retained = await Call("get_retained", new { handle });
+                CallToolResult retained = await Call("get_retained", new { handle, minBytes = 0, maxItems = 200 });
                 if (retained.IsError != true && retained.StructuredContent!.Value.GetProperty("owners") is { ValueKind: JsonValueKind.Array } owners && owners.GetArrayLength() > 0)
                 {
-                    await Call("what_if", new { handle, cuts = (string[])[$"owner:{owners[0].GetProperty("signature").GetString()}"] });
+                    // Objects a damaged dump gives no type join one owner per parent, as their signature says: no two
+                    // owners share a signature, which a diff relies on.
+                    string[] signatures = [.. owners.EnumerateArray().Select(o => o.GetProperty("signature").GetString()!)];
+                    Assert.Equal(signatures.Length, signatures.Distinct(StringComparer.Ordinal).Count());
+                    await Call("what_if", new { handle, cuts = (string[])[$"owner:{signatures[0]}"] });
                 }
+
+                await Call("diff_dumps", new { handles = (string[])[handle, handle] });
 
                 await Call("close_dump", new { handle });
                 handle = null;

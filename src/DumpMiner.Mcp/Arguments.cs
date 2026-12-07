@@ -4,6 +4,7 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Serialization;
 
 namespace DumpMiner.Mcp;
@@ -196,6 +197,42 @@ internal sealed record WhatIfArguments
     public int MaxItems { get; init; } = Limits.DefaultItems;
 }
 
+/// <summary>Arguments of <c>diff_dumps</c>.</summary>
+internal sealed record DiffDumpsArguments
+{
+    [Description("Handles returned by open_dump for 2 to 8 dumps of one process, in the order they were written; each must still be open.")]
+    public required IReadOnlyList<string> Handles { get; init; }
+
+    [Description("types, the default, lists how the live objects of each type changed; owners lists how what keeps them alive changed.")]
+    public DiffList List { get; init; } = DiffList.Types;
+
+    [Description("Whether to compare owners, what keeps the objects alive, as well as types (default true). Measuring them takes a second pass over each heap.")]
+    public bool Owners { get; init; } = true;
+
+    [Description("Bytes a type or an owner must gain over the dumps, its share in every interval, to count as growing (default 1048576, 1 MiB).")]
+    public long MinBytes { get; init; } = DiffOptions.DefaultMinBytes;
+
+    [Description("Objects a type or an owner must gain over the dumps, its share in every interval, to count as growing (default 1000).")]
+    public long MinCount { get; init; } = DiffOptions.DefaultMinCount;
+
+    [Description("Most types or owners to return, growing ones first (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>The list that <c>diff_dumps</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<DiffList>))]
+internal enum DiffList
+{
+    /// <summary>How the live objects of each type changed.</summary>
+    Types,
+
+    /// <summary>How each owner, a root and a chain of types that keeps objects alive, changed.</summary>
+    Owners,
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 
@@ -214,4 +251,7 @@ internal static class Limits
 
     /// <summary>Most cuts of one <c>what_if</c> call.</summary>
     public const int MaxCuts = 16;
+
+    /// <summary>Most dumps one <c>diff_dumps</c> call compares.</summary>
+    public const int MaxDiffDumps = 8;
 }

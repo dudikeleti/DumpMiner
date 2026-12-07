@@ -6,6 +6,7 @@ using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Engine;
 using DumpMiner.Reporting;
 
 namespace DumpMiner.Tests.Diff;
@@ -170,7 +171,7 @@ public sealed class DumpDiffTests
             NotCompared(null),
             Owned(Census(7, (Widget, 3000, 96_000)), Top(3, 3 * MiB), Child(3, 2_900_000)),
         ];
-        HeapCensus[] read = [.. censuses.Select(c => JsonSerializer.Deserialize(JsonSerializer.Serialize(c, CensusJsonContext.Default.HeapCensus), CensusJsonContext.Default.HeapCensus)!)];
+        HeapCensus[] read = [.. censuses.Select(c => JsonSerializer.Deserialize(JsonSerializer.Serialize(c, EngineJsonContext.Default.HeapCensus), EngineJsonContext.Default.HeapCensus)!)];
 
         Assert.Equal(Json(Build(censuses)), Json(Build(read)));
         Assert.Equal(censuses[0].Heap!.Types, read[0].Heap!.Types);

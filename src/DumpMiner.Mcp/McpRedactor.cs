@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using DumpMiner.Privacy;
@@ -91,6 +92,22 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
         _exceptionMessages++;
         return run with { Message = Redaction.WithoutExceptionMessage(message) };
+    }
+
+    /// <summary>
+    /// The note of a dump that a diff did not compare, with the exception message withheld when its heap walk failed,
+    /// unless exception messages are included: the note then ends with "&lt;exception type&gt;: &lt;exception message&gt;"
+    /// after its first ": ", and the exception message can quote the dump.
+    /// </summary>
+    public string? DiffNote(NotComparedReason? reason, string? note)
+    {
+        if (reason != NotComparedReason.HeapWalkFailed || includeExceptionMessages || note?.IndexOf(": ", StringComparison.Ordinal) is not (>= 0 and var end))
+        {
+            return note;
+        }
+
+        _exceptionMessages++;
+        return $"{note[..(end + 2)]}{Redaction.WithoutExceptionMessage(note[(end + 2)..])}";
     }
 
     /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>

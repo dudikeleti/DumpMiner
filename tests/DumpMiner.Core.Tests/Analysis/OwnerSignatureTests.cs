@@ -60,6 +60,14 @@ public sealed class OwnerSignatureTests
         Assert.NotEqual(first, OwnerSignature.Compute(RootKind.Multiple, string.Empty, ["Shop.Order"]));
     }
 
+    [Theory]
+    [InlineData("Shop.Cache+<>c__DisplayClass3_0", "System.Collections.Generic.Dictionary<System.String, System.Object>+Entry[]")]
+    [InlineData("(unknown type)", "Shop.Node")]
+    public void Names_normalized_once_hash_as_the_names_they_came_from(string first, string second) =>
+        Assert.Equal(
+            OwnerSignature.Compute(RootKind.StaticField, "Shop.Cache.items", [first, second]),
+            OwnerSignature.ComputeNormalized(RootKind.StaticField, "Shop.Cache.items", [OwnerSignature.NormalizeType(first), OwnerSignature.NormalizeType(second)]));
+
     [Fact]
     public void A_linked_list_has_one_signature_at_any_length() =>
         Assert.Equal(

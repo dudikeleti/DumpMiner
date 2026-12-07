@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Engine;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -205,8 +206,8 @@ public sealed class SeriesTests
         HeapCensus[] censuses = [.. series.StepPaths.Select(path =>
         {
             using DumpSession session = DumpSession.Open(path, options.Dump, TestContext.Current.CancellationToken);
-            string json = JsonSerializer.Serialize(HeapCensus.Take(session, TestContext.Current.CancellationToken), CensusJsonContext.Default.HeapCensus);
-            return JsonSerializer.Deserialize(json, CensusJsonContext.Default.HeapCensus)!;
+            string json = JsonSerializer.Serialize(HeapCensus.Take(session, TestContext.Current.CancellationToken), EngineJsonContext.Default.HeapCensus);
+            return JsonSerializer.Deserialize(json, EngineJsonContext.Default.HeapCensus)!;
         })];
 
         Assert.Equal(

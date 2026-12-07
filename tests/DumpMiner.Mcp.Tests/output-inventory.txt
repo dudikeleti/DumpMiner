@@ -44,6 +44,22 @@ CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DiffDumpView.compared                    generated
+DiffDumpView.handle                      generated
+DiffDumpView.liveBytes                   generated
+DiffDumpView.liveObjects                 generated
+DiffDumpView.note                        generated-text   # a failed heap walk's exception message is withheld like dump-text
+DiffDumpView.processId                   dump-name        # the ID of the dumped process, as the dump records it
+DiffDumpView.reasonCode                  generated
+DiffDumpView.unscannedStacks             generated
+DiffThresholds.minBytes                  generated
+DiffThresholds.minCount                  generated
+DiffVerdict.kind                         generated
+DiffVerdict.text                         generated-text
+DiffView.sameProcess                     generated
+DiffView.schemaVersion                   generated
+DiffView.signatureVersion                generated
+DiffView.status                          generated
 DumpModule.imageBase                     dump-name
 DumpModule.inLoaderList                  generated
 DumpModule.inRuntimeList                 generated
@@ -138,6 +154,15 @@ ObjectView.schemaVersion                 generated
 ObjectView.status                        generated
 OpenedDump.handle                        generated
 OpenedDump.schemaVersion                 generated
+OwnerChange.bytes                        generated
+OwnerChange.bytesDelta                   generated
+OwnerChange.bytesTrend                   generated
+OwnerChange.countDelta                   generated
+OwnerChange.countTrend                   generated
+OwnerChange.counts                       generated
+OwnerChange.growing                      generated
+OwnerChange.parent                       generated
+OwnerChange.signature                    generated
 OwnerRoot.kind                           generated
 OwnerRoot.name                           dump-name
 OwnerStep.field                          dump-name
@@ -229,6 +254,14 @@ ThreadList.status                        generated
 ThreadList.threads                       generated
 ThreadRef.managedThreadId                dump-name
 ThreadRef.osThreadId                     dump-name
+TypeChange.bytes                         generated
+TypeChange.bytesDelta                    generated
+TypeChange.bytesTrend                    generated
+TypeChange.countDelta                    generated
+TypeChange.countTrend                    generated
+TypeChange.counts                        generated
+TypeChange.growing                       generated
+TypeChange.type                          dump-name
 TypeList.handle                          generated
 TypeList.reasonCode                      generated
 TypeList.schemaVersion                   generated
