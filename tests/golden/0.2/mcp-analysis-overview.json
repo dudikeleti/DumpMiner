@@ -51,11 +51,16 @@
         {
           "kind": "method",
           "id": "Shop.Ledger.Transfer"
+        },
+        {
+          "kind": "trace",
+          "id": "4bf92f3577b34da6a3ce929d0e0e4736"
         }
       ],
       "evidenceIds": [
         "E1",
-        "E2"
+        "E2",
+        "E7"
       ],
       "notChecked": []
     },
@@ -248,6 +253,10 @@
     "E6": {
       "kind": "exception",
       "title": "System.InvalidOperationException on thread 4"
+    },
+    "E7": {
+      "kind": "activity",
+      "title": "Trace 4bf92f3577b34da6a3ce929d0e0e4736: the activity current on thread 4"
     }
   },
   "redactions": {

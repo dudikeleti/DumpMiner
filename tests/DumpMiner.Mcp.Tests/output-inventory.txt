@@ -11,6 +11,11 @@
 #                   unless the server runs with --include-object-contents.
 #   path            A file path. Reduced to its file name or replaced by <path> unless the server runs with --include-paths.
 #
+ActivityEvidence.operationName           dump-name        # a name the instrumenting library gives a kind of operation, capped at 256 characters
+ActivityEvidence.parentSpanId            dump-name
+ActivityEvidence.spanId                  dump-name
+ActivityEvidence.startTime               dump-name
+ActivityEvidence.traceId                 dump-name
 AnalysisOverview.evidence{key}           generated
 AnalysisOverview.handle                  generated
 AnalysisOverview.schemaVersion           generated

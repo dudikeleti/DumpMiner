@@ -148,6 +148,19 @@
           "innerException": null
         }
       }
+    },
+    "E7": {
+      "kind": "activity",
+      "title": "Trace 4bf92f3577b34da6a3ce929d0e0e4736: the activity current on thread 4",
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "spanId": "00f067aa0ba902b7",
+      "parentSpanId": "a3ce929d0e0e4736",
+      "operationName": "Microsoft.AspNetCore.Hosting.HttpRequestIn",
+      "startTime": "2026-12-07T05:16:51.1079672+00:00",
+      "thread": {
+        "managedThreadId": 4,
+        "osThreadId": 1234
+      }
     }
   },
   "redactions": {

@@ -46,8 +46,8 @@ internal static class SampleReport
                     Template = "Threads {0} are deadlocked on two {1} locks.",
                     Arguments = [new() { Text = "4 and 5", EvidenceId = "E1" }, new() { Text = "Shop.Account", EvidenceId = "E2" }],
                 },
-                Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer")],
-                EvidenceIds = ["E1", "E2"],
+                Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer"), Subject.Trace("4bf92f3577b34da6a3ce929d0e0e4736")],
+                EvidenceIds = ["E1", "E2", "E7"],
                 NotChecked = [],
             },
             new Finding
@@ -107,6 +107,16 @@ internal static class SampleReport
                     FrameCountIsLowerBound = false,
                     InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
                 },
+            },
+            ["E7"] = new ActivityEvidence
+            {
+                Title = "Trace 4bf92f3577b34da6a3ce929d0e0e4736: the activity current on thread 4",
+                TraceId = "4bf92f3577b34da6a3ce929d0e0e4736",
+                SpanId = "00f067aa0ba902b7",
+                ParentSpanId = "a3ce929d0e0e4736",
+                OperationName = "Microsoft.AspNetCore.Hosting.HttpRequestIn",
+                StartTime = new DateTimeOffset(2026, 12, 7, 5, 16, 51, TimeSpan.Zero).AddTicks(1_079_672),
+                Thread = Worker,
             },
         },
         Rules =

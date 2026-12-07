@@ -92,6 +92,15 @@ internal sealed class SynchronizationContexts
 
     /// <summary>A test seam: fewer handles hide <c>Thread</c> objects, fewer waiter types hide the waits.</summary>
     internal SynchronizationContexts(ClrRuntime runtime, IEnumerable<ClrHandle> handles, FrozenSet<string> waiters, CancellationToken cancellationToken)
+        : this(runtime, ThreadObjects.Read(runtime, handles, cancellationToken), waiters, cancellationToken)
+    {
+    }
+
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="threads">The <c>Thread</c> objects, by native thread address (<see cref="ThreadObjects.Read"/>).</param>
+    /// <param name="waiters">The waiters that <c>Task.Wait</c> and <c>Task.WaitAll</c> register.</param>
+    /// <param name="cancellationToken">Stops the reading.</param>
+    internal SynchronizationContexts(ClrRuntime runtime, IReadOnlyDictionary<ulong, ClrObject> threads, FrozenSet<string> waiters, CancellationToken cancellationToken)
     {
         _waiters = waiters;
         _runtime = runtime;
@@ -109,16 +118,12 @@ internal sealed class SynchronizationContexts
             }
         }
 
-        IDataReader memory = runtime.DataTarget.DataReader;
-        foreach (ClrHandle handle in handles)
+        foreach ((ulong native, ClrObject thread) in threads)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (handle.HandleKind == ClrHandleKind.Strong &&
-                handle.Object is { IsValid: true, Type: { Name: "System.Threading.Thread" } type } thread &&
-                (type.GetFieldByName("_DONT_USE_InternalThread") ?? type.GetFieldByName("DONT_USE_InternalThread")) is { } native &&
-                ContextOf(thread, type) is { } chain)
+            if (ContextOf(thread, thread.Type!) is { } chain)
             {
-                _contexts.TryAdd(memory.ReadPointer(native.GetAddress(thread.Address)), chain);
+                _contexts.Add(native, chain);
             }
         }
     }

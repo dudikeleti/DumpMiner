@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Rules;
 
@@ -48,7 +49,8 @@ public sealed class ExcessiveThreadsRuleTests
         int threads = connectionThreads.GetValue<int>();
         string method = corpusCase.Facts["threadMethod"]!.GetValue<string>();
         Finding finding = Assert.Single(report.Findings);
-        Assert.Equal([Subject.Method(method)], finding.Subjects);
+        Assert.Equal(Subject.Method(method), finding.Subjects[0]);
+        Assert.All(finding.Subjects.Skip(1), static s => Assert.Equal(SubjectKind.Trace, s.Kind));
         Assert.Equal((FindingRole.Cause, Severity.Medium, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
         Assert.Equal("{0} outside the thread pool run {1} with the same stack.", finding.Message.Template);
         Assert.Equal([$"{threads} threads", method], finding.Message.Arguments.Select(static a => a.Text));
@@ -58,6 +60,50 @@ public sealed class ExcessiveThreadsRuleTests
         ThreadGroupEvidence stack = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>());
         Assert.Equal(threads, stack.Threads.Count);
         Assert.Contains(stack.Frames, f => f.Name == method);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_finding_names_the_traces_its_threads_work_for(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["traces"] is not JsonArray traces)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        // In the order the stack lists its threads: a trace once, with the activity of its first thread, and no trace for
+        // hierarchical IDs. The threads work for more traces than a finding names.
+        Finding finding = Assert.Single(report.Findings);
+        ThreadGroupEvidence stack = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>());
+        Dictionary<int, JsonNode> byThread = traces.ToDictionary(static t => t!["thread"]!.GetValue<int>(), static t => t!);
+        List<JsonNode> listed = [.. stack.Threads.Select(t => byThread[t.ManagedThreadId])];
+        List<JsonNode> expected = [.. listed.Where(static t => t["traceId"] is not null).DistinctBy(static t => t["traceId"]!.GetValue<string>()).Take(RuleContext.MaxTraces)];
+        Assert.Equal(RuleContext.MaxTraces, expected.Count);
+
+        // The threads up to the last trace include hierarchical IDs and threads of one trace, which the finding skips, and
+        // the traces come from threads whose async locals the runtime keeps in fields, in an array and in a dictionary.
+        List<JsonNode> read = listed[..(listed.IndexOf(expected[^1]) + 1)];
+        Assert.Contains(read, static t => t["traceId"] is null);
+        Assert.True(read.Count(static t => t["traceId"] is not null) > RuleContext.MaxTraces, "no two threads that work for one trace");
+        Assert.Equal([3, 7, 21], expected.Select(static t => t["asyncLocals"]!.GetValue<int>()).Distinct().Order());
+
+        Assert.Equal(expected.Select(static t => Subject.Trace(t["traceId"]!.GetValue<string>())), finding.Subjects.Where(static s => s.Kind == SubjectKind.Trace));
+        Assert.Equal(
+            expected.Select(static t => (
+                t["thread"]!.GetValue<int>(),
+                t["traceId"]!.GetValue<string>(),
+                t["spanId"]!.GetValue<string>(),
+                t["parentSpanId"]?.GetValue<string>(),
+                t["operationName"]!.GetValue<string>(),
+                (DateTimeOffset?)DateTimeOffset.Parse(t["startTime"]!.GetValue<string>(), CultureInfo.InvariantCulture))),
+            finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ActivityEvidence>().Select(static a =>
+                (a.Thread.ManagedThreadId, a.TraceId, a.SpanId, a.ParentSpanId, a.OperationName!, a.StartTime)));
+        Assert.All(
+            finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ActivityEvidence>(),
+            static a => Assert.Equal($"Trace {a.TraceId}: the activity current on thread {a.Thread.ManagedThreadId}", a.Title));
     }
 
     [Theory]

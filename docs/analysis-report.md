@@ -111,6 +111,37 @@ another template for it, never a longer argument.
 | `object` | Object address |
 | `field` | `Namespace.Type.Field` |
 | `module` | Module file name |
+| `trace` | W3C trace ID, 32 lowercase hex digits, such as `4bf92f3577b34da6a3ce929d0e0e4736` |
+
+Rules do not name traces themselves. After a rule finds its problem, DumpMiner
+adds to each of its findings the traces that the finding's threads were working
+for. It takes the finding's threads in order: first its `thread` subjects, then
+the threads of the `thread-group` evidence it cites. For each thread it reads
+the `System.Diagnostics.Activity` current on it (`Activity.Current`). It adds
+the trace as a `trace` subject and the activity as `activity` evidence. A trace
+is added once, with the activity of the first of its threads, and a finding
+gets at most 16. A tracing system that uses W3C trace context, such as
+OpenTelemetry, finds the trace by this ID, so a finding can be matched to the
+traces and logs of the work its threads were doing.
+
+A finding without traces does not mean its threads were doing no traced work.
+No trace is added for:
+
+- a dump without the managed heap, such as a minidump, or an activity that
+  cannot be read from the dump;
+- threads that a finding names only in other evidence, such as a lock table,
+  an exception or the crash;
+- async calls that wait: their activity is kept with the call, not with a
+  thread, and DumpMiner reads only what threads hold;
+- activities with hierarchical IDs, which have no W3C trace ID;
+- threads with three async locals or fewer on .NET 6 and earlier, which keep
+  them in fields DumpMiner does not read;
+- .NET Framework processes, whose threads keep `Activity.Current` elsewhere.
+
+Only the IDs, operation name and start time are read. Display names, tags and
+baggage are not: they can hold request data, such as URLs and user IDs, and
+the tracing system has them under the same trace ID. An operation name is
+usually fixed, but a program can build it from request data.
 
 `notChecked` lists problems the finding could also be that its rule did not
 check, and why, so a program can tell a stronger finding that was ruled out
@@ -153,6 +184,7 @@ the title.
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). |
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
+| `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
 | `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, and `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11). |
 
 ## Rule outcomes
@@ -296,6 +328,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   (`source`) and how it was checked (`verification`). See
   [dump access](dump-access.md).
 - Evidence kind `crash`.
+- Subject kind `trace` and evidence kind `activity`: the distributed traces a
+  finding's threads were working for.
 - Each finding gives `notChecked`: the problems it could also be that its rule
   did not check, and why.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,

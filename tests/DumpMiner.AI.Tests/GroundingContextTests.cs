@@ -111,19 +111,19 @@ public sealed class GroundingContextTests
             "address", "architecture", "confidence", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
             "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
-            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "os", "osThreadId", "outcome",
-            "owner", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
-            "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "type", "unhandled", "unit", "value", "verdict",
-            "version", "waiters",
+            "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "operationName", "os", "osThreadId",
+            "outcome", "owner", "parentSpanId", "problem", "reasonCode", "relation", "role", "root", "ruleId", "rules", "runtimes", "severity", "signal", "sizeBytes",
+            "spanId", "startTime", "status", "steps", "subjects", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
+            "unit", "value", "verdict", "version", "waiters",
         ];
         AnalysisReport sample = SampleReport.Create();
         AnalysisReport report = sample with
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E7"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
+                ["E8"] = new CrashEvidence { Title = "SIGSEGV on thread 0x4d2", OSThreadId = 1234, Signal = 11, ExceptionCode = "0xc0000005" },
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9009", FindingIds = [], EvidenceIds = ["E7"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9009", FindingIds = [], EvidenceIds = ["E8"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
@@ -177,8 +177,8 @@ public sealed class GroundingContextTests
     {
         GroundingContext context = GroundingContext.Build(SampleReport.Create(), All);
 
-        Assert.All(["F1", "F2", "E1", "E2", "E3", "E4", "E5", "E6", "DM9001", "DM9007"], id => Assert.True(context.Contains(id), id));
-        Assert.False(context.Contains("E7"));
+        Assert.All(["F1", "F2", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "DM9001", "DM9007"], id => Assert.True(context.Contains(id), id));
+        Assert.False(context.Contains("E8"));
         Assert.False(context.Contains("F3"));
     }
 

@@ -88,6 +88,10 @@ without claiming more than the evidence shows.
 - A finding's `role` (`cause`, `mechanism`, `symptom`, `contributing`, `separate`,
   `info`) and `confidence` (`high` = proven, `medium` = strong indicators with an
   alternative not excluded, `low` = heuristic) decide how firmly you state it.
+- A `trace` subject is the W3C trace ID of work a finding's thread was doing,
+  such as a request, with `activity` evidence; a finding has at most 16. Give
+  the IDs to the user so they can find that work in their tracing system. A
+  finding without one may still involve traced work: the dump may not show it.
 - `redactions` says what the server left out: paths, exception messages, frames
   beyond `maxFrames`, object contents. Ask the user before suggesting they
   restart the server with `--include-paths`, `--include-exception-messages` or
