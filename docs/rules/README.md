@@ -13,6 +13,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0005](DM0005.md) | Blocked finalizer | `blocked-finalizer` | stacks | objects |
 | [DM0006](DM0006.md) | Sync over async | `sync-over-async` | stacks | none |
 | [DM0007](DM0007.md) | Thread-pool starvation | `thread-pool-starvation` | stacks | objects |
+| [DM0008](DM0008.md) | Excessive threads | `excessive-threads` | stacks | none |
 | [DM0009](DM0009.md) | Unobserved task exception | `unobserved-task-exception` | heap | objects |
 | [DM0010](DM0010.md) | Async hang | `async-hang` | heap | objects |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |

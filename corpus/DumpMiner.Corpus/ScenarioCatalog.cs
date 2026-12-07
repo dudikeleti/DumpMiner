@@ -57,6 +57,7 @@ internal static class ScenarioCatalog
         LohFragmentationScenario.OutOfMemory,
         new NativeMemoryLeakScenario(),
         new ParkedThreadsScenario(),
+        new DedicatedWorkersScenario(),
         new ThreadStaticCacheScenario(),
         new InFlightWorkSetScenario(),
         new LargeHeapScenario(),

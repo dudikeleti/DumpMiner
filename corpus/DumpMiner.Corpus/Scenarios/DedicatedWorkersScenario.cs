@@ -1,0 +1,54 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+using DumpMiner.Corpus.Scenarios.Workshop;
+
+namespace DumpMiner.Corpus.Scenarios;
+
+/// <summary>Trap for DM0008: many dedicated threads, but a fixed pool of them and pollers whose stacks differ.</summary>
+internal sealed class DedicatedWorkersScenario : Scenario
+{
+    private const int Workers = 40;
+    private const int PollersPerDevice = 20;
+    private const int PoolWaits = 8;
+
+    public override string Name => "dedicated-workers";
+
+    public override string Title => "A fixed pool of 40 dedicated workers, 60 device pollers and 8 waiting pool threads (trap)";
+
+    public override string Description =>
+        "PrintQueue keeps a fixed pool of 40 dedicated threads that take print jobs from one BlockingCollection, and 60 " +
+        "threads poll the workshop's devices, 20 each for scales, scanners and label printers, in a method for each. " +
+        "8 thread-pool threads wait in Inspections.Inspect with one stack. 100 threads outside " +
+        "the thread pool wait, but no more than 40 share a stack, and the workers' number does not follow the load, so " +
+        "an excessive-threads finding is a false positive.";
+
+    public override string Problem => "none";
+
+    public override JsonObject Arrange(ScenarioContext context)
+    {
+        PrintQueue.Start(Workers);
+        Devices.Start(PollersPerDevice);
+        Inspections.Start(PoolWaits);
+        ScenarioContext.WaitUntil(
+            () => PrintQueue.Waiting == Workers && Devices.Waiting == 3 * PollersPerDevice && Inspections.Waiting == PoolWaits &&
+                PrintQueue.Threads.Concat(Devices.Threads).Concat(Inspections.Threads).All(t => (t.ThreadState & ThreadState.WaitSleepJoin) != 0),
+            "every worker, poller and inspection waits");
+
+        return new JsonObject
+        {
+            ["workers"] = Workers,
+            ["workerMethod"] = "DumpMiner.Corpus.Scenarios.Workshop.PrintQueue.Work",
+            ["pollersPerDevice"] = PollersPerDevice,
+            ["pollerMethods"] = new JsonArray(
+                "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollScale",
+                "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollScanner",
+                "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollLabelPrinter"),
+            ["inspections"] = PoolWaits,
+            ["inspectionMethod"] = "DumpMiner.Corpus.Scenarios.Workshop.Inspections.Inspect",
+        };
+    }
+
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
+}
