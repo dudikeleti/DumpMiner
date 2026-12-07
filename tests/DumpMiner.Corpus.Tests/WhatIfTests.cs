@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
@@ -39,23 +40,26 @@ public sealed class WhatIfTests
     }
 
     /// <summary>
-    /// Detaching an owner frees at least what it retains, more when objects outside it were kept alive only by it and
-    /// another of its objects together.
+    /// Detaching an owner frees exactly the objects that the roots reach only through it or an owner below it: at least
+    /// what it retains, more when objects outside it were kept alive only by several of its objects together. Another
+    /// owner can still have its signature afterwards: objects it shared, which now only its parent holds.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Detaching_an_owner_frees_at_least_what_it_retains(string id)
+    public void Detaching_an_owner_frees_what_the_roots_reach_only_through_it(string id)
     {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using DumpSession session = Open(id);
-        RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, cancellationToken);
+        RetainedReport retained = RetainedAnalysis.Measure(session.Summary, heap, All, Stopwatch.GetTimestamp(), cancellationToken);
         RetainedOwner owner = retained.Owners!.Items.First(o => o.Parent is not null);
         long objects = Subtree(retained.Owners.Items, owner).Sum(o => o.ObjectCount);
 
-        WhatIfReport report = WhatIfAnalysis.Measure(session, [new HeapCut(HeapCutKind.Owner, owner.Signature)], All, TestContext.Current.CancellationToken);
+        WhatIfReport report = WhatIfAnalysis.Measure(session.Summary, heap, [new HeapCut(HeapCutKind.Owner, owner.Signature)], All, Stopwatch.GetTimestamp(), cancellationToken);
 
         Assert.True(report.Freed!.Bytes >= owner.RetainedBytes, $"{report.Freed.Bytes} freed, {owner.RetainedBytes} retained");
         Assert.True(report.Freed.Objects >= objects, $"{report.Freed.Objects} freed, {objects} in the owner");
-        Assert.DoesNotContain(report.Owners!.Items, o => o.Signature == owner.Signature);
+        Assert.Equal(ReachedOnlyThrough(heap, owner.Signature, cancellationToken), [.. report.Freed.Types.Items.OrderBy(t => t.Type, StringComparer.Ordinal)]);
     }
 
     /// <summary>Removing the holder a retention label names frees the objects of the type it names.</summary>
@@ -81,6 +85,46 @@ public sealed class WhatIfTests
     {
         var corpusCase = CorpusCase.Load(id);
         return DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+    }
+
+    // The live objects, by type, that a walk from the roots reaches only through the owner with the signature or an
+    // owner below it.
+    private static List<FreedType> ReachedOnlyThrough(HeapGraph heap, string signature, CancellationToken cancellationToken)
+    {
+        using HeapDominators dominators = HeapDominators.Compute(heap, cancellationToken);
+        ReferenceGraph graph = dominators.Graph;
+        int[] ownerOf = new int[graph.NodeCount];
+        HeapOwners owners = HeapOwners.Compute(dominators, cancellationToken, (node, owner) => ownerOf[node] = owner + 1);
+        string[] signatures = [.. owners.Owners.Select(owners.Signature)];
+        bool[] detached = [false, .. owners.Owners.Select(o => owners.Chain(o).Any(c => signatures[c.Number] == signature))];
+        bool[] live = Reach(graph, static _ => true);
+        bool[] kept = Reach(graph, node => !detached[ownerOf[node]]);
+        return [.. Enumerable.Range(graph.FirstObject, graph.ObjectCount)
+            .Where(node => live[node] && !kept[node])
+            .GroupBy(node => graph.Type(node)?.Name ?? HeapGraph.UnknownType, StringComparer.Ordinal)
+            .Select(type => new FreedType(type.Key, type.Count(), type.Sum(graph.Size)))
+            .OrderBy(type => type.Type, StringComparer.Ordinal)];
+    }
+
+    private static bool[] Reach(ReferenceGraph graph, Func<int, bool> enters)
+    {
+        bool[] reached = new bool[graph.NodeCount];
+        reached[ReferenceGraph.VirtualRoot] = true;
+        Stack<int> pending = new([ReferenceGraph.VirtualRoot]);
+        while (pending.TryPop(out int node))
+        {
+            for (int edge = graph.Graph.Offsets[node]; edge < graph.Graph.Offsets[node + 1]; edge++)
+            {
+                int target = graph.Graph.Targets[edge];
+                if (!reached[target] && enters(target))
+                {
+                    reached[target] = true;
+                    pending.Push(target);
+                }
+            }
+        }
+
+        return reached;
     }
 
     private static IEnumerable<RetainedOwner> Subtree(IReadOnlyList<RetainedOwner> owners, RetainedOwner top)
