@@ -19,7 +19,7 @@ public sealed class RuntimeStampTests
     public void A_stamp_found_in_the_dump_is_the_stamp_of_the_dumped_runtime_binary(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        using var target = DataTarget.LoadDump(corpusCase.DumpPath);
+        using var target = MachOThreadStates.LoadDump(corpusCase.DumpPath, new DataTargetOptions());
         ClrInfo clr = Assert.Single(target.ClrVersions);
         string? expected = RuntimeBuildStamp.TryRead(clr.ModuleInfo.FileName);
         if (expected is null)

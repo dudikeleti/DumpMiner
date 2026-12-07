@@ -119,7 +119,7 @@ internal sealed class DumpMemoryMap
     {
         using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         Span<byte> header = stackalloc byte[64];
-        if (!TryRead(file, 0, header))
+        if (!DumpFormat.TryRead(file, 0, header))
         {
             return null;
         }
@@ -179,7 +179,7 @@ internal sealed class DumpMemoryMap
     private static List<MapRegion>? MemoryInfo(SafeFileHandle file, long rva, uint size)
     {
         Span<byte> header = stackalloc byte[16];
-        if (size < 16 || !TryRead(file, rva, header))
+        if (size < 16 || !DumpFormat.TryRead(file, rva, header))
         {
             return null;
         }
@@ -220,7 +220,7 @@ internal sealed class DumpMemoryMap
     private static void SavedMemory(SafeFileHandle file, long rva, uint size, int headerBytes, bool countIs64, List<(ulong Start, ulong End)> ranges)
     {
         Span<byte> header = stackalloc byte[16];
-        Require(size >= headerBytes && TryRead(file, rva, header[..headerBytes]));
+        Require(size >= headerBytes && DumpFormat.TryRead(file, rva, header[..headerBytes]));
         ulong count = countIs64 ? BinaryPrimitives.ReadUInt64LittleEndian(header) : BinaryPrimitives.ReadUInt32LittleEndian(header);
         Require(count <= (ulong)(size - headerBytes) / 16);
         byte[] descriptors = ReadBytes(file, rva + headerBytes, (long)count * 16);
@@ -244,7 +244,7 @@ internal sealed class DumpMemoryMap
     private static ProcessMemoryCounters? VmCounters(SafeFileHandle file, long rva, uint size)
     {
         Span<byte> c = stackalloc byte[0x60];
-        if (size < 0x50 || !TryRead(file, rva, c[..(int)Math.Min(size, 0x60)]))
+        if (size < 0x50 || !DumpFormat.TryRead(file, rva, c[..(int)Math.Min(size, 0x60)]))
         {
             return null;
         }
@@ -275,7 +275,7 @@ internal sealed class DumpMemoryMap
         if (count == ManyProgramHeaders)
         {
             Span<byte> section = stackalloc byte[64];
-            Require(TryRead(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(header[40..])), section));
+            Require(DumpFormat.TryRead(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(header[40..])), section));
             count = BinaryPrimitives.ReadUInt32LittleEndian(section[44..]);
         }
 
@@ -438,7 +438,7 @@ internal sealed class DumpMemoryMap
     {
         Require(length is >= 0 and <= MaxIndexBytes && offset >= 0 && offset <= RandomAccess.GetLength(file) - length);
         byte[] buffer = new byte[length];
-        Require(TryRead(file, offset, buffer));
+        Require(DumpFormat.TryRead(file, offset, buffer));
         return buffer;
     }
 
@@ -451,21 +451,4 @@ internal sealed class DumpMemoryMap
     }
 
     private static InvalidDataException Damaged() => new("The dump's index is damaged.");
-
-    private static bool TryRead(SafeFileHandle file, long offset, Span<byte> buffer)
-    {
-        while (buffer.Length > 0)
-        {
-            int read = RandomAccess.Read(file, buffer, offset);
-            if (read <= 0)
-            {
-                return false;
-            }
-
-            buffer = buffer[read..];
-            offset += read;
-        }
-
-        return true;
-    }
 }

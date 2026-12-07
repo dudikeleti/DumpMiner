@@ -79,7 +79,7 @@ public sealed partial class DumpSession : IDisposable
             var symbols = new SymbolStore(options.Symbols);
             owned.Add(symbols);
             var files = new SymbolStoreFileLocator(symbols, cancellationToken);
-            var target = DataTarget.LoadDump(fullPath, CreateTargetOptions(options, files));
+            var target = MachOThreadStates.LoadDump(fullPath, CreateTargetOptions(options, files));
             owned.Add(target);
             files.AllowServerLookupsUnder(target.ClrVersions.Select(clr => DacLocator.RuntimeInstallationRoot(clr.ModuleInfo.FileName)).OfType<string>());
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);

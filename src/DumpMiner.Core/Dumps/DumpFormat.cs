@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace DumpMiner.Dumps;
 
@@ -19,11 +20,17 @@ internal static class DumpFormat
     /// <summary>LC_SEGMENT_64.</summary>
     public const uint MachOSegment64 = 0x19;
 
+    /// <summary>LC_THREAD: a thread's registers.</summary>
+    public const uint MachOThread = 0x4;
+
     /// <summary>Size of a mach_header_64, which the load commands follow.</summary>
     public const int MachOHeaderSize = 32;
 
     /// <summary>CPU_TYPE_ARM64, whose pages on macOS are 16 KiB.</summary>
     public const uint MachOArm64 = 0x0100_000C;
+
+    /// <summary>CPU_TYPE_X86_64.</summary>
+    public const uint MachOX64 = 0x0100_0007;
 
     /// <summary>ELF e_type of a core.</summary>
     public const ushort ElfCore = 4;
@@ -48,6 +55,24 @@ internal static class DumpFormat
 
     /// <summary>Offset of pr_pid, the thread's ID, in a 64-bit elf_prstatus.</summary>
     public const int StatusThreadId = 32;
+
+    /// <summary>Fills <paramref name="buffer"/> from <paramref name="offset"/> in the file; false when the file ends first.</summary>
+    public static bool TryRead(SafeFileHandle file, long offset, Span<byte> buffer)
+    {
+        while (buffer.Length > 0)
+        {
+            int read = RandomAccess.Read(file, buffer, offset);
+            if (read <= 0)
+            {
+                return false;
+            }
+
+            buffer = buffer[read..];
+            offset += read;
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// The LC_SEGMENT_64 commands among the first <paramref name="count"/> load commands in <paramref name="commands"/>,
