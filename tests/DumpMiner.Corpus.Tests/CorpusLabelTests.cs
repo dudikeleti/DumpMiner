@@ -53,8 +53,17 @@ public sealed class CorpusLabelTests
 
         Assert.Equal(dump.ProcessId, other.DataReader.ProcessId);
         var threads = Assert.IsAssignableFrom<IThreadReader>(other.DataReader).EnumerateOSThreadIds().ToHashSet();
-        Assert.All(dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0), t => Assert.Contains(t.OSThreadId, threads));
+
+        // The variant is written after the full dump, from the same live process, and the runtime's own workers can
+        // exit in between: the tiered compilation worker after 4 s without work, an idle thread-pool worker after 20 s.
+        // Threads in the scenario's code and the finalizer cannot.
+        var scenarioThreads = dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && (t.IsFinalizer || RunsCorpusCode(t))).ToList();
+        Assert.Contains(scenarioThreads, t => !t.IsFinalizer);
+        Assert.All(scenarioThreads, t => Assert.Contains(t.OSThreadId, threads));
     }
+
+    private static bool RunsCorpusCode(ClrThread thread) =>
+        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Variants))]
