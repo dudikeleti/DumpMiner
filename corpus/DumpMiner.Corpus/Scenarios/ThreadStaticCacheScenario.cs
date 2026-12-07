@@ -15,6 +15,8 @@ internal sealed class ThreadStaticCacheScenario : Scenario
     // Keeps the exited spooler's thread object, and so the runtime's record of that thread, in the dump.
     private static PrintSpooler? s_exited;
 
+    private static readonly string Printing = typeof(PrintSpooler).Namespace!;
+
     public override string Name => "thread-static-cache";
 
     public override string Title => "Page buffers kept by a thread-static field of idle threads";
@@ -25,7 +27,11 @@ internal sealed class ThreadStaticCacheScenario : Scenario
         "two threads' values of PrintSpooler.t_pages, 12 MiB each: no static field, handle or stack slot " +
         "references them. A third spooler printed 32 pages and exited: its value of the field no longer holds " +
         "anything. Each spooler's renderer also keeps its palette in a [ThreadStatic] field of the generic " +
-        "PageRenderer<Rgba32>, and references it itself.";
+        "PageRenderer<Rgba32>, and references it itself. Each thread also keeps values that only its " +
+        "thread-static storage holds: the PrintJob<Rgba32> it reuses, held by that type's own [ThreadStatic] " +
+        "field; the glyphs of the static class GlyphCache<Rgba32>, which has no object, so the dump cannot tell " +
+        "their field; and the title and page count of its last job, in a [ThreadStatic] tuple, whose box holds " +
+        "the title.";
 
     public override string Problem => "large-retention";
 
@@ -48,7 +54,14 @@ internal sealed class ThreadStaticCacheScenario : Scenario
             ["arrayType"] = typeof(Rgba32[]).FullName,
             ["arrayBytes"] = PrintSpooler.PageBytes,
             ["arrayCount"] = spoolers.Length * PagesPerSpooler,
+            ["threadStaticValues"] = new JsonArray(
+                Value($"{Printing}.PrintJob<{typeof(Rgba32).FullName}>.t_reusable", $"{Printing}.PrintJob<{typeof(Rgba32).FullName}>"),
+                Value("(unknown type).(unknown field)", $"System.Collections.Generic.Dictionary<System.Char, {typeof(Rgba32).FullName}[]>"),
+                Value($"{typeof(PrintSpooler).FullName}.t_lastJob", "System.ValueTuple<System.String, System.Int32>")),
         };
+
+        // The root a thread's value gets, and the type of the value.
+        static JsonObject Value(string root, string type) => new() { ["root"] = root, ["type"] = type };
     }
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>

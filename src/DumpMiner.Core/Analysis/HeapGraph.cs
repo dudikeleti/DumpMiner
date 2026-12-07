@@ -23,6 +23,9 @@ internal sealed class HeapGraph
 
     internal const string UnknownType = "(unknown type)";
 
+    /// <summary>The name of a thread-static root whose field the dump does not tell.</summary>
+    internal const string UnknownThreadStaticField = "(unknown type).(unknown field)";
+
     private const int CancellationInterval = 4096;
     private const int MaxPathSearch = 1_000_000;
     private const ulong MaxStackBytes = 64 * 1024 * 1024;
@@ -31,6 +34,9 @@ internal sealed class HeapGraph
     // The smallest object of a program on the large object heap: an array of 1,000 doubles on 32-bit .NET Framework.
     // The runtime's own smaller arrays there hold static fields and get no owner.
     private const ulong MinLargeObjectBytes = 8000;
+
+    // How far into the runtime's native thread object to look for its thread-local data, where no descriptor says.
+    private const int MaxThreadObjectScan = 2048;
 
     // References are followed this many at a time, so a huge array never floods the work stack.
     private const int ArrayChunk = 4096;
@@ -53,6 +59,7 @@ internal sealed class HeapGraph
     private readonly List<HeapDelegate> _delegates = [];
     private readonly List<HeapCollection> _collections = [];
     private readonly HashSet<ulong> _staticStorage = [];
+    private readonly HashSet<ulong> _threadStaticSlots = [];
     private readonly List<ClrThread> _unscannedThreads = [];
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
@@ -61,10 +68,11 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly Dictionary<ulong, TypeTally>? _census;
     private readonly CancellationToken _cancellationToken;
-    private ThreadStaticDefinitions? _threadStatics;
+    private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
     private long _steps;
+    private int _rootedInstantiations;
 
     /// <param name="runtime">The runtime whose heap to follow.</param>
     /// <param name="cancellationToken">Cancels the walk and later queries.</param>
@@ -78,9 +86,10 @@ internal sealed class HeapGraph
         _cancellationToken = cancellationToken;
         _marks = new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
 
-        _threadStatics = new ThreadStaticDefinitions([], []);
+        _threadStatics = new ThreadStaticDefinitions([], [], []);
         List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
         _staticSlots = [.. statics.Select(static s => s.Slot).Order()];
+        _threadStaticSlots.UnionWith(statics.Where(static s => s.Root.Kind == RootKind.ThreadStatic).Select(static s => s.Slot));
         Stack<MarkFrame> pending = new();
         foreach (HeapRoot root in statics.Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
         {
@@ -89,7 +98,10 @@ internal sealed class HeapGraph
         }
 
         AddStackRoots(runtime, pending);
-        AddInstantiationThreadStaticRoots(runtime, pending);
+        ClrThread[] threads = [.. runtime.Threads.Where(static t => t.IsAlive)];
+        AddInstantiationThreadStaticRoots(threads, pending);
+        AddThreadStorageRoots(runtime, threads, pending);
+        _threadStatics = null;
     }
 
     /// <summary>Bytes of the live objects.</summary>
@@ -112,8 +124,8 @@ internal sealed class HeapGraph
 
     /// <summary>
     /// The roots objects were first reached from, in order: static fields, thread-static fields, strong GC handles, the
-    /// finalization queue, thread stacks, then the thread-static fields of generic types' instantiations. Each live
-    /// object belongs to the first root that reached it.
+    /// finalization queue, thread stacks, the thread-static fields of generic types' instantiations, then the other
+    /// values threads keep for thread-static fields. Each live object belongs to the first root that reached it.
     /// </summary>
     internal IReadOnlyList<HeapRoot> Roots => _roots;
 
@@ -401,15 +413,16 @@ internal sealed class HeapGraph
                     {
                         if (field.IsObjectReference && field.IsInitialized(domain) && field.ReadObject(domain) is { IsValid: true } value)
                         {
-                            yield return (new HeapRoot(RootKind.StaticField, $"{type.Name}.{FieldName(field.Name)}", value.Address), field.GetAddress(domain));
+                            yield return (new HeapRoot(RootKind.StaticField, QualifiedName(type, field), value.Address), field.GetAddress(domain));
                         }
                     }
 
-                    if (firstDomain && type.ThreadStaticFields.Any(static f => f.IsObjectReference))
+                    if (firstDomain && type.ThreadStaticFields.Any(HoldsObject))
                     {
                         threadStatics.Types.Add(type.MethodTable);
                         threadStatics.Definitions.Add((module.Address, type.MetadataToken));
-                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => ($"{type.Name}.{FieldName(f.Name)}", f)));
+                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => (QualifiedName(type, f), f)));
+                        threadStatics.Structs.AddRange(StructFields(type));
                     }
                 }
             }
@@ -433,31 +446,194 @@ internal sealed class HeapGraph
     // The instantiations of generic types with thread-static fields are found among the types of the live objects, so
     // their values are roots after all the others. A thread keeps its values in an array on the heap. Before .NET 9 a GC
     // handle holds that array, so marking has followed the slot already. From .NET 9 on no root the dump lists reaches
-    // it, so the slot is a root of its own, also of a value something else reached. An instantiation with no live
-    // object is missed.
-    private void AddInstantiationThreadStaticRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
+    // it, so the slot is a root of its own, also of a value something else reached. Called again for the instantiations
+    // that later marking meets.
+    private void AddInstantiationThreadStaticRoots(ClrThread[] threads, Stack<MarkFrame> pending)
     {
-        ClrThread[] threads = [.. runtime.Threads.Where(static t => t.IsAlive)];
-        for (int i = 0; i < _instantiations.Count; i++)
+        for (; _rootedInstantiations < _instantiations.Count; _rootedInstantiations++)
         {
-            ClrType type = _instantiations[i];
+            ClrType type = _instantiations[_rootedInstantiations];
+            _threadStatics!.Structs.AddRange(StructFields(type));
             foreach (ClrThreadStaticField field in type.ThreadStaticFields.Where(static f => f.IsObjectReference))
             {
                 foreach (ClrThread thread in threads)
                 {
                     ThrowIfCancellationDue();
-                    if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value && !InReachedObject(field.GetAddress(thread)))
+                    if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value && field.GetAddress(thread) is var slot &&
+                        !_threadStaticSlots.Contains(slot) && !InReachedObject(slot))
                     {
-                        var root = new HeapRoot(RootKind.ThreadStatic, $"{type.Name}.{FieldName(field.Name)}", value.Address);
-                        _rootReferences.Add(root);
-                        Mark(root, pending);
+                        AddThreadStaticRoot(new HeapRoot(RootKind.ThreadStatic, QualifiedName(type, field), value.Address), slot, pending);
                     }
                 }
             }
         }
-
-        _threadStatics = null;
     }
+
+    // From .NET 9 on a thread keeps the values of each type's thread-static fields in an array, and those arrays in one
+    // more that the runtime reports to the GC for the thread. Its values that no field above roots are found only there:
+    // the box of a struct, or the value of a generic type's instantiation with no live object. A value is named by its
+    // field where a struct field or the value's own type tells it, as for a pooled async state machine box. The values
+    // with a name go first, since marking them can show instantiations whose fields name others.
+    private void AddThreadStorageRoots(ClrRuntime runtime, ClrThread[] threads, Stack<MarkFrame> pending)
+    {
+        if (FindThreadStorage(runtime, threads) is not { } layout)
+        {
+            return;
+        }
+
+        List<StoredValue> unnamed = [.. StoredValues(threads, layout)];
+        int rooted;
+        do
+        {
+            AddInstantiationThreadStaticRoots(threads, pending);
+            List<StoredValue> left = [];
+            foreach (StoredValue value in unnamed.Where(v => !_threadStaticSlots.Contains(v.Slot)))
+            {
+                if (ThreadStaticName(value) is { } name)
+                {
+                    AddThreadStaticRoot(new HeapRoot(RootKind.ThreadStatic, name, value.Value.Address), value.Slot, pending);
+                }
+                else
+                {
+                    left.Add(value);
+                }
+            }
+
+            rooted = unnamed.Count - left.Count;
+            unnamed = left;
+        }
+        while (rooted > 0 && unnamed.Count > 0);
+
+        foreach (StoredValue value in unnamed)
+        {
+            AddThreadStaticRoot(new HeapRoot(RootKind.ThreadStatic, UnknownThreadStaticField, value.Value.Address), value.Slot, pending);
+        }
+
+        AddInstantiationThreadStaticRoots(threads, pending);
+    }
+
+    // The values in the threads' storage whose slots no root and no reached object holds.
+    private IEnumerable<StoredValue> StoredValues(ClrThread[] threads, ThreadStorageLayout layout)
+    {
+        foreach (ClrThread thread in threads)
+        {
+            if (!_reader.ReadPointer(thread.Address + (ulong)layout.DataOffset, out ulong data) || data == 0 ||
+                !_reader.ReadPointer(data + (ulong)layout.ArrayOffset, out ulong storage) || ObjectArray(storage) is not { } containers)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < containers.Length; i++)
+            {
+                ulong container = containers.GetObjectValue(i).Address;
+                if (ObjectArray(container) is not { } values || _marks.IsReached(container))
+                {
+                    continue;
+                }
+
+                for (int j = 0; j < values.Length; j++)
+                {
+                    ThrowIfCancellationDue();
+                    ulong slot = container + (ulong)((2 + j) * _pointerSize);
+                    if (values.GetObjectValue(j) is { IsValid: true } value && !_threadStaticSlots.Contains(slot))
+                    {
+                        yield return new StoredValue(thread, slot, value);
+                    }
+                }
+            }
+        }
+    }
+
+    private void AddThreadStaticRoot(HeapRoot root, ulong slot, Stack<MarkFrame> pending)
+    {
+        _threadStaticSlots.Add(slot);
+        _rootReferences.Add(root);
+        Mark(root, pending);
+    }
+
+    // The field of a struct, or of the value's own type, whose slot holds the value on its thread.
+    private string? ThreadStaticName(StoredValue stored)
+    {
+        (ClrThread thread, ulong slot, ClrObject value) = stored;
+        foreach ((string name, ClrThreadStaticField field) in _threadStatics!.Structs)
+        {
+            if (field.IsInitialized(thread) && field.GetAddress(thread) == slot)
+            {
+                return name;
+            }
+        }
+
+        return value.Type is { } type && type.ThreadStaticFields.FirstOrDefault(f => f.IsInitialized(thread) && f.GetAddress(thread) == slot) is { } own
+            ? QualifiedName(type, own)
+            : null;
+    }
+
+    // Where a thread's storage array is: the runtime's thread points to its thread-local data, which points to the array.
+    // .NET 11 describes both in its data descriptor. .NET 9 and 10 do not; their thread-local data holds two 32-bit counts,
+    // the array, the collectible types' array, then the thread, so the first offset is the only one in the native thread
+    // object that leads back to the thread on every live thread that has data there, at least half of them. ClrMD reads
+    // the version of a Linux runtime as 0.0, so that is no reason to skip it.
+    private ThreadStorageLayout? FindThreadStorage(ClrRuntime runtime, ClrThread[] threads)
+    {
+        if (runtime.ClrInfo is not { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 9 })
+        {
+            return null;
+        }
+
+        if (RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
+        {
+            return descriptor.TryGetOffset("Thread", "ThreadLocalDataPtr", out int dataOffset) &&
+                descriptor.TryGetOffset("ThreadLocalData", "NonCollectibleTlsArrayData", out int arrayOffset)
+                ? new ThreadStorageLayout(dataOffset, arrayOffset)
+                : null;
+        }
+
+        const int ArrayOffset = 2 * sizeof(int);
+        ulong threadOffset = (ulong)(ArrayOffset + (2 * _pointerSize));
+        int? found = null;
+        for (int offset = 0; offset < MaxThreadObjectScan; offset += _pointerSize)
+        {
+            int leading = 0;
+            bool consistent = true;
+            foreach (ClrThread thread in threads)
+            {
+                if (!_reader.ReadPointer(thread.Address + (ulong)offset, out ulong data))
+                {
+                    consistent = false;
+                    break;
+                }
+
+                if (data == 0)
+                {
+                    continue;
+                }
+
+                if (!_reader.ReadPointer(data + threadOffset, out ulong back) || back != thread.Address)
+                {
+                    consistent = false;
+                    break;
+                }
+
+                leading++;
+            }
+
+            if (consistent && leading > 0 && leading * 2 >= threads.Length)
+            {
+                if (found is not null)
+                {
+                    return null;
+                }
+
+                found = offset;
+            }
+        }
+
+        return found is { } threadDataOffset ? new ThreadStorageLayout(threadDataOffset, ArrayOffset) : null;
+    }
+
+    // The object at the address when it is an array of objects.
+    private ClrArray? ObjectArray(ulong address) =>
+        address != 0 && _heap.GetObject(address) is { IsValid: true, Type.Name: "System.Object[]" } array ? array.AsArray() : null;
 
     private bool InReachedObject(ulong address) =>
         _heap.GetSegmentByAddress(address) is not null &&
@@ -889,6 +1065,14 @@ internal sealed class HeapGraph
         return shape;
     }
 
+    private static bool HoldsObject(ClrThreadStaticField field) => field.IsObjectReference || field.ElementType == ClrElementType.Struct;
+
+    // A struct's thread-static value is a box in the slot.
+    private static IEnumerable<(string Name, ClrThreadStaticField Field)> StructFields(ClrType type) =>
+        type.ThreadStaticFields.Where(static f => f.ElementType == ClrElementType.Struct).Select(f => (QualifiedName(type, f), f));
+
+    private static string QualifiedName(ClrType type, ClrField field) => $"{type.Name}.{FieldName(field.Name)}";
+
     private bool HoldsStaticSlot(ClrObject array)
     {
         int index = Array.BinarySearch(_staticSlots, array.Address);
@@ -906,8 +1090,17 @@ internal sealed class HeapGraph
 
     private readonly record struct Shape(DelegateLayout? Delegate, CollectionLayout? Collection, bool ReferenceArray);
 
-    /// <summary>The types a module lists that have thread-static reference fields, by method table and by definition.</summary>
-    private sealed record ThreadStaticDefinitions(HashSet<ulong> Types, HashSet<(ulong Module, int Token)> Definitions);
+    /// <summary>
+    /// The types a module lists that have thread-static fields that hold objects, by method table and by definition, and
+    /// the struct fields among them and their instantiations', whose values are boxes.
+    /// </summary>
+    private sealed record ThreadStaticDefinitions(HashSet<ulong> Types, HashSet<(ulong Module, int Token)> Definitions, List<(string Name, ClrThreadStaticField Field)> Structs);
+
+    /// <summary>A value in a thread's thread-static storage, and its slot.</summary>
+    private readonly record struct StoredValue(ClrThread Thread, ulong Slot, ClrObject Value);
+
+    /// <summary>Offsets of a thread's thread-local data in the runtime's thread, and of its storage array in that data.</summary>
+    private readonly record struct ThreadStorageLayout(int DataOffset, int ArrayOffset);
 
     /// <summary>Offsets of the stack base and limit the runtime caches in its native thread object.</summary>
     private readonly record struct CachedStackBounds(int BaseOffset, int LimitOffset);

@@ -15,6 +15,10 @@ public sealed class HeapRuleTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    /// <summary>Cases whose scenario keeps values that only a thread's thread-static storage holds.</summary>
+    public static TheoryData<string> ThreadStorageCases => [.. CorpusCase.Ids().Select(row => row.Data)
+        .Where(id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey("threadStaticValues"))];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Heap_rules_report_only_labelled_problems(string id)
@@ -159,18 +163,21 @@ public sealed class HeapRuleTests
         var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
 
         // The types a module lists and those of every object on the heap, live or not, which includes the generic
-        // instantiations a module does not list.
+        // instantiations a module does not list. A plain walk can stop early on a heap that is being changed.
         IEnumerable<ClrType> types = runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypesWithStaticFields())
-            .Concat(runtime.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>())
+            .Concat(runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type).OfType<ClrType>())
             .DistinctBy(static t => t.MethodTable);
+
+        // A struct field's slot holds a box of the struct, which is checked to be one.
         var values = (from type in types
                       from field in type.ThreadStaticFields
-                      where field.IsObjectReference
+                      where field.IsObjectReference || field.ElementType == ClrElementType.Struct
                       from thread in runtime.Threads
                       where thread.IsAlive && field.IsInitialized(thread)
-                      let value = field.ReadObject(thread)
-                      where value.IsValid
-                      select (Field: $"{type.Name}.{field.Name}", value.Address, Slot: field.GetAddress(thread))).ToList();
+                      let slot = field.GetAddress(thread)
+                      let value = field.IsObjectReference ? field.ReadObject(thread) : runtime.Heap.GetObject(runtime.DataTarget.DataReader.ReadPointer(slot))
+                      where value.IsValid && (field.IsObjectReference || value.Type?.MethodTable == field.Type?.MethodTable)
+                      select (Field: $"{type.Name}.{field.Name}", value.Address, Slot: slot)).ToList();
 
         Assert.All(values, v => Assert.True(heap.IsLive(v.Address), $"{v.Field} holds {v.Address:x} on a thread, but the graph counts it dead"));
 
@@ -186,6 +193,30 @@ public sealed class HeapRuleTests
             runtime.Heap.FindPreviousObjectOnSegment(address + 1) is { IsValid: true } start &&
             heap.IsLive(start.Address) &&
             start.Address + start.Size > address;
+    }
+
+    /// <summary>
+    /// A value that only a thread's thread-static storage holds is a root on each thread that holds it, named by its
+    /// field where the dump tells it: also a struct's box, and the value of a generic type that has no object.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ThreadStorageCases))]
+    public void A_value_only_a_threads_storage_holds_is_a_root_of_that_thread(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        int threads = corpusCase.Facts["threadIds"]!.AsArray().Count;
+
+        foreach (JsonNode? value in corpusCase.Facts["threadStaticValues"]!.AsArray())
+        {
+            string name = value!["root"]!.GetValue<string>();
+            string type = value["type"]!.GetValue<string>();
+            var roots = heap.RootReferences.Where(r => r.Kind == RootKind.ThreadStatic && r.Name == name).ToList();
+            Assert.True(roots.Count == threads, $"{roots.Count} roots named {name}, not one on each of the {threads} threads");
+            Assert.All(roots, root => Assert.Equal(type, heap.GetObject(root.Object).Type?.Name));
+            Assert.All(roots, root => Assert.True(heap.IsLive(root.Object), $"{name} holds {root.Object:x}, but the graph counts it dead"));
+        }
     }
 
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
