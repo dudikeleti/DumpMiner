@@ -25,29 +25,33 @@ jobs:
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    strategy:
+    strategy: &os-matrix
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
-      - name: Check out
+      - &checkout
+        name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up .NET
+      - &setup-dotnet
+        name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
           # The dump corpus also runs its scenarios on .NET 10.
           dotnet-version: 10.0.x
 
-      - name: Restore
+      - &restore
+        name: Restore
         run: dotnet restore --locked-mode
 
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
 
-      - name: Build
+      - &build
+        name: Build
         run: dotnet build --no-restore --configuration Release
 
       - name: Test
@@ -56,7 +60,54 @@ jobs:
           # Tests write sample reports, SARIF and explanations that use every part of the contract, validated below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 
-      - name: Generate dump corpus
+      - name: Validate the output against its schemas
+        shell: pwsh
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, explanation, diff -Golden
+
+      - name: Report a dump that lacks the heap
+        shell: pwsh
+        run: |
+          # A crash dump of type Normal lists every GC segment but holds almost none of the heap.
+          $dump = Join-Path $env:RUNNER_TEMP normal/dump.dmp
+          New-Item -ItemType Directory -Force (Split-Path $dump) | Out-Null
+          $env:DOTNET_DbgEnableMiniDump = '1'
+          $env:DOTNET_DbgMiniDumpType = '1'
+          $env:DOTNET_DbgMiniDumpName = $dump
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario unhandled-exception | Out-Null
+          Remove-Item Env:DOTNET_DbgEnableMiniDump, Env:DOTNET_DbgMiniDumpType, Env:DOTNET_DbgMiniDumpName
+          if (-not (Test-Path $dump)) { throw 'The crashing scenario wrote no dump.' }
+          $json = dotnet $env:DUMPMINER_CLI info $dump --json
+          if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
+          $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
+          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
+          if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
+          if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
+          $memory = dotnet $env:DUMPMINER_CLI memory $dump --json
+          if ($LASTEXITCODE -ne 1) { $memory | Out-Host; throw "dumpminer memory exited with $LASTEXITCODE, expected 1." }
+          $reason = ($memory | ConvertFrom-Json).reasonCode
+          Write-Host "Normal dump: memory reasonCode=$reason"
+          if ($reason -notin 'memory-map-not-in-dump', 'memory-not-in-dump') { throw 'A dump without the heap was not reported as lacking memory.' }
+          # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
+          $global:LASTEXITCODE = 0
+
+  # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
+  corpus-tests:
+    name: Corpus tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: *os-matrix
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      - &generate-corpus
+        name: Generate dump corpus
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
           generate --out "${{ runner.temp }}/corpus"
@@ -78,11 +129,32 @@ jobs:
           # Every tool's results on every corpus dump, validated against the published schemas below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 
+      - name: Validate the output against its schemas
+        shell: pwsh
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
+
+  corpus-runs:
+    name: Command-line tool on the corpus (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: *os-matrix
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      - *generate-corpus
+
       - name: Run the command-line tool on the corpus
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -140,7 +212,7 @@ jobs:
             }
           }
           Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $dumps[0].FullName, '--json')
-          Invoke-DumpMiner 0 (Join-Path $out rules.json) @('rules', '--json')
+          Invoke-DumpMiner 0 (Join-Path $out rules catalog.json) @('rules', '--json')
           # A minidump lacks the heap: a failed report, still valid against the schema.
           $mini = Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.mini.dmp | Select-Object -First 1
           Invoke-DumpMiner 1 (Join-Path $out retained "$($mini.Directory.Name).mini.json") @('retained', $mini.FullName, '--json')
@@ -162,43 +234,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        env:
-          SARIF_SCHEMA_URL: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
-          SARIF_SCHEMA_SHA256: c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e
-        run: |
-          # A virtual environment, because the runners' system Python refuses package installs.
-          $venv = Join-Path $env:RUNNER_TEMP venv
-          & ($IsWindows ? 'python' : 'python3') -m venv $venv
-          $python = $IsWindows ? (Join-Path $venv Scripts/python.exe) : (Join-Path $venv bin/python)
-          & $python -m pip install --disable-pip-version-check --quiet --require-hashes --only-binary :all: -r .github/scripts/requirements.txt
-          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
-          # Each document is validated against schemas/<its schemaVersion>/<name>.schema.json.
-          function Test-Output([string] $name, [string[]] $documents) {
-            & $python .github/scripts/validate-json.py --versioned $name @documents
-            if ($LASTEXITCODE -ne 0) { throw "Validation against the $name schema failed" }
-          }
-          $out = Join-Path $env:RUNNER_TEMP output
-          $sarifSchema = Join-Path $env:RUNNER_TEMP sarif-schema-2.1.0.json
-          Invoke-WebRequest $env:SARIF_SCHEMA_URL -OutFile $sarifSchema
-          Test-Output analysis-report (Get-ChildItem (Join-Path $out analysis) -Filter *.json).FullName
-          & $python .github/scripts/validate-json.py --schema $sarifSchema --schema-sha256 $env:SARIF_SCHEMA_SHA256 (Get-ChildItem (Join-Path $out analysis) -Filter *.sarif).FullName
-          if ($LASTEXITCODE -ne 0) { throw 'Validation against the SARIF schema failed' }
-          Test-Output dump-info (Get-ChildItem (Join-Path $out info) -Filter *.json).FullName
-          Test-Output module-report (Get-ChildItem (Join-Path $out modules) -Filter *.json).FullName
-          Test-Output memory-report (Get-ChildItem (Join-Path $out memory) -Filter *.json).FullName
-          Test-Output retained-report (Get-ChildItem (Join-Path $out retained) -Filter *.json).FullName
-          Test-Output whatif-report (Get-ChildItem (Join-Path $out whatif) -Filter *.json).FullName
-          Test-Output thread-report (Get-ChildItem (Join-Path $out threads) -Filter *.json).FullName
-          Test-Output rule-catalog (Join-Path $out rules.json)
-          Test-Output error-report (Get-ChildItem (Join-Path $out error) -Filter *.json).FullName
-          Test-Output explanation (Get-ChildItem (Join-Path $out explanation) -Filter *.json).FullName
-          Test-Output diff-report (Get-ChildItem (Join-Path $out diff) -Filter *.json).FullName
-          Test-Output evaluation-report (Join-Path $out evaluation evaluation.json)
-          $mcp = @(Get-ChildItem (Join-Path $out mcp) -Directory)
-          if ($mcp.Count -eq 0) { throw 'No MCP tool result was saved.' }
-          foreach ($folder in $mcp) { Test-Output $folder.Name (Get-ChildItem $folder -Filter *.json).FullName }
-          # Documents kept from every version that later versions must still read, each named after its schema.
-          Get-ChildItem tests/golden -Recurse -Filter *.json | Group-Object BaseName | ForEach-Object { Test-Output $_.Name $_.Group.FullName }
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, rules, error, explanation, diff, evaluation
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}
@@ -207,32 +243,6 @@ jobs:
           name: rule-accuracy-${{ matrix.os }}
           path: ${{ runner.temp }}/output/evaluation
           if-no-files-found: ignore
-
-      - name: Report a dump that lacks the heap
-        shell: pwsh
-        run: |
-          # A crash dump of type Normal lists every GC segment but holds almost none of the heap.
-          $dump = Join-Path $env:RUNNER_TEMP normal/dump.dmp
-          New-Item -ItemType Directory -Force (Split-Path $dump) | Out-Null
-          $env:DOTNET_DbgEnableMiniDump = '1'
-          $env:DOTNET_DbgMiniDumpType = '1'
-          $env:DOTNET_DbgMiniDumpName = $dump
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll scenario unhandled-exception | Out-Null
-          Remove-Item Env:DOTNET_DbgEnableMiniDump, Env:DOTNET_DbgMiniDumpType, Env:DOTNET_DbgMiniDumpName
-          if (-not (Test-Path $dump)) { throw 'The crashing scenario wrote no dump.' }
-          $json = dotnet $env:DUMPMINER_CLI info $dump --json
-          if ($LASTEXITCODE -ne 0) { $json | Out-Host; throw "dumpminer exited with $LASTEXITCODE." }
-          $runtime = ($json | ConvertFrom-Json).dump.runtimes[0]
-          Write-Host "Normal dump: managedHeapBytes=$($runtime.managedHeapBytes) managedHeapCoverage=$($runtime.managedHeapCoverage) managedHeapWalkable=$($runtime.managedHeapWalkable)"
-          if ($null -eq $runtime.managedHeapCoverage -or $runtime.managedHeapCoverage -ge 1) { throw 'A dump without the heap was reported as holding all of it.' }
-          if ($runtime.managedHeapWalkable -ne $false) { throw 'A dump without the heap was reported as walkable.' }
-          $memory = dotnet $env:DUMPMINER_CLI memory $dump --json
-          if ($LASTEXITCODE -ne 1) { $memory | Out-Host; throw "dumpminer memory exited with $LASTEXITCODE, expected 1." }
-          $reason = ($memory | ConvertFrom-Json).reasonCode
-          Write-Host "Normal dump: memory reasonCode=$reason"
-          if ($reason -notin 'memory-map-not-in-dump', 'memory-not-in-dump') { throw 'A dump without the heap was not reported as lacking memory.' }
-          # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
-          $global:LASTEXITCODE = 0
 
       - name: Open a dump on a machine without its runtime
         shell: pwsh
