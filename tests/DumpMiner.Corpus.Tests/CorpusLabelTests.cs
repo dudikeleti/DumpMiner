@@ -22,7 +22,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang",
+        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -503,6 +503,21 @@ public sealed class CorpusLabelTests
                     var parked = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(method)).ToList();
                     Assert.Equal(facts["connectionThreads"]!.GetValue<int>(), parked.Count);
                     Assert.All(parked, t => Assert.Empty(dump.LockWaits(t)));
+                    break;
+                }
+
+            case "dedicated-workers":
+                {
+                    // The workers run one method, and the pollers of each kind of device another.
+                    int Running(string method) => dump.Runtime.Threads.Count(t => t.IsAlive && OpenDump.Frames(t).Contains(method));
+                    Assert.Equal(facts["workers"]!.GetValue<int>(), Running(facts["workerMethod"]!.GetValue<string>()));
+                    Assert.All(facts["pollerMethods"]!.AsArray(), m => Assert.Equal(facts["pollersPerDevice"]!.GetValue<int>(), Running(m!.GetValue<string>())));
+
+                    // The inspections wait on thread-pool threads, with one stack, so the rule leaves out as many pool threads.
+                    var inspecting = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(facts["inspectionMethod"]!.GetValue<string>())).ToList();
+                    Assert.Equal(facts["inspections"]!.GetValue<int>(), inspecting.Count);
+                    Assert.All(inspecting, t => Assert.True((t.State & ClrThreadState.TS_TPWorkerThread) != 0, $"Thread {t.ManagedThreadId} is not a pool thread."));
+                    Assert.Single(inspecting.Select(static t => string.Join('\n', OpenDump.Frames(t))).Distinct());
                     break;
                 }
 

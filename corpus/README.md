@@ -60,7 +60,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `loh-compacted` | trap: the import of `loh-fragmentation`, then a compacting collection of the large object heap; no holes are left | live |
 | `loh-mostly-live` | trap: 21 MiB of holes between 1.25 MiB previews, which take 59% of the large object heap | live |
 | `native-memory-leak` | a decoder allocates a 4 MiB pixel buffer with `NativeMemory.Alloc` for each of 64 images and frees none: 256 MiB of native memory that nothing accounts for | live |
-| `parked-threads` | trap: 100 idle connection threads, each with its own 512 KiB stack, wait on an event; their stacks account for the memory | live |
+| `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
+| `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
@@ -72,9 +73,10 @@ neither a leak nor memory growth, `observed-task-failures` has no unobserved
 task exception, `timers-in-use` has no timer leak, `http-clients-shared` does
 not create an `HttpClient` per use, `async-waits` has no async call that waits
 forever, `loh-few-holes`, `loh-compacted` and
-`loh-mostly-live` are not a fragmented large object heap, and `parked-threads`
+`loh-mostly-live` are not a fragmented large object heap, `parked-threads`
 and `in-flight-work-set` are not native memory that nothing accounts for (nor a
-lock problem, a leak or memory growth). A rule that fires on them is wrong, and
+lock problem, a leak or memory growth), and `dedicated-workers` does not start
+a thread for each item of work. A rule that fires on them is wrong, and
 the evaluation counts it as a false positive.
 
 The UI scenarios give each reason for which DM0006 reports a deadlock as not
@@ -130,8 +132,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 80 heap dumps, about 10.4 GB on Linux, a minidump of about 8 MB for
-each of the 74 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 82 heap dumps, about 10.6 GB on Linux, a minidump of about 8 MB for
+each of the 76 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
