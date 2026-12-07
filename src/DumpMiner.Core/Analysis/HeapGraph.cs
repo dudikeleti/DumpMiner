@@ -433,7 +433,7 @@ internal sealed class HeapGraph
             foreach (ClrModule module in runtime.EnumerateModules())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (ClrType type in module.EnumerateTypesWithStaticFields())
+                foreach (ClrType type in TypesWithStaticFields(module))
                 {
                     foreach (ClrStaticField field in type.StaticFields)
                     {
@@ -466,6 +466,28 @@ internal sealed class HeapGraph
                     yield return (new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread));
                 }
             }
+        }
+    }
+
+    // ClrMD reads a type's fields from its module's metadata as it lists the types, and fails on damaged metadata with
+    // whatever exception the bad bytes lead to, such as a NullReferenceException in ClrType.CacheFields. Leaving the
+    // module out would make the objects its static fields hold look dead, so the walk fails as a damaged dump does.
+    private static ClrType[] TypesWithStaticFields(ClrModule module)
+    {
+        try
+        {
+            ClrType[] types = [.. module.EnumerateTypesWithStaticFields()];
+            foreach (ClrType type in types)
+            {
+                // Read with the static fields, from the same metadata.
+                _ = type.ThreadStaticFields.Length;
+            }
+
+            return types;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new InvalidDataException($"The metadata of {Path.GetFileName(module.Name)} in the dump is damaged: the static fields of its types cannot be read, so the objects they keep alive are unknown ({ex.GetType().Name}).", ex);
         }
     }
 

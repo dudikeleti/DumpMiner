@@ -98,6 +98,10 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.Cancelled, $"Cancelled while {reading}.", null, json, Incomplete);
             }
+            catch (InvalidDataException ex)
+            {
+                return Fail(ErrorCode.DumpUnreadable, $"Cannot read {dump.FullName}: {ex.Message}", null, json);
+            }
             catch (UnmatchedCutException ex)
             {
                 return Fail(ErrorCode.InvalidArguments, ex.Message, "Take root names, fields and owner signatures from dumpminer retained on this dump; a field cut names a field that holds a reference.", json);

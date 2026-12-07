@@ -281,6 +281,11 @@ public sealed class EngineServer : IDisposable
         {
             await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
         }
+        catch (InvalidDataException ex)
+        {
+            // A damaged part of an open dump, found while it is read.
+            await Fail(id, ErrorCode.DumpUnreadable, $"Cannot read the dump: {ex.Message}").ConfigureAwait(false);
+        }
         catch (Exception ex)
         {
             _log.WriteLine($"The {method} request failed: {ex}");
