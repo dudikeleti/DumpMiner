@@ -18,6 +18,7 @@ internal static class BuiltInRules
         new SyncOverAsyncRule(),
         new ThreadPoolStarvationRule(),
         new UnobservedTaskExceptionRule(),
+        new AsyncHangRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
         new LargeRetentionRule(),

@@ -28,7 +28,7 @@ public sealed class AnalysisTests
 
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
-            r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut || (r is { RuleId: "DM0007" or "DM0106", Outcome: RuleOutcome.NotApplicable } && corpusCase.IsNetFramework),
+            r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.NotApplicable } && corpusCase.IsNetFramework),
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
