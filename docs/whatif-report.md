@@ -35,10 +35,13 @@ name or a signature from another program is never silently ignored.
 
 Cutting a root whose name no other root has frees exactly its retained size;
 cutting a name that several roots share frees at least the sum of theirs.
-Detaching an owner frees at least its retained size: more when other objects
-were kept alive only by several of its objects together. Tests check both on
-every corpus dump, and that removing the field or root a retention label names
-frees the labelled type.
+Detaching an owner frees exactly what the roots reach only through it or the
+owners below it: at least its retained size, more when other objects were kept
+alive only by several of its objects together. The owners left can include one
+with the detached owner's signature: objects it shared with others that now
+only the owner above it holds. Tests check both on every corpus dump, the
+second against a walk from the roots, and that removing the field or root a
+retention label names frees the labelled type.
 
 Tests also check a prediction against the fix it predicts: the
 `event-subscriber-growth` series of the corpus has a dump taken after the
