@@ -57,7 +57,8 @@ public sealed class ThreadsCommandTests
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith("# Threads of dump.dmp", markdown, StringComparison.Ordinal);
         Assert.Contains($"- Live managed threads: {report.Threads}, in {report.Groups.Count} groups with identical stacks", markdown, StringComparison.Ordinal);
-        Assert.All(report.Groups, g => Assert.Contains($"## {g.Title}\n", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal));
+        // Titles are escaped, which MarkdownThreadWriterTests covers; signatures are hex digits.
+        Assert.Equal(report.Groups.Count, markdown.ReplaceLineEndings("\n").Split('\n').Count(line => line.StartsWith("## ", StringComparison.Ordinal)));
         Assert.All(report.Groups, g => Assert.Contains($"Stack signature `{g.StackSignature}`.", markdown, StringComparison.Ordinal));
         Assert.Contains("   at System.Threading.Monitor", markdown, StringComparison.Ordinal);
     }
