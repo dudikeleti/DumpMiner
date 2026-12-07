@@ -146,9 +146,20 @@ public sealed class CorpusLabelTests
         switch (corpusCase.Scenario)
         {
             case "idle":
-                Assert.Empty(facts);
-                Assert.Null(dump.Runtime.Threads.Select(t => t.CurrentException).FirstOrDefault(e => e is not null));
-                break;
+                {
+                    Assert.Null(dump.Runtime.Threads.Select(t => t.CurrentException).FirstOrDefault(e => e is not null));
+                    _ = dump.Thread(facts["worker"]!["managedThreadId"]!.GetValue<int>());
+
+                    // The runtime takes the element for an object, but none starts there.
+                    ulong lookalike = facts["lookalikeAddress"]!.GetValue<ulong>();
+                    ClrHeap heap = dump.Runtime.Heap;
+                    Assert.Equal(facts["lookalikeType"]!.GetValue<string>(), heap.GetObjectType(lookalike)?.Name);
+                    ClrSegment? segment = heap.GetSegmentByAddress(lookalike);
+                    Assert.NotNull(segment);
+                    Assert.DoesNotContain(segment.EnumerateObjects(), o => o.Address == lookalike);
+                    Assert.Single(heap.EnumerateObjects(), o => o.Type?.Name == facts["stackOnlyType"]!.GetValue<string>());
+                    break;
+                }
 
             case "unhandled-exception":
                 {
