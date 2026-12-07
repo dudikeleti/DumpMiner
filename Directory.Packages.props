@@ -22,7 +22,7 @@
 
   <ItemGroup Label="Corpus generator">
     <!-- The version ClrMD 4.2 depends on, so the product and the generator use the same one. -->
-    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.661903" />
+    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.750501" />
     <!-- IHttpClientFactory, whose handlers a corpus trap shares, in the version of each runtime, so that no newer copy of a
          framework assembly, such as System.Diagnostics.DiagnosticSource, ships with a .NET 10 build. -->
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" Condition="$(TargetFramework.StartsWith('net10.0'))" />
