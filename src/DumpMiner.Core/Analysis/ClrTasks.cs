@@ -20,13 +20,23 @@ internal static partial class ClrTasks
     private const string RuntimeAsyncValueTaskContinuation = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";
     private const string RuntimeAsyncContinuation = "System.Runtime.CompilerServices.Continuation";
 
+    // A task that runs no code of its own and completes when its owner says so, as a TaskCompletionSource's does.
+    public const int Promise = 0x400;
+
     public const int Started = 0x10000;
     public const int Faulted = 0x200000;
     public const int Canceled = 0x400000;
     public const int RanToCompletion = 0x1000000;
     public const int Completed = RanToCompletion | Faulted | Canceled;
 
+    // Set on the tasks that Task.Start never runs: promises, and continuations, which their antecedent starts.
+    public const int WaitingForActivation = 0x2000000;
+
     public static bool IsTask(ClrType type) => type.Name == TaskType || ClrMapping.DerivesFrom(type, TaskType);
+
+    /// <summary>Whether a method, as a method subject names it, is the program's rather than .NET's own.</summary>
+    public static bool IsProgramMethod(string method) =>
+        !method.StartsWith("System.", StringComparison.Ordinal) && !method.StartsWith("Microsoft.", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether an object belongs to a call that runtime async runs, as .NET 11's own libraries are built: its task, or a

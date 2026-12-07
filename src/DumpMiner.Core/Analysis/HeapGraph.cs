@@ -313,11 +313,18 @@ internal sealed class HeapGraph
     /// A shortest chain of references from <paramref name="from"/> to <paramref name="to"/>, both included; null when
     /// none is found among the first million objects searched.
     /// </summary>
-    internal IReadOnlyList<ulong>? FindPath(ulong from, ulong to)
+    internal IReadOnlyList<ulong>? FindPath(ulong from, ulong to) => FindPath(from, new HashSet<ulong> { to });
+
+    /// <summary>
+    /// A shortest chain of references from <paramref name="from"/> to the nearest of <paramref name="to"/>, both ends
+    /// included; null when none is found among the first million objects searched.
+    /// </summary>
+    internal IReadOnlyList<ulong>? FindPath(ulong from, IReadOnlySet<ulong> to)
     {
         Dictionary<ulong, ulong> referrers = new() { [from] = 0 };
         Queue<ulong> pending = new([from]);
-        while (from != to && pending.TryDequeue(out ulong current))
+        ulong found = to.Contains(from) ? from : 0;
+        while (found == 0 && pending.TryDequeue(out ulong current))
         {
             ClrObject obj = _heap.GetObject(current);
             if (obj.Type is not { ContainsPointers: true })
@@ -335,9 +342,9 @@ internal sealed class HeapGraph
 
                 if (_marks.IsReached(child) && referrers.TryAdd(child, current))
                 {
-                    if (child == to)
+                    if (to.Contains(child))
                     {
-                        pending.Clear();
+                        found = child;
                         break;
                     }
 
@@ -346,13 +353,13 @@ internal sealed class HeapGraph
             }
         }
 
-        if (!referrers.ContainsKey(to))
+        if (found == 0)
         {
             return null;
         }
 
         List<ulong> path = [];
-        for (ulong step = to; step != 0; step = referrers[step])
+        for (ulong step = found; step != 0; step = referrers[step])
         {
             path.Add(step);
         }
@@ -796,6 +803,24 @@ internal sealed class HeapGraph
     private IEnumerator<ulong>? ReferencesOf(ClrObject obj, ClrType type) =>
         ShapeOf(type).ReferenceArray ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
 
+    /// <summary>
+    /// The next references at <paramref name="cursor"/>, at most a chunk, and moves it past them: every reference, null
+    /// ones included, and those of an array straight from the dump, so a large array costs no more memory than a small
+    /// one. The span is a shared buffer, valid until the next call.
+    /// </summary>
+    internal ReadOnlySpan<ulong> NextReferences(ref ReferenceCursor cursor)
+    {
+        if (cursor.Next == Unvisited)
+        {
+            ClrObject obj = _heap.GetObject(cursor.Address);
+            cursor = obj.Type is { IsFree: false, ContainsPointers: true } type
+                ? ReferenceCursor.At(obj, ReferencesOf(obj, type))
+                : ReferenceCursor.After(obj.Address);
+        }
+
+        return cursor.IsDone ? [] : NextReferences(cursor.Address, ref cursor.Next, cursor.References, out _);
+    }
+
     private bool IsObject(ulong address) => _heap.GetObjectType(address) is { IsFree: false };
 
     /// <summary>
@@ -1206,6 +1231,35 @@ internal sealed class HeapGraph
         public IEnumerator<ulong>? References;
 
         public long Bytes;
+    }
+
+    /// <summary>
+    /// Where a walk is in the references of one object, for <see cref="NextReferences(ref ReferenceCursor)"/>, with
+    /// <see cref="MarkFrame"/>'s encoding of <c>Next</c>.
+    /// </summary>
+    internal struct ReferenceCursor
+    {
+        private ReferenceCursor(ulong address, int next, IEnumerator<ulong>? references)
+        {
+            Address = address;
+            Next = next;
+            References = references;
+        }
+
+        public ulong Address { get; }
+
+        public readonly bool IsDone => Next == Done;
+
+        internal IEnumerator<ulong>? References { get; }
+
+        internal int Next;
+
+        /// <summary>A cursor before the first reference of the object at <paramref name="address"/>.</summary>
+        public static ReferenceCursor Before(ulong address) => new(address, Unvisited, null);
+
+        internal static ReferenceCursor At(ClrObject obj, IEnumerator<ulong>? references) => new(obj.Address, 0, references);
+
+        internal static ReferenceCursor After(ulong address) => new(address, Done, null);
     }
 }
 

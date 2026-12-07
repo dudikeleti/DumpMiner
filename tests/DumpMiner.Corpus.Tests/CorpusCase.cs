@@ -235,12 +235,16 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public IEnumerable<ClrObject> Objects(string typeName) =>
         AllObjects().Where(o => o.IsValid && o.Type?.Name == typeName);
 
-    /// <summary>The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>.</summary>
+    /// <summary>
+    /// The boxed state machines on the heap of an async method named <c>Namespace.Type.Method</c>, one per call. The state
+    /// machine of an async iterator is a class, which its box references: only the box counts.
+    /// </summary>
     public IEnumerable<ClrObject> AsyncStateMachines(string methodId)
     {
         var (type, method) = SplitMember(methodId);
         string stateMachine = $"{type}+<{method}>d__";
-        return AllObjects().Where(o => o.IsValid && o.Type?.Name?.Contains(stateMachine, StringComparison.Ordinal) == true);
+        return AllObjects().Where(o => o.IsValid && o.Type is { Name: { } name } t && name.Contains(stateMachine, StringComparison.Ordinal) &&
+            (t.IsValueType || !name.StartsWith(stateMachine, StringComparison.Ordinal)));
     }
 
     /// <summary>The distinct types of the objects that hold a reference to an object of <paramref name="typeName"/>.</summary>
@@ -254,9 +258,11 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
             .ToList();
     }
 
-    // As the rules walk the heap: a macOS dump can lack a range that the process never touched, and a plain walk ends its
-    // segment there, missing the objects after it.
-    private IEnumerable<ClrObject> AllObjects() => Heap.EnumerateObjects(carefully: true);
+    /// <summary>
+    /// Every object on the heap, walked as the rules walk it: a macOS dump can lack a range that the process never touched,
+    /// and a plain walk ends its segment there, missing the objects after it.
+    /// </summary>
+    public IEnumerable<ClrObject> AllObjects() => Heap.EnumerateObjects(carefully: true);
 
     public static bool IsDelegate(ClrType type) =>
         type.BaseType is { } baseType && (baseType.Name == "System.MulticastDelegate" || IsDelegate(baseType));

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -21,8 +22,15 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse",
+        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang",
     ];
+
+    // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
+    private const int TaskStarted = 0x10000;
+    private const int TaskCompleted = 0x1600000;
+
+    // The namespace of the async-hang and async-waits programs, with its trailing dot.
+    private const string Fulfillment = "DumpMiner.Corpus.Scenarios.Fulfillment.";
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -53,8 +61,17 @@ public sealed class CorpusLabelTests
 
         Assert.Equal(dump.ProcessId, other.DataReader.ProcessId);
         var threads = Assert.IsAssignableFrom<IThreadReader>(other.DataReader).EnumerateOSThreadIds().ToHashSet();
-        Assert.All(dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0), t => Assert.Contains(t.OSThreadId, threads));
+
+        // The variant is written after the full dump, from the same live process, and the runtime's own workers can
+        // exit in between: the tiered compilation worker after 4 s without work, an idle thread-pool worker after 20 s.
+        // Threads in the scenario's code and the finalizer cannot.
+        var scenarioThreads = dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && (t.IsFinalizer || RunsCorpusCode(t))).ToList();
+        Assert.Contains(scenarioThreads, t => !t.IsFinalizer);
+        Assert.All(scenarioThreads, t => Assert.Contains(t.OSThreadId, threads));
     }
+
+    private static bool RunsCorpusCode(ClrThread thread) =>
+        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.Name?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Variants))]
@@ -520,7 +537,7 @@ public sealed class CorpusLabelTests
                     ClrObject batch = dump.StaticObject(facts["pendingBatch"]!.GetValue<string>());
                     ClrObject retries = dump.StaticObject(facts["pendingRetries"]!.GetValue<string>());
                     ClrObject counts = dump.StaticObject(facts["pendingCounts"]!.GetValue<string>());
-                    Assert.All([batch, retries, counts], b => Assert.Equal(0, b.ReadField<int>("m_stateFlags") & 0x1600000));
+                    Assert.All([batch, retries, counts], b => Assert.Equal(0, b.ReadField<int>("m_stateFlags") & TaskCompleted));
                     Assert.Equal(refused, TaskFault(batch.ReadObjectField("m_stateObject")));
                     Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField("m_stateObject")));
                     ClrArray waited = counts.ReadObjectField("m_tasks").AsArray();
@@ -742,10 +759,186 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "async-hang":
+                {
+                    // Every waiting call is alive after a full collection, and no thread runs one: they all wait.
+                    foreach (string group in facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Method", StringComparison.Ordinal)).Select(static key => key[..^"Method".Length]))
+                    {
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(facts[$"{group}Method"]!.GetValue<string>()).Count());
+                    }
+
+                    Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(Fulfillment, StringComparison.Ordinal)));
+
+                    // Only the waiting calls reference what could end their waits. The records of the forgotten replies
+                    // were disposed after the last collection: garbage that is still registered for finalization, with its
+                    // finalizer suppressed. Only the records hold the replies' completion sources, and only the completion
+                    // sources and the calls their tasks. The completion sources of the pickups, and of the
+                    // delivery a notice follows, are held by the closures that the watchers' events call, and the
+                    // watchers, which were never started, by the calls.
+                    // The render task of the label sheet was never started, and only the sheet and the calls that print
+                    // its labels hold it.
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    int rpcCalls = facts["rpcCalls"]!.GetValue<int>();
+                    string rpcCall = $"{Fulfillment}InventoryRpc+<CallAsync>d__";
+                    HashSet<ulong> reachable = Reachable(dump);
+                    var records = dump.Objects(facts["disposedType"]!.GetValue<string>()).ToList();
+                    Assert.Equal(rpcCalls, records.Count);
+                    Assert.DoesNotContain(records, record => reachable.Contains(record.Address));
+                    var registered = dump.Heap.EnumerateFinalizableObjects().Select(static o => o.Address).ToHashSet();
+                    Assert.All(records, record => Assert.True(registered.Contains(record.Address) && record.Type!.IsFinalizeSuppressed(record.Address)));
+                    Assert.Equal(rpcCalls, Holders(dump, "System.Threading.Tasks.TaskCompletionSource<System.String>").Count(h => HeldOnlyBy(h, facts["disposedType"]!.GetValue<string>())));
+                    var replies = Holders(dump, "System.Threading.Tasks.Task<System.String>");
+                    Assert.Equal(rpcCalls, replies.Count(h => HeldBy(h, rpcCall, "System.Threading.Tasks.TaskCompletionSource<System.String>")));
+                    Assert.Equal(facts["pickupCalls"]!.GetValue<int>() + facts["noticeCalls"]!.GetValue<int>(), Holders(dump, "System.Threading.Tasks.TaskCompletionSource<System.String>").Count(h => HeldOnlyBy(h, $"{Fulfillment}CarrierDesk+<>c__DisplayClass")));
+                    var watchers = dump.Objects($"{Fulfillment}PickupWatcher").ToList();
+                    Assert.Equal(facts["pickupCalls"]!.GetValue<int>(), watchers.Count);
+                    Assert.All(watchers, w => Assert.False(w.ReadField<bool>("<Started>k__BackingField")));
+                    Assert.All(Holders(dump, $"{Fulfillment}PickupWatcher"), h => Assert.True(HeldOnlyBy(h, $"{Fulfillment}CarrierDesk+<WaitForPickupAsync>d__")));
+                    int labelsPerSheet = facts["printCallsPerHolder"]!.GetValue<int>();
+                    var renders = dump.Objects("System.Threading.Tasks.Task<System.Byte[]>").ToList();
+                    Assert.Equal(facts["printCalls"]!.GetValue<int>() / labelsPerSheet, renders.Count);
+                    Assert.All(renders, t => Assert.Equal(0, t.ReadField<int>("m_stateFlags") & TaskStarted));
+                    var renderHolders = Holders(dump, "System.Threading.Tasks.Task<System.Byte[]>");
+                    Assert.All(renders, t => Assert.Equal(
+                        [.. Enumerable.Repeat($"{Fulfillment}LabelPrinter+<PrintAsync>d__", labelsPerSheet), $"{Fulfillment}LabelSheet"],
+                        renderHolders[t.Address].Select(static h => h!.Contains("+<PrintAsync>d__", StringComparison.Ordinal) ? $"{Fulfillment}LabelPrinter+<PrintAsync>d__" : h).Order(StringComparer.Ordinal)));
+                    Assert.All(Holders(dump, $"{Fulfillment}LabelSheet"), sheet => Assert.All(sheet, h => Assert.Matches(@"\+<(ShipAsync|PrintAsync)>d__\d+>$", h)));
+
+                    // The notice's iterator and the first parcel's call await one task, which only they, the notice's
+                    // Task.WhenAll and the task's completion source reference.
+                    var notice = Assert.Single(dump.AsyncStateMachines(facts["noticeMethod"]!.GetValue<string>()));
+                    Assert.Equal(
+                        [$"{Fulfillment}CarrierDesk+<WaitForPickupAsync>d__", $"{Fulfillment}PickupNotice+<FollowAsync>d__", "System.Threading.Tasks.Task<System.String>[]", "System.Threading.Tasks.TaskCompletionSource<System.String>"],
+                        replies[notice.ReadObjectField("StateMachine").ReadObjectField("pickup").Address]
+                            .Select(static h => Regex.Match(h!, @"[\w.]+\+<\w+>d__").Value is { Length: > 0 } stateMachine ? stateMachine : h)
+                            .Distinct()
+                            .Order(StringComparer.Ordinal));
+
+                    // Each export's first part kept its gate, and the other parts wait for it.
+                    var gates = dump.Objects($"{Fulfillment}ReportExport").Select(static e => e.ReadObjectField("_gate")).ToList();
+                    Assert.Equal(facts["exports"]!.GetValue<int>(), gates.Count);
+                    Assert.All(gates, g => Assert.Equal(0, g.ReadField<int>("m_currentCount")));
+                    Assert.Equal(facts["exportCalls"]!.GetValue<int>(), gates.Sum(static g => AsyncWaiters(g.ReadObjectField("m_asyncHead"))));
+                    break;
+                }
+
+            case "async-waits":
+                {
+                    // Every wait is still pending.
+                    int waits = facts["waits"]!.GetValue<int>();
+                    Assert.Equal(facts["reservations"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["reservationsIn"]!.GetValue<string>())));
+                    Assert.Equal(facts["heartbeats"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["heartbeatsIn"]!.GetValue<string>())));
+                    Assert.Equal(2 * waits, PendingTasks(dump.StaticObject(facts["quotesIn"]!.GetValue<string>())));
+                    Assert.All(facts["waitsIn"]!.AsArray(), list => Assert.Equal(waits, PendingTasks(dump.StaticObject(list!.GetValue<string>()))));
+                    Assert.Equal(facts["manifests"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["manifestsIn"]!.GetValue<string>())));
+
+                    // The dock's and the ledger's waiting completion sources come after the first 4,096 references of
+                    // the array and of the dictionary entries that hold them.
+                    ClrArray slots = dump.StaticObject($"{Fulfillment}DockCalendar.Bookings").AsArray();
+                    Assert.Equal(waits, Enumerable.Range(0, slots.Length).Count(i => !slots.GetObjectValue(i).IsNull));
+                    Assert.All(Enumerable.Range(0, 4096), i => Assert.True(slots.GetObjectValue(i).IsNull));
+                    ClrObject claims = dump.StaticObject($"{Fulfillment}ParcelLedger.Claims");
+                    ClrArray entries = claims.ReadObjectField("_entries").AsArray();
+                    var pending = Enumerable.Range(0, claims.ReadField<int>("_count"))
+                        .Where(i => (entries.GetStructValue(i).ReadObjectField("value").ReadObjectField("_task").ReadField<int>("m_stateFlags") & TaskCompleted) == 0)
+                        .ToList();
+                    Assert.Equal(waits, pending.Count);
+                    Assert.All(pending, i => Assert.True(i >= 4096));
+
+                    // Each quote that lost its races keeps the list that Task.WhenAny took its continuation back from:
+                    // empty after one race, with only empty slots after more.
+                    ClrObject[] lists = [.. ListItems(dump.StaticObject(facts["unansweredIn"]!.GetValue<string>())).Select(static q => q.ReadObjectField("_task").ReadObjectField("m_continuationObject"))];
+                    Assert.Equal(facts["unansweredRaces"]!.AsArray().Select(static r => r!.GetValue<int>() - 1), lists.Select(static l => l.ReadField<int>("_size")));
+                    Assert.All(lists, static list => Assert.Equal("System.Collections.Generic.List<System.Object>", list.Type?.Name));
+                    Assert.All(lists.SelectMany(ListItems), static slot => Assert.True(slot.IsNull));
+
+                    // The dropped pickups are garbage that no collection has freed, and the abandoned courier calls wait
+                    // for their finalizers.
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    HashSet<ulong> reachable = Reachable(dump);
+                    var forgotten = dump.AsyncStateMachines(facts["forgottenCall"]!.GetValue<string>()).ToList();
+                    Assert.Equal(facts["forgotten"]!.GetValue<int>(), forgotten.Count);
+                    Assert.DoesNotContain(forgotten, box => reachable.Contains(box.Address));
+                    var abandoned = dump.Objects(facts["abandonedType"]!.GetValue<string>()).ToList();
+                    Assert.Equal(waits, abandoned.Count);
+                    Assert.DoesNotContain(abandoned, call => reachable.Contains(call.Address));
+                    var finalizable = dump.Heap.EnumerateFinalizableObjects().Select(static o => o.Address).ToHashSet();
+                    Assert.All(abandoned, call => Assert.Contains(call.Address, finalizable));
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
+    }
+
+    /// <summary>The type names of the objects that reference each object of <paramref name="typeName"/>, one per reference.</summary>
+    private static ILookup<ulong, string?> Holders(OpenDump dump, string typeName)
+    {
+        var targets = dump.Objects(typeName).Select(static o => o.Address).ToHashSet();
+        return dump.AllObjects()
+            .Where(static o => o.IsValid)
+            .SelectMany(o => o.EnumerateReferenceAddresses().Where(targets.Contains).Select(target => (Target: target, Holder: o.Type?.Name)))
+            .ToLookup(static r => r.Target, static r => r.Holder);
+    }
+
+    /// <summary>Whether one object holds the reference, and its type name contains <paramref name="type"/>, as a state machine box's names its state machine.</summary>
+    private static bool HeldOnlyBy(IEnumerable<string?> holders, string type) =>
+        holders.Count() == 1 && holders.Single()?.Contains(type, StringComparison.Ordinal) == true;
+
+    /// <summary>Whether two objects hold the reference: one whose type name contains <paramref name="type"/>, and one of type <paramref name="other"/>.</summary>
+    private static bool HeldBy(IEnumerable<string?> holders, string type, string other) =>
+        holders.Count() == 2 && holders.Count(h => h?.Contains(type, StringComparison.Ordinal) == true) == 1 && holders.Contains(other);
+
+    /// <summary>
+    /// The objects that a root of ClrMD's own (a static field, a stack, a GC handle, the finalization queue) reaches,
+    /// following dependent handles as the garbage collector does: independent of DumpMiner's heap walk.
+    /// </summary>
+    private static HashSet<ulong> Reachable(OpenDump dump)
+    {
+        HashSet<ulong> reached = [];
+        Stack<ulong> pending = new(dump.Heap.EnumerateRoots().Select(static r => r.Object.Address).Where(reached.Add));
+        while (pending.TryPop(out ulong address))
+        {
+            foreach (ulong child in dump.Heap.GetObject(address).EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true))
+            {
+                if (reached.Add(child))
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+
+        return reached;
+    }
+
+    /// <summary>The length of a <c>SemaphoreSlim</c>'s list of asynchronous waiters, from its head.</summary>
+    private static int AsyncWaiters(ClrObject node)
+    {
+        int count = 0;
+        for (; !node.IsNull; node = node.ReadObjectField("Next"))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>How many of the tasks in a <c>List&lt;Task&gt;</c> have not completed. Fails if the list holds a completed task.</summary>
+    private static int PendingTasks(ClrObject tasks)
+    {
+        ClrArray items = tasks.ReadObjectField("_items").AsArray();
+        int count = tasks.ReadField<int>("_size");
+        Assert.All(Enumerable.Range(0, count), i => Assert.Equal(0, items.GetObjectValue(i).ReadField<int>("m_stateFlags") & TaskCompleted));
+        return count;
+    }
+
+    /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
+    private static IEnumerable<ClrObject> ListItems(ClrObject list)
+    {
+        ClrArray items = list.ReadObjectField("_items").AsArray();
+        return Enumerable.Range(0, list.ReadField<int>("_size")).Select(items.GetObjectValue);
     }
 
     /// <summary>The state of each task in a <c>List&lt;Task&gt;</c>, as <see cref="TaskFault"/> reads it.</summary>

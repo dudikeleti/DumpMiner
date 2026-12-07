@@ -14,6 +14,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0006](DM0006.md) | Sync over async | `sync-over-async` | stacks | none |
 | [DM0007](DM0007.md) | Thread-pool starvation | `thread-pool-starvation` | stacks | objects |
 | [DM0009](DM0009.md) | Unobserved task exception | `unobserved-task-exception` | heap | objects |
+| [DM0010](DM0010.md) | Async hang | `async-hang` | heap | objects |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |

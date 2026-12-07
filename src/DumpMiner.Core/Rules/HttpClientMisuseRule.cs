@@ -301,7 +301,7 @@ internal sealed class HttpClientMisuseRule : IRule
             // .NET's own methods, such as System.Net.Http.Json's, which holds the client it reads with, are not named: the
             // method to name is the program's. A completed call keeps its result, such as a client it returned, but runs no more.
             if (!heap.IsLive(task.Address) || task.Type is not { } taskType || KindOf(taskType).AsyncMethod is not { } method ||
-                method.StartsWith("System.", StringComparison.Ordinal) || method.StartsWith("Microsoft.", StringComparison.Ordinal) ||
+                !ClrTasks.IsProgramMethod(method) ||
                 ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) != 0)
             {
                 continue;

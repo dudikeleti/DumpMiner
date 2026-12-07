@@ -145,8 +145,10 @@ internal static class PeImageRebuilder
 
     /// <summary>
     /// Parses the headers through a zero-filled view of memory, as a loaded image first and then as a flat file:
-    /// <see cref="PEHeaders"/> finds the CLI header by virtual address in one and by file offset in the other. When
-    /// the dump lacks the page with the CLI header, the headers are parsed without it.
+    /// <see cref="PEHeaders"/> finds the CLI header by virtual address in one and by file offset in the other. A flat
+    /// image holds other bytes of the file at the CLI header's virtual address, which can parse as a CLI header too, so
+    /// a parse that finds the metadata signature where its CLI header says comes first. When the dump lacks the page
+    /// with the CLI header, the headers are parsed without it.
     /// </summary>
     private static PEHeaders ParseHeaders(ReadMemory read, ulong imageBase, byte[] firstPage)
     {
@@ -163,17 +165,29 @@ internal static class PeImageRebuilder
         }
 
         BadImageFormatException? failure = null;
+        PEHeaders? parsed = null;
         foreach (bool loaded in (ReadOnlySpan<bool>)[true, false])
         {
             try
             {
                 using var view = new MemoryView(read, imageBase, sizeOfImage, firstPage);
-                return new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
+                var headers = new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
+                if (headers.CorHeader is null || HasMetadataSignature(read, imageBase + (uint)headers.MetadataStartOffset))
+                {
+                    return headers;
+                }
+
+                parsed ??= headers;
             }
             catch (BadImageFormatException ex)
             {
                 failure ??= ex;
             }
+        }
+
+        if (parsed is not null)
+        {
+            return parsed;
         }
 
         int cliDirectory = CliDirectoryOffset(firstPage);
