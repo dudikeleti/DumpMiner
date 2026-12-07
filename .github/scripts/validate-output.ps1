@@ -27,6 +27,7 @@ $schemas = @{
     retained = 'retained-report'
     rules = 'rule-catalog'
     threads = 'thread-report'
+    types = 'type-report'
     whatif = 'whatif-report'
 }
 $sarifSchemaUrl = 'https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json'

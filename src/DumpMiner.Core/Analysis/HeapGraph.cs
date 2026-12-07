@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -113,6 +114,23 @@ internal sealed class HeapGraph
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
+
+    /// <summary>
+    /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
+    /// context, add up, and types without a name count as <see cref="UnknownType"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The graph was not built to take a census.</exception>
+    internal Dictionary<string, TypeTotal> CensusByName()
+    {
+        Dictionary<string, TypeTotal> types = new(StringComparer.Ordinal);
+        foreach (TypeTally tally in Census ?? throw new InvalidOperationException("The graph was not built to take a census."))
+        {
+            ref TypeTotal total = ref CollectionsMarshal.GetValueRefOrAddDefault(types, tally.Type.Name ?? UnknownType, out _);
+            total = new(total.Count + tally.Count, total.Bytes + tally.Bytes);
+        }
+
+        return types;
+    }
 
     /// <summary>
     /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
@@ -415,7 +433,7 @@ internal sealed class HeapGraph
             foreach (ClrModule module in runtime.EnumerateModules())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (ClrType type in module.EnumerateTypesWithStaticFields())
+                foreach (ClrType type in TypesWithStaticFields(module))
                 {
                     foreach (ClrStaticField field in type.StaticFields)
                     {
@@ -448,6 +466,28 @@ internal sealed class HeapGraph
                     yield return (new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread));
                 }
             }
+        }
+    }
+
+    // ClrMD reads a type's fields from its module's metadata as it lists the types, and fails on damaged metadata with
+    // whatever exception the bad bytes lead to, such as a NullReferenceException in ClrType.CacheFields. Leaving the
+    // module out would make the objects its static fields hold look dead, so the walk fails as a damaged dump does.
+    private static ClrType[] TypesWithStaticFields(ClrModule module)
+    {
+        try
+        {
+            ClrType[] types = [.. module.EnumerateTypesWithStaticFields()];
+            foreach (ClrType type in types)
+            {
+                // Read with the static fields, from the same metadata.
+                _ = type.ThreadStaticFields.Length;
+            }
+
+            return types;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new InvalidDataException($"The metadata of {Path.GetFileName(module.Name)} in the dump is damaged: the static fields of its types cannot be read, so the objects they keep alive are unknown ({ex.GetType().Name}).", ex);
         }
     }
 

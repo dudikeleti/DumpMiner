@@ -20,6 +20,7 @@ namespace DumpMiner.Mcp;
 [JsonSerializable(typeof(EvidenceList))]
 [JsonSerializable(typeof(ModuleList))]
 [JsonSerializable(typeof(ThreadList))]
+[JsonSerializable(typeof(TypeList))]
 [JsonSerializable(typeof(RuleCatalog))]
 [JsonSerializable(typeof(ErrorReport))]
 public sealed partial class McpJsonContext : JsonSerializerContext;
@@ -37,5 +38,6 @@ public sealed partial class McpJsonContext : JsonSerializerContext;
 [JsonSerializable(typeof(GetEvidenceArguments))]
 [JsonSerializable(typeof(ListModulesArguments))]
 [JsonSerializable(typeof(ListThreadsArguments))]
+[JsonSerializable(typeof(ListTypesArguments))]
 [JsonSerializable(typeof(NoArguments))]
 internal sealed partial class McpArgumentsContext : JsonSerializerContext;

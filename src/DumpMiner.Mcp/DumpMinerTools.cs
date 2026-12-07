@@ -59,6 +59,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_threads", "List threads",
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
+            Define("list_types", "List types",
+                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
@@ -291,6 +294,38 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ThreadList, redactor);
     }
 
+    private async Task<ToolResult> ListTypesAsync(ListTypesArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        long minBytes = arguments.MinBytes >= 0 ? arguments.MinBytes : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"minBytes must be 0 or more; it is {arguments.MinBytes}."));
+        string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        // The engine lists the types up to the end of this page, and counts all that pass the filters.
+        var request = new TypeOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes, NameContains = arguments.NameContains };
+        TypeReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Types, request, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        LiveType[] page = [.. (report.Types?.Items ?? []).Skip(offset)];
+        Page position = Paging.PageOf(report.Types?.Total ?? 0, offset, page.Length, query);
+        var redactor = Redactor();
+        var document = new TypeList
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Heap = report.Heap,
+            Page = position,
+            Types = page,
+            Redactions = redactor.Redactions,
+            Next = position.NextCursor is { } cursor
+                ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))]
+                : [],
+        };
+        return Success(document, McpJsonContext.Default.TypeList, redactor);
+    }
+
     private Task<ToolResult> ListRulesAsync(NoArguments arguments, ToolCall call, CancellationToken cancellationToken) =>
         Task.FromResult(Success(RuleCatalog.Create(_runner.Rules), McpJsonContext.Default.RuleCatalog, Redactor()));
 
@@ -414,6 +449,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     values[name] = text;
                     break;
                 case int number:
+                    values[name] = number;
+                    break;
+                case long number:
                     values[name] = number;
                     break;
             }

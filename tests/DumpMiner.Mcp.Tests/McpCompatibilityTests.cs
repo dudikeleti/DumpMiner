@@ -143,6 +143,20 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_threads", "More groups of threads follow.", ("cursor", "c1"), ("maxItems", 1), ("maxFrames", 2))],
                 },
                 McpJsonContext.Default.ThreadList),
+            "mcp-type-list" => Serialize(
+                new TypeList
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Heap = new LiveHeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000, TypeCount: 840, UnscannedThreadStacks: 0),
+                    Page = new Page { Total = 840, Truncated = true, NextCursor = "c2" },
+                    Types = [new LiveType("System.Byte[]", 78, 67_108_864), new LiveType("Shop.CacheEntry", 4_096, 196_608)],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_types", "More types follow.", ("cursor", "c2"), ("maxItems", 2), ("minBytes", 0))],
+                },
+                McpJsonContext.Default.TypeList),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

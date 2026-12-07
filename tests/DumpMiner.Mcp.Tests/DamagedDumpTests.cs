@@ -29,6 +29,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
         DamagedDump damage = DamagedDump.All.Single(d => d.Name == name);
         string source = damage.Source() ?? throw CorpusToolTests.SkipNoCorpus();
         string folder = Directory.CreateTempSubdirectory("dumpminer-damaged-").FullName;
+        string? handle = null;
         try
         {
             string dump = Path.Combine(folder, "dump.dmp");
@@ -37,7 +38,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
             CallToolResult opened = await Call("open_dump", new { path = dump });
             if (opened.IsError != true)
             {
-                string handle = opened.StructuredContent!.Value.GetProperty("handle").GetString()!;
+                handle = opened.StructuredContent!.Value.GetProperty("handle").GetString()!;
                 CallToolResult analysis = await Call("analyze_dump", new { handle });
                 if (analysis.IsError != true && analysis.StructuredContent!.Value.GetProperty("findings").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } finding)
                 {
@@ -46,13 +47,22 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
 
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
+                await Call("list_types", new { handle });
                 await Call("close_dump", new { handle });
+                handle = null;
             }
 
             Assert.False((await fixture.Server.CallAsync("list_rules")).IsError);
         }
         finally
         {
+            // After a failed call, the dump's engine still holds the file, which Windows then cannot delete; closing it
+            // keeps that failure from hiding the one that matters.
+            if (handle is not null)
+            {
+                await fixture.Server.CallAsync("close_dump", new { handle });
+            }
+
             Directory.Delete(folder, recursive: true);
         }
 

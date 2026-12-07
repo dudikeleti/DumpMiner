@@ -91,6 +91,25 @@ internal sealed record ListThreadsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>list_types</c>.</summary>
+internal sealed record ListTypesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only types whose full name contains this text, ignoring case.")]
+    public string? NameContains { get; init; }
+
+    [Description("Only types whose live objects take at least this many bytes (default 0).")]
+    public long MinBytes { get; init; }
+
+    [Description("Most types to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of the tools that take none.</summary>
 internal sealed record NoArguments;
 

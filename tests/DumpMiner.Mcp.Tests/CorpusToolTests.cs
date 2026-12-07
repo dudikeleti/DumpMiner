@@ -111,6 +111,18 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         while (cursor is not null);
         AssertSameThreadsAsCli(dump, threads, groups);
 
+        var types = new List<LiveType>();
+        cursor = null;
+        JsonElement typePage;
+        do
+        {
+            typePage = await Call("list_types", McpSchemas.TypeList.Name, cursor is null ? new { handle, maxItems = Limits.MaxItems } : new { handle, maxItems = Limits.MaxItems, cursor });
+            types.AddRange(typePage.GetProperty("types").Deserialize(McpJsonContext.Default.IReadOnlyListLiveType)!);
+            cursor = typePage.GetProperty("page").GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+        AssertSameTypesAsCli(dump, typePage, types);
+
         await Call("list_rules", PublishedSchema.RuleCatalog.Name, new { });
         await Call("close_dump", McpSchemas.ClosedDump.Name, new { handle });
         Assert.Equal("unknown-handle", await server.CallFailingAsync("analyze_dump", new { handle }));
@@ -169,6 +181,20 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(expected.ToJsonString(), groups.ToJsonString());
         Assert.Equal(report.Threads, lastPage.GetProperty("threads").GetInt32());
         Assert.Equal(report.Groups.Count, lastPage.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
+    }
+
+    // list_types pages the census of the CLI's types command; type names are sent as the dump names them.
+    private static void AssertSameTypesAsCli(string dump, JsonElement lastPage, List<LiveType> types)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["types", dump, "--json", "--top", "0"], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        TypeReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.TypeReport)!;
+
+        Assert.Equal(report.Types?.Items ?? [], types);
+        Assert.Equal(report.Heap, lastPage.GetProperty("heap").Deserialize(AnalysisJsonContext.Default.LiveHeapTotals));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
 

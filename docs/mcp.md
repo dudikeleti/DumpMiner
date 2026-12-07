@@ -64,16 +64,17 @@ agent must not be able to choose one.
 | `get_evidence` | `handle`, `evidenceIds` (up to 50), `maxFrames` | Evidence items by ID ([schema](../schemas/0.2/mcp-evidence-list.schema.json)). |
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
+| `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap. |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/0.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/0.2/mcp-closed-dump.schema.json)). |
 
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
-`maxFrames` innermost frames (default 30, at most 200). `list_modules` and
-`list_threads` are paged: `maxItems` (default 20, at most 200) and an opaque
-`cursor`, which only works with the same query; each page says its `total`,
-whether it was `truncated`, and the `nextCursor`. The engine reads a dump's
-threads once, so the pages of `list_threads` are consistent.
+`maxFrames` innermost frames (default 30, at most 200). `list_modules`,
+`list_threads` and `list_types` are paged: `maxItems` (default 20, at most 200)
+and an opaque `cursor`, which only works with the same query; each page says its
+`total`, whether it was `truncated`, and the `nextCursor`. The engine reads a
+dump's threads and counts its types once, so their pages are consistent.
 
 No tool changes the dump. Unless the server runs with `--offline`, the tools that
 read a dump can download the runtime's DAC and module images that the dump lacks
