@@ -260,9 +260,9 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 | `kind` | When |
 |---|---|
-| `diagnosed` | A finding with role `cause` has high confidence. When some rules were `inconclusive`, or were cut off by a time limit or an engine crash, the text also says how many problems could not be ruled out, why, and, when it helps, how to capture a dump that can decide. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that could not be ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, or were cut off by a time limit or an engine crash, and the text says what the dump lacks or what stopped the analysis, and what can decide. |
-| `no-findings` | No rule found its problem, none was inconclusive, and none was cut off by a time limit or an engine crash. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many problems were not ruled out, why, and, when it helps, how to capture a dump that can decide. It names the rules that failed. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
+| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 ## Other JSON documents
@@ -328,7 +328,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.
 - `verdict.kind` is `inconclusive`, with no findings, when some rules could not
-  decide; `status` is then `partial`.
+  decide; `status` is then `partial`. This includes a rule that `failed` or was
+  `cancelled`, which used to allow `no-findings`.
 - The rule catalog gives each rule's `heapAccess`.
 - Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
   `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from

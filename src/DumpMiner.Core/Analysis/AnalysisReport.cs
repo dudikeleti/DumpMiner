@@ -110,14 +110,15 @@ public enum VerdictKind
 
     /// <summary>
     /// Findings exist, but none is a cause with high confidence, and the verdict names the best candidate; or there is
-    /// no finding, but some rules could not rule their problem out because the dump lacks heap data, and the verdict
-    /// says what is missing.
+    /// no finding, but some rules did not decide, because they were inconclusive, failed or were cancelled, and the
+    /// verdict says why.
     /// </summary>
     Inconclusive,
 
     /// <summary>
-    /// No rule found its problem, and none was inconclusive. This does not mean the process was healthy, only that the
-    /// problems the rules look for were ruled out or not checked; the text says which.
+    /// No rule found its problem, and every rule that ran decided: none was inconclusive, failed or was cancelled. This
+    /// does not mean the process was healthy, only that the problems the rules look for were ruled out, cannot occur or
+    /// were not checked by the caller's choice; the text says which.
     /// </summary>
     NoFindings,
 

@@ -53,6 +53,8 @@ internal static class VerdictBuilder
 
     private readonly record struct Undecided(string Clause, string Remedy)
     {
+        private const int NamedFailures = 3;
+
         public static Undecided? Of(IReadOnlyList<RuleRun> runs, HeapState heap)
         {
             List<string> clauses = [];
@@ -85,7 +87,28 @@ internal static class VerdictBuilder
                 remedies.Add("Analysing the dump again with only the rules that did not run may check them.");
             }
 
+            // A rule that threw, or that the caller cancelled, did not decide its problem either.
+            string[] failed = [.. runs.Where(static r => r.Outcome == RuleOutcome.Failed && !StoppedByLimitOrCrash(r)).Select(static r => r.RuleId)];
+            if (failed.Length > 0)
+            {
+                string names = failed switch
+                {
+                    [var only] => $"rule {only}",
+                    { Length: <= NamedFailures } => $"rules {string.Join(", ", failed[..^1])} and {failed[^1]}",
+                    _ => string.Create(CultureInfo.InvariantCulture, $"rules {string.Join(", ", failed[..NamedFailures])} and {failed.Length - NamedFailures} others"),
+                };
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{failed.Length} of {runs.Count} problems were not checked, because {names} failed"));
+            }
+
+            int cancelled = runs.Count(static r => r.Outcome == RuleOutcome.Cancelled && !StoppedByLimitOrCrash(r));
+            if (cancelled > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} problems were not checked, because the analysis was cancelled"));
+            }
+
             return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));
         }
+
+        private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed;
     }
 }
