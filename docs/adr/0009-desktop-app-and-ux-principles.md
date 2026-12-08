@@ -1,6 +1,7 @@
 # 0009. A desktop app as the primary interface, and its UX principles
 
-- Status: Accepted
+- Status: Accepted; [0017](0017-desktop-shell-tauri-with-dotnet-host.md) chooses
+  the shell
 - Date: 2026-12-05
 
 ## Context
