@@ -50,6 +50,19 @@ public static class EngineProtocol
     /// </summary>
     public const string Roots = "roots";
 
+    /// <summary>
+    /// Measures what keeps the open dump's live objects alive: <see cref="RetainedOptions"/> in,
+    /// <see cref="RetainedReport"/> out. The first request measures the heap; a later one with the same or a larger
+    /// minimum reuses that measurement until <see cref="Close"/>.
+    /// </summary>
+    public const string Retained = "retained";
+
+    /// <summary>
+    /// Measures the open dump's heap without some references: <see cref="WhatIfRequest"/> in, <see cref="WhatIfReport"/>
+    /// out. A cut that matches no reference fails with <see cref="ErrorCode.InvalidArguments"/>.
+    /// </summary>
+    public const string WhatIf = "whatif";
+
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
@@ -78,7 +91,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -166,6 +179,19 @@ public sealed record RootsRequest
     public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.WhatIf"/>.</summary>
+public sealed record WhatIfRequest
+{
+    /// <summary>The references to remove: <c>root:</c>, <c>field:</c> or <c>owner:</c> text, as <see cref="HeapCut"/> parses it.</summary>
+    public required IReadOnlyList<string> Cuts { get; init; }
+
+    /// <summary>Most freed types and most owners listed; 0 for all.</summary>
+    public int Top { get; init; } = RetainedOptions.DefaultTop;
+
+    /// <summary>Fewest freed bytes for a type, or retained bytes for an owner, to be listed.</summary>
+    public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
 public sealed record ObjectRequest
 {
@@ -230,6 +256,8 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(RootsRequest))]
+[JsonSerializable(typeof(RetainedOptions))]
+[JsonSerializable(typeof(WhatIfRequest))]
 [JsonSerializable(typeof(AnalyzeProgress))]
 [JsonSerializable(typeof(ErrorDetail))]
 [JsonSerializable(typeof(Empty))]

@@ -22,6 +22,8 @@ public sealed class ToolListTests
         ["list_types"] = McpSchemas.TypeList,
         ["get_object"] = McpSchemas.ObjectView,
         ["find_roots"] = McpSchemas.RootPathView,
+        ["get_retained"] = McpSchemas.RetainedView,
+        ["what_if"] = McpSchemas.WhatIfView,
         ["list_rules"] = PublishedSchema.RuleCatalog,
         ["close_dump"] = McpSchemas.ClosedDump,
     };
@@ -58,6 +60,10 @@ public sealed class ToolListTests
             Assert.True(annotations.IdempotentHint, tool.Name);
             Assert.False(string.IsNullOrWhiteSpace(tool.Description), tool.Name);
         }
+
+        // Enums are listed as their wire names.
+        JsonElement list = tools.Single(t => t.Name == "get_retained").ProtocolTool.InputSchema.GetProperty("properties").GetProperty("list");
+        Assert.Equal(["owners", "roots"], list.GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]

@@ -56,6 +56,7 @@ public sealed class EngineTests
         await Open(engine, dumps[0]);
         ThreadReport firstThreads = await Threads(engine);
         TypeReport firstTypes = await Types(engine, new TypeOptions());
+        RetainedReport firstRetained = await Retained(engine, new RetainedOptions { Top = 1 });
 
         var refused = await Assert.ThrowsAsync<EngineException>(() => Open(engine, dumps[1]));
         await Close(engine);
@@ -63,12 +64,14 @@ public sealed class EngineTests
         AnalysisReport report = await engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest { Rules = ["DM0001"] }, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation);
         ThreadReport secondThreads = await Threads(engine);
         TypeReport secondTypes = await Types(engine, new TypeOptions());
+        RetainedReport secondRetained = await Retained(engine, new RetainedOptions { Top = 1 });
 
         Assert.Equal(ErrorCode.InvalidArguments, refused.Error.Code);
         Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
         Assert.Equal(Path.GetFullPath(dumps[1]), report.Dump.Path);
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstThreads.Dump.Path, secondThreads.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstTypes.Dump.Path, secondTypes.Dump.Path));
+        Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstRetained.Dump.Path, secondRetained.Dump.Path));
     }
 
     [Fact]
@@ -180,6 +183,54 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task Retained_and_what_if_requests_measure_what_the_library_measures()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        var small = new RetainedOptions { Top = 0, MinBytes = 1 << 10 };
+        var large = new RetainedOptions { Top = 2, MinBytes = 64 << 10 };
+        RetainedReport expectedSmall;
+        RetainedReport expectedLarge;
+        WhatIfReport expectedWhatIf;
+        string cut;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expectedSmall = RetainedAnalysis.Measure(session, small, Cancellation);
+            expectedLarge = RetainedAnalysis.Measure(session, large, Cancellation);
+            cut = $"owner:{expectedSmall.Owners!.Items[0].Signature}";
+            Assert.True(HeapCut.TryParse(cut, out HeapCut? heapCut, out _));
+            expectedWhatIf = WhatIfAnalysis.Measure(session, [heapCut], new RetainedOptions { Top = 5, MinBytes = 1 << 10 }, Cancellation);
+        }
+
+        // The engine measures with the minimum of the first request. A smaller one measures again, and every larger
+        // one after it lists from that measurement, so it carries that measurement's timing.
+        RetainedReport firstLarge = await Retained(engine, large);
+        RetainedReport actualSmall = await Retained(engine, small);
+        RetainedReport secondLarge = await Retained(engine, large);
+        WhatIfReport actualWhatIf = await WhatIf(engine, new WhatIfRequest { Cuts = [cut], Top = 5, MinBytes = 1 << 10 });
+        var unmatched = await Assert.ThrowsAsync<EngineException>(() => WhatIf(engine, new WhatIfRequest { Cuts = ["owner:0000000000000000"] }));
+        var malformed = await Assert.ThrowsAsync<EngineException>(() => WhatIf(engine, new WhatIfRequest { Cuts = ["Shop.Cache.Entries"] }));
+        var none = await Assert.ThrowsAsync<EngineException>(() => WhatIf(engine, new WhatIfRequest { Cuts = [] }));
+        var blank = await Assert.ThrowsAsync<EngineException>(() => WhatIf(engine, new WhatIfRequest { Cuts = [cut, " "] }));
+        var missing = await Assert.ThrowsAsync<EngineException>(() => WhatIf(engine, new WhatIfRequest { Cuts = [null!] }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Retained(engine, new RetainedOptions { Top = -1 }));
+
+        Assert.Equal(Serialized(expectedLarge, firstLarge), JsonSerializer.Serialize(firstLarge, AnalysisJsonContext.Default.RetainedReport));
+        Assert.Equal(Serialized(expectedSmall, actualSmall), JsonSerializer.Serialize(actualSmall, AnalysisJsonContext.Default.RetainedReport));
+        Assert.Equal(Serialized(expectedLarge, secondLarge), JsonSerializer.Serialize(secondLarge, AnalysisJsonContext.Default.RetainedReport));
+        Assert.Equal(actualSmall.Timing, secondLarge.Timing);
+        Assert.Equal(
+            JsonSerializer.Serialize(expectedWhatIf with { Tool = actualWhatIf.Tool, Dump = actualWhatIf.Dump, Timing = actualWhatIf.Timing }, AnalysisJsonContext.Default.WhatIfReport),
+            JsonSerializer.Serialize(actualWhatIf, AnalysisJsonContext.Default.WhatIfReport));
+        Assert.Equal(WhatIfAnalysis.CutHint, unmatched.Error.Hint);
+        Assert.All([unmatched, malformed, none, blank, missing, negative], error => Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code));
+
+        static string Serialized(RetainedReport expected, RetainedReport actual) =>
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump, Timing = actual.Timing }, AnalysisJsonContext.Default.RetainedReport);
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -279,6 +330,12 @@ public sealed class EngineTests
 
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
+
+    private static Task<RetainedReport> Retained(EngineClient engine, RetainedOptions options) =>
+        engine.RequestAsync(EngineProtocol.Retained, options, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, Cancellation);
+
+    private static Task<WhatIfReport> WhatIf(EngineClient engine, WhatIfRequest request) =>
+        engine.RequestAsync(EngineProtocol.WhatIf, request, EngineJsonContext.Default.WhatIfRequest, AnalysisJsonContext.Default.WhatIfReport, null, Cancellation);
 
     private static Task<RootPathReport> FindRoots(EngineClient engine, RootsRequest request) =>
         engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, Cancellation);

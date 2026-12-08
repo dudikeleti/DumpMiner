@@ -68,6 +68,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
+            Define("get_retained", "Find what holds the most memory",
+                "Find what keeps an open dump's memory in use, largest first; use it when memory is high or a finding blames memory. It lists the owners, each a root (such as a static or thread-static field, a GC handle, a thread's stack or the finalization queue) and the chain of types by which it holds objects, or with list=roots the roots themselves. An owner's or root's retained bytes are those of the objects that only it keeps alive; owners nest, so an owner's bytes include the owners below it. An owner's signature stays the same for the same ownership in another dump of the same program, and what_if takes it as owner:<signature>. The first call walks the whole heap and computes who dominates whom, which takes a while on a large dump; later calls reuse it unless they ask for a smaller minBytes. Paged.",
+                McpArgumentsContext.Default.GetRetainedArguments, McpSchemas.RetainedView, openWorld: online, GetRetainedAsync),
+            Define("what_if", "Measure what removing references would free",
+                "Measure an open dump's heap as if some references were gone: owner:<signature> (an owner from get_retained), root:<name> (every root of that name) or field:<Type>.<field> (that field of every object of the type; from an owner's chain, a step's field with the type of the step before it). It returns the live heap before and after, the objects and bytes the garbage collector would then free, with the types that free the most, and the owners that would keep the rest alive. Use it to check that a fix would free the memory a finding blames before suggesting the fix. A cut that matches no reference is an error. Each call walks the whole heap.",
+                McpArgumentsContext.Default.WhatIfArguments, McpSchemas.WhatIfView, openWorld: online, WhatIfAsync),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
@@ -303,7 +309,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> ListTypesAsync(ListTypesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        long minBytes = arguments.MinBytes >= 0 ? arguments.MinBytes : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"minBytes must be 0 or more; it is {arguments.MinBytes}."));
+        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
         string query = string.Create(CultureInfo.InvariantCulture, $"list_types\n{arguments.Handle}\n{arguments.NameContains}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         // The engine lists the types up to the end of this page, and counts all that pass the filters.
@@ -405,6 +411,103 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 : [],
         };
         return Success(document, McpJsonContext.Default.RootPathView, redactor);
+    }
+
+    private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        bool roots = arguments.List == RetainedList.Roots;
+        string list = roots ? "roots" : "owners";
+        string query = string.Create(CultureInfo.InvariantCulture, $"get_retained\n{arguments.Handle}\n{list}\n{minBytes}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        // The engine lists up to the end of this page, and counts all that retain the minimum.
+        var request = new RetainedOptions { Top = (int)Math.Min((long)offset + maxItems, int.MaxValue), MinBytes = minBytes };
+        RetainedReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Retained, request, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        RetainedOwner[]? owners = roots ? null : report.Owners is { } listedOwners ? [.. listedOwners.Items.Skip(offset)] : null;
+        RetainedRoot[]? rootPage = roots && report.Roots is { } listedRoots ? [.. listedRoots.Items.Skip(offset)] : null;
+        int? total = roots ? report.Roots?.Total : report.Owners?.Total;
+        Page? position = total is { } count ? Paging.PageOf(count, offset, owners?.Length ?? rootPage?.Length ?? 0, query) : null;
+        List<NextCall> next = [];
+        if (position?.NextCursor is { } cursor)
+        {
+            next.Add(Next("get_retained", arguments.Handle, $"More {list} follow.", ("list", list), ("cursor", cursor), ("maxItems", maxItems), ("minBytes", minBytes)));
+        }
+
+        if (owners is [var largest, ..])
+        {
+            next.Add(Next("what_if", arguments.Handle, "Measure what the largest owner on this page would free, and who would keep the rest alive.", ("cuts", (string[])[$"owner:{largest.Signature}"]), ("minBytes", minBytes)));
+        }
+        else if (rootPage?.FirstOrDefault(r => r.Kind is RootKind.StaticField or RootKind.ThreadStatic or RootKind.Handle) is { } releasable)
+        {
+            // A program can let go of a field or a handle; a thread's stack or the finalization queue is not a fix.
+            next.Add(Next("what_if", arguments.Handle, "Measure what the largest static field or GC handle on this page would free, with every root of its name.", ("cuts", (string[])[$"root:{releasable.Name}"]), ("minBytes", minBytes)));
+        }
+        else if (position is { Total: 0 } && minBytes > 0)
+        {
+            next.Add(Next("get_retained", arguments.Handle, $"No {list[..^1]} retains the minimum; a smaller minimum lists more, and measures the heap again.", ("list", list), ("maxItems", maxItems), ("minBytes", minBytes / 16)));
+        }
+
+        var redactor = Redactor();
+        var document = new RetainedView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Heap = report.Heap,
+            SignatureVersion = roots ? null : report.Owners?.SignatureVersion,
+            Page = position,
+            Owners = owners,
+            Roots = rootPage,
+            Redactions = redactor.Redactions,
+            Next = next,
+        };
+        return Success(document, McpJsonContext.Default.RetainedView, redactor);
+    }
+
+    private async Task<ToolResult> WhatIfAsync(WhatIfArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        InRange(arguments.Cuts.Count, 1, Limits.MaxCuts, "the number of cuts");
+        foreach (string? text in arguments.Cuts)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                throw new ArgumentException("cuts holds an empty cut.");
+            }
+
+            if (!HeapCut.TryParse(text, out _, out string? error))
+            {
+                throw new ArgumentException(error);
+            }
+        }
+
+        var request = new WhatIfRequest { Cuts = arguments.Cuts, Top = maxItems, MinBytes = minBytes };
+        WhatIfReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.WhatIf, request, EngineJsonContext.Default.WhatIfRequest, AnalysisJsonContext.Default.WhatIfReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new WhatIfView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Cuts = report.Cuts,
+            Before = report.Before,
+            After = report.After,
+            Freed = report.Freed,
+            Owners = report.Owners,
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.WhatIfView, redactor);
     }
 
     // An address as reports write it, in lower case so that the cursor of a page does not depend on the case.
@@ -526,6 +629,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private static int InRange(int value, int min, int max, string name) =>
         value >= min && value <= max ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be from {min} to {max}; it is {value}."));
 
+    private static long NotNegative(long value, string name) =>
+        value >= 0 ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be 0 or more; it is {value}."));
+
     private static NextCall Next(string tool, string handle, string reason, params (string Name, object? Value)[] arguments)
     {
         var values = new JsonObject { ["handle"] = handle };
@@ -542,6 +648,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 case long number:
                     values[name] = number;
                     break;
+                case string[] texts:
+                    values[name] = new JsonArray([.. texts.Select(t => (JsonNode?)t)]);
+                    break;
+                case null:
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(arguments), value, $"A hint cannot carry the {value.GetType()} of {name}.");
             }
         }
 

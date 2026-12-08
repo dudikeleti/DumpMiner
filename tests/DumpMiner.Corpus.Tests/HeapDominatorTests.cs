@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
@@ -146,6 +147,34 @@ public sealed class HeapDominatorTests
                 _ => true,
             },
             $"{label.Problem} subject {subject.Kind} {subject.Id} is not on the largest owner's path {path}")));
+    }
+
+    /// <summary>
+    /// The engine measures a dump once and lists each page from that measurement: the listing must equal measuring
+    /// again with the page's options.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RetentionCases))]
+    public void Listing_a_measurement_with_other_options_equals_measuring_with_them(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        RetainedReport measured = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 1 << 10 }, TestContext.Current.CancellationToken);
+        Assert.True(measured.Owners!.Total > 3, $"{id} has {measured.Owners.Total} owners of 1 KiB or more.");
+        Assert.True(measured.Roots!.Total > 3, $"{id} has {measured.Roots.Total} roots of 1 KiB or more.");
+
+        foreach (RetainedOptions options in (RetainedOptions[])[new() { Top = 0, MinBytes = 1 << 10 }, new() { Top = 3, MinBytes = 1 << 10 }, new() { Top = 2, MinBytes = 64 << 10 }, new() { Top = 0, MinBytes = 1 << 20 }, new() { Top = 0, MinBytes = 1L << 40 }])
+        {
+            RetainedReport expected = RetainedAnalysis.Measure(session, options, TestContext.Current.CancellationToken);
+            Assert.Equal(WithoutTiming(expected), WithoutTiming(RetainedAnalysis.Narrow(measured, options)));
+        }
+
+        // A report that lists fewer items than the options ask for cannot be narrowed to them.
+        Assert.Throws<ArgumentException>(() => RetainedAnalysis.Narrow(measured, new RetainedOptions { Top = 0, MinBytes = 1 }));
+        Assert.Throws<ArgumentException>(() => RetainedAnalysis.Narrow(measured with { Thresholds = new RetainedThresholds(3, 1 << 10) }, new RetainedOptions { Top = 2, MinBytes = 1 << 10 }));
+
+        static string WithoutTiming(RetainedReport report) =>
+            JsonSerializer.Serialize(report with { Timing = new RetainedTiming(0, null, null) }, AnalysisJsonContext.Default.RetainedReport);
     }
 
     private static IEnumerable<LabelledFinding> Labels(CorpusCase corpusCase) =>

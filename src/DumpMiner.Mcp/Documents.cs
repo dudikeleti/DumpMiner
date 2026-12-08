@@ -299,6 +299,90 @@ public sealed record RootPathView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// The result of <c>get_retained</c>: the whole live heap and one page of either the owners or the roots that retain
+/// the most bytes, as <c>dumpminer retained</c> lists them.
+/// </summary>
+public sealed record RetainedView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The live heap; null when it was not measured.</summary>
+    public required RetainedHeap? Heap { get; init; }
+
+    /// <summary>How the owners' signatures were computed; null when the heap was not measured or roots were asked for.</summary>
+    public required string? SignatureVersion { get; init; }
+
+    /// <summary>Where this page is in the list that was asked for; null when the heap was not measured.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>
+    /// The owners on this page, largest first: a root and a chain of types by which it keeps objects alive. Owners nest,
+    /// so an owner's bytes include those of the owners below it. Null when roots were asked for or the heap was not
+    /// measured.
+    /// </summary>
+    public required IReadOnlyList<RetainedOwner>? Owners { get; init; }
+
+    /// <summary>The roots on this page, largest first; null when owners were asked for or the heap was not measured.</summary>
+    public required IReadOnlyList<RetainedRoot>? Roots { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// The result of <c>what_if</c>: what the garbage collector would free if some references were gone, and who would keep
+/// the rest alive, as <c>dumpminer whatif</c> measures it.
+/// </summary>
+public sealed record WhatIfView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The cuts, in the order given, with the number of references each matched.</summary>
+    public required IReadOnlyList<WhatIfCut> Cuts { get; init; }
+
+    /// <summary>The live heap as the dump has it; null when the heap was not measured.</summary>
+    public required HeapTotals? Before { get; init; }
+
+    /// <summary>The live heap without the cut references; null when the heap was not measured.</summary>
+    public required HeapTotals? After { get; init; }
+
+    /// <summary>The objects that only the cut references kept alive, with the types that free the most bytes; null when the heap was not measured.</summary>
+    public required FreedObjects? Freed { get; init; }
+
+    /// <summary>The owners of the live heap without the cut references, largest first; null when the heap was not measured.</summary>
+    public required RetainedOwners? Owners { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Where a page of results is in the whole list.</summary>
 public sealed record Page
 {

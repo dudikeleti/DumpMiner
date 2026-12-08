@@ -86,6 +86,13 @@ Frame.instructionPointer                 dump-name
 Frame.kind                               generated
 Frame.module                             dump-name
 Frame.name                               dump-name
+FreedObjects.bytes                       generated
+FreedObjects.objects                     generated
+FreedType.bytes                          generated
+FreedType.objects                        generated
+FreedType.type                           dump-name
+FreedTypes.total                         generated
+FreedTypes.truncated                     generated
 GcStateEvidence.heapCount                dump-name
 GcStateEvidence.isServerGC               dump-name
 GenerationSize.generation                generated
@@ -94,6 +101,8 @@ HeapObject.address                       dump-name
 HeapObject.generation                    generated
 HeapObject.size                          dump-name
 HeapObject.type                          dump-name
+HeapTotals.liveBytes                     generated
+HeapTotals.liveObjects                   generated
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -107,7 +116,7 @@ MessageArgument.text                     dump-name
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
-NextCall.arguments                       generated        # echoes the agent's own arguments, such as nameContains
+NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated
 NotCheckedProblem.problem                generated
@@ -129,6 +138,10 @@ ObjectView.schemaVersion                 generated
 ObjectView.status                        generated
 OpenedDump.handle                        generated
 OpenedDump.schemaVersion                 generated
+OwnerRoot.kind                           generated
+OwnerRoot.name                           dump-name
+OwnerStep.field                          dump-name
+OwnerStep.type                           dump-name
 Page.nextCursor                          generated
 Page.total                               generated
 Page.truncated                           generated
@@ -141,6 +154,26 @@ Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
 Redactions.paths                         generated
+RetainedHeap.liveBytes                   generated
+RetainedHeap.liveObjects                 generated
+RetainedHeap.rootCount                   generated
+RetainedHeap.sharedBytes                 generated
+RetainedOwner.objectCount                generated
+RetainedOwner.parent                     generated
+RetainedOwner.retainedBytes              generated
+RetainedOwner.shallowBytes               generated
+RetainedOwner.signature                  generated
+RetainedOwners.signatureVersion          generated
+RetainedOwners.total                     generated
+RetainedOwners.truncated                 generated
+RetainedRoot.kind                        generated
+RetainedRoot.name                        dump-name
+RetainedRoot.retainedBytes               generated
+RetainedView.handle                      generated
+RetainedView.reasonCode                  generated
+RetainedView.schemaVersion               generated
+RetainedView.signatureVersion            generated
+RetainedView.status                      generated
 RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
@@ -203,3 +236,9 @@ TypeList.status                          generated
 Verdict.findingIds                       generated
 Verdict.kind                             generated
 Verdict.text                             generated-text
+WhatIfCut.cut                            dump-name        # the cut as the agent gave it, which names roots, fields and owners of the dump
+WhatIfCut.matchedReferences              generated
+WhatIfView.handle                        generated
+WhatIfView.reasonCode                    generated
+WhatIfView.schemaVersion                 generated
+WhatIfView.status                        generated

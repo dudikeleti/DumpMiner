@@ -210,6 +210,62 @@ public sealed class McpCompatibilityTests
                     Next = [Next("find_roots", "More roots follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 1), ("maxSteps", 30))],
                 },
                 McpJsonContext.Default.RootPathView),
+            "mcp-retained-view" => Serialize(
+                new RetainedView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Heap = new RetainedHeap(LiveObjects: 1_200_000, LiveBytes: 96_000_000, RootCount: 3_150, SharedBytes: 2_400_000),
+                    SignatureVersion = "dumpminer-owner-1",
+                    Page = new Page { Total = 12, Truncated = true, NextCursor = "c2" },
+                    Owners =
+                    [
+                        new RetainedOwner(
+                            "05a8be1074ad9528",
+                            null,
+                            new OwnerRoot(RootKind.StaticField, "Shop.Cache.Entries"),
+                            [new OwnerStep("System.Collections.Generic.Dictionary<System.String, Shop.CacheEntry>", null)],
+                            RetainedBytes: 64_000_000,
+                            ShallowBytes: 4_200_000,
+                            ObjectCount: 52_000),
+                    ],
+                    Roots = null,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_retained", "More owners follow.", ("list", "owners"), ("cursor", "c2"), ("maxItems", 1), ("minBytes", 1_048_576)),
+                        Next("what_if", "Measure what the largest owner on this page would free, and who would keep the rest alive.", ("cuts", new JsonArray("owner:05a8be1074ad9528"))),
+                    ],
+                },
+                McpJsonContext.Default.RetainedView),
+            "mcp-whatif-view" => Serialize(
+                new WhatIfView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Cuts = [new WhatIfCut("owner:05a8be1074ad9528", 1)],
+                    Before = new HeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000),
+                    After = new HeapTotals(LiveObjects: 1_148_000, LiveBytes: 32_000_000),
+                    Freed = new FreedObjects(52_000, 64_000_000, new FreedTypes(3, true, [new FreedType("System.Byte[]", 1_998, 61_000_000), new FreedType("Shop.CacheEntry", 50_000, 2_400_000)])),
+                    Owners = new RetainedOwners("dumpminer-owner-1", 1, false,
+                    [
+                        new RetainedOwner(
+                            "1b7c0e5f2a9d4c61",
+                            null,
+                            new OwnerRoot(RootKind.Stack, null),
+                            [new OwnerStep("Shop.Worker", null)],
+                            RetainedBytes: 2_000_000,
+                            ShallowBytes: 2_000_000,
+                            ObjectCount: 900),
+                    ]),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.WhatIfView),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);

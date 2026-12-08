@@ -68,8 +68,16 @@ without claiming more than the evidence shows.
    object path. `live` false means no root reaches it: it is garbage, not what
    keeps memory in use, unless `unscannedThreadStacks` is more than 0 and one of
    those threads held it.
-9. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
-   for more items.
+9. To find out who holds the memory, call `get_retained(handle)`: the owners
+   that retain the most bytes, each a root and the chain of types below it.
+   Owners nest, so do not add up an owner and the owners below it. Before you
+   suggest a fix that removes a reference, call `what_if(handle, cuts)` with the
+   owner's `owner:<signature>`, a `root:<name>` or a `field:<Type>.<field>`
+   (a chain step's `field` with the `type` of the step before it): it measures
+   what the garbage collector would then free, and who would keep the rest
+   alive. Cite its numbers, not your own estimate.
+10. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+    for more items.
 
 ## Reading the result
 
