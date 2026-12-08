@@ -105,6 +105,16 @@ internal sealed class SpikeMetrics(string shell)
 
     public static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+    /// <summary>Writes an unhandled exception beside $DM_SPIKE_METRICS, since a windowed app has no console to show it.</summary>
+    public static void ReportCrashes() => AppDomain.CurrentDomain.UnhandledException += (_, crash) =>
+    {
+        var path = Environment.GetEnvironmentVariable("DM_SPIKE_METRICS");
+        if (!string.IsNullOrEmpty(path))
+        {
+            File.WriteAllText(path + ".crash", crash.ExceptionObject.ToString());
+        }
+    };
+
     /// <summary>How long the page stays idle after rendering, from $DM_SPIKE_SETTLE_MS.</summary>
     public static int SettleMilliseconds =>
         int.TryParse(Environment.GetEnvironmentVariable("DM_SPIKE_SETTLE_MS"), out var value) ? value : 0;

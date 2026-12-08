@@ -112,7 +112,9 @@ def wait_for_phase(path: str, phases: set[str], process: subprocess.Popen, deadl
                 raise RuntimeError(f"The page reported an error: {metrics.get('error')}")
             return metrics
         if process.poll() is not None:
-            raise RuntimeError(f"The shell exited with {process.returncode} before it reached {sorted(phases)}.")
+            crash = path + ".crash"
+            detail = open(crash, encoding="utf-8").read() if os.path.exists(crash) else "no crash report"
+            raise RuntimeError(f"The shell exited with {process.returncode} before it reached {sorted(phases)}: {detail}")
         if time.time() > deadline:
             raise TimeoutError(f"The shell did not reach {sorted(phases)} in time.")
         time.sleep(0.02)

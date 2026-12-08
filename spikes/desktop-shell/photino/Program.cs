@@ -16,6 +16,7 @@ internal static class Program
     {
         // Handles Velopack's install, update and uninstall hooks, then returns for a normal start.
         VelopackApp.Build().Run();
+        SpikeMetrics.ReportCrashes();
 
         var page = Path.Combine(AppContext.BaseDirectory, "web", "index.html");
         var window = new PhotinoWindow()
