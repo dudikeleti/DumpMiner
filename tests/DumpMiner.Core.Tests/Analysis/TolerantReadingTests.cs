@@ -14,7 +14,7 @@ public sealed class TolerantReadingTests
 {
     private const string Later = "added-in-a-later-version";
 
-    // Reviewed list (D-048): an enum is open when a later minor version may add values to it.
+    // Reviewed list: an enum is open when a later minor version may add values to it (docs/analysis-report.md#versioning).
     private static readonly string[] Open =
     [
         nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DumpOS),
