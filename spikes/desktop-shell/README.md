@@ -1,16 +1,20 @@
-# Desktop shell spike: Photino or Tauri
+# Desktop shell spike: Photino, Avalonia or Tauri
 
 The desktop app (ADR 0009) is a web interface in a native shell, with the engine
-in a child process. This spike builds the same minimal app in two shells and
+in a child process. This spike builds the same minimal app in three shells and
 measures them on Linux, Windows and macOS, so the choice rests on numbers:
 
 - [Photino.NET](https://github.com/tryphotino/photino.NET) 4.0.16: a .NET host
   over the system web view.
+- [Avalonia](https://avaloniaui.net) 12.2 with `Avalonia.Controls.WebView` 12.1: a
+  .NET host whose window hosts the system web view as a control.
 - [Tauri](https://tauri.app) 2.13: a Rust host over the system web view.
 
-Both use the system web view: WebView2 on Windows, WKWebView on macOS and
-WebKitGTK 4.1 on Linux. The page renders the same in both; what differs is the
-host process, the bridge between page and host, packaging, signing and updates.
+All three use the system web view: WebView2 on Windows and WKWebView on macOS. On
+Linux, Photino and Tauri use WebKitGTK 4.1; Avalonia uses WPE WebKit when it is
+installed and WebKitGTK otherwise, and renders the page offscreen into its own
+window. The page renders the same in each; what differs is the host process, the
+bridge between page and host, packaging, signing and updates.
 
 This is a measurement, not product code. It is not part of the solution and is
 not shipped.
@@ -25,16 +29,18 @@ not shipped.
 4. Sends the page 1 MiB and 10 MiB strings and records how long each takes.
 
 `web/bridge.js` gives the page one request/response interface over each shell's
-native channel: Tauri's `invoke`, and Photino's string messages with an id per
-request.
+native channel: Tauri's `invoke`, and the string messages of Photino and of
+Avalonia (`invokeCSharpAction` out, a script call back in) with an id per request.
+The two .NET shells share `host/SpikeHost.cs`, which serves the page's commands.
 
 ## Packaging
 
 The engine is `src/DumpMiner.Cli` published self-contained for the platform.
 
-- Photino: the shell is published self-contained too, and the engine's files go
-  in the same folder, so one .NET runtime serves both. Velopack (`vpk`) builds
-  the installer and the update package.
+- Photino and Avalonia: the shell is published self-contained too, and the
+  engine's files go in the same folder, so one .NET runtime serves both. Velopack
+  (`vpk`) builds the installer and the update package. The workflow sets
+  `AVALONIA_TELEMETRY_OPTOUT=1`: Avalonia otherwise sends build telemetry.
 - Tauri: the engine folder is a bundle resource. The Tauri bundler builds the
   installers (deb and AppImage, NSIS and MSI, app and dmg).
 
@@ -63,5 +69,5 @@ both shells with one.
 To run it locally, build both shells as the workflow does, then:
 
 ```sh
-python measure/measure.py --dump <dump> --shell photino=<photino exe> --shell tauri=<tauri exe> --output results.json
+python measure/measure.py --dump <dump> --shell photino=<photino exe> --shell avalonia=<avalonia exe> --shell tauri=<tauri exe> --output results.json
 ```

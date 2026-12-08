@@ -1,6 +1,6 @@
 name: Desktop shell spike
 
-# Builds the Photino and Tauri hosts of spikes/desktop-shell with the engine, packages each
+# Builds the Photino, Avalonia and Tauri hosts of spikes/desktop-shell with the engine, packages each
 # with its usual installer tool, and measures start-up time, idle memory and size on each OS.
 
 on:
@@ -32,6 +32,7 @@ env:
   TAURI_CLI: "@tauri-apps/cli@2.13.0"
   VPK_VERSION: 1.2.161
   SPIKE: spikes/desktop-shell
+  AVALONIA_TELEMETRY_OPTOUT: 1
 
 jobs:
   measure:
@@ -116,11 +117,12 @@ jobs:
         working-directory: ${{ env.SPIKE }}/tauri
         run: npx --yes "$TAURI_CLI" icon icon.svg --output icons
 
-      - name: Build the Photino shell
+      - name: Build the .NET shells
         run: |
-          dotnet publish "$SPIKE/photino" --configuration Release --runtime ${{ matrix.rid }} --self-contained --output "$OUT/photino"
-          # One .NET runtime serves both the shell and the engine: the engine's files go in the same folder.
-          $PY - "$OUT/engine" "$OUT/photino" <<'EOF'
+          for shell in photino avalonia; do
+            dotnet publish "$SPIKE/$shell" --configuration Release --runtime ${{ matrix.rid }} --self-contained --output "$OUT/$shell"
+            # One .NET runtime serves both the shell and the engine: the engine's files go in the same folder.
+            $PY - "$OUT/engine" "$OUT/$shell" <<'EOF'
           import filecmp, os, shutil, sys
           source, target = sys.argv[1:]
           for root, _, names in os.walk(source):
@@ -134,14 +136,17 @@ jobs:
                   os.makedirs(os.path.dirname(destination), exist_ok=True)
                   shutil.copy2(path, destination)
           EOF
+          done
 
-      - name: Package the Photino shell with Velopack
+      - name: Package the .NET shells with Velopack
         run: |
           icon=$([ "$RUNNER_OS" = Windows ] && echo icon.ico || ([ "$RUNNER_OS" = macOS ] && echo icon.icns || echo icon.png))
-          vpk pack --packId DumpMinerShellSpike --packVersion 0.1.0 --packTitle "DumpMiner Shell Spike" \
-            --packDir "$OUT/photino" --mainExe "dumpminer-shell${{ matrix.exe }}" \
-            --icon "$SPIKE/tauri/icons/$icon" --outputDir "$OUT/velopack"
-          ls -la "$OUT/velopack"
+          for shell in photino avalonia; do
+            vpk pack --packId "DumpMinerShellSpike-$shell" --packVersion 0.1.0 --packTitle "DumpMiner Shell Spike ($shell)" \
+              --packDir "$OUT/$shell" --mainExe "dumpminer-shell${{ matrix.exe }}" \
+              --icon "$SPIKE/tauri/icons/$icon" --outputDir "$OUT/velopack-$shell"
+            ls -la "$OUT/velopack-$shell"
+          done
 
       - name: Build the Tauri shell
         working-directory: ${{ env.SPIKE }}/tauri
@@ -157,21 +162,26 @@ jobs:
         run: |
           tauri="$SPIKE/tauri/target/release/dumpminer-shell${{ matrix.exe }}"
           photino="$OUT/photino/dumpminer-shell${{ matrix.exe }}"
+          avalonia="$OUT/avalonia/dumpminer-shell${{ matrix.exe }}"
           # Linux: a desktop session always has a D-Bus session bus; without one, Tauri waits about 30 s at start-up.
           launcher=$([ "$RUNNER_OS" = Linux ] && echo "xvfb-run -a dbus-run-session --" || echo "")
           $launcher $PY "$SPIKE/measure/measure.py" --runs 8 --dump "$OUT/corpus/deadlock.net11.0/dump.dmp" \
-            --shell "photino=$photino" --shell "tauri=$tauri" --output "$OUT/results/measurements.json"
+            --shell "photino=$photino" --shell "avalonia=$avalonia" --shell "tauri=$tauri" --output "$OUT/results/measurements.json"
 
       - name: Measure sizes
         run: |
           bundle="$SPIKE/tauri/target/release/bundle"
           case "$RUNNER_OS" in
-            Linux)   installers=("photino-appimage=$OUT/velopack/*.AppImage" "tauri-deb=$bundle/deb/*.deb" "tauri-appimage=$bundle/appimage/*.AppImage") ;;
-            Windows) installers=("photino-setup=$OUT/velopack/*-Setup.exe" "tauri-nsis=$bundle/nsis/*.exe" "tauri-msi=$bundle/msi/*.msi") ;;
-            macOS)   installers=("photino-pkg=$OUT/velopack/*.pkg" "tauri-app=$bundle/macos/*.app" "tauri-dmg=$bundle/dmg/*.dmg") ;;
+            Linux)   installers=("photino-appimage=$OUT/velopack-photino/*.AppImage" "avalonia-appimage=$OUT/velopack-avalonia/*.AppImage"
+                              "tauri-deb=$bundle/deb/*.deb" "tauri-appimage=$bundle/appimage/*.AppImage") ;;
+            Windows) installers=("photino-setup=$OUT/velopack-photino/*-Setup.exe" "avalonia-setup=$OUT/velopack-avalonia/*-Setup.exe"
+                              "tauri-nsis=$bundle/nsis/*.exe" "tauri-msi=$bundle/msi/*.msi") ;;
+            macOS)   installers=("photino-pkg=$OUT/velopack-photino/*.pkg" "avalonia-pkg=$OUT/velopack-avalonia/*.pkg"
+                              "tauri-app=$bundle/macos/*.app" "tauri-dmg=$bundle/dmg/*.dmg") ;;
           esac
           $PY "$SPIKE/measure/sizes.py" "$OUT/results/sizes.json" \
-            "engine=$OUT/engine" "photino-app=$OUT/photino" "photino-update=$OUT/velopack/*-full.nupkg" \
+            "engine=$OUT/engine" "photino-app=$OUT/photino" "photino-update=$OUT/velopack-photino/*-full.nupkg" \
+            "avalonia-app=$OUT/avalonia" "avalonia-update=$OUT/velopack-avalonia/*-full.nupkg" \
             "tauri-host=$SPIKE/tauri/target/release/dumpminer-shell${{ matrix.exe }}" "${installers[@]}"
 
       - name: Summarize

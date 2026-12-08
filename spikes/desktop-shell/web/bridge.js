@@ -3,30 +3,42 @@
 'use strict';
 
 window.shellBridge = (() => {
+  // Shells with one string channel in each direction: requests carry an id that pairs each reply with its request.
+  const channel = (name, send) => {
+    const pending = new Map();
+    let nextId = 1;
+    return {
+      name,
+      receive: reply => {
+        const request = pending.get(reply.id);
+        if (!request) return;
+        pending.delete(reply.id);
+        if (reply.error) request.reject(new Error(reply.error));
+        else request.resolve(reply.result);
+      },
+      call: (command, args = {}) => new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        send(JSON.stringify({ id, command, args }));
+      }),
+    };
+  };
+
   if (window.__TAURI__?.core?.invoke) {
     return { name: 'tauri', call: (command, args = {}) => window.__TAURI__.core.invoke(command, args) };
   }
 
+  if (typeof window.invokeCSharpAction === 'function') {
+    // Avalonia's NativeWebView: the host answers by running window.__shellReceive(reply) in the page.
+    const avalonia = channel('avalonia', text => window.invokeCSharpAction(text));
+    window.__shellReceive = avalonia.receive;
+    return avalonia;
+  }
+
   if (typeof window.external?.sendMessage === 'function') {
-    // Photino has one string channel in each direction; requests carry an id to pair replies.
-    const pending = new Map();
-    let nextId = 1;
-    window.external.receiveMessage(text => {
-      const reply = JSON.parse(text);
-      const request = pending.get(reply.id);
-      if (!request) return;
-      pending.delete(reply.id);
-      if (reply.error) request.reject(new Error(reply.error));
-      else request.resolve(reply.result);
-    });
-    return {
-      name: 'photino',
-      call: (command, args = {}) => new Promise((resolve, reject) => {
-        const id = nextId++;
-        pending.set(id, { resolve, reject });
-        window.external.sendMessage(JSON.stringify({ id, command, args }));
-      }),
-    };
+    const photino = channel('photino', text => window.external.sendMessage(text));
+    window.external.receiveMessage(text => photino.receive(JSON.parse(text)));
+    return photino;
   }
 
   // A plain browser: answers from fixed data, so the page can be tested without a shell.
