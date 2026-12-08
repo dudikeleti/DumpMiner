@@ -4,6 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>dumpminer-shell</AssemblyName>
     <RootNamespace>DumpMiner.ShellSpike</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>
