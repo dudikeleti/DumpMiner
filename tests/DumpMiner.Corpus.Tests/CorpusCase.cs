@@ -178,7 +178,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
     public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
     {
-        var target = DataTarget.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature });
+        var target = MachOThreadStates.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature });
         try
         {
             ClrInfo clr = Assert.Single(target.ClrVersions);

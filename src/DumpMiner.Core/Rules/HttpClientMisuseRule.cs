@@ -395,7 +395,7 @@ internal sealed class HttpClientMisuseRule : IRule
     }
 
     /// <summary>The object an async instance method runs for, from its state machine's <c>&lt;&gt;4__this</c>; null for a static method.</summary>
-    private static ClrObject? Instance(ClrObject box)
+    internal static ClrObject? Instance(ClrObject box)
     {
         if (box.Type?.GetFieldByName("StateMachine") is not { } field)
         {

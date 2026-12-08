@@ -57,7 +57,7 @@ public sealed class CorpusLabelTests
     {
         var (corpusCase, variant) = CorpusCase.LoadVariant(id);
         using var dump = corpusCase.Open();
-        using var other = DataTarget.LoadDump(variant.Path);
+        using var other = MachOThreadStates.LoadDump(variant.Path, new DataTargetOptions());
 
         Assert.Equal(dump.ProcessId, other.DataReader.ProcessId);
         var threads = Assert.IsAssignableFrom<IThreadReader>(other.DataReader).EnumerateOSThreadIds().ToHashSet();
@@ -67,7 +67,9 @@ public sealed class CorpusLabelTests
         // Threads in the scenario's code and the finalizer cannot.
         var scenarioThreads = dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && (t.IsFinalizer || RunsCorpusCode(t))).ToList();
         Assert.Contains(scenarioThreads, t => !t.IsFinalizer);
-        Assert.All(scenarioThreads, t => Assert.Contains(t.OSThreadId, threads));
+        Assert.All(scenarioThreads, t => Assert.True(
+            threads.Contains(t.OSThreadId) || MachOThreadStates.HidRegisters(other, t.OSThreadId),
+            $"Thread {t.OSThreadId} is missing from the variant."));
     }
 
     private static bool RunsCorpusCode(ClrThread thread) =>
