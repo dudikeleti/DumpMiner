@@ -3,6 +3,7 @@
 
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 
 namespace DumpMiner.Engine;
 
@@ -63,6 +64,14 @@ public static class EngineProtocol
     /// </summary>
     public const string WhatIf = "whatif";
 
+    /// <summary>
+    /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
+    /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
+    /// The first request walks the heap, and so does the first one with owners after one without; every other request
+    /// reuses that census until <see cref="Close"/>.
+    /// </summary>
+    public const string Census = "census";
+
     /// <summary>Closes the open dump, if any, so that the engine can open another: no parameters, an empty result.</summary>
     public const string Close = "close";
 
@@ -91,7 +100,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -192,6 +201,13 @@ public sealed record WhatIfRequest
     public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Census"/>.</summary>
+public sealed record CensusRequest
+{
+    /// <summary>Whether to measure owners too, which takes a second pass over the heap.</summary>
+    public bool Owners { get; init; } = true;
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
 public sealed record ObjectRequest
 {
@@ -243,7 +259,10 @@ public sealed record AnalyzeProgress
         Run is null ? null : new RuleCompleted(Run, Findings, Evidence) { Links = Links, Ms = Ms };
 }
 
-/// <summary>Serializes the engine protocol's own messages; results use <see cref="AnalysisJsonContext"/>.</summary>
+/// <summary>
+/// Serializes the engine protocol's own messages, and the <see cref="HeapCensus"/>, which passes only between processes
+/// of one build; other results use <see cref="AnalysisJsonContext"/>.
+/// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     RespectNullableAnnotations = true,
@@ -258,6 +277,8 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
+[JsonSerializable(typeof(CensusRequest))]
+[JsonSerializable(typeof(HeapCensus))]
 [JsonSerializable(typeof(AnalyzeProgress))]
 [JsonSerializable(typeof(ErrorDetail))]
 [JsonSerializable(typeof(Empty))]

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
@@ -41,6 +42,9 @@ public sealed class EngineServer : IDisposable
     private TypeCensus? _types;
     private RootIndex? _roots;
     private RetainedReport? _retained;
+
+    // The census, and whether owners were asked for when it was taken: they can be missing because they could not be measured.
+    private (HeapCensus Census, bool Owners)? _census;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
@@ -267,6 +271,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.WhatIf:
                     await WriteResultAsync(id, MeasureWhatIf(Read(parameters, EngineJsonContext.Default.WhatIfRequest), cancellationToken), AnalysisJsonContext.Default.WhatIfReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Census:
+                    await WriteResultAsync(id, TakeCensus(Read(parameters, EngineJsonContext.Default.CensusRequest), cancellationToken), EngineJsonContext.Default.HeapCensus).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Close:
                     Close();
                     await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
@@ -367,6 +374,7 @@ public sealed class EngineServer : IDisposable
         _threads = null;
         _types = null;
         _retained = null;
+        _census = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -469,6 +477,21 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, WhatIfAnalysis.CutHint));
         }
+    }
+
+    // Each diff that includes this dump compares the same census. One taken with owners serves a request without them,
+    // which leaves them out so that the diff does not compare them.
+    private HeapCensus TakeCensus(CensusRequest request, CancellationToken cancellationToken)
+    {
+        DumpSession session = SessionOrFail();
+        if (_census is not { } taken || (request.Owners && !taken.Owners))
+        {
+            _census = taken = (HeapCensus.Take(session, request.Owners, cancellationToken), request.Owners);
+        }
+
+        return request.Owners || taken.Census.Heap is not { Owners: not null } heap
+            ? taken.Census
+            : taken.Census with { Heap = heap with { Owners = null } };
     }
 
     // A heap too large to index in memory, or a temporary folder too small for its graph. ClrMD failing on a damaged

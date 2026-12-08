@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 
@@ -57,6 +58,7 @@ public sealed class EngineTests
         ThreadReport firstThreads = await Threads(engine);
         TypeReport firstTypes = await Types(engine, new TypeOptions());
         RetainedReport firstRetained = await Retained(engine, new RetainedOptions { Top = 1 });
+        HeapCensus firstCensus = await Census(engine, owners: false);
 
         var refused = await Assert.ThrowsAsync<EngineException>(() => Open(engine, dumps[1]));
         await Close(engine);
@@ -65,6 +67,7 @@ public sealed class EngineTests
         ThreadReport secondThreads = await Threads(engine);
         TypeReport secondTypes = await Types(engine, new TypeOptions());
         RetainedReport secondRetained = await Retained(engine, new RetainedOptions { Top = 1 });
+        HeapCensus secondCensus = await Census(engine, owners: false);
 
         Assert.Equal(ErrorCode.InvalidArguments, refused.Error.Code);
         Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
@@ -72,6 +75,7 @@ public sealed class EngineTests
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstThreads.Dump.Path, secondThreads.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstTypes.Dump.Path, secondTypes.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstRetained.Dump.Path, secondRetained.Dump.Path));
+        Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstCensus.Dump.Path, secondCensus.Dump.Path));
     }
 
     [Fact]
@@ -180,6 +184,39 @@ public sealed class EngineTests
             expected.Select(r => JsonSerializer.Serialize(r with { Tool = actual[0].Tool, Dump = actual[0].Dump }, AnalysisJsonContext.Default.RootPathReport)),
             actual.Select(r => JsonSerializer.Serialize(r, AnalysisJsonContext.Default.RootPathReport)));
         Assert.Equal((ErrorCode.UnknownObject, ErrorCode.InvalidArguments), (inside.Error.Code, negative.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_census_counts_what_the_library_counts_and_serves_every_later_request()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var before = await Assert.ThrowsAsync<EngineException>(() => Census(engine, owners: true));
+        await Open(engine, dump);
+        HeapCensus expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = HeapCensus.Take(session, owners: true, Cancellation);
+        }
+
+        // A census without owners cannot serve a request with them, which counts again; every request after it reuses
+        // that census, and one without owners leaves them out.
+        HeapCensus typesOnly = await Census(engine, owners: false);
+        HeapCensus withOwners = await Census(engine, owners: true);
+        HeapCensus typesAgain = await Census(engine, owners: false);
+        HeapCensus ownersAgain = await Census(engine, owners: true);
+
+        Assert.Equal(ErrorCode.InvalidArguments, before.Error.Code);
+        Assert.NotNull(expected.Heap?.Owners);
+        Assert.Equal(Wire(expected with { Dump = withOwners.Dump, ElapsedMs = withOwners.ElapsedMs }), Wire(withOwners));
+        Assert.Equal(Wire(expected with { Dump = typesOnly.Dump, ElapsedMs = typesOnly.ElapsedMs, Heap = expected.Heap with { Owners = null } }), Wire(typesOnly));
+        Assert.Equal(Wire(withOwners with { Heap = withOwners.Heap! with { Owners = null } }), Wire(typesAgain));
+        Assert.Equal(Wire(withOwners), Wire(ownersAgain));
+
+        // Reused, not counted again: the time is that of the first count.
+        Assert.Equal((withOwners.ElapsedMs, withOwners.ElapsedMs), (typesAgain.ElapsedMs, ownersAgain.ElapsedMs));
+
+        static string Wire(HeapCensus census) => JsonSerializer.Serialize(census, EngineJsonContext.Default.HeapCensus);
     }
 
     [Fact]
@@ -333,6 +370,9 @@ public sealed class EngineTests
 
     private static Task<RetainedReport> Retained(EngineClient engine, RetainedOptions options) =>
         engine.RequestAsync(EngineProtocol.Retained, options, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, Cancellation);
+
+    private static Task<HeapCensus> Census(EngineClient engine, bool owners) =>
+        engine.RequestAsync(EngineProtocol.Census, new CensusRequest { Owners = owners }, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, Cancellation);
 
     private static Task<WhatIfReport> WhatIf(EngineClient engine, WhatIfRequest request) =>
         engine.RequestAsync(EngineProtocol.WhatIf, request, EngineJsonContext.Default.WhatIfRequest, AnalysisJsonContext.Default.WhatIfReport, null, Cancellation);

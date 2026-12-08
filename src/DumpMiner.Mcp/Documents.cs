@@ -3,6 +3,7 @@
 
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 
@@ -341,6 +342,83 @@ public sealed record RetainedView
 
     /// <summary>Calls that usually come next.</summary>
     public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// The result of <c>diff_dumps</c>: how the live objects of dumps of one process changed from each dump to the next, and
+/// what keeps the growth alive, as <c>dumpminer diff</c> compares them, with one page of the types or the owners.
+/// </summary>
+public sealed record DiffView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Complete, or partial when a dump could not be compared: its <c>reasonCode</c> says why.</summary>
+    public required DiffStatus Status { get; init; }
+
+    /// <summary>Whether something grows, in one sentence that names the growth and what keeps it alive.</summary>
+    public required DiffVerdict Verdict { get; init; }
+
+    /// <summary>Whether every dump is of the same process; null when a dump does not record its process ID.</summary>
+    public required bool? SameProcess { get; init; }
+
+    /// <summary>What counts as growth.</summary>
+    public required DiffThresholds Thresholds { get; init; }
+
+    /// <summary>The dumps, in the order they were given.</summary>
+    public required IReadOnlyList<DiffDumpView> Dumps { get; init; }
+
+    /// <summary>How the owners' signatures were computed; null when owners were not compared or types were asked for.</summary>
+    public required string? SignatureVersion { get; init; }
+
+    /// <summary>Where this page is in the list that was asked for; null when owners were asked for and not compared.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>
+    /// The types on this page whose live objects changed, growing ones first, then by the size of the change, each with
+    /// its count and bytes in every dump. Null when owners were asked for.
+    /// </summary>
+    public required IReadOnlyList<TypeChange>? Types { get; init; }
+
+    /// <summary>
+    /// The owners on this page whose objects changed, growing ones first. Owners nest, so an owner's bytes include those
+    /// of the owners below it. Null when types were asked for or owners were not compared.
+    /// </summary>
+    public required IReadOnlyList<OwnerChange>? Owners { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>One dump of a <c>diff_dumps</c> result.</summary>
+public sealed record DiffDumpView
+{
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The ID of the dumped process; null when the dump does not record it.</summary>
+    public required int? ProcessId { get; init; }
+
+    /// <summary>Whether its live objects were counted and compared.</summary>
+    public required bool Compared { get; init; }
+
+    /// <summary>Number of live objects; null when the dump was not compared.</summary>
+    public required long? LiveObjects { get; init; }
+
+    /// <summary>Bytes of the live objects; null when the dump was not compared.</summary>
+    public required long? LiveBytes { get; init; }
+
+    /// <summary>Threads whose stacks are not in the dump, so objects only they hold were not counted; null when not compared.</summary>
+    public required int? UnscannedStacks { get; init; }
+
+    /// <summary>Why the dump was not compared, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required NotComparedReason? ReasonCode { get; init; }
+
+    /// <summary>Why it was not compared, or what its count misses, as sentences; null when there is nothing to say.</summary>
+    public required string? Note { get; init; }
 }
 
 /// <summary>

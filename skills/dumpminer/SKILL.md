@@ -76,7 +76,13 @@ without claiming more than the evidence shows.
    (a chain step's `field` with the `type` of the step before it): it measures
    what the garbage collector would then free, and who would keep the rest
    alive. Cite its numbers, not your own estimate.
-10. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+10. When the user has several dumps of one process taken over time, open each and
+    call `diff_dumps(handles)` in the order they were written: a type or owner
+    that grew in every interval is growth, one dump alone cannot show it. The
+    server keeps only a few dumps open (4 unless started with
+    `--max-open-dumps`): opening more closes the earliest. Then call `what_if`
+    on the last dump with the growing owner's `owner:<signature>`.
+11. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
     for more items.
 
 ## Reading the result

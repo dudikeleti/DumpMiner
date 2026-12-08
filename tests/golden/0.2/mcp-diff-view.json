@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "0.2",
+  "status": "complete",
+  "verdict": {
+    "kind": "growth",
+    "text": "1 type grew over the 3 dumps compared; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field Shop.Cache.Entries > System.Collections.Generic.List<Shop.CacheEntry>, by 3.8 MiB and 2,000 objects."
+  },
+  "sameProcess": true,
+  "thresholds": {
+    "minBytes": 1048576,
+    "minCount": 1000
+  },
+  "dumps": [
+    {
+      "handle": "abcd-1",
+      "processId": 4242,
+      "compared": true,
+      "liveObjects": 1100000,
+      "liveBytes": 90000000,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    },
+    {
+      "handle": "abcd-2",
+      "processId": 4242,
+      "compared": true,
+      "liveObjects": 1150000,
+      "liveBytes": 93000000,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    },
+    {
+      "handle": "abcd-3",
+      "processId": 4242,
+      "compared": true,
+      "liveObjects": 1200000,
+      "liveBytes": 96000000,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    }
+  ],
+  "signatureVersion": "dumpminer-owner-1",
+  "page": {
+    "total": 1,
+    "truncated": false,
+    "nextCursor": null
+  },
+  "types": null,
+  "owners": [
+    {
+      "signature": "05a8be1074ad9528",
+      "parent": null,
+      "root": {
+        "kind": "static-field",
+        "name": "Shop.Cache.Entries"
+      },
+      "steps": [
+        {
+          "type": "System.Collections.Generic.List<Shop.CacheEntry>",
+          "field": null
+        }
+      ],
+      "counts": [
+        1000,
+        2000,
+        3000
+      ],
+      "bytes": [
+        2000000,
+        4000000,
+        6000000
+      ],
+      "countDelta": 2000,
+      "bytesDelta": 4000000,
+      "bytesTrend": "grew",
+      "countTrend": "grew",
+      "growing": true
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "what_if",
+      "arguments": {
+        "handle": "abcd-3",
+        "cuts": [
+          "owner:05a8be1074ad9528"
+        ]
+      },
+      "reason": "Measure what letting go of the first growing owner on this page would free in the last dump."
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Encodings.Web;
@@ -10,6 +11,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Engine;
 using DumpMiner.Modules;
 
@@ -74,6 +76,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("what_if", "Measure what removing references would free",
                 "Measure an open dump's heap as if some references were gone: owner:<signature> (an owner from get_retained), root:<name> (every root of that name) or field:<Type>.<field> (that field of every object of the type; from an owner's chain, a step's field with the type of the step before it). It returns the live heap before and after, the objects and bytes the garbage collector would then free, with the types that free the most, and the owners that would keep the rest alive. Use it to check that a fix would free the memory a finding blames before suggesting the fix. A cut that matches no reference is an error. Each call walks the whole heap.",
                 McpArgumentsContext.Default.WhatIfArguments, McpSchemas.WhatIfView, openWorld: online, WhatIfAsync),
+            Define("diff_dumps", "Compare dumps to find what grew",
+                $"Compare 2 to {Limits.MaxDiffDumps} open dumps of one process, in the order they were written, to find memory that grows: the types whose live objects grew in every interval by the thresholds, and the owners, roots and chains of types, that keep the growth alive. It returns a verdict, each dump's live heap, and one page of the types, or with list=owners the owners, whose objects changed, growing ones first, with their counts and bytes in every dump. A growing owner's signature names it in each dump: what_if on the last dump with owner:<signature> measures what letting go of it would free. A dump that holds no whole heap, such as a minidump, is not compared and the result says why. The first call on each dump walks its heap, and with owners measures who keeps what alive, which takes a while on a large dump; later calls reuse it. This server keeps at most {settings.MaxOpenDumps} dumps open, so a call compares at most that many; opening another closes the one used least recently. Paged.",
+                McpArgumentsContext.Default.DiffDumpsArguments, McpSchemas.DiffView, openWorld: online, DiffDumpsAsync),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
@@ -510,6 +515,112 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.WhatIfView, redactor);
     }
 
+    private async Task<ToolResult> DiffDumpsAsync(DiffDumpsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        InRange(arguments.Handles.Count, 2, Limits.MaxDiffDumps, "the number of handles");
+        if (arguments.Handles.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("handles holds an empty handle.");
+        }
+
+        // More dumps than the server keeps open cannot all be open: opening the last closed the first.
+        if (arguments.Handles.Distinct(StringComparer.Ordinal).Count() is var distinct && distinct > _settings.MaxOpenDumps)
+        {
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"handles names {distinct} dumps, but this server keeps at most {_settings.MaxOpenDumps} open; ask the user to start it with a larger --max-open-dumps."));
+        }
+
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
+        long minCount = NotNegative(arguments.MinCount, "minCount");
+        bool listOwners = arguments.List == DiffList.Owners;
+        if (listOwners && !arguments.Owners)
+        {
+            throw new ArgumentException("list owners needs owners true: owners that are not measured cannot be listed.");
+        }
+
+        string list = listOwners ? "owners" : "types";
+        string query = string.Create(CultureInfo.InvariantCulture, $"diff_dumps\n{string.Join('\n', arguments.Handles)}\n{list}\n{arguments.Owners}\n{minBytes}\n{minCount}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+
+        // Each dump's engine takes its census, at once: they are separate processes. The diff of the censuses is cheap,
+        // so every page compares them again, in full.
+        long start = Stopwatch.GetTimestamp();
+        var request = new CensusRequest { Owners = arguments.Owners };
+        HeapCensus[] censuses = await Task.WhenAll(arguments.Handles.Select(handle => _dumps.UseAsync(
+            handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Census, request, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, budget.Token),
+            cancellationToken))).ConfigureAwait(false);
+        DiffReport report;
+        try
+        {
+            report = DumpDiff.Compare(censuses, new DiffOptions { MinBytes = minBytes, MinCount = minCount, Top = 0, Owners = arguments.Owners }, start);
+        }
+        catch (ArgumentException ex) when (ex.ParamName == "censuses")
+        {
+            // The censuses come from one build, so only a dump can make them unfit: owners that do not form a tree.
+            throw new EngineException(new ErrorDetail
+            {
+                Code = ErrorCode.DumpUnreadable,
+                Message = "The dumps cannot be compared: the owners measured in one of them do not form a tree.",
+                Hint = "A dump is probably damaged. Call diff_dumps with owners false to compare the types alone.",
+            });
+        }
+
+        TypeChange[]? types = listOwners ? null : [.. report.Types.Items.Skip(offset).Take(maxItems)];
+        OwnerChange[]? owners = listOwners && report.Owners is { } changes ? [.. changes.Items.Skip(offset).Take(maxItems)] : null;
+        int? total = listOwners ? report.Owners?.Total : report.Types.Total;
+        Page? position = total is { } count ? Paging.PageOf(count, offset, types?.Length ?? owners?.Length ?? 0, query) : null;
+
+        List<NextCall> next = [];
+        (string Name, object? Value)[] same = [("handles", (string[])[.. arguments.Handles]), ("owners", arguments.Owners), ("minBytes", minBytes), ("minCount", minCount), ("maxItems", maxItems)];
+        if (position?.NextCursor is { } cursor)
+        {
+            next.Add(Next("diff_dumps", null, $"More {list} follow.", [("list", list), ("cursor", cursor), .. same]));
+        }
+
+        if (!listOwners && report.Owners?.Items is [{ Growing: true }, ..])
+        {
+            next.Add(Next("diff_dumps", null, "List the owners that keep the growing objects alive.", [("list", "owners"), .. same]));
+        }
+        else if (owners?.FirstOrDefault(o => o.Growing) is { } growing)
+        {
+            // A growing owner gained in every interval, so the last dump compared holds it.
+            int last = Array.FindLastIndex(censuses, c => c.Heap is not null);
+            next.Add(Next("what_if", arguments.Handles[last], "Measure what letting go of the first growing owner on this page would free in the last dump.", ("cuts", (string[])[$"owner:{growing.Signature}"])));
+        }
+
+        var redactor = Redactor();
+        var document = new DiffView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Status = report.Status,
+            Verdict = report.Verdict,
+            SameProcess = report.SameProcess,
+            Thresholds = report.Thresholds,
+            Dumps =
+            [
+                .. report.Dumps.Select((dump, i) => new DiffDumpView
+                {
+                    Handle = arguments.Handles[i],
+                    ProcessId = dump.ProcessId,
+                    Compared = dump.Compared,
+                    LiveObjects = dump.LiveObjects,
+                    LiveBytes = dump.LiveBytes,
+                    UnscannedStacks = dump.UnscannedStacks,
+                    ReasonCode = dump.ReasonCode,
+                    Note = redactor.DiffNote(dump.ReasonCode, dump.Note),
+                }),
+            ],
+            SignatureVersion = listOwners ? report.Owners?.SignatureVersion : null,
+            Page = position,
+            Types = types,
+            Owners = owners,
+            Redactions = redactor.Redactions,
+            Next = next,
+        };
+        return Success(document, McpJsonContext.Default.DiffView, redactor);
+    }
+
     // An address as reports write it, in lower case so that the cursor of a page does not depend on the case.
     private static string AddressOf(string address) =>
         ObjectReport.TryParseAddress(address, out _)
@@ -632,9 +743,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private static long NotNegative(long value, string name) =>
         value >= 0 ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be 0 or more; it is {value}."));
 
-    private static NextCall Next(string tool, string handle, string reason, params (string Name, object? Value)[] arguments)
+    // A null handle leaves it out, for a tool that takes several.
+    private static NextCall Next(string tool, string? handle, string reason, params (string Name, object? Value)[] arguments)
     {
-        var values = new JsonObject { ["handle"] = handle };
+        var values = handle is null ? new JsonObject() : new JsonObject { ["handle"] = handle };
         foreach ((string name, object? value) in arguments)
         {
             switch (value)
@@ -644,6 +756,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     break;
                 case int number:
                     values[name] = number;
+                    break;
+                case bool flag:
+                    values[name] = flag;
                     break;
                 case long number:
                     values[name] = number;

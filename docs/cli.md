@@ -409,7 +409,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`,
 `mcp-type-list`, `mcp-object-view`, `mcp-root-path-view`, `mcp-retained-view`,
-`mcp-whatif-view`.
+`mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 
