@@ -1,0 +1,287 @@
+import {
+    Methods,
+    PROTOCOL_VERSION,
+    type AnalysisProgress,
+    type AnalysisReport,
+    type AnalyzeParams,
+    type ErrorDetail,
+    type HostInfo,
+    type OpenResult,
+    type RuleCatalog,
+} from './protocol';
+import type { Transport } from './transport';
+
+/** A request the host answered with an error. */
+export class HostError extends Error {
+    constructor(
+        readonly method: string,
+        readonly code: number,
+        message: string,
+        readonly detail: ErrorDetail | null,
+    ) {
+        super(message);
+        this.name = 'HostError';
+    }
+
+    /** The command-line tool's error code, such as `dump-not-found`; null for a protocol error. */
+    get errorCode(): string | null {
+        return this.detail?.code ?? null;
+    }
+}
+
+/** The host is gone, or is of a version this page cannot speak to. */
+export class HostUnavailableError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'HostUnavailableError';
+    }
+}
+
+interface Pending {
+    method: string;
+    resolve: (result: unknown) => void;
+    reject: (error: Error) => void;
+}
+
+type Listener = (params: unknown) => void;
+
+/**
+ * Speaks the host protocol over a transport: matches answers to requests by id, passes notifications to listeners,
+ * and turns an aborted signal into `$/cancelRequest`. A cancelled request still gets its answer, such as the partial
+ * report of a cancelled analysis.
+ */
+export class HostClient {
+    readonly #transport: Transport;
+    readonly #pending = new Map<number, Pending>();
+    readonly #listeners = new Map<string, Set<Listener>>();
+    #nextId = 1;
+    #sending: Promise<unknown> = Promise.resolve();
+    #closed: HostUnavailableError | null = null;
+    readonly #closeListeners = new Set<(error: HostUnavailableError) => void>();
+    #info: HostInfo | null = null;
+
+    private constructor(transport: Transport) {
+        this.#transport = transport;
+    }
+
+    /** Starts a host and checks that it speaks this page's protocol version. */
+    static async connect(transport: Transport): Promise<HostClient> {
+        const client = new HostClient(transport);
+        await transport.start(
+            (line) => {
+                client.#receive(line);
+            },
+            (reason) => {
+                client.#close(reason);
+            },
+        );
+        try {
+            const info = await client.#request<HostInfo>(Methods.initialize).result;
+            if (info.protocolVersion !== PROTOCOL_VERSION) {
+                throw new HostUnavailableError(
+                    `The DumpMiner host speaks protocol ${info.protocolVersion}, and this window needs ${PROTOCOL_VERSION}. Reinstall DumpMiner.`,
+                );
+            }
+
+            client.#info = info;
+            return client;
+        } catch (error) {
+            // A host this page cannot use must not keep running.
+            await client.stop();
+            throw error;
+        }
+    }
+
+    /** Stops the host; requests still waiting fail. */
+    async stop(): Promise<void> {
+        this.#close('The DumpMiner host was stopped.');
+        await this.#transport.stop().catch(() => undefined);
+    }
+
+    /** Calls listener once, when the host is gone; returns how to stop listening. */
+    onClose(listener: (error: HostUnavailableError) => void): () => void {
+        if (this.#closed !== null) {
+            listener(this.#closed);
+            return () => undefined;
+        }
+
+        this.#closeListeners.add(listener);
+        return () => {
+            this.#closeListeners.delete(listener);
+        };
+    }
+
+    /** What the host is. */
+    get info(): HostInfo {
+        if (this.#info === null) {
+            throw new HostUnavailableError('The host is not initialized.');
+        }
+
+        return this.#info;
+    }
+
+    /** Why the host is gone; null while it runs. */
+    get closed(): HostUnavailableError | null {
+        return this.#closed;
+    }
+
+    rules(): Promise<RuleCatalog> {
+        return this.#request<RuleCatalog>(Methods.rules).result;
+    }
+
+    open(path: string, signal?: AbortSignal): Promise<OpenResult> {
+        return this.#request<OpenResult>(Methods.open, { path }, signal).result;
+    }
+
+    /** Analyses an open dump; onProgress gets each rule and stage of this analysis as it completes. */
+    async analyze(params: AnalyzeParams, onProgress: (progress: AnalysisProgress) => void, signal?: AbortSignal): Promise<AnalysisReport> {
+        const request = this.#request<AnalysisReport>(Methods.analyze, params, signal, (id) =>
+            this.on(Methods.analyzeProgress, (value) => {
+                const progress = value as AnalysisProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress);
+                }
+            }),
+        );
+        try {
+            return await request.result;
+        } finally {
+            request.dispose();
+        }
+    }
+
+    async close(handle: string): Promise<void> {
+        await this.#request<object>(Methods.close, { handle }).result;
+    }
+
+    /** Listens to a notification; returns how to stop. */
+    on(method: string, listener: Listener): () => void {
+        let listeners = this.#listeners.get(method);
+        if (listeners === undefined) {
+            listeners = new Set();
+            this.#listeners.set(method, listeners);
+        }
+
+        listeners.add(listener);
+        return () => {
+            listeners.delete(listener);
+        };
+    }
+
+    #request<T>(
+        method: string,
+        params?: object,
+        signal?: AbortSignal,
+        // Registered before the request is sent, so no notification of the request can arrive before it.
+        before?: (id: number) => () => void,
+    ): { result: Promise<T>; dispose: () => void } {
+        const id = this.#nextId++;
+        const dispose = before?.(id) ?? (() => undefined);
+        const result = new Promise<T>((resolve, reject) => {
+            if (this.#closed !== null) {
+                reject(this.#closed);
+                return;
+            }
+
+            // The cancel listener goes when the answer comes, so a signal that aborts later sends nothing.
+            let forget: () => void = () => undefined;
+            this.#pending.set(id, {
+                method,
+                resolve: (value) => {
+                    forget();
+                    resolve(value as T);
+                },
+                reject: (error) => {
+                    forget();
+                    reject(error);
+                },
+            });
+            const message: Record<string, unknown> = { jsonrpc: '2.0', id, method };
+            if (params !== undefined) {
+                message.params = params;
+            }
+
+            this.#send(JSON.stringify(message)).catch((error: unknown) => {
+                const pending = this.#pending.get(id);
+                this.#pending.delete(id);
+                pending?.reject(new HostUnavailableError(`Could not send ${method} to the DumpMiner host: ${String(error)}`));
+            });
+            if (signal !== undefined) {
+                // A cancel that cannot be sent finds the host gone, which fails the request anyway.
+                const cancel = () => void this.#send(JSON.stringify({ jsonrpc: '2.0', method: Methods.cancelRequest, params: { id } })).catch(() => undefined);
+                if (signal.aborted) {
+                    cancel();
+                } else {
+                    signal.addEventListener('abort', cancel, { once: true });
+                    forget = () => {
+                        signal.removeEventListener('abort', cancel);
+                    };
+                }
+            }
+        });
+        return { result, dispose };
+    }
+
+    // Lines go out one at a time, so a cancel never overtakes the request it cancels.
+    #send(line: string): Promise<void> {
+        const sent = this.#sending.then(() => this.#transport.send(line));
+        this.#sending = sent.catch(() => undefined);
+        return sent;
+    }
+
+    #receive(line: string): void {
+        let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code: number; message: string; data?: ErrorDetail } };
+        try {
+            message = JSON.parse(line) as typeof message;
+        } catch {
+            console.error('The DumpMiner host wrote a line that is not JSON:', line);
+            return;
+        }
+
+        if (typeof message.method === 'string') {
+            for (const listener of this.#listeners.get(message.method) ?? []) {
+                listener(message.params);
+            }
+
+            return;
+        }
+
+        if (typeof message.id !== 'number') {
+            // An answer to a line the host could not read; every line this page sends has a numeric id.
+            console.error('The DumpMiner host answered a message it could not read:', line);
+            return;
+        }
+
+        const pending = this.#pending.get(message.id);
+        if (pending === undefined) {
+            return;
+        }
+
+        this.#pending.delete(message.id);
+        if (message.error !== undefined) {
+            pending.reject(new HostError(pending.method, message.error.code, message.error.message, message.error.data ?? null));
+        } else {
+            pending.resolve(message.result);
+        }
+    }
+
+    #close(reason: string): void {
+        if (this.#closed !== null) {
+            return;
+        }
+
+        const closed = new HostUnavailableError(reason);
+        this.#closed = closed;
+        const pending = [...this.#pending.values()];
+        this.#pending.clear();
+        for (const request of pending) {
+            request.reject(closed);
+        }
+
+        for (const listener of this.#closeListeners) {
+            listener(closed);
+        }
+
+        this.#closeListeners.clear();
+    }
+}

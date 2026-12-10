@@ -1,0 +1,123 @@
+import { HostError, type HostClient } from '../host/client';
+import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
+
+/** `stopped`: the user stopped before the analysis started, so there is no report. */
+export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
+
+/** What the page shows of one dump's analysis; a new object on every change. */
+export interface AnalysisState {
+    readonly path: string;
+    readonly phase: Phase;
+    readonly info: DumpInfo | null;
+    /** The rules that completed so far, by rule ID. */
+    readonly runs: ReadonlyMap<string, RuleRun>;
+    readonly findings: readonly Finding[];
+    /** The verdict at the end of the last stage that completed, before the report arrives. */
+    readonly firstVerdict: Verdict | null;
+    readonly report: AnalysisReport | null;
+    readonly error: { readonly message: string; readonly hint: string | null } | null;
+    readonly stopping: boolean;
+}
+
+/**
+ * Opens a dump and analyses it, outside React's render cycle: the screen subscribes to its state. Started by the
+ * user's action, so it runs once however often React renders.
+ */
+export class AnalysisSession {
+    static #count = 0;
+
+    /** Tells sessions apart, also two of the same dump. */
+    readonly id = ++AnalysisSession.#count;
+    readonly #client: HostClient;
+    readonly #listeners = new Set<() => void>();
+    readonly #stop = new AbortController();
+    #state: AnalysisState;
+    readonly #opened: Promise<string | null>;
+
+    private constructor(client: HostClient, path: string) {
+        this.#client = client;
+        this.#state = { path, phase: 'opening', info: null, runs: new Map(), findings: [], firstVerdict: null, report: null, error: null, stopping: false };
+        this.#opened = this.#run();
+    }
+
+    static start(client: HostClient, path: string): AnalysisSession {
+        return new AnalysisSession(client, path);
+    }
+
+    get state(): AnalysisState {
+        return this.#state;
+    }
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.#listeners.add(listener);
+        return () => {
+            this.#listeners.delete(listener);
+        };
+    };
+
+    readonly getSnapshot = (): AnalysisState => this.#state;
+
+    /** Stops the analysis; the report still comes, with the rules that finished. */
+    stop(): void {
+        if (!this.#stop.signal.aborted && (this.#state.phase === 'opening' || this.#state.phase === 'analyzing')) {
+            this.#update({ stopping: true });
+            this.#stop.abort();
+        }
+    }
+
+    /** Stops what runs and closes the dump, ending its engine. */
+    async close(): Promise<void> {
+        this.stop();
+        const handle = await this.#opened;
+        if (handle !== null && this.#client.closed === null) {
+            // The host may be gone already; then the dump is closed with it.
+            await this.#client.close(handle).catch(() => undefined);
+        }
+    }
+
+    // Returns the handle of the dump once it is open, or null when it is not.
+    async #run(): Promise<string | null> {
+        let handle: string | null = null;
+        try {
+            // Opening is not cancelled: the host finishes an open that others may share, so a stop waits for it.
+            const opened = await this.#client.open(this.#state.path);
+            handle = opened.handle;
+            if (this.#stop.signal.aborted) {
+                this.#update({ phase: 'stopped', info: opened.info, stopping: false });
+                return handle;
+            }
+
+            this.#update({ phase: 'analyzing', info: opened.info });
+            const done = this.#client.analyze({ handle }, (progress) => this.#progress(progress), this.#stop.signal);
+            this.#update({ phase: 'done', report: await done, stopping: false });
+        } catch (error) {
+            this.#update({
+                phase: 'failed',
+                stopping: false,
+                error:
+                    error instanceof HostError
+                        ? { message: error.message, hint: error.detail?.hint ?? null }
+                        : { message: error instanceof Error ? error.message : String(error), hint: null },
+            });
+        }
+
+        return handle;
+    }
+
+    #progress(progress: AnalysisProgress): void {
+        if (progress.run !== null) {
+            const runs = new Map(this.#state.runs);
+            runs.set(progress.run.ruleId, progress.run);
+            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });
+        } else if (progress.verdict !== null) {
+            this.#update({ firstVerdict: progress.verdict });
+        }
+    }
+
+    #update(change: Partial<AnalysisState>): void {
+        this.#state = { ...this.#state, ...change };
+        for (const listener of this.#listeners) {
+            listener();
+        }
+    }
+}

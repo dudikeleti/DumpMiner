@@ -11,11 +11,13 @@ decided:
 | Host | `dumpminer host`, a hidden command of the command-line tool. It serves the page over the protocol below and holds all of the app's logic outside the page: opening dumps, analyses with partial reports when an engine fails, and later comparisons and AI explanations. |
 | Engine | `dumpminer engine`, one per open dump, as in the [engine protocol](engine.md). A dump that crashes or hangs the runtime's DAC ends only its own engine. |
 
-The app ships one self-contained `dumpminer`, which is the host, the engine and
-the command-line tool, so one .NET runtime is on disk.
+Once packaging is built, the app will ship one self-contained `dumpminer`,
+which is the host, the engine and the command-line tool, so one .NET runtime is
+on disk.
 
-The host is in place; the shell and the page are being built. Where this page
-says what the shell or the page does, it states what they must do.
+The host, the shell and a first page are in place: open a dump, follow its
+checks, read the verdict. Where this page says what the page does beyond that,
+it states what it must do.
 
 ## The host protocol
 
@@ -73,8 +75,58 @@ safe even if that text got a script into it. It therefore gets no access to file
 or processes of its own: it can only ask the host to open a dump by its full path
 on this machine. The host refuses network and device paths, which on Windows would
 make the machine sign in to another host with the user's credentials, and takes
-no DAC or other file from the page. The shell's content security policy must
-allow no inline scripts and no connections other than to the shell.
+no DAC or other file from the page. The app's content security policy allows
+scripts, styles and fonts only from the app itself and connections only to the
+shell, and the page's permissions are only to start and talk to its host, show
+the file dialog and learn of dropped files
+([`capabilities/default.json`](../desktop/src-tauri/capabilities/default.json)).
+
+## Building and running the app
+
+The page is in `desktop/` (React and [React Aria Components](https://react-spectrum.adobe.com/react-aria/),
+built with [Vite](https://vite.dev); see [ADR 0019](adr/0019-desktop-page-stack.md)),
+and the shell in `desktop/src-tauri/`. The page's types for DumpMiner's documents
+are generated from the [published schemas](../schemas) on every build, so the
+page reads the same contract as every other consumer.
+
+You need Node.js 22, Rust, and on Linux the
+[packages Tauri needs](https://tauri.app/start/prerequisites/#linux)
+(`libwebkit2gtk-4.1-dev` and others). Build the host first, then point the app
+at it with `DUMPMINER_HOST`; development builds also take host options from
+`DUMPMINER_HOST_ARGS`:
+
+```console
+$ dotnet build src/DumpMiner.Cli --configuration Release
+$ cd desktop
+$ npm ci
+$ export DUMPMINER_HOST=$PWD/../src/DumpMiner.Cli/bin/Release/net11.0/dumpminer
+$ npm run tauri dev
+```
+
+`npm run dev` serves the same page to a normal browser at
+http://127.0.0.1:5173, where a development relay passes its lines to a host
+over HTTP instead of the shell; the relay serves only that page and is never
+part of a build. Released builds take the host only from the app's own files.
+`npm run tauri dev` loads the page from that development server without the
+content security policy, so check anything the policy affects with a build:
+`npm run tauri build -- --debug --no-bundle`.
+
+| Command, in `desktop/` | What it checks |
+|---|---|
+| `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
+| `npm test` | Unit tests of the page's host client and state, with a host played by the test. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
+
+CI also launches the app on Linux, Windows and macOS, built with the
+`smoke-test` feature, which prints what the page shows and exits. The first
+launch ends once the page has rendered the open screen, which it does only after
+the host answered it through the shell; the second, with
+`DUMPMINER_LAUNCH_TEST_DUMP` naming a corpus dump, ends once the page has
+analysed that dump, and its verdict and number of checks must match the
+command-line tool's report. This shows that the window, the content security
+policy, the shell's commands, the host and its engine work together in each
+system's web view.
 
 ## Trying the host
 

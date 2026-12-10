@@ -41,6 +41,10 @@ macOS. NuGet versions are managed centrally in
 commit the updated lock files, and update
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 
+The desktop app in [`desktop/`](desktop) also needs Node.js 22 and Rust, and on
+Linux the WebKitGTK development packages; [The desktop app](docs/desktop.md#building-and-running-the-app)
+says how to build, run and test it.
+
 ## Pull requests
 
 - Keep each pull request focused on one change. Split refactoring from behaviour

@@ -1,0 +1,297 @@
+/* A case file, not a dashboard: plain type, one accent for what can be pressed, one for causes. */
+:root {
+    color-scheme: light dark;
+    --bg: light-dark(#ffffff, #0e1116);
+    --ink: light-dark(#15181d, #e8ebf0);
+    --mute: light-dark(#566070, #9ea6b4);
+    --line: light-dark(#e2e5ea, #262c36);
+    --panel: light-dark(#f4f5f7, #151a21);
+    --panel2: light-dark(#eceef2, #1b212a);
+    --claim: light-dark(#1d43d1, #8ea8ff);
+    --cause: light-dark(#c03018, #ff7d61);
+    --causebg: light-dark(#fdeeea, #3a1d17);
+    --ok: light-dark(#1f7a4a, #6fd39d);
+    --warn: light-dark(#8a5a00, #f3c065);
+    --warnbg: light-dark(#fff6e0, #2f2614);
+    --idle: light-dark(#c9cdd4, #3a414d);
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    background: var(--bg);
+    color: var(--ink);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+}
+
+code,
+.mono {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.92em;
+}
+
+h1 {
+    font-size: 1.6rem;
+    font-weight: 600;
+    margin: 0 0 0.25rem;
+}
+
+h2 {
+    font-size: 1.1rem;
+    font-weight: 600;
+    margin: 1.5rem 0 0.5rem;
+}
+
+h3 {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin: 1rem 0 0.25rem;
+}
+
+h1:focus {
+    outline: none;
+}
+
+.mute {
+    color: var(--mute);
+}
+
+.small {
+    font-size: 0.87rem;
+}
+
+.bar {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    padding: 0.6rem 1.5rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.brand {
+    font-weight: 600;
+}
+
+.screen {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+.react-aria-Button {
+    font: inherit;
+    color: var(--bg);
+    background: var(--claim);
+    border: 1px solid var(--claim);
+    border-radius: 4px;
+    padding: 0.35rem 0.9rem;
+    cursor: pointer;
+}
+
+.react-aria-Button.quiet {
+    color: var(--claim);
+    background: transparent;
+}
+
+.react-aria-Button[data-focus-visible],
+.react-aria-Input[data-focused] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.react-aria-Button[data-disabled] {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.drop {
+    border: 2px dashed var(--idle);
+    border-radius: 8px;
+    padding: 1.5rem;
+    margin: 1rem 0;
+}
+
+.drop.dragging {
+    border-color: var(--claim);
+    background: var(--panel);
+}
+
+.drop .big {
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 0;
+}
+
+.drop .react-aria-Button {
+    padding: 0.1rem 0.5rem;
+}
+
+.path .row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.path .react-aria-Label {
+    display: block;
+    font-size: 0.87rem;
+    margin-bottom: 0.25rem;
+}
+
+.react-aria-Input {
+    flex: 1;
+    font: inherit;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--idle);
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+}
+
+.react-aria-Input[data-invalid] {
+    border-color: var(--cause);
+}
+
+.react-aria-FieldError {
+    color: var(--cause);
+    font-size: 0.87rem;
+}
+
+.cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+}
+
+.box {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 0.25rem 1rem 0.75rem;
+}
+
+.box.alt {
+    background: var(--panel2);
+}
+
+ul.plain {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+ul.plain li {
+    padding: 0.25rem 0;
+}
+
+.title {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.path-text {
+    margin: 0;
+    word-break: break-all;
+}
+
+.status {
+    color: var(--mute);
+}
+
+.banner {
+    background: var(--warnbg);
+    border-left: 3px solid var(--warn);
+    padding: 0.5rem 0.75rem;
+    margin: 0.75rem 0;
+}
+
+.banner.error {
+    background: var(--causebg);
+    border-color: var(--cause);
+}
+
+.banner p {
+    margin: 0.25rem 0;
+}
+
+.verdict .kind {
+    display: inline-block;
+    font-weight: 600;
+    margin: 0;
+}
+
+.verdict .kind.diagnosed {
+    color: var(--cause);
+}
+
+.verdict .kind.inconclusive {
+    color: var(--warn);
+}
+
+.verdict .kind.no-findings {
+    color: var(--ok);
+}
+
+.verdict .sentence {
+    font-size: 1.15rem;
+    margin: 0.25rem 0 0.5rem;
+}
+
+.verdict.provisional {
+    border-left: 3px solid var(--idle);
+    padding-left: 0.75rem;
+}
+
+.findings li,
+.checks li {
+    display: grid;
+    grid-template-columns: 9rem 1fr;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.findings .role {
+    color: var(--mute);
+    font-size: 0.87rem;
+}
+
+.findings .role.cause {
+    color: var(--cause);
+    font-weight: 600;
+}
+
+.checks .out {
+    font-size: 0.87rem;
+    color: var(--mute);
+}
+
+.checks .found .out {
+    color: var(--cause);
+    font-weight: 600;
+}
+
+.checks .ruled-out .out {
+    color: var(--ok);
+}
+
+.checks .inconclusive .out,
+.checks .failed .out,
+.checks .cancelled .out {
+    color: var(--warn);
+}
+
+.checks .pending {
+    color: var(--mute);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .checks li {
+        transition: color 0.2s;
+    }
+}
