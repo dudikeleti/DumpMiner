@@ -62,7 +62,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, explanation, diff -Golden
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, explanation, investigation, diff -Golden
 
       - name: Report a dump that lacks the heap
         shell: pwsh

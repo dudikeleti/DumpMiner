@@ -23,7 +23,7 @@ namespace DumpMiner.AI;
 /// for them, anything that looks like an absolute path in other text becomes <c>&lt;path&gt;</c>, and exception
 /// messages, including those of failed rules, are withheld. An evidence kind without a projection is sent as its title.
 /// </remarks>
-internal sealed class GroundingContext
+internal sealed class GroundingContext : IGrounding
 {
     /// <summary>Innermost frames sent per stack; enough to show where a thread is and what called it.</summary>
     internal const int FramesPerStack = 12;
@@ -72,6 +72,9 @@ internal sealed class GroundingContext
 
     /// <summary>Whether <paramref name="id"/> is a finding, evidence or rule ID that was sent.</summary>
     public bool Contains(string id) => _items.ContainsKey(id);
+
+    /// <inheritdoc/>
+    public IEnumerable<string> IdsIn(string text) => Mentions.Ids(text);
 
     /// <summary>
     /// What the items with <paramref name="ids"/> contain, including the evidence that a cited finding or rule

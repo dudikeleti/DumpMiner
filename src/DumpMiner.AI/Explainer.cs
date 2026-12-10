@@ -141,7 +141,8 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         TotalMs = _time.GetElapsedTime(start).TotalMilliseconds,
     };
 
-    private static (ErrorCode Code, string? Hint)? Classify(Exception ex) => ex switch
+    /// <summary>The error code and hint for a failed request to a model; null for an exception that is not one.</summary>
+    internal static (ErrorCode Code, string? Hint)? Classify(Exception ex) => ex switch
     {
         HttpRequestException { StatusCode: HttpStatusCode.NotFound } or ClientResultException { Status: 404 } =>
             (ErrorCode.AIModelNotFound, "Check the model name. For Ollama, download the model first: ollama pull <model>."),

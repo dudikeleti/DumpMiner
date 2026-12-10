@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.ClientModel;
+using System.Text.Json;
 using DumpMiner.Analysis;
 using Microsoft.Extensions.AI;
 using OllamaSharp;
@@ -77,13 +78,24 @@ public sealed class ModelConnection : IDisposable
     /// <summary>Removes the API key from text that is shown or written, such as an error message an endpoint echoed.</summary>
     internal string Redact(string text) => _apiKey is { Length: > 0 } key ? text.Replace(key, "***", StringComparison.Ordinal) : text;
 
-    /// <summary>The request options for a prompt of <paramref name="promptCharacters"/> characters.</summary>
-    internal ChatOptions CreateOptions(int promptCharacters)
+    /// <summary>The request options for an explanation prompt of <paramref name="promptCharacters"/> characters.</summary>
+    internal ChatOptions CreateOptions(int promptCharacters) => CreateOptions(
+        Prompt.AnswerSchema, "dumpminer_explanation", "Statements explaining a DumpMiner analysis report.", ContextTokens(promptCharacters));
+
+    /// <summary>The request options for an answer in the format of <paramref name="schema"/>.</summary>
+    /// <param name="schema">JSON Schema of the answer.</param>
+    /// <param name="schemaName">The schema's name, as providers ask for one.</param>
+    /// <param name="schemaDescription">What the answer is.</param>
+    /// <param name="contextTokens">
+    /// The context window to ask Ollama for. A conversation keeps the same window throughout, because Ollama reloads
+    /// the model, and reads the whole conversation again, when it changes.
+    /// </param>
+    internal ChatOptions CreateOptions(JsonElement schema, string schemaName, string schemaDescription, int contextTokens)
     {
         var options = new ChatOptions
         {
             ModelId = Model.Name,
-            ResponseFormat = ChatResponseFormat.ForJsonSchema(Prompt.AnswerSchema, "dumpminer_explanation", "Statements explaining a DumpMiner analysis report."),
+            ResponseFormat = ChatResponseFormat.ForJsonSchema(schema, schemaName, schemaDescription),
         };
         if (Model.Provider != ModelProvider.Ollama)
         {
@@ -98,12 +110,15 @@ public sealed class ModelConnection : IDisposable
         options.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None };
 
         // Ollama's default context is 4096 tokens on most machines, and it cuts a longer prompt without telling the
-        // client, so the window is sized from the prompt. English and JSON run at three to four characters a token;
-        // two leaves a margin that no prompt of ours exceeds.
-        return options.AddOllamaOption(OllamaOption.NumCtx, ContextTokens(promptCharacters));
+        // client, so the window is always set.
+        return options.AddOllamaOption(OllamaOption.NumCtx, contextTokens);
     }
 
-    /// <summary>The context window to ask Ollama for: the prompt and the longest answer, in steps of 4096 tokens.</summary>
+    /// <summary>
+    /// The context window for a prompt of <paramref name="promptCharacters"/> characters and the longest answer, in
+    /// steps of 4096 tokens. English and JSON run at three to four characters a token; two leaves a margin that no
+    /// prompt of ours exceeds.
+    /// </summary>
     internal static int ContextTokens(int promptCharacters) => Math.Max(8192, ((promptCharacters / 2) + AnswerTokens + 4095) / 4096 * 4096);
 
     /// <inheritdoc/>

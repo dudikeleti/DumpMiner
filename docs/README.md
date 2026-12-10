@@ -19,6 +19,9 @@
   back as files, where the bytes come from, and what can be missing.
 - [Explanations by a language model](ai.md): `dumpminer explain`, the supported
   model providers, what is sent to a model and how its statements are checked.
+- [Investigations by a language model](investigate.md): `dumpminer investigate`,
+  how a model calls DumpMiner's tools to test hypotheses, how its conclusion is
+  checked and lowered, and what is sent.
 - [Serving AI agents over MCP](mcp.md): `dumpminer mcp`, setting it up in an AI
   client, its tools, results and privacy settings.
 - [The engine protocol](engine.md): how a host runs one engine process per dump
