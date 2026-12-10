@@ -114,6 +114,52 @@ test.describe('on the corpus', () => {
         });
     }
 
+    test('sync-over-async.net11.0: the report reads from cause to effect, and each claim opens its evidence', async ({ page }) => {
+        const dump = join(corpus ?? '', 'sync-over-async.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        await expectReport(page, expected);
+
+        const chain = page.getByRole('region', { name: 'How it happens' });
+        await expect(chain.locator('.station')).toHaveCount(2);
+        await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+
+        const claim = page.getByRole('region', { name: 'Verdict' }).getByRole('button').first();
+        await claim.focus();
+        await page.keyboard.press('Enter');
+        const drawer = page.getByRole('dialog');
+        await expect(drawer).toBeVisible();
+        await expect(drawer).toHaveAccessibleName(/threads stopped in/);
+        await expectAccessible(page);
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(claim).toBeFocused();
+
+        const show = chain
+            .locator('.station')
+            .nth(1)
+            .getByRole('button', { name: /^Show the evidence/ });
+        await show.click();
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole('button', { name: 'Close' }).click();
+        await expect(drawer).toBeHidden();
+        await expect(show).toBeFocused();
+    });
+
+    test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
+        const dump = join(corpus ?? '', 'busy-lock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        expect(expected.verdict.kind).toBe('inconclusive');
+        await analyze(page, dump);
+        await expectReport(page, expected);
+
+        const station = page.getByRole('region', { name: 'The finding' }).locator('.station');
+        await expect(station).toHaveClass(/\blead\b/);
+        await expect(station).toContainText('Best lead, not proven');
+        await expect(station).not.toContainText('Root cause');
+        await expectAccessible(page);
+    });
+
     test.describe('with an engine that crashes', () => {
         test.use({ baseURL: 'http://127.0.0.1:4174' });
 

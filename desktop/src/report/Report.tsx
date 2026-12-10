@@ -1,0 +1,263 @@
+import { useState, type KeyboardEvent } from 'react';
+import { Button } from 'react-aria-components';
+import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
+import { kindLabel, roleLabel } from '../app/labels';
+import { causalChain, type Station } from './chain';
+import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
+import { bytes, count, duration, plural, ruleGloss } from './format';
+import { messageSegments } from './message';
+import { reasonAdvice, reasonText } from './reasons';
+
+type Open = (open: OpenEvidence) => void;
+
+const UNDECIDED: readonly RuleRun['outcome'][] = ['inconclusive', 'skipped', 'failed', 'cancelled'];
+
+/** The finished report: the verdict and the path from cause to effect, what was ruled out and what could not be. */
+export function Report({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
+    const [open, setOpen] = useState<OpenEvidence | null>(null);
+    const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
+    const { stations, rest } = causalChain(report);
+    const separate = rest.filter((f) => f.id !== lead?.id);
+    return (
+        <>
+            <Summary report={report} />
+            <section className="verdict" aria-labelledby="verdict">
+                <h2 id="verdict">Verdict</h2>
+                <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>
+                <Headline report={report} lead={lead} onOpen={setOpen} />
+                {lead?.message.arguments.some((a) => a.evidenceId !== null) === true && (
+                    <p className="small mute">Underlined words open the evidence from the dump.</p>
+                )}
+                <PartialBanner report={report} />
+            </section>
+            {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
+            {report.verdict.kind === 'no-findings' && (
+                <div className="box" role="note">
+                    <p>
+                        <b>No known problem found.</b> That does not mean the app is healthy: only the {plural(report.rules.length, 'problem')} below were
+                        looked for.
+                    </p>
+                </div>
+            )}
+            {separate.length > 0 && (
+                <section aria-labelledby="others">
+                    <h2 id="others">Other findings</h2>
+                    <ul className="plain">
+                        {separate.map((finding) => (
+                            <li key={finding.id}>
+                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+            <div className="cols">
+                <Undecided report={report} />
+                <RuledOut report={report} />
+            </div>
+            <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
+        </>
+    );
+}
+
+/**
+ * The verdict's kind; a diagnosis next to checks that could not decide says so, since the problems those checks look
+ * for may still be there.
+ */
+function verdictKind(report: AnalysisReport): string {
+    const undecided = report.rules.some((r) => UNDECIDED.includes(r.outcome));
+    return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);
+}
+
+/** What was opened: the system, the runtime, how much of the heap the dump holds, and how long the checks took. */
+function Summary({ report }: { report: AnalysisReport }) {
+    const runtime = report.dump.runtimes[0];
+    const parts = [`${report.dump.os} ${report.dump.architecture}`];
+    if (runtime !== undefined) {
+        parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
+        if (runtime.managedHeapCoverage !== null) {
+            const whole = runtime.managedHeapCoverage >= 1 && runtime.managedHeapWalkable === true;
+            const size = runtime.managedHeapBytes === null ? '' : `, ${bytes(runtime.managedHeapBytes)}`;
+            parts.push(whole ? `whole heap${size}` : `${(runtime.managedHeapCoverage * 100).toFixed(1)}% of the heap${size}`);
+        }
+
+        if (runtime.threads !== null) {
+            parts.push(plural(runtime.threads, 'thread'));
+        }
+    }
+
+    parts.push(`checked in ${duration(report.timing.totalMs)}`);
+    return <p className="summary small mute">{parts.join(' · ')}</p>;
+}
+
+/** The verdict sentence, with the lead finding's words that open evidence. The text is the report's, unchanged. */
+function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Finding | undefined; onOpen: Open }) {
+    const text = report.verdict.text;
+    const at = lead === undefined ? -1 : text.indexOf(lead.message.text);
+    if (lead === undefined || at < 0) {
+        return <p className="sentence">{text}</p>;
+    }
+
+    return (
+        <p className="sentence">
+            {text.slice(0, at)}
+            <Message finding={lead} onOpen={onOpen} />
+            <span className="tail">{text.slice(at + lead.message.text.length)}</span>
+        </p>
+    );
+}
+
+/** A finding's sentence, in which each argument that cites evidence opens it. */
+export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open }) {
+    return messageSegments(finding).map((segment, i) => {
+        const evidenceId = segment.argument?.evidenceId;
+        return evidenceId == null ? segment.text : <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />;
+    });
+}
+
+/**
+ * A claim that opens its evidence. A span rather than a button, so that a long claim wraps with the sentence instead
+ * of moving to a line of its own.
+ */
+function Claim({ text, onPress }: { text: string; onPress: () => void }) {
+    const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onPress();
+        }
+    };
+    return (
+        <span className="claim" role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
+            {text}
+        </span>
+    );
+}
+
+function PartialBanner({ report }: { report: AnalysisReport }) {
+    if (report.status === 'complete') {
+        return null;
+    }
+
+    const undecided = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
+    return (
+        <div className="banner" role="note">
+            <p>
+                <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>: {count(undecided.length)} of the {plural(report.rules.length, 'check')} could not
+                finish or decide. We do not know whether their problems are there.
+            </p>
+            <p className="small">What was found is real; what was not found is not ruled out.</p>
+        </div>
+    );
+}
+
+/** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
+function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
+    const lead = report.verdict.findingIds[0];
+    const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
+    const gloss = (finding: Finding) => {
+        const description = catalog.rules.find((r) => r.id === finding.ruleId)?.description;
+        return description === undefined ? null : ruleGloss(description);
+    };
+    return (
+        <section aria-labelledby="chain">
+            <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
+            <ol className="plain chain">
+                {stations.map(({ finding, via, twins }) => {
+                    // An unproven lead must not look like a proven cause.
+                    const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
+                    const first = finding.evidenceIds.find((id) => id in report.evidence);
+                    const evidence = first === undefined ? undefined : report.evidence[first];
+                    return (
+                        <li key={finding.id} className={`station ${unproven ? 'lead' : finding.role}`}>
+                            {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
+                            <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
+                            <h3>{title(finding)}</h3>
+                            {gloss(finding) !== null && <p className="small mute">{gloss(finding)}</p>}
+                            {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
+                            <p className="small mute">
+                                {finding.confidence} confidence · <span className="mono">{finding.ruleId}</span>
+                            </p>
+                            {first !== undefined && evidence !== undefined && (
+                                <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
+                                    Show the evidence: {evidenceTitle(evidence)}
+                                </Button>
+                            )}
+                        </li>
+                    );
+                })}
+            </ol>
+        </section>
+    );
+}
+
+/** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
+function Undecided({ report }: { report: AnalysisReport }) {
+    const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
+    const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
+    if (open.length === 0 && notChecked.length === 0) {
+        return null;
+    }
+
+    const byReason = new Map<string, RuleRun[]>();
+    for (const run of open) {
+        const key = run.reasonCode ?? run.outcome;
+        byReason.set(key, [...(byReason.get(key) ?? []), run]);
+    }
+
+    return (
+        <section className="box" aria-labelledby="undecided">
+            <h2 id="undecided">Not ruled out</h2>
+            {[...byReason].map(([reason, runs]) => (
+                <div key={reason}>
+                    <p className="small">
+                        <b>{plural(runs.length, 'check')}</b> could not decide:{' '}
+                        {reason === 'cancelled' ? 'stopped before it finished' : reason === 'failed' ? 'it failed' : reasonText(reason)}.
+                        {reasonAdvice(reason) !== null && ` ${reasonAdvice(reason) ?? ''}`}
+                    </p>
+                    <ul className="small">
+                        {runs.map((run) => (
+                            <li key={run.ruleId}>
+                                {run.title} <span className="mute mono">{run.ruleId}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
+            {notChecked.map(({ finding, n }) => (
+                <p key={`${finding.id}-${n.problem}`} className="small">
+                    The check that found “{finding.message.text}” did not check for <b>{n.problem}</b>: {reasonText(n.reasonCode)}.
+                </p>
+            ))}
+        </section>
+    );
+}
+
+function RuledOut({ report }: { report: AnalysisReport }) {
+    const [all, setAll] = useState(false);
+    const out = report.rules.filter((r) => r.outcome === 'ruled-out');
+    if (out.length === 0) {
+        return null;
+    }
+
+    const shown = all ? out : out.slice(0, 5);
+    return (
+        <section className="box alt" aria-labelledby="ruled-out">
+            <h2 id="ruled-out">
+                Ruled out <span className="small mute">{`${count(out.length)} of ${plural(report.rules.length, 'check')}`}</span>
+            </h2>
+            <ul className="plain">
+                {shown.map((run) => (
+                    <li key={run.ruleId}>
+                        <b>{run.title}</b> <span className="small mute mono">{run.ruleId}</span>
+                        {run.message !== null && <p className="small mute">{run.message}</p>}
+                    </li>
+                ))}
+            </ul>
+            {out.length > 5 && (
+                <Button className="react-aria-Button link" onPress={() => setAll((a) => !a)}>
+                    {all ? 'Show fewer' : `Show ${count(out.length - 5)} more`}
+                </Button>
+            )}
+        </section>
+    );
+}
