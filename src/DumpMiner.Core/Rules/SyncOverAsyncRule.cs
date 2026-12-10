@@ -33,10 +33,11 @@ internal sealed class SyncOverAsyncRule : IRule
             + "that blocks. A UI thread, one that runs a Windows Forms or WPF message loop, stops responding; one "
             + "finding per thread. When the dump holds the heap and a callback queued to that thread must run before "
             + "the task can complete, the finding cites the references from the thread to the task, and when the wait "
-            + "has no timeout or cancellation token, says it is a deadlock. Any other thread that blocks on a task, "
+            + "has no timeout or cancellation token, says it is a deadlock; when the queue was read and nothing in it "
+            + "leads to the task, it says the dump shows no deadlock. Any other thread that blocks on a task, "
             + "such as the main thread of a console app, is not reported.",
         MessageFormat = CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}."),
-        OtherMessageFormats = [Deadlock, DeadlockUnlessTimedOut, CanEndOtherwise, QueueNotChecked],
+        OtherMessageFormats = [Deadlock, DeadlockUnlessTimedOut, CanEndOtherwise, QueueNotChecked, NothingQueued],
     };
 
     private static readonly CompositeFormat Deadlock =
@@ -47,6 +48,11 @@ internal sealed class SyncOverAsyncRule : IRule
 
     private static readonly CompositeFormat CanEndOtherwise =
         CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}; the task it waits for can also complete through another task, a timeout or a cancellation.");
+
+    // Answers "is it a deadlock?" for the reader, within what one moment shows: a continuation that the task posts to
+    // the thread later, after an operation it awaits completes, is not in the queue yet.
+    private static readonly CompositeFormat NothingQueued =
+        CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}. The dump shows no deadlock: nothing queued to the thread leads to the task.");
 
     private static readonly CompositeFormat QueueNotChecked =
         CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}; whether the task waits for a callback queued to this thread was not checked, because {2}.");
@@ -142,6 +148,7 @@ internal sealed class SyncOverAsyncRule : IRule
         };
         CompositeFormat? message = notChecked is not null ? QueueNotChecked
             : search?.Outcome == ContinuationSearch.CanEndOtherwise ? CanEndOtherwise
+            : search?.Outcome == ContinuationSearch.NotQueued ? NothingQueued
             : chainId is null ? null
             : deadlock ? Deadlock
             : DeadlockUnlessTimedOut;

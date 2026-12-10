@@ -298,7 +298,10 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal(AnalysisStatus.Failed, report.Status);
         Assert.Equal(VerdictKind.NotAnalyzed, report.Verdict.Kind);
-        Assert.Equal("The dump could not be analysed: no .NET runtime in it could be opened (No DAC was found).", report.Verdict.Text);
+        Assert.Equal(
+            "The dump was not analysed: neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads "
+            + "that runtime with. Nothing shows that the dump is damaged.",
+            report.Verdict.Text);
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal((RuleOutcome.Skipped, OutcomeReason.NoRuntime), (run.Outcome, run.ReasonCode));
     }
@@ -417,7 +420,7 @@ public sealed class AnalysisRunnerTests
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Empty(report.Verdict.FindingIds);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 2 problems could not be ruled out, because the dump does not hold the whole managed heap, "
+            "Inconclusive. No known problem was found, but 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, "
             + "so a heap walk can miss objects. Ruled out 1 of 2 problems. To check them, capture a dump that includes the heap, such as "
             + "with dotnet-dump collect --type Full or procdump -ma.",
             report.Verdict.Text);
@@ -430,7 +433,7 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal(OutcomeReason.HeapNotInDump, Assert.Single(report.Rules).ReasonCode);
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 problems could not be ruled out, because the dump was written during a garbage "
+            "Inconclusive. No known problem was found, but 1 of 1 problems could not be checked fully and may be present, because the dump was written during a garbage "
             + "collection, so a heap walk can miss objects. Ruled out 0 of 1 problems. To check them, capture the dump again.",
             report.Verdict.Text);
     }
@@ -441,7 +444,7 @@ public sealed class AnalysisRunnerTests
         var report = AnalyzeWithHeap(0.98, true, FakeRule.RulingOut("DM0001", RuleCost.Heap, HeapAccess.Contents));
 
         Assert.Equal(
-            "Inconclusive. No known problem was found, but 1 of 1 problems could not be ruled out, because the dump lacks the contents of some objects, "
+            "Inconclusive. No known problem was found, but 1 of 1 problems could not be checked fully and may be present, because the dump lacks the contents of some objects, "
             + "such as parts of large arrays that were never written. Ruled out 0 of 1 problems.",
             report.Verdict.Text);
     }
@@ -490,7 +493,7 @@ public sealed class AnalysisRunnerTests
 
         Assert.Equal((AnalysisStatus.Partial, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
         Assert.Equal(RuleOutcome.Inconclusive, report.Rules[1].Outcome);
-        Assert.EndsWith(" 1 of 2 problems could not be ruled out, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
+        Assert.EndsWith(" 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
             + "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.", report.Verdict.Text, StringComparison.Ordinal);
     }
 

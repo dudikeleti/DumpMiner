@@ -82,6 +82,29 @@ public sealed class ThreadRuleTests
         Assert.Equal(threads.Order(), table.Locks.Select(l => l.Owner!.ManagedThreadId).Order());
         Assert.Equal(threads.Order(), table.Locks.Select(l => l.Waiters[0].ManagedThreadId).Order());
         Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
+
+        // Lock contention must not read as denying the deadlock that DM0003 reports.
+        Assert.Equal("Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.", report.Rules.Single(r => r.RuleId == "DM0004").Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_for_a_busy_lock_are_not_called_deadlocked_and_the_reason_names_the_owner(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "busy-lock")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun deadlock = report.Rules.Single(r => r.RuleId == "DM0003");
+        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        Assert.Equal(RuleOutcome.RuledOut, deadlock.Outcome);
+        Assert.Matches(
+            $@"^[1-6] threads? waits? for a lock held by thread {owner}, which does not wait for a lock, so (it continues|they continue) once the lock is released\.",
+            deadlock.Message);
     }
 
     [Theory]
@@ -190,6 +213,7 @@ public sealed class ThreadRuleTests
                 Assert.True(finding.Severity == Severity.High, stack);
                 Assert.Empty(chains);
                 Assert.DoesNotContain("was not checked", finding.Message.Text, StringComparison.Ordinal);
+                Assert.EndsWith("The dump shows no deadlock: nothing queued to the thread leads to the task.", finding.Message.Text, StringComparison.Ordinal);
                 Assert.Empty(finding.NotChecked);
                 return;
 
