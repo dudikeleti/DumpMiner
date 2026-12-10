@@ -63,10 +63,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
             Define("list_types", "List types",
-                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
+            Define("list_objects", "List the objects of a type",
+                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it; the objects add up to its count and bytes there. Listing a type other than the last one listed walks the whole heap again, which takes a while on a large dump; the pages of one type reuse that walk. Paged.",
+                McpArgumentsContext.Default.ListObjectsArguments, McpSchemas.ObjectListView, openWorld: online, ListObjectsAsync),
             Define("get_object", "Show an object",
-                "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
+                "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
@@ -340,11 +343,65 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Types = page,
             Redactions = redactor.Redactions,
-            Next = position.NextCursor is { } cursor
-                ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))]
-                : [],
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))] : Array.Empty<NextCall>(),
+                .. page is [var largest, ..] ? [Next("list_objects", arguments.Handle, "List the objects of the type with the most bytes on this page.", ("type", largest.Type))] : Array.Empty<NextCall>(),
+            ],
         };
         return Success(document, McpJsonContext.Default.TypeList, redactor);
+    }
+
+    private async Task<ToolResult> ListObjectsAsync(ListObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(arguments.Type))
+        {
+            throw new ArgumentException("type must name a type, exactly as list_types gives it.");
+        }
+
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_objects\n{arguments.Handle}\n{arguments.Type}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new ObjectListOptions { Type = arguments.Type, Skip = offset, Top = maxItems };
+        ObjectListReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Objects, request, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<HeapObject> page = report.Objects?.Items ?? [];
+        Page position = Paging.PageOf((int)Math.Min(report.Objects?.Total ?? 0, int.MaxValue), offset, page.Count, query);
+        var redactor = Redactor();
+        var document = new ObjectListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Type = report.Type,
+            Heap = report.Heap,
+            Bytes = report.Objects?.Bytes,
+            Page = position,
+            Objects = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. page is [var largest, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the largest object on this page alive.", ("address", largest.Address))] : Array.Empty<NextCall>(),
+                .. report.Objects is { Total: 0 } ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(report.Type)))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ObjectListView, redactor);
+    }
+
+    // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".
+    private static string ShortName(string type)
+    {
+        ReadOnlySpan<char> name = type.AsSpan();
+        if (name.IndexOfAny('<', '`', '[') is > 0 and var end)
+        {
+            name = name[..end];
+        }
+
+        return name.LastIndexOf('.') is var dot && dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToString() : name.ToString();
     }
 
     private async Task<ToolResult> GetObjectAsync(GetObjectArguments arguments, ToolCall call, CancellationToken cancellationToken)

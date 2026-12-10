@@ -60,15 +60,16 @@ without claiming more than the evidence shows.
    When the managed heap does, call `get_retained` (step 9) for who holds it,
    and `list_types(handle)` for the types of the live objects, most bytes
    first. Use `nameContains` to find a type, and cite the counts and bytes as
-   returned.
-7. To look inside an object that a finding, a path or another object names, call
-   `get_object(handle, address)`: its fields with their values and the objects
-   they reference, an array's elements, or a string's length. Follow a reference
-   with another `get_object` on its `address`. It reads what is at the address,
-   which may be an object no longer in use; findings and paths say what is
-   live. String text and the elements of arrays of numbers, characters
-   and Booleans are withheld unless the user started the server with
-   `--include-object-contents`.
+   returned. `list_objects(handle, type)` lists the live objects of one type,
+   largest first, with the addresses that steps 7 and 8 take.
+7. To look inside an object that a finding, a path, `list_objects` or another
+   object names, call `get_object(handle, address)`: its fields with their
+   values and the objects they reference, an array's elements, or a string's
+   length. Follow a reference with another `get_object` on its `address`. It
+   reads what is at the address, which may be an object no longer in use;
+   findings, paths and `list_objects` say what is live. String text and the
+   elements of arrays of numbers, characters and Booleans are withheld unless
+   the user started the server with `--include-object-contents`.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "type": "Shop.CacheEntry",
+  "heap": {
+    "liveObjects": 1200000,
+    "liveBytes": 96000000,
+    "typeCount": 840,
+    "unscannedThreadStacks": 0
+  },
+  "bytes": 196608,
+  "page": {
+    "total": 4096,
+    "truncated": true,
+    "nextCursor": "c3"
+  },
+  "objects": [
+    {
+      "address": "0x7f3a1c02d6e8",
+      "type": "Shop.CacheEntry",
+      "size": 48,
+      "generation": "gen2"
+    },
+    {
+      "address": "0x7f3a1c02d718",
+      "type": "Shop.CacheEntry",
+      "size": 48,
+      "generation": "gen2"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_objects",
+      "arguments": {
+        "handle": "abcd-1",
+        "type": "Shop.CacheEntry",
+        "cursor": "c3",
+        "maxItems": 2
+      },
+      "reason": "More objects follow."
+    },
+    {
+      "tool": "find_roots",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a1c02d6e8"
+      },
+      "reason": "Find what keeps the largest object on this page alive."
+    }
+  ]
+}
