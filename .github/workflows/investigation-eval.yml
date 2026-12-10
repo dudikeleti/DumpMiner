@@ -1,0 +1,162 @@
+name: Investigation accuracy
+
+# Measures how well a local language model investigates the corpus dumps with DumpMiner's tools
+# (dumpminer eval-investigate), on the CPUs of GitHub's runners through Ollama: no API key, no paid service.
+# A model of a few billion parameters takes minutes per answer on a CPU, so the cases are split across jobs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to measure
+        default: qwen3.5:9b
+  schedule:
+    # Weekly, at night in Europe, when CI is quiet.
+    - cron: "0 1 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+  MODEL: ${{ inputs.model || 'qwen3.5:9b' }}
+  SHARDS: 10
+
+jobs:
+  investigate:
+    name: Investigate (${{ matrix.condition }}, part ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      # Leaves runners for pull requests while the evaluation runs.
+      max-parallel: 12
+      matrix:
+        condition: [all-rules, held-out, opening-only]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        include:
+          - condition: all-rules
+            arguments: --max-tool-calls 8
+          - condition: held-out
+            arguments: --held-out --max-tool-calls 8
+          - condition: opening-only
+            arguments: --held-out --max-tool-calls 0
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install Ollama and the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (OLLAMA_KEEP_ALIVE=6h OLLAMA_NUM_PARALLEL=1 ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          sleep 5
+          ollama pull "$MODEL"
+
+      - name: Build
+        run: |
+          dotnet restore --locked-mode
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+          dotnet build --no-restore --configuration Release corpus/DumpMiner.Corpus
+
+      - name: Generate dump corpus
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "$RUNNER_TEMP/corpus" --framework net11.0
+
+      - name: Investigate this part's cases
+        run: |
+          mkdir -p reports investigations
+          cases=$(find "$RUNNER_TEMP/corpus" -name labels.json -exec dirname {} \; | xargs -n1 basename | sort \
+            | awk -v shard=${{ matrix.shard }} -v shards=$SHARDS '(NR - 1) % shards == shard')
+          start=$(date +%s)
+          for c in $cases; do
+            # Start no case that could run past the job's time limit, so the finished ones are kept.
+            if [ $(( $(date +%s) - start )) -gt 12000 ]; then
+              echo "::warning title=${{ matrix.condition }} $c::not started: out of time"
+              continue
+            fi
+            dotnet "$DUMPMINER_CLI" eval-investigate "$RUNNER_TEMP/corpus" --case "$c" ${{ matrix.arguments }} \
+              --provider ollama --model "$MODEL" --json --output "reports/$c.json" --investigations investigations || true
+            if [ -f "reports/$c.json" ]; then
+              python3 .github/scripts/investigation-notices.py "${{ matrix.condition }} $c" "reports/$c.json"
+            fi
+          done
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: investigations-${{ matrix.condition }}-${{ matrix.shard }}
+          path: |
+            reports/
+            investigations/
+          if-no-files-found: ignore
+
+      - name: Model server log
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP/ollama.log" || true
+
+  summary:
+    name: Summary
+    needs: investigate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: |
+          dotnet restore --locked-mode
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+
+      - name: Download the reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} --pattern 'investigations-*' --dir parts
+
+      - name: Combine the reports of each condition
+        run: |
+          mkdir -p accuracy
+          for condition in all-rules held-out opening-only; do
+            reports=$(find parts -path "*investigations-$condition-*" -path '*/reports/*.json' | sort)
+            if [ -z "$reports" ]; then
+              echo "::warning title=$condition::no report"
+              continue
+            fi
+            dotnet "$DUMPMINER_CLI" eval-investigate --combine $reports --json --output "accuracy/$condition.json" \
+              --markdown-output "accuracy/$condition.md" || true
+            if [ -f "accuracy/$condition.json" ]; then
+              python3 .github/scripts/investigation-notices.py "$condition" "accuracy/$condition.json"
+              { cat "accuracy/$condition.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Keep the combined reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: investigation-accuracy
+          path: accuracy/
+          if-no-files-found: ignore
