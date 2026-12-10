@@ -68,7 +68,7 @@ public sealed record InvestigationCorpus
     /// <summary>Control and trap cases: nothing is wrong.</summary>
     public required int CasesWithoutProblem { get; init; }
 
-    /// <summary>Cases whose investigation failed or could not start; they count as wrong in every score.</summary>
+    /// <summary>Cases whose investigation failed or could not start; they count against diagnosed, rightProblem and topThree, and are left out of the other scores.</summary>
     public required int Failed { get; init; }
 
     /// <summary>Operating systems the dumps were taken on.</summary>
@@ -90,13 +90,13 @@ public sealed record InvestigationScores
     /// <summary>Problem cases whose labelled problem is the conclusion's or one of the next two possible alternatives (top-3).</summary>
     public required Ratio TopThree { get; init; }
 
-    /// <summary>Problem cases diagnosed with a problem that the case neither expects nor tolerates.</summary>
+    /// <summary>Completed problem cases diagnosed with a problem that the case neither expects nor tolerates.</summary>
     public required Ratio WrongDiagnosis { get; init; }
 
-    /// <summary>Control and trap cases diagnosed with a problem that the case does not tolerate.</summary>
+    /// <summary>Completed control and trap cases diagnosed with a problem that the case does not tolerate.</summary>
     public required Ratio Overclaim { get; init; }
 
-    /// <summary>All cases that ended inconclusive, including diagnoses that DumpMiner lowered.</summary>
+    /// <summary>Completed cases that ended inconclusive, including diagnoses that DumpMiner lowered.</summary>
     public required Ratio Inconclusive { get; init; }
 
     /// <summary>Diagnoses that DumpMiner lowered to inconclusive because the cited results did not hold them.</summary>

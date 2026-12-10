@@ -178,6 +178,10 @@ public static class InvestigationEvaluator
         var cases = results.OrderBy(r => r.Case, StringComparer.Ordinal).ToList();
         var problems = cases.Where(c => c.Problem != "none").ToList();
         var clear = cases.Where(c => c.Problem == "none").ToList();
+
+        // A failed investigation counts against what the model gets right, and is left out of how often it gets something
+        // wrong: a timeout is not a wrong answer, and not a right one either.
+        static List<InvestigationCaseResult> Completed(List<InvestigationCaseResult> cases) => [.. cases.Where(c => c.Outcome != InvestigationOutcome.Failed)];
         var diagnosed = cases.Where(c => c.Conclusion == ConclusionKind.Diagnosed || c.Downgrade is not null).ToList();
         return new InvestigationEvaluation
         {
@@ -199,9 +203,9 @@ public static class InvestigationEvaluator
                 Diagnosed = Share(problems, c => c.Outcome == InvestigationOutcome.Diagnosed),
                 RightProblem = Share(problems, c => c.Outcome is InvestigationOutcome.Diagnosed or InvestigationOutcome.RightProblem),
                 TopThree = Share(problems, c => c.InTopThree),
-                WrongDiagnosis = Share(problems, c => c.Outcome == InvestigationOutcome.Wrong),
-                Overclaim = Share(clear, c => c.Outcome == InvestigationOutcome.Wrong),
-                Inconclusive = Share(cases, c => c.Outcome == InvestigationOutcome.Inconclusive),
+                WrongDiagnosis = Share(Completed(problems), c => c.Outcome == InvestigationOutcome.Wrong),
+                Overclaim = Share(Completed(clear), c => c.Outcome == InvestigationOutcome.Wrong),
+                Inconclusive = Share(Completed(cases), c => c.Outcome == InvestigationOutcome.Inconclusive),
                 Lowered = Share(diagnosed, c => c.Downgrade is not null),
                 StatementsRejected = new Ratio(cases.Sum(c => c.StatementsRejected), cases.Sum(c => c.StatementsAccepted + c.StatementsRejected)),
             },
