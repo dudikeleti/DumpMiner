@@ -90,6 +90,32 @@ public sealed class ObjectToolTests
         await server.CallOkAsync("get_object", new { handle, address = $"0x{dictionary:X}" });
     }
 
+    [Fact]
+    public async Task A_type_no_object_has_points_to_list_types_which_points_to_the_objects_of_its_largest_type()
+    {
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+        string handle = (await server.CallOkAsync("open_dump", new { path = Dump() })).GetProperty("handle").GetString()!;
+
+        // The name as C# writes it, which is not the name the runtime gives the type.
+        JsonElement none = await server.CallOkAsync("list_objects", new { handle, type = "System.Collections.Generic.Dictionary<string, Session>" });
+        Assert.Equal((0, 0L), (none.GetProperty("page").GetProperty("total").GetInt32(), none.GetProperty("bytes").GetInt64()));
+        Assert.Empty(none.GetProperty("objects").EnumerateArray());
+        JsonElement toTypes = Assert.Single(none.GetProperty("next").EnumerateArray());
+        Assert.Equal(("list_types", "Dictionary"), (toTypes.GetProperty("tool").GetString(), toTypes.GetProperty("arguments").GetProperty("nameContains").GetString()));
+
+        JsonElement types = await server.CallOkAsync("list_types", new { handle, nameContains = "Dictionary" });
+        JsonElement largest = types.GetProperty("types")[0];
+        Assert.Equal(largest.GetProperty("type").GetString(), Hint(types, "list_objects").GetProperty("type").GetString());
+
+        JsonElement objects = await server.CallOkAsync("list_objects", new { handle, type = largest.GetProperty("type").GetString() });
+        Assert.Equal(largest.GetProperty("count").GetInt64(), objects.GetProperty("page").GetProperty("total").GetInt64());
+        Assert.Equal(objects.GetProperty("objects")[0].GetProperty("address").GetString(), Hint(objects, "find_roots").GetProperty("address").GetString());
+    }
+
+    // The arguments of the one call of this tool that a result suggests next.
+    private static JsonElement Hint(JsonElement view, string tool) =>
+        view.GetProperty("next").EnumerateArray().Single(h => h.GetProperty("tool").GetString() == tool).GetProperty("arguments");
+
     private static JsonElement Field(JsonElement view, string name) =>
         view.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == name);
 
