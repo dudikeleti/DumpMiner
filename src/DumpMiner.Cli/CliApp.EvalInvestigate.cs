@@ -201,7 +201,7 @@ internal sealed partial class CliApp
                 [.. _runner.Rules],
                 async (corpusCase, heldOut, names, cancellationToken) =>
                 {
-                    await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(corpusCase.DumpPath, tools, heldOut, cancellationToken).ConfigureAwait(false);
+                    await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(corpusCase.DumpPath, tools, condition.RulesHeldOut ? heldOut : null, cancellationToken).ConfigureAwait(false);
                     Investigation investigation = await investigator.InvestigateAsync(new NeutralNameTools(host, names), request, cancellationToken).ConfigureAwait(false);
                     if (investigations is not null)
                     {
@@ -258,11 +258,12 @@ internal sealed partial class CliApp
 
     private static string Describe(InvestigationCaseResult result)
     {
+        string name = JsonNamingPolicy.KebabCaseLower.ConvertName(result.Outcome.ToString());
         string outcome = result.Outcome switch
         {
             InvestigationOutcome.Failed => $"failed: {result.Error}",
-            _ when result.Concluded is { } problem => $"{AnalysisJsonContext.Wire(result.Outcome)} ({problem})",
-            _ => AnalysisJsonContext.Wire(result.Outcome),
+            _ when result.Concluded is { } problem => $"{name} ({problem})",
+            _ => name,
         };
         return result.TotalMs is { } ms
             ? string.Create(CultureInfo.InvariantCulture, $"{outcome}, {result.Calls.Count} calls, {ms / 1000:N0} s")
