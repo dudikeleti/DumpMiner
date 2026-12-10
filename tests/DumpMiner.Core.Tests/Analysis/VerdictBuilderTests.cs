@@ -20,6 +20,71 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void Without_findings_a_rule_that_failed_makes_the_verdict_inconclusive_and_is_named()
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Failed, id: "DM0002"), Run(RuleOutcome.Failed, id: "DM0003"), Run(RuleOutcome.Failed, id: "DM0004")], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 3 of 4 problems were not checked, because rules DM0002, DM0003 and DM0004 failed. "
+            + "Ruled out 1 of 4 problems; 3 not checked.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void Many_failed_rules_are_named_up_to_three()
+    {
+        var verdict = VerdictBuilder.Build([], [.. Enumerable.Range(1, 5).Select(i => Run(RuleOutcome.Failed, id: $"DM000{i}"))], Heap);
+
+        Assert.StartsWith("Inconclusive. No known problem was found, but 5 of 5 problems were not checked, because rules DM0001, DM0002, DM0003 and 2 others failed.", verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_findings_a_cancelled_rule_makes_the_verdict_inconclusive()
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.Cancelled)], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 2 problems were not checked, because the analysis was cancelled. Ruled out 1 of 2 problems; 1 not checked.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_rule_stopped_by_the_time_limit_or_a_crash_is_counted_once()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.Failed, OutcomeReason.EngineCrashed), Run(RuleOutcome.Cancelled, OutcomeReason.EngineCrashed), Run(RuleOutcome.Failed, id: "DM0005")],
+            Heap);
+
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 2 of 3 problems were not checked, because the analysis engine stopped, usually because the runtime's DAC "
+            + "crashed on a damaged dump, and 1 of 3 problems were not checked, because rule DM0005 failed. Ruled out 0 of 3 problems; 3 not checked. "
+            + "Analysing the dump again with only the rules that did not run may check them.",
+            verdict.Text);
+    }
+
+    [Theory]
+    [InlineData(RuleOutcome.NotApplicable, null)]
+    [InlineData(RuleOutcome.Skipped, OutcomeReason.CostLimit)]
+    public void Without_findings_a_rule_the_caller_left_out_or_that_cannot_apply_still_allows_no_findings(RuleOutcome outcome, OutcomeReason? reason)
+    {
+        var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(outcome, reason)], Heap);
+
+        Assert.Equal(VerdictKind.NoFindings, verdict.Kind);
+    }
+
+    [Fact]
+    public void A_diagnosis_also_names_the_rules_that_failed()
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.High, Severity.High)], [Run(RuleOutcome.Found), Run(RuleOutcome.Failed, id: "DM0002")], Heap);
+
+        Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
+        Assert.Equal("Sentence F1. 1 of 2 problems were not checked, because rule DM0002 failed.", verdict.Text);
+    }
+
+    [Fact]
     public void A_proven_cause_is_a_diagnosis()
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Symptom, Confidence.High, Severity.Critical), Finding("F2", FindingRole.Cause, Confidence.High, Severity.High)], [], Heap);
@@ -81,9 +146,9 @@ public sealed class VerdictBuilderTests
         NotChecked = [],
     };
 
-    private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null) => new()
+    private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null, string id = "DM0001") => new()
     {
-        RuleId = "DM0001",
+        RuleId = id,
         Title = "t",
         Problem = "p",
         Cost = RuleCost.Stacks,
