@@ -161,6 +161,12 @@ ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
 ObjectField.type                         dump-name
 ObjectField.value                        dump-name
+ObjectListView.bytes                     generated
+ObjectListView.handle                    generated
+ObjectListView.reasonCode                generated
+ObjectListView.schemaVersion             generated
+ObjectListView.status                    generated
+ObjectListView.type                      dump-name
 ObjectPathEvidence.signature             generated
 ObjectRef.address                        dump-name
 ObjectRef.type                           dump-name

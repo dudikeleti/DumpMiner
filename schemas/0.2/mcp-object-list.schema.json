@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-object-list.schema.json",
+  "title": "DumpMiner MCP list_objects result",
+  "description": "Result of list_objects: one page of the live objects of one type, largest first.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "Handle of the dump.",
+      "type": "string"
+    },
+    "status": {
+      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "reasonCode": {
+      "description": "Why the heap was not measured, such as heap-not-in-dump; null when it was.",
+      "oneOf": [
+        {
+          "const": "cost-limit",
+          "description": "The rule's cost is above the limit the caller set."
+        },
+        {
+          "const": "no-runtime",
+          "description": "No .NET runtime in the dump could be opened."
+        },
+        {
+          "const": "heap-not-in-dump",
+          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+        },
+        {
+          "const": "heap-contents-partial",
+          "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "memory-map-not-in-dump",
+          "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+        },
+        {
+          "const": "memory-not-in-dump",
+          "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+        },
+        {
+          "const": "time-limit",
+          "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
+        },
+        {
+          "const": "engine-crashed",
+          "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "type": {
+      "description": "The type listed.",
+      "type": "string"
+    },
+    "heap": {
+      "description": "The whole live heap; null when it was not measured.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "liveObjects": {
+          "description": "Number of live objects.",
+          "type": "integer"
+        },
+        "liveBytes": {
+          "description": "Bytes of the live objects.",
+          "type": "integer"
+        },
+        "typeCount": {
+          "description": "Number of types that have live objects.",
+          "type": "integer"
+        },
+        "unscannedThreadStacks": {
+          "description": "Live threads whose stack is not in the dump: objects that only their stacks referenced were not counted.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "liveObjects",
+        "liveBytes",
+        "typeCount",
+        "unscannedThreadStacks"
+      ]
+    },
+    "bytes": {
+      "description": "Bytes of all the live objects of the type, as list_types gives them; null when the heap was not measured.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "page": {
+      "description": "Where this page is in the list of the type's live objects; its total is their count.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Number of items in the whole list.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items follow this page.",
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "description": "Pass as cursor to get the next page; null on the last page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "total",
+        "truncated",
+        "nextCursor"
+      ]
+    },
+    "objects": {
+      "description": "The objects on this page, each by the address that get_object and find_roots take.",
+      "type": "array",
+      "items": {
+        "description": "An object of the managed heap.",
+        "type": "object",
+        "properties": {
+          "address": {
+            "description": "Where it starts.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Full name of its type, as the dump names it.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Its size in bytes, with its header, as the garbage collector counts it.",
+            "type": "integer"
+          },
+          "generation": {
+            "description": "The part of the heap it is in; null when the dump does not say.",
+            "oneOf": [
+              {
+                "const": "gen0",
+                "description": "Generation 0, where small objects are allocated."
+              },
+              {
+                "const": "gen1",
+                "description": "Generation 1."
+              },
+              {
+                "const": "gen2",
+                "description": "Generation 2, where long-lived small objects end up."
+              },
+              {
+                "const": "large",
+                "description": "The large object heap: objects of 85,000 bytes and more."
+              },
+              {
+                "const": "pinned",
+                "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+              },
+              {
+                "const": "frozen",
+                "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          }
+        },
+        "required": [
+          "address",
+          "type",
+          "size",
+          "generation"
+        ]
+      }
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data or to keep it short.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        },
+        "objectContents": {
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames",
+        "objectContents"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "status",
+    "reasonCode",
+    "type",
+    "heap",
+    "bytes",
+    "page",
+    "objects",
+    "redactions",
+    "next"
+  ]
+}
