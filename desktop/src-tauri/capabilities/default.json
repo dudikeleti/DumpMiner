@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the page in the main window may do: start, talk to and stop its host, show the file dialog, and learn of dropped files.",
+  "description": "What the page in the main window may do: start, talk to and stop its host, show the file dialog, learn of dropped files, and take the dumps the system asked the app to open.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "dialog:allow-open", "allow-host-start", "allow-host-send", "allow-host-stop"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "dialog:allow-open",
+    "allow-host-start",
+    "allow-host-send",
+    "allow-host-stop",
+    "allow-opened-paths"
+  ]
 }
