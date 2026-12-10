@@ -151,6 +151,39 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
         while (cursor is not null);
         AssertSameTypesAsCli(dump, typePage, types);
+        if (typePage.GetProperty("types") is { ValueKind: JsonValueKind.Array } lastTypes && lastTypes.GetArrayLength() > 0)
+        {
+            AssertHint(Hint(typePage, "list_objects"), "list_objects", new JsonObject { ["handle"] = handle, ["type"] = lastTypes[0].GetProperty("type").GetString() });
+        }
+
+        // The objects of the largest type, two pages of 50: as many and as many bytes as list_types counts, and the CLI
+        // lists them alike.
+        if (types is [var largestType, ..])
+        {
+            var listed = new List<HeapObject>();
+            JsonElement objectPage = default;
+            cursor = null;
+            for (int page = 0; page < 2 && (page == 0 || cursor is not null); page++)
+            {
+                objectPage = await Call("list_objects", McpSchemas.ObjectListView.Name, cursor is null ? new { handle, type = largestType.Type, maxItems = 50 } : new { handle, type = largestType.Type, maxItems = 50, cursor });
+                listed.AddRange(objectPage.GetProperty("objects").Deserialize(AnalysisJsonContext.Default.IReadOnlyListHeapObject)!);
+                if (page == 0)
+                {
+                    AssertHint(Hint(objectPage, "find_roots"), "find_roots", new JsonObject { ["handle"] = handle, ["address"] = listed[0].Address });
+                }
+
+                cursor = objectPage.GetProperty("page").GetProperty("nextCursor").GetString();
+                if (page == 0 && cursor is not null && types.Count > 1)
+                {
+                    // A cursor only continues the type it came from.
+                    Assert.Equal("invalid-arguments", await server.CallFailingAsync("list_objects", new { handle, type = types[1].Type, maxItems = 50, cursor }));
+                }
+            }
+
+            Assert.Equal((largestType.Count, largestType.Bytes), (objectPage.GetProperty("page").GetProperty("total").GetInt64(), objectPage.GetProperty("bytes").GetInt64()));
+            Assert.All(listed, o => Assert.Equal(largestType.Type, o.Type));
+            AssertSameObjectsAsCli(dump, largestType.Type, objectPage, listed);
+        }
 
         // Without the free space, and after the analysis: the native hint now points to its DM0200 finding instead of an
         // analysis that would replace it.
@@ -353,7 +386,20 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
 
-    // get_memory measures what the CLI's memory command measures.
+    // list_objects lists what the CLI's objects command lists, in the same order.
+    private static void AssertSameObjectsAsCli(string dump, string type, JsonElement lastPage, List<HeapObject> listed)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["objects", dump, "--type", type, "--json", "--top", listed.Count.ToString(CultureInfo.InvariantCulture)], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        ObjectListReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ObjectListReport)!;
+
+        Assert.Equal((report.Status, report.ReasonCode), (lastPage.GetProperty("status").Deserialize(AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("reasonCode").Deserialize(AnalysisJsonContext.Default.NullableOutcomeReason)));
+        Assert.Equal(report.Heap, lastPage.GetProperty("heap").Deserialize(AnalysisJsonContext.Default.LiveHeapTotals));
+        Assert.Equal(report.Objects!.Items, listed);
+    }
+
     // get_memory measures what the CLI's memory command measures, with or without the free space.
     private static MemoryReport AssertSameMemoryAsCli(string dump, JsonElement view, bool freeSpace)
     {
@@ -390,6 +436,10 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         report.Status == AnalysisStatus.Complete
             ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
             : null;
+
+    // The one call of this tool that a result suggests next.
+    private static JsonElement Hint(JsonElement view, string tool) =>
+        view.GetProperty("next").EnumerateArray().Single(h => h.GetProperty("tool").GetString() == tool);
 
     private static void AssertHint(JsonElement hint, string tool, JsonObject arguments)
     {

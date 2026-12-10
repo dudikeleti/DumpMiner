@@ -1,0 +1,98 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Diff;
+using DumpMiner.Dumps;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// The measurements of one open dump's heap for a host that answers many requests on it, sharing walks of the heap
+/// where the results are the same: every walk here counts the live objects by type, and the first count serves the type
+/// report and the census without owners; the retained measurement serves every retained report with a minimum at least
+/// its own and, measured with no minimum, the owners of a census. Not thread-safe: a host serves one request at a time.
+/// </summary>
+/// <param name="session">The open dump; the measurements hold for as long as it stays open.</param>
+internal sealed class HeapMeasurements(DumpSession session)
+{
+    private LiveCount? _live;
+    private TypeCensus? _types;
+    private ObjectList? _objects;
+    private RetainedReport? _retained;
+    private HeapCensus? _census;
+    private HeapCensus? _ownedCensus;
+
+    /// <summary>Number of completed walks of the heap; for tests.</summary>
+    public int Walks { get; private set; }
+
+    /// <summary>The type report with <paramref name="options"/>.</summary>
+    public TypeReport Types(TypeOptions options, CancellationToken cancellationToken) =>
+        (_types ??= _live is { } live ? TypeCensus.Of(live) : TypeCensus.Take(session, Counted, cancellationToken)).Report(options);
+
+    /// <summary>
+    /// The objects of one type with <paramref name="options"/>. A host pages through one type's objects, so the last
+    /// type's list serves every page; another type walks again.
+    /// </summary>
+    public ObjectListReport Objects(ObjectListOptions options, CancellationToken cancellationToken)
+    {
+        if (_objects?.Type != options.Type)
+        {
+            // Let the last type's list go before the walk, which may take a while and allocate much; a cancelled walk
+            // keeps none.
+            _objects = null;
+            _objects = ObjectList.Take(session, options.Type, Counted, cancellationToken);
+        }
+
+        return _objects.Report(options);
+    }
+
+    /// <summary>
+    /// The retained report with <paramref name="options"/>. A page with a larger minimum lists from the measurement of a
+    /// smaller one, so paging measures the heap once; that measurement keeps every owner of its minimum until the dump
+    /// closes.
+    /// </summary>
+    public RetainedReport Retained(RetainedOptions options, CancellationToken cancellationToken)
+    {
+        if (_retained is not { } measured || measured.Thresholds.MinBytes > options.MinBytes)
+        {
+            _retained = measured = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = options.MinBytes }, Counted, cancellationToken);
+        }
+
+        return RetainedAnalysis.Narrow(measured, options);
+    }
+
+    /// <summary>
+    /// The census that a diff compares, with owners when <paramref name="owners"/> is set. Each diff that includes this
+    /// dump compares the same census.
+    /// </summary>
+    public HeapCensus Census(bool owners, CancellationToken cancellationToken)
+    {
+        if (owners)
+        {
+            return _ownedCensus ??= _live is { } live && _retained is { Thresholds: { Top: 0, MinBytes: 0 }, Owners: { } all } measured
+                ? HeapCensus.Of(session, live, OwnerCensus.Of(all), ownersMissing: null, (long)measured.Timing.TotalMs)
+                : HeapCensus.Take(session, owners: true, Counted, Keep, cancellationToken);
+        }
+
+        // A census with owners that could not count the heap says why, and counting again would fail again.
+        return _census ??= _live is { } counted ? HeapCensus.Of(session, counted, owners: null, ownersMissing: null, (long)counted.TotalMs)
+            : _ownedCensus is { Heap: null } notCounted ? notCounted
+            : HeapCensus.Take(session, owners: false, Counted, measured: null, cancellationToken);
+    }
+
+    // A census measures every owner and root, more than a retained report usually lists: keep what one with the default
+    // minimum lists, so that the retained reports that follow measure nothing.
+    private void Keep(RetainedReport all)
+    {
+        if (_retained is null || _retained.Thresholds.MinBytes > RetainedOptions.DefaultMinBytes)
+        {
+            _retained = RetainedAnalysis.Narrow(all, new RetainedOptions { Top = 0, MinBytes = RetainedOptions.DefaultMinBytes });
+        }
+    }
+
+    private void Counted(LiveCount live)
+    {
+        Walks++;
+        _live ??= live;
+    }
+}

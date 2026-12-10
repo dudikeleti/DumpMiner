@@ -63,10 +63,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
             Define("list_types", "List types",
-                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. Unless get_retained, list_objects or diff_dumps already walked the heap, the first call walks it, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
+            Define("list_objects", "List the objects of a type",
+                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it; the objects add up to its count and bytes there. Listing a type other than the last one listed walks the whole heap again, which takes a while on a large dump; the pages of one type reuse that walk. Paged.",
+                McpArgumentsContext.Default.ListObjectsArguments, McpSchemas.ObjectListView, openWorld: online, ListObjectsAsync),
             Define("get_object", "Show an object",
-                "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
+                "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
@@ -75,13 +78,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "Show where the memory of an open dump's process goes: the managed heap by generation (large and pinned object heaps, frozen objects, committed but unused space, the GC's own structures), the runtime's own heaps (type data, JIT-compiled code, stubs), thread stacks, executable images, mapped files, and native memory nothing accounts for, with committed, private and resident totals as far as the dump tells them. Use it first when a process uses too much memory, to tell a managed problem (then get_retained) from a native one (then rule DM0200 of analyze_dump). A dump that lacks the description of the address space, the process's private memory or the runtime gives a partial result that says what is missing. Measuring free space walks the managed heap, which takes seconds on a large dump; freeSpace false skips it.",
                 McpArgumentsContext.Default.GetMemoryArguments, McpSchemas.MemoryView, openWorld: online, GetMemoryAsync),
             Define("get_retained", "Find what holds the most memory",
-                "Find what keeps an open dump's memory in use, largest first; use it when memory is high or a finding blames memory. It lists the owners, each a root (such as a static or thread-static field, a GC handle, a thread's stack or the finalization queue) and the chain of types by which it holds objects, or with list=roots the roots themselves. An owner's or root's retained bytes are those of the objects that only it keeps alive; owners nest, so an owner's bytes include the owners below it. An owner's signature stays the same for the same ownership in another dump of the same program, and what_if takes it as owner:<signature>. The first call walks the whole heap and computes who dominates whom, which takes a while on a large dump; later calls reuse it unless they ask for a smaller minBytes. Paged.",
+                "Find what keeps an open dump's memory in use, largest first; use it when memory is high or a finding blames memory. It lists the owners, each a root (such as a static or thread-static field, a GC handle, a thread's stack or the finalization queue) and the chain of types by which it holds objects, or with list=roots the roots themselves. An owner's or root's retained bytes are those of the objects that only it keeps alive; owners nest, so an owner's bytes include the owners below it. An owner's signature stays the same for the same ownership in another dump of the same program, and what_if takes it as owner:<signature>. The first call walks the whole heap and computes who dominates whom, which takes a while on a large dump, unless diff_dumps with owners already did on this dump and the call asks for a minBytes of at least 1 MiB; later calls reuse that work unless they ask for a smaller minBytes. Paged.",
                 McpArgumentsContext.Default.GetRetainedArguments, McpSchemas.RetainedView, openWorld: online, GetRetainedAsync),
             Define("what_if", "Measure what removing references would free",
                 "Measure an open dump's heap as if some references were gone: owner:<signature> (an owner from get_retained), root:<name> (every root of that name) or field:<Type>.<field> (that field of every object of the type; from an owner's chain, a step's field with the type of the step before it). It returns the live heap before and after, the objects and bytes the garbage collector would then free, with the types that free the most, and the owners that would keep the rest alive. Use it to check that a fix would free the memory a finding blames before suggesting the fix. A cut that matches no reference is an error. Each call walks the whole heap.",
                 McpArgumentsContext.Default.WhatIfArguments, McpSchemas.WhatIfView, openWorld: online, WhatIfAsync),
             Define("diff_dumps", "Compare dumps to find what grew",
-                $"Compare 2 to {Limits.MaxDiffDumps} open dumps of one process, in the order they were written, to find memory that grows: the types whose live objects grew in every interval by the thresholds, and the owners, roots and chains of types, that keep the growth alive. It returns a verdict, each dump's live heap, and one page of the types, or with list=owners the owners, whose objects changed, growing ones first, with their counts and bytes in every dump. A growing owner's signature names it in each dump: what_if on the last dump with owner:<signature> measures what letting go of it would free. A dump that holds no whole heap, such as a minidump, is not compared and the result says why. The first call on each dump walks its heap, and with owners measures who keeps what alive, which takes a while on a large dump; later calls reuse it. This server keeps at most {settings.MaxOpenDumps} dumps open, so a call compares at most that many; opening another closes the one used least recently. Paged.",
+                $"Compare 2 to {Limits.MaxDiffDumps} open dumps of one process, in the order they were written, to find memory that grows: the types whose live objects grew in every interval by the thresholds, and the owners, roots and chains of types, that keep the growth alive. It returns a verdict, each dump's live heap, and one page of the types, or with list=owners the owners, whose objects changed, growing ones first, with their counts and bytes in every dump. A growing owner's signature names it in each dump: what_if on the last dump with owner:<signature> measures what letting go of it would free. A dump that holds no whole heap, such as a minidump, is not compared and the result says why. On each dump, the first call without owners walks the heap unless an earlier list_types, list_objects, get_retained or diff_dumps call walked it, and the first call with owners walks the heap and measures who keeps what alive unless an earlier get_retained with minBytes 0 did; either takes a while on a large dump, and later calls reuse it. This server keeps at most {settings.MaxOpenDumps} dumps open, so a call compares at most that many; opening another closes the one used least recently. Paged.",
                 McpArgumentsContext.Default.DiffDumpsArguments, McpSchemas.DiffView, openWorld: online, DiffDumpsAsync),
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
@@ -340,11 +343,65 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Types = page,
             Redactions = redactor.Redactions,
-            Next = position.NextCursor is { } cursor
-                ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))]
-                : [],
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_types", arguments.Handle, "More types follow.", ("cursor", cursor), ("maxItems", maxItems), ("nameContains", arguments.NameContains), ("minBytes", minBytes))] : Array.Empty<NextCall>(),
+                .. page is [var largest, ..] ? [Next("list_objects", arguments.Handle, "List the objects of the type with the most bytes on this page.", ("type", largest.Type))] : Array.Empty<NextCall>(),
+            ],
         };
         return Success(document, McpJsonContext.Default.TypeList, redactor);
+    }
+
+    private async Task<ToolResult> ListObjectsAsync(ListObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(arguments.Type))
+        {
+            throw new ArgumentException("type must name a type, exactly as list_types gives it.");
+        }
+
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_objects\n{arguments.Handle}\n{arguments.Type}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new ObjectListOptions { Type = arguments.Type, Skip = offset, Top = maxItems };
+        ObjectListReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Objects, request, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<HeapObject> page = report.Objects?.Items ?? [];
+        Page position = Paging.PageOf((int)Math.Min(report.Objects?.Total ?? 0, int.MaxValue), offset, page.Count, query);
+        var redactor = Redactor();
+        var document = new ObjectListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Type = report.Type,
+            Heap = report.Heap,
+            Bytes = report.Objects?.Bytes,
+            Page = position,
+            Objects = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. page is [var largest, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the largest object on this page alive.", ("address", largest.Address))] : Array.Empty<NextCall>(),
+                .. report.Objects is { Total: 0 } ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(report.Type)))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ObjectListView, redactor);
+    }
+
+    // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".
+    private static string ShortName(string type)
+    {
+        ReadOnlySpan<char> name = type.AsSpan();
+        if (name.IndexOfAny('<', '`', '[') is > 0 and var end)
+        {
+            name = name[..end];
+        }
+
+        return name.LastIndexOf('.') is var dot && dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToString() : name.ToString();
     }
 
     private async Task<ToolResult> GetObjectAsync(GetObjectArguments arguments, ToolCall call, CancellationToken cancellationToken)

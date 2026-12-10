@@ -69,11 +69,16 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, long> _subtreeBytes = [];
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly Dictionary<ulong, TypeTally>? _census;
+    private readonly Func<ClrType, bool>? _collect;
+    private readonly Dictionary<ulong, bool>? _collectedTypes;
+    private readonly List<(ulong Address, ulong Size)>? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
     private readonly CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
     private Shape _lastShape;
+    private ClrType? _lastCollectedType;
+    private bool _lastCollects;
 
     // The objects a walk of each segment in _walkedSegments found; needed only while the graph is built.
     private ObjectMarks? _objectStarts;
@@ -83,10 +88,13 @@ internal sealed class HeapGraph
     /// <param name="runtime">The runtime whose heap to follow.</param>
     /// <param name="cancellationToken">Cancels the walk and later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false)
+    /// <param name="collect">Which types' live objects to keep, for <see cref="Collected"/>; null for none.</param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null)
     {
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
+        _collect = collect;
+        (_collectedTypes, _collected) = collect is null ? (null, null) : (new Dictionary<ulong, bool>(), new List<(ulong, ulong)>());
         _reader = runtime.DataTarget.DataReader;
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
@@ -120,6 +128,9 @@ internal sealed class HeapGraph
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
+
+    /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
+    internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
@@ -714,6 +725,23 @@ internal sealed class HeapGraph
         _ => "strong handle",
     };
 
+    // Objects of one type often come in a row, as array elements and list items do.
+    private bool Collects(ClrType type)
+    {
+        if (!ReferenceEquals(type, _lastCollectedType))
+        {
+            ref bool collects = ref CollectionsMarshal.GetValueRefOrAddDefault(_collectedTypes!, type.MethodTable, out bool known);
+            if (!known)
+            {
+                collects = _collect!(type);
+            }
+
+            (_lastCollectedType, _lastCollects) = (type, collects);
+        }
+
+        return _lastCollects;
+    }
+
     private void Mark(HeapRoot root, Stack<MarkFrame> pending)
     {
         if (_marks.AddReference(root.Object) != Reach.First)
@@ -745,6 +773,11 @@ internal sealed class HeapGraph
                 {
                     ref TypeTally tally = ref CollectionsMarshal.GetValueRefOrAddDefault(_census, type.MethodTable, out bool known);
                     tally = known ? tally with { Count = tally.Count + 1, Bytes = tally.Bytes + (long)size } : new TypeTally(type, 1, (long)size);
+                }
+
+                if (_collected is not null && Collects(type))
+                {
+                    _collected.Add((address, size));
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
