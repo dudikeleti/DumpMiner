@@ -59,12 +59,17 @@ jobs:
 
       - name: Install Ollama and the model
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          # A download from a runner fails now and then; a job that cannot set up measures nothing.
+          for attempt in 1 2 3; do
+            curl -fsSL https://ollama.com/install.sh | sh && command -v ollama && break
+            sleep 30
+          done
           # The installer starts a service without these settings: an unloaded model loses its prompt cache.
           sudo systemctl stop ollama 2>/dev/null || true
           (OLLAMA_KEEP_ALIVE=6h OLLAMA_NUM_PARALLEL=1 ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
           sleep 5
-          ollama pull "$MODEL"
+          for attempt in 1 2 3; do ollama pull "$MODEL" && break; sleep 30; done
+          ollama show "$MODEL" > /dev/null
 
       - name: Build
         run: |
@@ -92,7 +97,8 @@ jobs:
             dotnet "$DUMPMINER_CLI" eval-investigate "$RUNNER_TEMP/corpus" --case "$c" ${{ matrix.arguments }} \
               --provider ollama --model "$MODEL" --model-timeout 30 --json --output "reports/$c.json" --investigations investigations || true
             if [ -f "reports/$c.json" ]; then
-              python3 .github/scripts/investigation-notices.py --investigations investigations "${{ matrix.condition }} $c" "reports/$c.json"
+              python3 .github/scripts/investigation-notices.py --investigations investigations "${{ matrix.condition }} $c" "reports/$c.json" \
+                || echo "::warning title=${{ matrix.condition }} $c::the notice could not be written"
             fi
           done
 

@@ -47,6 +47,18 @@ def reason(rejection):
     return f"{rejection['code']}: {rejection['message']}" if isinstance(rejection, dict) else str(rejection or "")
 
 
+def result_text(investigation, step):
+    """The result the model read for a step, as the transcript holds it, without its first line."""
+    header = f"{step['observationId']} = {step['tool']} "
+    for message in investigation.get("sent", {}).get("messages", []):
+        text = message.get("text") or ""
+        start = text.find(header)
+        if message.get("role") == "user" and start >= 0:
+            body = text[start:].split("\n", 1)
+            return body[1] if len(body) > 1 else ""
+    return ""
+
+
 def investigation_lines(path):
     with open(path, encoding="utf-8") as stream:
         investigation = json.load(stream)
@@ -55,8 +67,10 @@ def investigation_lines(path):
         if step.get("origin") != "model":
             continue
         arguments = clip(json.dumps(step.get("arguments") or {}, separators=(",", ":")), 120)
-        error = step.get("error")
-        result = f"error {error['code']}: {clip(error['message'], 160)}" if error else f"{step.get('characters')} chars"
+        if step.get("error"):
+            result = f"{step['error']}: {clip(result_text(investigation, step), 200)}"
+        else:
+            result = f"{step.get('characters')} chars"
         lines.append(f"  {step['observationId']} {step['tool']} {arguments} -> {result}")
     conclusion = investigation.get("conclusion") or {}
     summary = conclusion.get("summary") or {}
@@ -104,7 +118,11 @@ def main():
             lines.append(case_line(case))
             path = os.path.join(investigations, f"{case['case']}.json") if investigations else None
             if path and os.path.isfile(path):
-                lines += investigation_lines(path)
+                # The details help to read a run; a document they do not expect must not stop the evaluation.
+                try:
+                    lines += investigation_lines(path)
+                except (KeyError, TypeError, ValueError, AttributeError) as error:
+                    lines.append(f"  details not shown: {type(error).__name__}: {clip(error, 160)}")
         print(f"::notice title={title}::{escape(chr(10).join(lines))}")
 
 
