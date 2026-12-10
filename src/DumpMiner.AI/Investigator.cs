@@ -1,0 +1,686 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using Microsoft.Extensions.AI;
+
+namespace DumpMiner.AI;
+
+/// <summary>
+/// Lets a model investigate a dump with DumpMiner's tools, then checks every statement of its conclusion against the
+/// results it was shown. The rules' verdict stands: the model's conclusion is a second opinion, which the check can
+/// lower but never raise.
+/// </summary>
+/// <remarks>
+/// Every investigation opens with the same calls, so that a model of any size starts from the same picture: the
+/// analysis, where the memory goes, what the threads do, what holds the heap, and which types fill it. Then the model
+/// asks for one call at a time, within a budget, and keeps up to five hypotheses; a call it already made is not made
+/// again. The conversation only grows, so that a local model reuses what it read before instead of reading it again.
+/// </remarks>
+public sealed class Investigator
+{
+    /// <summary>Default of <see cref="InvestigationRequest.MaxToolCalls"/>.</summary>
+    public const int DefaultMaxToolCalls = 8;
+
+    /// <summary>Most tool calls a model may be allowed.</summary>
+    public const int MostToolCalls = 24;
+
+    /// <summary>The calls every investigation opens with, in order, with the host's default arguments.</summary>
+    public static IReadOnlyList<string> OpeningTools { get; } = ["analyze_dump", "get_memory", "list_threads", "get_retained", "list_types"];
+
+    // Tokens planned for each call the model may ask for: its answer and a result of middling size. A larger result is
+    // cut to the room left, and when no room is left the model is asked to conclude.
+    private const int StepTokens = 2500;
+
+    // Tokens kept free for the last instruction and the conclusion.
+    private const int ConclusionTokens = 1024 + ModelConnection.AnswerTokens;
+
+    private const int MostContextTokens = 131_072;
+
+    // A result shorter than this tells a model little, so the investigation concludes instead.
+    private const int SmallestResult = 1500;
+
+    private readonly ModelConnection _connection;
+    private readonly IReadOnlyList<RuleDescriptor> _catalog;
+    private readonly TimeProvider _time;
+
+    /// <summary>Creates an investigator.</summary>
+    /// <param name="connection">The model to ask.</param>
+    /// <param name="catalog">
+    /// The rules whose problems the model may name: the whole catalog, whichever rules the analysis runs, because the
+    /// vocabulary names the problems a process can have, not what the analysis looked for.
+    /// </param>
+    /// <param name="time">The clock for <see cref="InvestigationTiming"/>; defaults to the system clock.</param>
+    public Investigator(ModelConnection connection, IEnumerable<RuleDescriptor> catalog, TimeProvider? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(catalog);
+        _connection = connection;
+        _catalog = [.. catalog];
+        _time = time ?? TimeProvider.System;
+    }
+
+    /// <summary>How long to wait for each of the model's answers.</summary>
+    internal TimeSpan Timeout { get; init; } = ModelConnection.Timeout;
+
+    /// <summary>Makes the opening calls and prepares the first request, without sending it.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public Task<Investigation> PrepareAsync(IInvestigationTools tools, InvestigationRequest request, CancellationToken cancellationToken = default) =>
+        RunAsync(tools, request, send: false, cancellationToken);
+
+    /// <summary>
+    /// Investigates. Failures of the model, its endpoint or the analysis are reported in the investigation, with status
+    /// <see cref="InvestigationStatus.Failed"/> and the steps taken so far, rather than thrown.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public Task<Investigation> InvestigateAsync(IInvestigationTools tools, InvestigationRequest request, CancellationToken cancellationToken = default) =>
+        RunAsync(tools, request, send: true, cancellationToken);
+
+    private Task<Investigation> RunAsync(IInvestigationTools tools, InvestigationRequest request, bool send, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfNegative(request.MaxToolCalls);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(request.MaxToolCalls, MostToolCalls);
+        return new Session(this, tools, request).RunAsync(send, cancellationToken);
+    }
+
+    /// <summary>
+    /// The context window for a conversation that opens with <paramref name="openingCharacters"/> characters and may
+    /// make <paramref name="toolCalls"/> calls. It stays the same for the whole conversation, so it is planned up front.
+    /// </summary>
+    internal static int ContextTokens(int openingCharacters, int toolCalls)
+    {
+        int tokens = (openingCharacters / 2) + (toolCalls * StepTokens) + ConclusionTokens;
+        return Math.Clamp((tokens + 4095) / 4096 * 4096, 8192, MostContextTokens);
+    }
+
+    private sealed class Session(Investigator owner, IInvestigationTools tools, InvestigationRequest request)
+    {
+        private const string Exhausted = "You have used all your tool calls.";
+
+        private readonly long _start = owner._time.GetTimestamp();
+        private readonly InvestigationPrompt _prompt = InvestigationPrompt.Create(tools.Tools, owner._catalog);
+        private readonly ObservationGrounding _grounding = new();
+        private readonly List<InvestigationStep> _steps = [];
+        private readonly List<ChatMessage> _messages = [];
+        private readonly Dictionary<string, string> _calls = new(StringComparer.Ordinal);
+        private IReadOnlyList<Hypothesis> _hypotheses = [];
+        private Verdict? _rulesVerdict;
+        private string? _rulesProblem;
+        private double _toolsMs;
+        private double _modelMs;
+        private long? _inputTokens;
+        private long? _outputTokens;
+        private int _requests;
+        private int _contextTokens;
+
+        // Characters per token, from the first answer that reports its tokens; two until then, which no prompt of ours
+        // goes below, so an estimate errs toward less room.
+        private double _charactersPerToken = 2;
+        private bool _calibrated;
+
+        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken)
+        {
+            List<string> opening = [];
+            foreach (string tool in OpeningTools)
+            {
+                (string text, ErrorDetail? error) = await ObserveAsync(tool, [], StepOrigin.Opening, null, Observations.MaxCharacters, cancellationToken).ConfigureAwait(false);
+                if (tool == "analyze_dump" && error is not null)
+                {
+                    return Result(InvestigationStatus.Failed) with { Error = error };
+                }
+
+                opening.Add(text);
+            }
+
+            int callsLeft = request.MaxToolCalls;
+            bool concluding = callsLeft == 0;
+            string pending = InvestigationPrompt.Opening(
+                request.Question,
+                tools.DumpName,
+                opening,
+                concluding ? InvestigationPrompt.FinalInstruction(null) : InvestigationPrompt.StepInstruction(callsLeft));
+            _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
+            _contextTokens = ContextTokens(_prompt.Instructions.Length + pending.Length, request.MaxToolCalls);
+            if (!send)
+            {
+                _messages.Add(new ChatMessage(ChatRole.User, pending));
+                return Result(InvestigationStatus.NotSent);
+            }
+
+            int unusable = 0;
+            while (!concluding)
+            {
+                _messages.Add(new ChatMessage(ChatRole.User, pending));
+                Answer answer = await AskAsync(_prompt.StepSchema, "dumpminer_investigation_step", "The hypotheses and the next tool call of a dump investigation.", cancellationToken).ConfigureAwait(false);
+                if (answer.Failure is { } failure)
+                {
+                    return Result(InvestigationStatus.Failed) with { Error = failure };
+                }
+
+                if (ParseStep(answer) is not { } step)
+                {
+                    // One more chance; after two unusable answers in a row, the model concludes from what it has.
+                    concluding = ++unusable == 2;
+                    pending = concluding ? InvestigationPrompt.FinalInstruction("Your last answers could not be used, so no more calls are made.") : InvestigationPrompt.Unusable(answer.Problem!);
+                    continue;
+                }
+
+                unusable = 0;
+                _hypotheses = step.Hypotheses;
+                if (step.Next is not { } next)
+                {
+                    pending = InvestigationPrompt.FinalInstruction(null);
+                    concluding = true;
+                    continue;
+                }
+
+                // A repeated call costs a call, so a model that keeps asking for the same result still comes to an end.
+                if (_calls.TryGetValue(Key(next.Tool, next.Arguments), out string? earlier))
+                {
+                    callsLeft--;
+                    concluding = callsLeft == 0;
+                    pending = concluding
+                        ? $"That call was already made: its result is {earlier}. {InvestigationPrompt.FinalInstruction(Exhausted)}"
+                        : InvestigationPrompt.Repeated(earlier, callsLeft);
+                    continue;
+                }
+
+                int room = RoomCharacters();
+                if (room < SmallestResult)
+                {
+                    pending = InvestigationPrompt.FinalInstruction("There is no room left for more results.");
+                    concluding = true;
+                    continue;
+                }
+
+                callsLeft--;
+                concluding = callsLeft == 0;
+                (string result, _) = await ObserveAsync(next.Tool, next.Arguments, StepOrigin.Model, next.Reason, Math.Min(Observations.MaxCharacters, room), cancellationToken).ConfigureAwait(false);
+                pending = $"{result}\n\n{(concluding ? InvestigationPrompt.FinalInstruction(Exhausted) : InvestigationPrompt.StepInstruction(callsLeft))}";
+            }
+
+            _messages.Add(new ChatMessage(ChatRole.User, pending));
+            for (int attempt = 1; ; attempt++)
+            {
+                Answer answer = await AskAsync(_prompt.FinalSchema, "dumpminer_investigation_conclusion", "The conclusion of a dump investigation.", cancellationToken).ConfigureAwait(false);
+                if (answer.Failure is { } failure)
+                {
+                    return Result(InvestigationStatus.Failed) with { Error = failure };
+                }
+
+                if (ParseFinal(answer) is { } final)
+                {
+                    return Conclude(final);
+                }
+
+                if (attempt == 2)
+                {
+                    return Result(InvestigationStatus.Failed) with
+                    {
+                        Error = new ErrorDetail { Code = ErrorCode.AIAnswerUnusable, Message = $"The model's conclusion could not be used: {answer.Problem}.", Hint = "Try a larger model." },
+                    };
+                }
+
+                _messages.Add(new ChatMessage(ChatRole.User, InvestigationPrompt.Unusable(answer.Problem!)));
+            }
+        }
+
+        private async Task<(string Text, ErrorDetail? Error)> ObserveAsync(string tool, JsonObject arguments, StepOrigin origin, string? reason, int maxCharacters, CancellationToken cancellationToken)
+        {
+            string id = string.Create(CultureInfo.InvariantCulture, $"O{_steps.Count + 1}");
+            JsonObject given = WithoutNulls(arguments);
+            long started = owner._time.GetTimestamp();
+            ToolObservation observation = await tools.CallAsync(tool, (JsonObject)given.DeepClone(), cancellationToken).ConfigureAwait(false);
+            double durationMs = owner._time.GetElapsedTime(started).TotalMilliseconds;
+            _toolsMs += durationMs;
+
+            ErrorDetail? error = observation.Document is null
+                ? observation.Error ?? new ErrorDetail { Code = ErrorCode.InternalError, Message = $"{tool} returned nothing." }
+                : null;
+            (JsonNode shown, bool truncated) = observation.Document is { } document ? Observations.Shown(document, maxCharacters) : (Observations.Shown(error!), false);
+            string json = Observations.Json(shown);
+            if (json.Length > maxCharacters)
+            {
+                // Nothing left to shorten: a result without long lists, such as one huge name.
+                shown = new JsonObject { ["omitted"] = "The result is too long to show. Ask for fewer items or frames." };
+                json = Observations.Json(shown);
+                truncated = true;
+            }
+
+            _grounding.Add(id, shown);
+            _calls[Key(tool, given)] = id;
+            if (tool == "analyze_dump" && observation.Document is { } analysis)
+            {
+                ReadVerdict(analysis);
+            }
+
+            _steps.Add(new InvestigationStep
+            {
+                ObservationId = id,
+                Origin = origin,
+                Tool = tool,
+                Arguments = JsonElement.Parse(given.ToJsonString()),
+                Reason = reason,
+                Error = error?.Code,
+                Characters = json.Length,
+                Truncated = truncated,
+                DurationMs = durationMs,
+            });
+            return (InvestigationPrompt.Observation(id, tool, given, json), error);
+        }
+
+        // The analysis's verdict, and the problem it diagnosed, if any: the conclusion says when it names another.
+        private void ReadVerdict(JsonNode analysis)
+        {
+            try
+            {
+                _rulesVerdict = analysis["verdict"] is JsonObject verdict ? verdict.Deserialize(AnalysisJsonContext.Default.Verdict) : null;
+            }
+            catch (JsonException)
+            {
+                _rulesVerdict = null;
+            }
+
+            if (_rulesVerdict is { Kind: VerdictKind.Diagnosed, FindingIds: [var cause, ..] } && analysis["findings"] is JsonArray findings)
+            {
+                _rulesProblem = findings.OfType<JsonObject>().FirstOrDefault(f => Text(f["id"]) == cause) is { } finding ? Text(finding["problem"]) : null;
+            }
+        }
+
+        private async Task<Answer> AskAsync(JsonElement schema, string schemaName, string schemaDescription, CancellationToken cancellationToken)
+        {
+            ChatOptions options = owner._connection.CreateOptions(schema, schemaName, schemaDescription, _contextTokens);
+            int characters = Characters();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(owner.Timeout);
+            long asked = owner._time.GetTimestamp();
+            _requests++;
+            ChatResponse response;
+            try
+            {
+                response = await owner._connection.Client.GetResponseAsync([.. _messages], options, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return Answer.Failed(ErrorCode.AIUnavailable, $"The model did not answer within {owner.Timeout.TotalMinutes:0.#} minutes.", null);
+            }
+            catch (Exception ex) when (Explainer.Classify(ex) is var (code, hint))
+            {
+                return Answer.Failed(code, $"The request to {owner._connection.Model.Endpoint} failed: {owner._connection.Redact(ex.Message)}", hint);
+            }
+            finally
+            {
+                _modelMs += owner._time.GetElapsedTime(asked).TotalMilliseconds;
+            }
+
+            if (response.Usage is { } usage)
+            {
+                _inputTokens = Add(_inputTokens, usage.InputTokenCount);
+                _outputTokens = Add(_outputTokens, usage.OutputTokenCount);
+                if (!_calibrated && usage.InputTokenCount is > 0 and var tokens)
+                {
+                    _charactersPerToken = Math.Clamp(characters / (double)tokens, 1.5, 6);
+                    _calibrated = true;
+                }
+            }
+
+            string text = response.Text;
+            _messages.Add(new ChatMessage(ChatRole.Assistant, text));
+            return response.FinishReason == ChatFinishReason.Length
+                ? new Answer(text, "it was cut off before it ended; answer shorter", null)
+                : new Answer(text, null, null);
+        }
+
+        // Characters a result may take: what the context has left after the conversation so far and the conclusion.
+        private int RoomCharacters()
+        {
+            double used = Characters() / _charactersPerToken;
+            return (int)Math.Max(0, (_contextTokens - ConclusionTokens - used) * _charactersPerToken);
+        }
+
+        private int Characters() => _messages.Sum(m => m.Text.Length);
+
+        private Step? ParseStep(Answer answer)
+        {
+            if (answer.Problem is not null)
+            {
+                return null;
+            }
+
+            if (ParseObject(answer.Text) is not { } root)
+            {
+                answer.Problem = "it is not a JSON object";
+                return null;
+            }
+
+            if (!root.TryGetPropertyValue("next", out JsonNode? next))
+            {
+                answer.Problem = "it has no \"next\"";
+                return null;
+            }
+
+            IReadOnlyList<Hypothesis> hypotheses = Hypotheses(root["hypotheses"]);
+            if (next is null)
+            {
+                return new Step(hypotheses, null);
+            }
+
+            if (next is not JsonObject call || Text(call["tool"]) is not { } tool)
+            {
+                answer.Problem = "\"next\" is neither null nor a tool call";
+                return null;
+            }
+
+            if (!tools.Tools.Any(t => t.Name == tool))
+            {
+                answer.Problem = $"{tool} is not one of the tools you can call";
+                return null;
+            }
+
+            if (call["arguments"] is not (null or JsonObject))
+            {
+                answer.Problem = "\"arguments\" is not an object";
+                return null;
+            }
+
+            var arguments = (JsonObject?)call["arguments"]?.DeepClone() ?? [];
+            return new Step(hypotheses, new Call(tool, arguments, Text(call["reason"])));
+        }
+
+        private List<Hypothesis> Hypotheses(JsonNode? node)
+        {
+            List<Hypothesis> hypotheses = [];
+            foreach (JsonObject item in (node as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (hypotheses.Count == InvestigationPrompt.MaxHypotheses)
+                {
+                    break;
+                }
+
+                if (Text(item["claim"]) is not { Length: > 0 } claim)
+                {
+                    continue;
+                }
+
+                hypotheses.Add(new Hypothesis
+                {
+                    Id = Text(item["id"]) is { Length: > 0 } id ? id : string.Create(CultureInfo.InvariantCulture, $"H{hypotheses.Count + 1}"),
+                    Problem = Text(item["problem"]) is { } problem && _prompt.Problems.Contains(problem) ? problem : InvestigationPrompt.OtherProblem,
+                    Claim = claim,
+                    Status = Text(item["status"]) switch
+                    {
+                        "supported" => HypothesisStatus.Supported,
+                        "refuted" => HypothesisStatus.Refuted,
+                        _ => HypothesisStatus.Open,
+                    },
+                    Citations = Citations(item["citations"]),
+                });
+            }
+
+            return hypotheses;
+        }
+
+        private Final? ParseFinal(Answer answer)
+        {
+            if (answer.Problem is not null)
+            {
+                return null;
+            }
+
+            if (ParseObject(answer.Text) is not { } root || root["conclusion"] is not JsonObject conclusion)
+            {
+                answer.Problem = "it is not a JSON object with a conclusion";
+                return null;
+            }
+
+            ConclusionKind? kind = Text(conclusion["kind"]) switch
+            {
+                "diagnosed" => ConclusionKind.Diagnosed,
+                "inconclusive" => ConclusionKind.Inconclusive,
+                "no-problem-found" => ConclusionKind.NoProblemFound,
+                _ => null,
+            };
+            if (kind is null)
+            {
+                answer.Problem = "conclusion.kind is not diagnosed, inconclusive or no-problem-found";
+                return null;
+            }
+
+            string? problem = Text(conclusion["problem"]);
+            if (problem is not null && !_prompt.Problems.Contains(problem))
+            {
+                answer.Problem = $"{problem} is not one of the problems you can name";
+                return null;
+            }
+
+            if (Text(conclusion["text"]) is not { Length: > 0 } text)
+            {
+                answer.Problem = "conclusion.text is empty";
+                return null;
+            }
+
+            List<Subject> subjects = [];
+            foreach (JsonObject item in (conclusion["subjects"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (Text(item["id"]) is { Length: > 0 } id && SubjectOf(Text(item["kind"]), id.Trim()) is { } subject && !subjects.Contains(subject))
+                {
+                    subjects.Add(subject);
+                }
+            }
+
+            return new Final(kind.Value, problem, subjects, text, Citations(conclusion["citations"]), root);
+        }
+
+        private Investigation Conclude(Final final)
+        {
+            Statement summary = StatementCheck.Check(StatementKind.Inference, final.Text, final.Citations, _grounding);
+            ConclusionKind kind = final.Kind;
+            string? problem = kind == ConclusionKind.NoProblemFound ? null : final.Problem;
+            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, summary) : null;
+            var conclusion = new Conclusion
+            {
+                Kind = downgrade is null ? kind : ConclusionKind.Inconclusive,
+                Problem = problem,
+                Subjects = final.Subjects,
+                Summary = summary,
+                Downgrade = downgrade,
+                DisagreesWithRules = _rulesProblem is not null && problem != _rulesProblem,
+            };
+
+            List<Alternative> alternatives = [];
+            foreach (JsonObject item in (final.Root["alternatives"] as JsonArray ?? []).OfType<JsonObject>().Take(InvestigationPrompt.MaxStatements))
+            {
+                if (Text(item["problem"]) is { } alternative && _prompt.Problems.Contains(alternative) && Text(item["text"]) is { Length: > 0 } text)
+                {
+                    alternatives.Add(new Alternative
+                    {
+                        Problem = alternative,
+                        Status = Text(item["status"]) == "ruled-out" ? AlternativeStatus.RuledOut : AlternativeStatus.Possible,
+                        Reason = StatementCheck.Check(StatementKind.Inference, text, Citations(item["citations"]), _grounding),
+                    });
+                }
+            }
+
+            List<Statement> statements = [];
+            foreach (JsonObject item in (final.Root["statements"] as JsonArray ?? []).OfType<JsonObject>().Take(InvestigationPrompt.MaxStatements))
+            {
+                if (Text(item["text"]) is { Length: > 0 } text)
+                {
+                    StatementKind statementKind = Text(item["kind"]) switch
+                    {
+                        "inference" => StatementKind.Inference,
+                        "suggestion" => StatementKind.Suggestion,
+                        _ => StatementKind.Fact,
+                    };
+                    statements.Add(StatementCheck.Check(statementKind, text, Citations(item["citations"]), _grounding));
+                }
+            }
+
+            List<CaptureRecipe> recipes = [];
+            foreach (JsonObject item in (final.Root["nextCapture"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (Text(item["id"]) is { } id && recipes.TrueForAll(r => r.Id != id) && CaptureCatalog.Create(id, Text(item["reason"]) ?? "") is { } recipe)
+                {
+                    recipes.Add(recipe);
+                }
+            }
+
+            return Result(InvestigationStatus.Complete) with
+            {
+                Conclusion = conclusion,
+                Alternatives = alternatives,
+                Statements = statements,
+                NextCapture = recipes,
+            };
+        }
+
+        // A diagnosis stands only when it names a problem and what it is about, and the evidence it cites holds both.
+        private ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, Statement summary)
+        {
+            if (problem is null)
+            {
+                return new ConclusionDowngrade { Code = DowngradeCode.NoProblem, Message = "The diagnosis names no problem." };
+            }
+
+            if (subjects.Count == 0)
+            {
+                return new ConclusionDowngrade { Code = DowngradeCode.NoSubject, Message = "The diagnosis names no thread, type, method, field, module or object." };
+            }
+
+            if (summary.Rejection is { } rejection)
+            {
+                return new ConclusionDowngrade { Code = DowngradeCode.SummaryRejected, Message = $"The evidence check rejected the summary: {rejection.Message}" };
+            }
+
+            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
+            return subjects.FirstOrDefault(s => !Grounded(s, facts)) is { } ungrounded
+                ? new ConclusionDowngrade
+                {
+                    Code = DowngradeCode.UngroundedSubject,
+                    Message = $"The {AnalysisJsonContext.Wire(ungrounded.Kind)} {ungrounded.Id} is not in what the summary cites.",
+                }
+                : null;
+        }
+
+        private static bool Grounded(Subject subject, GroundingFacts facts) => subject.Kind switch
+        {
+            SubjectKind.Thread => long.TryParse(subject.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long id) && facts.HasThread(id),
+            SubjectKind.HeapObject => Mentions.Addresses(subject.Id).FirstOrDefault() is { } address && facts.HasAddress(address),
+            _ => facts.HasName(subject.Id),
+        };
+
+        private static Subject? SubjectOf(string? kind, string id) => kind switch
+        {
+            "thread" => new Subject { Kind = SubjectKind.Thread, Id = id },
+            "type" => Subject.Type(id),
+            "method" => Subject.Method(id),
+            "field" => Subject.Field(id),
+            "module" => Subject.Module(id),
+            "object" => new Subject { Kind = SubjectKind.HeapObject, Id = id },
+            _ => null,
+        };
+
+        private Investigation Result(InvestigationStatus status) => new()
+        {
+            SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+            Tool = ToolInfo.Current,
+            Status = status,
+            Model = owner._connection.Model,
+            Request = request,
+            Dump = tools.DumpName,
+            RulesVerdict = _rulesVerdict,
+            Steps = [.. _steps],
+            Hypotheses = _hypotheses,
+            Alternatives = [],
+            Statements = [],
+            NextCapture = [],
+            Sent = new InvestigationTranscript
+            {
+                Messages = [.. _messages.Select(m => new TranscriptMessage { Role = RoleOf(m.Role), Text = m.Text })],
+                Characters = Characters(),
+                Requests = _requests,
+            },
+            Usage = _inputTokens is null && _outputTokens is null ? null : new TokenUsage { InputTokens = _inputTokens, OutputTokens = _outputTokens },
+            Timing = new InvestigationTiming { ToolsMs = _toolsMs, ModelMs = _modelMs, TotalMs = owner._time.GetElapsedTime(_start).TotalMilliseconds },
+        };
+
+        private static TranscriptRole RoleOf(ChatRole role) =>
+            role == ChatRole.System ? TranscriptRole.System : role == ChatRole.Assistant ? TranscriptRole.Assistant : TranscriptRole.User;
+
+        private static long? Add(long? total, long? value) => value is null ? total : (total ?? 0) + value;
+    }
+
+    // A call is the same call when the tool and every argument given are the same, in any order.
+    private static string Key(string tool, JsonObject arguments)
+    {
+        var sorted = new JsonObject();
+        foreach (var (name, value) in arguments.Where(a => a.Value is not null).OrderBy(a => a.Key, StringComparer.Ordinal))
+        {
+            sorted[name] = value!.DeepClone();
+        }
+
+        return $"{tool} {sorted.ToJsonString()}";
+    }
+
+    private static JsonObject WithoutNulls(JsonObject arguments)
+    {
+        var given = new JsonObject();
+        foreach (var (name, value) in arguments)
+        {
+            if (value is not null)
+            {
+                given[name] = value.DeepClone();
+            }
+        }
+
+        return given;
+    }
+
+    // Structured output is a request, not a guarantee: some servers ignore it, so every answer is validated here.
+    private static JsonObject? ParseObject(string text)
+    {
+        ReadOnlySpan<char> json = text.AsSpan().Trim();
+        if (json.StartsWith("```", StringComparison.Ordinal))
+        {
+            json = json[(json.IndexOf('\n') + 1)..].TrimEnd().TrimEnd('`');
+        }
+
+        try
+        {
+            return JsonNode.Parse(json.ToString()) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private static string[] Citations(JsonNode? node) => [.. (node as JsonArray ?? []).Select(Text).OfType<string>()];
+
+    private sealed class Answer(string text, string? problem, ErrorDetail? failure)
+    {
+        public string Text { get; } = text;
+
+        /// <summary>Why the answer cannot be used, as a clause for the model; null while it can.</summary>
+        public string? Problem { get; set; } = problem;
+
+        public ErrorDetail? Failure { get; } = failure;
+
+        public static Answer Failed(ErrorCode code, string message, string? hint) => new("", null, new ErrorDetail { Code = code, Message = message, Hint = hint });
+    }
+
+    private sealed record Step(IReadOnlyList<Hypothesis> Hypotheses, Call? Next);
+
+    private sealed record Call(string Tool, JsonObject Arguments, string? Reason);
+
+    private sealed record Final(ConclusionKind Kind, string? Problem, IReadOnlyList<Subject> Subjects, string Text, string[] Citations, JsonObject Root);
+}

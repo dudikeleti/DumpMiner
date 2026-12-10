@@ -16,7 +16,7 @@ namespace DumpMiner.AI;
 /// </remarks>
 internal static class StatementCheck
 {
-    public static Statement Check(StatementKind kind, string text, IEnumerable<string?> citations, GroundingContext context)
+    public static Statement Check(StatementKind kind, string text, IEnumerable<string?> citations, IGrounding context)
     {
         string[] cited = [.. citations.OfType<string>().Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct()];
         StatementRejection? rejection = Reject(kind, text, cited, context);
@@ -30,14 +30,14 @@ internal static class StatementCheck
         };
     }
 
-    private static StatementRejection? Reject(StatementKind kind, string text, string[] cited, GroundingContext context)
+    private static StatementRejection? Reject(StatementKind kind, string text, string[] cited, IGrounding context)
     {
         if (cited.Length == 0)
         {
             return Rejection(RejectionCode.NoCitation, "It cites no finding, evidence or rule.");
         }
 
-        string[] named = [.. cited, .. Mentions.Ids(text)];
+        string[] named = [.. cited, .. context.IdsIn(text)];
         if (named.FirstOrDefault(id => !context.Contains(id)) is { } unknown)
         {
             return Rejection(RejectionCode.UnknownCitation, $"It refers to {unknown}, which is not in what the model was given.");

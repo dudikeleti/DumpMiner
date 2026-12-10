@@ -1,0 +1,190 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Frozen;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Mcp;
+
+/// <summary>
+/// DumpMiner's MCP tools on one dump, for a model that investigates it in this process: the same tools, privacy
+/// settings and redaction as <c>dumpminer mcp</c>, without the protocol.
+/// </summary>
+public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposable
+{
+    // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
+    // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
+    // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
+    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+
+    private static readonly FrozenSet<string> OpeningTools = FrozenSet.Create(StringComparer.Ordinal, "analyze_dump", "get_memory", "list_threads", "get_retained", "list_types");
+
+    // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
+    // ask for more.
+    private static readonly FrozenDictionary<string, (string Name, int Value)[]> Defaults = new Dictionary<string, (string, int)[]>
+    {
+        ["get_finding"] = [("maxFrames", 12)],
+        ["get_evidence"] = [("maxFrames", 12)],
+        ["list_threads"] = [("maxItems", 10), ("maxFrames", 12)],
+        ["list_types"] = [("maxItems", 10)],
+        ["list_objects"] = [("maxItems", 10)],
+        ["get_object"] = [("maxItems", 10)],
+        ["get_retained"] = [("maxItems", 5)],
+        ["what_if"] = [("maxItems", 5)],
+        ["list_modules"] = [("maxItems", 10)],
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private readonly DumpMinerTools _tools;
+    private readonly string _handle;
+    private readonly string[]? _rules;
+
+    private InvestigationToolHost(DumpMinerTools tools, string handle, string dumpName, string[]? rules)
+    {
+        _tools = tools;
+        _handle = handle;
+        _rules = rules;
+        DumpName = dumpName;
+        Tools = [.. ModelTools.Select(name => tools.Definitions.Single(d => d.Name == name)).Select(d => new InvestigationTool(d.Name, d.Description, WithoutHandle(d.InputSchema)))];
+    }
+
+    /// <inheritdoc/>
+    public string DumpName { get; }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<InvestigationTool> Tools { get; }
+
+    /// <summary>Opens the dump at <paramref name="dumpPath"/> in an engine process.</summary>
+    /// <param name="dumpPath">The dump's full path.</param>
+    /// <param name="settings">The server settings, privacy included, that every result follows.</param>
+    /// <param name="hiddenRules">
+    /// Rules to keep from the model, for measuring what it finds without them: <c>analyze_dump</c> runs the others and
+    /// shows no rule's outcome, so the hidden rules' absence tells the model nothing. Null or empty hides none.
+    /// </param>
+    /// <param name="cancellationToken">Cancels opening.</param>
+    /// <exception cref="EngineException">The dump could not be opened; <see cref="EngineException.Error"/> says why.</exception>
+    /// <exception cref="ArgumentException"><paramref name="hiddenRules"/> names a rule that does not exist.</exception>
+    public static async Task<InvestigationToolHost> OpenAsync(string dumpPath, McpServerSettings settings, IEnumerable<string>? hiddenRules = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dumpPath);
+        ArgumentNullException.ThrowIfNull(settings);
+        string[]? rules = null;
+        if (hiddenRules?.ToHashSet(StringComparer.Ordinal) is { Count: > 0 } hidden)
+        {
+            string[] all = [.. AnalysisRunner.CreateDefault().Rules.Select(r => r.Id)];
+            if (hidden.FirstOrDefault(id => !all.Contains(id, StringComparer.Ordinal)) is { } unknown)
+            {
+                throw new ArgumentException($"There is no rule {unknown}.", nameof(hiddenRules));
+            }
+
+            rules = [.. all.Where(id => !hidden.Contains(id))];
+        }
+
+        var tools = new DumpMinerTools(settings);
+        try
+        {
+            ToolResult opened = (await tools.CallAsync("open_dump", JsonSerializer.SerializeToElement(new JsonObject { ["path"] = dumpPath }), null, cancellationToken).ConfigureAwait(false))!;
+            if (opened.IsError || opened.Document?["handle"]?.GetValue<string>() is not { } handle)
+            {
+                throw new EngineException(ErrorOf(opened));
+            }
+
+            return new InvestigationToolHost(tools, handle, Path.GetFileName(dumpPath), rules);
+        }
+        catch
+        {
+            await tools.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<ToolObservation> CallAsync(string tool, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        ArgumentNullException.ThrowIfNull(arguments);
+        if (!OpeningTools.Contains(tool) && !ModelTools.Contains(tool, StringComparer.Ordinal))
+        {
+            return new ToolObservation(null, new ErrorDetail { Code = ErrorCode.InvalidArguments, Message = $"{tool} is not a tool of an investigation." });
+        }
+
+        var call = new JsonObject();
+        foreach (var (name, value) in arguments)
+        {
+            if (value is not null && name != "handle")
+            {
+                call[name] = value.DeepClone();
+            }
+        }
+
+        call["handle"] = _handle;
+        foreach ((string name, int value) in Defaults.GetValueOrDefault(tool) ?? [])
+        {
+            call.TryAdd(name, value);
+        }
+
+        if (tool == "analyze_dump" && _rules is not null)
+        {
+            call["rules"] = new JsonArray([.. _rules.Select(r => JsonValue.Create(r))]);
+        }
+
+        ToolResult result = (await _tools.CallAsync(tool, JsonSerializer.SerializeToElement(call), null, cancellationToken).ConfigureAwait(false))!;
+        if (result.IsError || result.Document is null)
+        {
+            return new ToolObservation(null, ErrorOf(result));
+        }
+
+        JsonNode document = result.Document;
+        if (tool == "analyze_dump" && _rules is not null && document is JsonObject analysis)
+        {
+            analysis.Remove("rules");
+        }
+
+        // Calls the model cannot make, such as analyze_dump again, are left out of the suggested next calls.
+        if (document["next"] is JsonArray next)
+        {
+            foreach (JsonNode? suggestion in next.Where(s => s?["tool"]?.GetValue<string>() is not { } name || !ModelTools.Contains(name, StringComparer.Ordinal)).ToArray())
+            {
+                next.Remove(suggestion);
+            }
+        }
+
+        return new ToolObservation(document, null);
+    }
+
+    /// <inheritdoc/>
+    public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    private static ErrorDetail ErrorOf(ToolResult result)
+    {
+        try
+        {
+            if (JsonSerializer.Deserialize(result.Text, McpJsonContext.Default.ErrorReport)?.Error is { } error)
+            {
+                return error;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return new ErrorDetail { Code = ErrorCode.InternalError, Message = "The tool failed without saying why." };
+    }
+
+    private static JsonElement WithoutHandle(JsonElement schema)
+    {
+        JsonObject root = JsonNode.Parse(schema.GetRawText())!.AsObject();
+        (root["properties"] as JsonObject)?.Remove("handle");
+        if (root["required"] is JsonArray required)
+        {
+            foreach (JsonNode? name in required.Where(n => n?.GetValue<string>() == "handle").ToArray())
+            {
+                required.Remove(name);
+            }
+        }
+
+        return JsonElement.Parse(root.ToJsonString());
+    }
+}
