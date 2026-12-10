@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 
 namespace DumpMiner.Tests.Analysis;
 
@@ -15,7 +16,9 @@ public sealed class VerdictBuilderTests
         var verdict = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Skipped)], Heap);
 
         Assert.Equal(VerdictKind.NoFindings, verdict.Kind);
-        Assert.Equal("No known problem was found. Ruled out 2 of 3 problems; 1 not checked.", verdict.Text);
+        Assert.Equal(
+            "No known problem was found. Ruled out 2 of 3 problems; 1 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.",
+            verdict.Text);
         Assert.Empty(verdict.FindingIds);
     }
 
@@ -100,7 +103,53 @@ public sealed class VerdictBuilderTests
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.Low, Severity.Critical), Finding("F2", FindingRole.Cause, Confidence.Medium, Severity.Medium)], [], Heap);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
-        Assert.Equal("Inconclusive. Best lead: Sentence F2. There is 1 other finding.", verdict.Text);
+        Assert.Equal("Inconclusive. Best lead, not proven: Sentence F2. The evidence fits it, but does not rule out every other explanation. There is 1 other finding.", verdict.Text);
+    }
+
+    [Theory]
+    [InlineData(FindingRole.Cause, Confidence.Low, "It rests on a pattern that other explanations fit as well.")]
+    [InlineData(FindingRole.Mechanism, Confidence.High, "It shows how the process failed, but no check found the cause.")]
+    [InlineData(FindingRole.Symptom, Confidence.High, "It shows what went wrong, but no check found the cause.")]
+    [InlineData(FindingRole.Contributing, Confidence.High, "It makes a failure worse or more likely, but no check found the cause.")]
+    [InlineData(FindingRole.Separate, Confidence.High, "It is a problem of its own, and no check found the cause of a failure.")]
+    [InlineData(FindingRole.Info, Confidence.High, "It is a fact worth knowing, not a problem.")]
+    public void A_best_lead_says_why_it_is_not_proven(FindingRole role, Confidence confidence, string why)
+    {
+        var verdict = VerdictBuilder.Build([Finding("F1", role, confidence, Severity.High)], [], Heap);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal($"Inconclusive. Best lead, not proven: Sentence F1. {why}", verdict.Text);
+    }
+
+    [Theory]
+    [InlineData(RuntimeOpenError.DacUnavailableOffline, "this machine does not have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, and downloads are off.")]
+    [InlineData(RuntimeOpenError.DacNotFound, "neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with.")]
+    [InlineData(RuntimeOpenError.DacFetchFailed, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, could not be downloaded or trusted.")]
+    [InlineData(RuntimeOpenError.DacSignatureRejected, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, failed the signature check.")]
+    [InlineData(RuntimeOpenError.CrossPlatform, "it comes from another operating system, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, runs only there.")]
+    [InlineData(RuntimeOpenError.CrossArchitecture, "its process has another architecture, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, cannot run in this process.")]
+    public void A_dump_not_analysed_for_want_of_a_DAC_is_not_called_damaged(RuntimeOpenError code, string reason)
+    {
+        var verdict = VerdictBuilder.NotAnalyzed(Dump(new RuntimeError("The DAC is missing.", code)));
+
+        Assert.Equal(VerdictKind.NotAnalyzed, verdict.Kind);
+        Assert.Equal($"The dump was not analysed: {reason} Nothing shows that the dump is damaged.", verdict.Text);
+    }
+
+    [Fact]
+    public void A_runtime_that_could_not_be_opened_with_its_DAC_is_reported_with_the_error()
+    {
+        var verdict = VerdictBuilder.NotAnalyzed(Dump(new RuntimeError("The DAC failed to load.", RuntimeOpenError.DacLoadFailed)));
+
+        Assert.Equal("The dump could not be analysed: no .NET runtime in it could be opened (The DAC failed to load).", verdict.Text);
+    }
+
+    [Fact]
+    public void A_dump_without_a_runtime_says_so()
+    {
+        var verdict = VerdictBuilder.NotAnalyzed(Dump(null));
+
+        Assert.Equal("The dump could not be analysed: it contains no .NET runtime.", verdict.Text);
     }
 
     [Fact]
@@ -113,7 +162,7 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
         Assert.Equal(
-            "Sentence F1. 2 of 3 problems could not be ruled out, because the dump does not hold the whole managed heap, so a heap walk can miss "
+            "Sentence F1. 2 of 3 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss "
             + "objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
             verdict.Text);
     }
@@ -127,8 +176,9 @@ public sealed class VerdictBuilderTests
             new HeapState(0.98, true));
 
         Assert.Equal(
-            "Inconclusive. Best lead: Sentence F1. There is 1 other finding. 1 of 2 problems could not be ruled out, because the dump lacks the "
-            + "contents of some objects, such as parts of large arrays that were never written.",
+            "Inconclusive. Best lead, not proven: Sentence F1. The evidence fits it, but does not rule out every other explanation. There is 1 other finding. "
+            + "1 of 2 problems could not be checked fully and may be present, because the dump lacks the contents of some objects, such as parts of large arrays "
+            + "that were never written.",
             verdict.Text);
     }
 
@@ -145,6 +195,14 @@ public sealed class VerdictBuilderTests
         EvidenceIds = [],
         NotChecked = [],
     };
+
+    private sealed record RuntimeError(string Message, RuntimeOpenError Code);
+
+    private static DumpSummary Dump(RuntimeError? error) => new(
+        "/dumps/shop.dmp",
+        DumpOS.Linux,
+        "X64",
+        error is null ? [] : [new RuntimeSummary(RuntimeKind.Core, "11.0.0", null, "/usr/share/dotnet/libcoreclr.so", null, [], null, null, null, null, null, error.Message, error.Code)]);
 
     private static RuleRun Run(RuleOutcome outcome, OutcomeReason? reason = null, string id = "DM0001") => new()
     {

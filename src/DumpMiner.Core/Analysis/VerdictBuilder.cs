@@ -10,12 +10,27 @@ namespace DumpMiner.Analysis;
 /// <summary>Writes the verdict from findings with fixed templates, so it is reproducible and never invented.</summary>
 internal static class VerdictBuilder
 {
+    // Names the DAC by what it does, for readers who have never heard of it.
+    private const string Dac = "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with";
+
+    // A missing or unusable DAC is a fact about this machine, not about the dump, and readers take an unanalysed dump
+    // for a damaged one unless told otherwise.
+    private const string NotTheDump = " Nothing shows that the dump is damaged.";
+
     public static Verdict NotAnalyzed(DumpSummary dump)
     {
-        string reason = dump.Runtimes.FirstOrDefault(r => r.Error is not null)?.Error is { } error
-            ? $"no .NET runtime in it could be opened ({error.TrimEnd('.')})"
-            : "it contains no .NET runtime";
-        return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = $"The dump could not be analysed: {reason}.", FindingIds = [] };
+        string text = dump.Runtimes.FirstOrDefault(r => r.Error is not null) switch
+        {
+            null => "The dump could not be analysed: it contains no .NET runtime.",
+            { ErrorCode: RuntimeOpenError.DacUnavailableOffline } => $"The dump was not analysed: this machine does not have {Dac}, and downloads are off.{NotTheDump}",
+            { ErrorCode: RuntimeOpenError.DacNotFound } => $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}.{NotTheDump}",
+            { ErrorCode: RuntimeOpenError.DacFetchFailed } => $"The dump was not analysed: {Dac}, could not be downloaded or trusted.{NotTheDump}",
+            { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check.{NotTheDump}",
+            { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there.{NotTheDump}",
+            { ErrorCode: RuntimeOpenError.CrossArchitecture } => $"The dump was not analysed: its process has another architecture, and {Dac}, cannot run in this process.{NotTheDump}",
+            { Error: var error } => $"The dump could not be analysed: no .NET runtime in it could be opened ({error!.TrimEnd('.')}).",
+        };
+        return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = text, FindingIds = [] };
     }
 
     public static Verdict Build(IReadOnlyList<Finding> findings, IReadOnlyList<RuleRun> runs, HeapState heap)
@@ -30,7 +45,7 @@ internal static class VerdictBuilder
                 : string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems.");
             return undecided is { Clause: var clause, Remedy: var remedy }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}", FindingIds = [] }
-                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally}", FindingIds = [] };
+                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the rules look for were checked, so this does not show that the process is healthy.", FindingIds = [] };
         }
 
         Finding best = findings
@@ -48,8 +63,21 @@ internal static class VerdictBuilder
 
         return best is { Role: FindingRole.Cause, Confidence: Confidence.High }
             ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
-            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. Best lead: {best.Message.Text}{rest}", FindingIds = [best.Id] };
+            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. Best lead, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
     }
+
+    // A lead reads like a diagnosis unless the verdict says what keeps it from being one.
+    private static string WhyNotProven(Finding lead) => lead switch
+    {
+        { Role: FindingRole.Cause, Confidence: Confidence.Low } => "It rests on a pattern that other explanations fit as well.",
+        { Role: FindingRole.Cause } => "The evidence fits it, but does not rule out every other explanation.",
+        { Role: FindingRole.Mechanism } => "It shows how the process failed, but no check found the cause.",
+        { Role: FindingRole.Symptom } => "It shows what went wrong, but no check found the cause.",
+        { Role: FindingRole.Contributing } => "It makes a failure worse or more likely, but no check found the cause.",
+        { Role: FindingRole.Separate } => "It is a problem of its own, and no check found the cause of a failure.",
+        { Role: FindingRole.Info } => "It is a fact worth knowing, not a problem.",
+        _ => "No check proved it to be the cause.",
+    };
 
     private readonly record struct Undecided(string Clause, string Remedy)
     {
@@ -68,7 +96,7 @@ internal static class VerdictBuilder
                     .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be ruled out, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be checked fully and may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
                 remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
             }
 

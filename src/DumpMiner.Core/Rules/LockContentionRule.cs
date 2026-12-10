@@ -76,8 +76,22 @@ internal sealed class LockContentionRule : IRule
         }
 
         int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).DefaultIfEmpty(0).Max();
-        return new RuledOut(most == 0
-            ? "No thread waits for a lock held by a live thread outside a deadlock."
-            : $"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.");
+        if (most > 0)
+        {
+            return new RuledOut($"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.");
+        }
+
+        // Every identified waiter, if any, is in a deadlock or waits for a lock without a live owner: say which, so that
+        // the reason does not read as denying a deadlock that DM0003 reports.
+        bool inDeadlock = deadlocked.Count > 0;
+        bool ownerless = locks.Locks.Any(l => l.Owner is null);
+        string reason = (inDeadlock, ownerless) switch
+        {
+            (true, false) => "Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.",
+            (true, true) => "Every thread that waits for a lock is in a deadlock or waits for a lock that no live thread holds.",
+            (false, true) => "Every thread that waits for a lock waits for one that no live thread holds.",
+            (false, false) => locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock." : "No thread waits for a lock that could be identified.",
+        };
+        return new RuledOut(reason + RuleSupport.UnidentifiedLockWaits(locks, more: inDeadlock || ownerless));
     }
 }
