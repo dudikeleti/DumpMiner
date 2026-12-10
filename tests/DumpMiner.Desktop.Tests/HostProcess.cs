@@ -17,6 +17,7 @@ internal sealed class HostProcess : IAsyncDisposable
     private readonly ConcurrentQueue<JsonElement> _notifications = new();
     private readonly ConcurrentQueue<JsonElement> _unmatched = new();
     private readonly ConcurrentQueue<string> _errors = new();
+    private readonly SemaphoreSlim _writing = new(1, 1);
     private readonly Task _reader;
     private long _nextId;
 
@@ -87,10 +88,19 @@ internal sealed class HostProcess : IAsyncDisposable
         return id;
     }
 
+    /// <summary>Writes one line; tests send from several tasks at once, and a stream takes one write at a time.</summary>
     public async Task WriteLineAsync(string line)
     {
-        await _process.StandardInput.WriteLineAsync(line);
-        await _process.StandardInput.FlushAsync();
+        await _writing.WaitAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await _process.StandardInput.WriteLineAsync(line);
+            await _process.StandardInput.FlushAsync();
+        }
+        finally
+        {
+            _writing.Release();
+        }
     }
 
     public Task<JsonElement> AnswerAsync(long id) => _pending[id].Task.WaitAsync(TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken);
@@ -142,6 +152,7 @@ internal sealed class HostProcess : IAsyncDisposable
 
         await _reader.WaitAsync(TimeSpan.FromSeconds(30));
         _process.Dispose();
+        _writing.Dispose();
     }
 
     private async Task ReadAsync()
