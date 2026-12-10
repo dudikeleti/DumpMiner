@@ -295,7 +295,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     }
 
     return chain.map((ex, i) => (
-        <div key={ex.address} className="box">
+        <div key={`${ex.address}-${String(i)}`} className="box">
             <h3>
                 {i > 0 && 'Inner exception: '}
                 <span className="mono" title={ex.type}>
@@ -311,7 +311,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     ));
 }
 
-/** A stack, top first, with the program's own frames marked and runs of .NET's frames folded. */
+/** A stack, top first, with the program's own frames marked and the runs of other frames, .NET's or native, folded. */
 function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total: number; lowerBound: boolean }) {
     const [expanded, setExpanded] = useState(false);
     if (frames.length === 0) {
@@ -336,9 +336,11 @@ function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total
                 {plural(total, 'frame')}
                 {lowerBound && ' or more'}
                 {hasUser ? '; your code is marked.' : '; none is your code.'}{' '}
-                <Button className="react-aria-Button link" onPress={() => setExpanded((e) => !e)}>
-                    {expanded ? 'Fold .NET frames' : 'Show every frame'}
-                </Button>
+                {runs.some((run) => !run.user) && (
+                    <Button className="react-aria-Button link" onPress={() => setExpanded((e) => !e)}>
+                        {expanded ? 'Fold the frames outside your code' : 'Show every frame'}
+                    </Button>
+                )}
             </p>
             <ol className="frames">
                 {runs.map((run, i) =>
@@ -351,7 +353,7 @@ function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total
                         ))
                     ) : (
                         <li key={String(i)} className="fold small mute">
-                            {plural(run.frames.length, '.NET frame')}
+                            {plural(run.frames.length, 'frame', 'frames')} outside your code
                         </li>
                     ),
                 )}
