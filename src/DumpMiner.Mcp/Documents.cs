@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 
 namespace DumpMiner.Mcp;
@@ -292,6 +293,54 @@ public sealed record RootPathView
 
     /// <summary>The roots on this page, nearest first, each with a shortest chain from it to the object.</summary>
     public required IReadOnlyList<RootPath> Roots { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// The result of <c>get_memory</c>: where the memory of an open dump's process goes, as <c>dumpminer memory</c> measures it.
+/// </summary>
+public sealed record MemoryView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// Complete when every category was measured; partial when the dump lacks something, which <c>reasonCode</c>
+    /// names. A partial result has no total and leaves unknown categories null.
+    /// </summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>
+    /// What the dump lacks, or null when the result is complete: <c>memory-map-not-in-dump</c> (no description of the
+    /// address space), <c>memory-not-in-dump</c> (the private memory was left out) or <c>no-runtime</c>.
+    /// </summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>What is missing and how to capture a dump that has it; null when the result is complete.</summary>
+    public required string? Note { get; init; }
+
+    /// <summary>Which part of the dump describes the address space.</summary>
+    public required MemoryMapKind Source { get; init; }
+
+    /// <summary>Totals over the memory the dump describes.</summary>
+    public required MemoryTotals Totals { get; init; }
+
+    /// <summary>The process's own memory counters as the dump recorded them; null when it has none (only Windows dumps do).</summary>
+    public required ProcessMemoryCounters? ProcessCounters { get; init; }
+
+    /// <summary>
+    /// The committed memory by category, largest first. The top-level categories add up to the committed total, and
+    /// every category's children add up to it, when the result is complete.
+    /// </summary>
+    public required IReadOnlyList<MemoryCategoryNode> Categories { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

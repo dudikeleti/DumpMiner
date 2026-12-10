@@ -9,6 +9,7 @@ using System.Threading.Channels;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
 
@@ -271,6 +272,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.WhatIf:
                     await WriteResultAsync(id, MeasureWhatIf(Read(parameters, EngineJsonContext.Default.WhatIfRequest), cancellationToken), AnalysisJsonContext.Default.WhatIfReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Memory:
+                    await WriteResultAsync(id, MeasureMemory(Read(parameters, EngineJsonContext.Default.MemoryOptions), cancellationToken), AnalysisJsonContext.Default.MemoryReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Census:
                     await WriteResultAsync(id, TakeCensus(Read(parameters, EngineJsonContext.Default.CensusRequest), cancellationToken), EngineJsonContext.Default.HeapCensus).ConfigureAwait(false);
                     break;
@@ -478,6 +482,9 @@ public sealed class EngineServer : IDisposable
             throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, WhatIfAnalysis.CutHint));
         }
     }
+
+    private MemoryReport MeasureMemory(MemoryOptions options, CancellationToken cancellationToken) =>
+        MemoryComposition.Measure(SessionOrFail(), options, cancellationToken);
 
     // Each diff that includes this dump compares the same census. One taken with owners serves a request without them,
     // which leaves them out so that the diff does not compare them.

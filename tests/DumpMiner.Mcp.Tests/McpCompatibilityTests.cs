@@ -9,6 +9,7 @@ using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Mcp;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 using DumpMiner.Serialization;
 using DumpMiner.Tests.Analysis;
@@ -211,6 +212,52 @@ public sealed class McpCompatibilityTests
                     Next = [Next("find_roots", "More roots follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 1), ("maxSteps", 30))],
                 },
                 McpJsonContext.Default.RootPathView),
+            "mcp-memory-view" => Serialize(
+                new MemoryView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = AnalysisStatus.Complete,
+                    ReasonCode = null,
+                    Note = null,
+                    Source = MemoryMapKind.MinidumpMemoryInfo,
+                    Totals = new MemoryTotals { CommittedBytes = 515_899_392, PrivateBytes = 411_041_792, ReservedBytes = 2_147_483_648, ResidentBytes = 398_458_880 },
+                    ProcessCounters = new ProcessMemoryCounters(PrivateBytes: 423_624_704, WorkingSetBytes: 398_458_880, VirtualBytes: 2_663_383_040),
+                    Categories =
+                    [
+                        Category(MemoryCategory.ManagedHeap, 314_572_800, freeBytes: 15_728_640, children:
+                        [
+                            Category(MemoryCategory.Gen2, 209_715_200, freeBytes: 10_485_760),
+                            Category(MemoryCategory.LargeObjectHeap, 67_108_864, freeBytes: 4_194_304),
+                            Category(MemoryCategory.Gen0, 25_165_824, freeBytes: 1_048_576),
+                            Category(MemoryCategory.CommittedUnused, 8_388_608),
+                            Category(MemoryCategory.Bookkeeping, 2_097_152),
+                            Category(MemoryCategory.Gen1, 1_048_576, freeBytes: 0),
+                            Category(MemoryCategory.Handles, 1_048_576),
+                            Category(MemoryCategory.PinnedObjectHeap, 0, freeBytes: 0),
+                            Category(MemoryCategory.FrozenObjects, 0, freeBytes: 0),
+                            Category(MemoryCategory.FreeRegions, 0),
+                        ]),
+                        Category(MemoryCategory.Images, 104_857_600, children:
+                        [
+                            Category(MemoryCategory.NativeImages, 62_914_560, count: 48),
+                            Category(MemoryCategory.ManagedImages, 41_943_040, count: 96),
+                        ]),
+                        Category(MemoryCategory.NativeUnclaimed, 52_428_800) with { WrittenBytes = 20_971_520, MissingBytes = 0 },
+                        Category(MemoryCategory.Runtime, 31_457_280, children:
+                        [
+                            Category(MemoryCategory.LoaderHeaps, 16_777_216),
+                            Category(MemoryCategory.Code, 10_485_760),
+                            Category(MemoryCategory.Stubs, 4_194_304),
+                            Category(MemoryCategory.OtherRuntimeHeaps, 0),
+                        ]),
+                        Category(MemoryCategory.Stacks, 12_582_912, count: 24),
+                        Category(MemoryCategory.MappedFiles, 0),
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_retained", "The managed heap holds the most memory; list who keeps its objects alive.")],
+                },
+                McpJsonContext.Default.MemoryView),
             "mcp-retained-view" => Serialize(
                 new RetainedView
                 {
@@ -326,6 +373,9 @@ public sealed class McpCompatibilityTests
     }
 
     private static JsonNode Serialize<T>(T document, JsonTypeInfo<T> type) => JsonSerializer.SerializeToNode(document, type)!;
+
+    private static MemoryCategoryNode Category(MemoryCategory category, ulong bytes, int? count = null, ulong? freeBytes = null, IReadOnlyList<MemoryCategoryNode>? children = null) =>
+        new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {

@@ -50,7 +50,7 @@ processes that crashed because their memory was corrupt.
   `modules`, `threads`, `types`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series cases of
   `eval` still read dumps in the command's own process; they move to the engine when their documents can cross
   the protocol. The engine already serves the documents of `modules`,
-  `threads`, `types`, `object`, `roots`, `retained` and `whatif`, for the MCP server,
+  `threads`, `types`, `object`, `roots`, `retained`, `whatif` and `memory`, for the MCP server,
   and each dump's census, which the server compares for `diff_dumps`.
 
 ## Consequences

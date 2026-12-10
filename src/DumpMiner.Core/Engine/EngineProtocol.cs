@@ -4,6 +4,7 @@
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
+using DumpMiner.Memory;
 
 namespace DumpMiner.Engine;
 
@@ -65,6 +66,12 @@ public static class EngineProtocol
     public const string WhatIf = "whatif";
 
     /// <summary>
+    /// Measures where the memory of the open dump's process goes: <see cref="MemoryOptions"/> in,
+    /// <see cref="MemoryReport"/> out.
+    /// </summary>
+    public const string Memory = "memory";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -100,7 +107,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -277,6 +284,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
+[JsonSerializable(typeof(MemoryOptions))]
 [JsonSerializable(typeof(CensusRequest))]
 [JsonSerializable(typeof(HeapCensus))]
 [JsonSerializable(typeof(AnalyzeProgress))]

@@ -13,6 +13,7 @@ using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Engine;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 
 namespace DumpMiner.Mcp;
@@ -70,6 +71,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
+            Define("get_memory", "Show where the process's memory goes",
+                "Show where the memory of an open dump's process goes: the managed heap by generation (large and pinned object heaps, frozen objects, committed but unused space, the GC's own structures), the runtime's own heaps (type data, JIT-compiled code, stubs), thread stacks, executable images, mapped files, and native memory nothing accounts for, with committed, private and resident totals as far as the dump tells them. Use it first when a process uses too much memory, to tell a managed problem (then get_retained) from a native one (then rule DM0200 of analyze_dump). A dump that lacks the description of the address space, the process's private memory or the runtime gives a partial result that says what is missing. Measuring free space walks the managed heap, which takes seconds on a large dump; freeSpace false skips it.",
+                McpArgumentsContext.Default.GetMemoryArguments, McpSchemas.MemoryView, openWorld: online, GetMemoryAsync),
             Define("get_retained", "Find what holds the most memory",
                 "Find what keeps an open dump's memory in use, largest first; use it when memory is high or a finding blames memory. It lists the owners, each a root (such as a static or thread-static field, a GC handle, a thread's stack or the finalization queue) and the chain of types by which it holds objects, or with list=roots the roots themselves. An owner's or root's retained bytes are those of the objects that only it keeps alive; owners nest, so an owner's bytes include the owners below it. An owner's signature stays the same for the same ownership in another dump of the same program, and what_if takes it as owner:<signature>. The first call walks the whole heap and computes who dominates whom, which takes a while on a large dump; later calls reuse it unless they ask for a smaller minBytes. Paged.",
                 McpArgumentsContext.Default.GetRetainedArguments, McpSchemas.RetainedView, openWorld: online, GetRetainedAsync),
@@ -417,6 +421,53 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         };
         return Success(document, McpJsonContext.Default.RootPathView, redactor);
     }
+
+    private async Task<ToolResult> GetMemoryAsync(GetMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        var request = new MemoryOptions { MeasureFreeSpace = arguments.FreeSpace };
+        (MemoryReport report, AnalysisReport? analysis) = await _dumps.UseAsync(
+            arguments.Handle,
+            async (dump, engine, budget) => (await engine.RequestAsync(EngineProtocol.Memory, request, EngineJsonContext.Default.MemoryOptions, AnalysisJsonContext.Default.MemoryReport, null, budget.Token).ConfigureAwait(false), dump.LatestReport),
+            cancellationToken).ConfigureAwait(false);
+
+        // An analysis of DM0200 alone would replace the dump's latest analysis, whose finding IDs the agent may still
+        // hold: once there is one, the native hint points to its DM0200 finding, or to nothing when DM0200 found none.
+        const string nativeRule = "DM0200";
+        var redactor = Redactor();
+        var document = new MemoryView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Note = report.Note,
+            Source = report.Source,
+            Totals = report.Totals,
+            ProcessCounters = report.ProcessCounters,
+            Categories = report.Categories,
+            Redactions = redactor.Redactions,
+            Next = LargestCost(report) switch
+            {
+                MemoryCategory.ManagedHeap => [Next("get_retained", arguments.Handle, "The managed heap holds the most memory; list who keeps its objects alive.")],
+                MemoryCategory.NativeUnclaimed when analysis is null =>
+                    [Next("analyze_dump", arguments.Handle, $"Native memory that nothing accounts for holds the most; {nativeRule} reports it when it is a large share of the process's private memory.", ("rules", (string[])[nativeRule]))],
+                MemoryCategory.NativeUnclaimed when analysis?.Findings.FirstOrDefault(static f => f.RuleId == nativeRule) is { } finding =>
+                    [Next("get_finding", arguments.Handle, $"Native memory that nothing accounts for holds the most, and {finding.Id} reports it.", ("findingId", finding.Id))],
+                _ => [],
+            },
+        };
+        return Success(document, McpJsonContext.Default.MemoryView, redactor);
+    }
+
+    /// <summary>
+    /// The top-level category that costs a complete report's process the most memory, or null for a partial report, whose
+    /// largest known category may not be the largest. Off Windows, native memory that nothing accounts for costs only its
+    /// written pages, as DM0200 counts it: a mapping the process never wrote takes no memory there.
+    /// </summary>
+    private static MemoryCategory? LargestCost(MemoryReport report) =>
+        report.Status == AnalysisStatus.Complete
+            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
+            : null;
 
     private async Task<ToolResult> GetRetainedAsync(GetRetainedArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {

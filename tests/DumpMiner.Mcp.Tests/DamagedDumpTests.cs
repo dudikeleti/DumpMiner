@@ -60,6 +60,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
                 await Call("list_types", new { handle });
+                await Call("get_memory", new { handle });
                 CallToolResult retained = await Call("get_retained", new { handle, minBytes = 0, maxItems = 200 });
                 if (retained.IsError != true && retained.StructuredContent!.Value.GetProperty("owners") is { ValueKind: JsonValueKind.Array } owners && owners.GetArrayLength() > 0)
                 {

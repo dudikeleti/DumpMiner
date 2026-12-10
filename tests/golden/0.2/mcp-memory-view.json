@@ -1,0 +1,237 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "complete",
+  "reasonCode": null,
+  "note": null,
+  "source": "minidump-memory-info",
+  "totals": {
+    "committedBytes": 515899392,
+    "privateBytes": 411041792,
+    "reservedBytes": 2147483648,
+    "residentBytes": 398458880
+  },
+  "processCounters": {
+    "privateBytes": 423624704,
+    "workingSetBytes": 398458880,
+    "virtualBytes": 2663383040
+  },
+  "categories": [
+    {
+      "category": "managed-heap",
+      "bytes": 314572800,
+      "count": null,
+      "freeBytes": 15728640,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "gen2",
+          "bytes": 209715200,
+          "count": null,
+          "freeBytes": 10485760,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "large-object-heap",
+          "bytes": 67108864,
+          "count": null,
+          "freeBytes": 4194304,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "gen0",
+          "bytes": 25165824,
+          "count": null,
+          "freeBytes": 1048576,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "committed-unused",
+          "bytes": 8388608,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "bookkeeping",
+          "bytes": 2097152,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "gen1",
+          "bytes": 1048576,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "handles",
+          "bytes": 1048576,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "pinned-object-heap",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "frozen-objects",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "free-regions",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "images",
+      "bytes": 104857600,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "native-images",
+          "bytes": 62914560,
+          "count": 48,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "managed-images",
+          "bytes": 41943040,
+          "count": 96,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "native-unclaimed",
+      "bytes": 52428800,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": 20971520,
+      "missingBytes": 0,
+      "children": []
+    },
+    {
+      "category": "runtime",
+      "bytes": 31457280,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "loader-heaps",
+          "bytes": 16777216,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "code",
+          "bytes": 10485760,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "stubs",
+          "bytes": 4194304,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "other-runtime-heaps",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "stacks",
+      "bytes": 12582912,
+      "count": 24,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": []
+    },
+    {
+      "category": "mapped-files",
+      "bytes": 0,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": []
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "get_retained",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "The managed heap holds the most memory; list who keeps its objects alive."
+    }
+  ]
+}

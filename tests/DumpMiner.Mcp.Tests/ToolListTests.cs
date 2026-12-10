@@ -22,6 +22,7 @@ public sealed class ToolListTests
         ["list_types"] = McpSchemas.TypeList,
         ["get_object"] = McpSchemas.ObjectView,
         ["find_roots"] = McpSchemas.RootPathView,
+        ["get_memory"] = McpSchemas.MemoryView,
         ["get_retained"] = McpSchemas.RetainedView,
         ["what_if"] = McpSchemas.WhatIfView,
         ["diff_dumps"] = McpSchemas.DiffView,
