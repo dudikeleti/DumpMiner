@@ -132,9 +132,6 @@ internal sealed class HeapGraph
     /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
     internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
-    /// <summary>The live heap, for a report that counted <paramref name="typeCount"/> types in it.</summary>
-    internal LiveHeapTotals Totals(int typeCount) => new(LiveObjects, LiveBytes, typeCount, _unscannedThreads.Count);
-
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
     /// context, add up, and types without a name count as <see cref="UnknownType"/>.
