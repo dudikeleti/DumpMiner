@@ -189,23 +189,53 @@ jobs:
 
       - *setup-dotnet
 
-      - name: Build the host
+      - name: Build the host and the corpus tool
         run: |
           dotnet restore --locked-mode src/DumpMiner.Cli
+          dotnet restore --locked-mode corpus/DumpMiner.Corpus
           dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+          dotnet build --no-restore --configuration Release --framework net11.0 corpus/DumpMiner.Corpus
+
+      - name: Generate a dump for the launch test
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/corpus" --scenario deadlock --framework net11.0
 
       - name: Build the app for the launch test
         working-directory: desktop
         run: npx tauri build --debug --no-bundle --features smoke-test --ci -- --locked
 
-      - name: Launch the app and render its page with the host
+      # The app prints what its page shows (src-tauri/src/smoke.rs): first the open screen, then a dump's analysis,
+      # which must match the command-line tool's report on the same dump.
+      - name: Launch the app, render its page, and analyse a dump with the host
         working-directory: desktop/src-tauri/target/debug
+        env:
+          DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            dbus-run-session -- xvfb-run -a ./dumpminer-desktop
-          else
-            ./dumpminer-desktop
-          fi
+          launch() {
+            if [ "$RUNNER_OS" = Linux ]; then
+              dbus-run-session -- xvfb-run -a ./dumpminer-desktop
+            else
+              ./dumpminer-desktop
+            fi
+          }
+          launch | tee open.txt
+          grep -Fqx 'launch test: {"screen":"open"}' open.txt
+          DUMPMINER_LAUNCH_TEST_DUMP="$DUMP" launch | tee analysis.txt
+          "$DUMPMINER_HOST" analyze "$DUMP" --json --offline > cli.json || [ $? -le 1 ]
+          node -e '
+            const { readFileSync } = require("node:fs");
+            const { isDeepStrictEqual } = require("node:util");
+            const prefix = "launch test: ";
+            const line = readFileSync("analysis.txt", "utf8").split(/\r?\n/).find((l) => l.startsWith(prefix));
+            const shown = JSON.parse(line.slice(prefix.length));
+            const cli = JSON.parse(readFileSync("cli.json", "utf8"));
+            const expected = { screen: "analysis", phase: "done", status: cli.status, verdict: cli.verdict.kind, sentence: cli.verdict.text, checks: cli.rules.length };
+            if (!isDeepStrictEqual(shown, expected)) {
+              console.error("The app showed", shown, "but the command-line tool reported", expected);
+              process.exit(1);
+            }
+          '
 
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
   corpus-tests:

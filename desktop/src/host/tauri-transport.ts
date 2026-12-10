@@ -29,13 +29,3 @@ export function tauriTransport(): Transport {
         },
     };
 }
-
-/**
- * Tells CI's launch test that the open screen rendered (desktop/src-tauri/src/smoke.rs). Only launch-test builds set
- * the flag and grant the command.
- */
-export function reportRenderedToLaunchTest(): void {
-    if ((window as { __DUMPMINER_LAUNCH_TEST__?: boolean }).__DUMPMINER_LAUNCH_TEST__ === true) {
-        void invoke('launch_test_rendered');
-    }
-}

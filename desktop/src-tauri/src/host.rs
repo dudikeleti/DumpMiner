@@ -247,7 +247,6 @@ pub fn options() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
 
     #[test]
     fn one_line_under_the_limit_passes() {

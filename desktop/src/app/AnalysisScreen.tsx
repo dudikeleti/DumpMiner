@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from 'react-aria-components';
 import type { Finding, RuleCatalog, Verdict } from '../host/protocol';
+import { reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { fileName, kindLabel, outcomeLabel, roleLabel } from './labels';
 
@@ -12,6 +13,20 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
     useEffect(() => {
         heading.current?.focus();
     }, []);
+
+    useEffect(() => {
+        if (!running) {
+            // What the window shows, read after it rendered, so CI's launch test checks the page in each system's web view.
+            reportToLaunchTest(() => ({
+                screen: 'analysis',
+                phase: state.phase,
+                status: state.report?.status ?? null,
+                verdict: state.report?.verdict.kind ?? null,
+                sentence: document.querySelector('.verdict .sentence')?.textContent ?? null,
+                checks: document.querySelectorAll('.checks li').length,
+            }));
+        }
+    }, [running, state]);
 
     return (
         <main className="screen analysis">

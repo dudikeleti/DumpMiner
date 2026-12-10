@@ -1,37 +1,51 @@
-//! CI's launch test (feature `smoke-test`): the app exits with 0 once its page has rendered the open screen, and with
-//! 1 if it does not within the time limit.
+//! CI's launch test (feature `smoke-test`): the app prints what its page shows and exits with 0 once the page reports,
+//! and exits with 1 if it does not report within the time limit.
 //!
 //! The page shows the open screen only after the host answered `initialize` and `rules` through the shell, and reports
-//! it only after it registered for dropped files. So a report shows that the window loaded, the page ran under the
-//! content security policy, the shell's commands and events worked, and the host's lines reached the page.
+//! only after it registered for dropped files. With `DUMPMINER_LAUNCH_TEST_DUMP` set, it then opens that dump instead and
+//! reports once the analysis ended, with the verdict it rendered. So a report shows that the window loaded, the page ran
+//! under the content security policy, the shell's commands and events worked, and the host's lines reached the page.
 
 #[cfg(not(debug_assertions))]
 compile_error!("The smoke-test feature is for debug builds in CI only.");
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, State};
 
-const TIME_LIMIT: Duration = Duration::from_mins(2);
+const TIME_LIMIT: Duration = Duration::from_mins(5);
 
-/// Tells the page that it runs a launch test.
-pub const INITIALIZATION_SCRIPT: &str = "window.__DUMPMINER_LAUNCH_TEST__ = true;";
+/// The line before the page's report on standard output, which CI looks for.
+const REPORT_PREFIX: &str = "launch test: ";
 
-/// Lets the main window report that it rendered, and fails the test if it does not in time.
+/// Tells the page that it runs a launch test, and which dump to open, if any.
+pub fn initialization_script() -> String {
+    let dump = std::env::var("DUMPMINER_LAUNCH_TEST_DUMP").ok().filter(|dump| !dump.is_empty());
+    let dump = serde_json::to_string(&dump).expect("a string serializes");
+    format!("window.__DUMPMINER_LAUNCH_TEST__ = {{ dump: {dump} }};")
+}
+
+/// Lets the main window report, and fails the test if it does not in time.
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    app.add_capability(r#"{ "identifier": "launch-test", "windows": ["main"], "permissions": ["allow-launch-test-rendered"] }"#)?;
+    app.add_capability(r#"{ "identifier": "launch-test", "windows": ["main"], "permissions": ["allow-launch-test-report"] }"#)?;
     thread::spawn(|| {
         thread::sleep(TIME_LIMIT);
-        eprintln!("launch test: the page did not render within {} seconds", TIME_LIMIT.as_secs());
+        eprintln!("{REPORT_PREFIX}the page did not report within {} seconds", TIME_LIMIT.as_secs());
         std::process::exit(1);
     });
     Ok(())
 }
 
+/// Prints what the page shows, as one JSON object, stops the host, and ends the app.
 #[tauri::command]
-pub async fn launch_test_rendered(host: State<'_, crate::host::Host>) -> Result<(), String> {
-    println!("launch test: the page rendered the open screen");
+pub async fn launch_test_report(app: AppHandle, host: State<'_, crate::host::Host>, result: String) -> Result<(), String> {
+    println!("{REPORT_PREFIX}{result}");
+    let stopping = Instant::now();
     host.shutdown();
-    std::process::exit(0);
+    eprintln!("{REPORT_PREFIX}the host stopped in {} ms", stopping.elapsed().as_millis());
+    // Through the event loop, which closes the window on its own thread: a process that exits from this thread can
+    // crash while the web view tears down.
+    app.exit(0);
+    Ok(())
 }

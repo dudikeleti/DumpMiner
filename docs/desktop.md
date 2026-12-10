@@ -115,14 +115,18 @@ content security policy, so check anything the policy affects with a build:
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
 | `npm test` | Unit tests of the page's host client and state, with a host played by the test. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdicts of corpus dumps, with an accessibility check (axe) on every screen. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the
-`smoke-test` feature: it exits successfully once its page has started a host,
-received the host's answer to `initialize` and sent its next request, which
-shows that the window, the content security policy, the shell's commands and
-the host work together on each system.
+`smoke-test` feature, which prints what the page shows and exits. The first
+launch ends once the page has rendered the open screen, which it does only after
+the host answered it through the shell; the second, with
+`DUMPMINER_LAUNCH_TEST_DUMP` naming a corpus dump, ends once the page has
+analysed that dump, and its verdict and number of checks must match the
+command-line tool's report. This shows that the window, the content security
+policy, the shell's commands, the host and its engine work together in each
+system's web view.
 
 ## Trying the host
 

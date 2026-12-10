@@ -1,11 +1,36 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { crashAfterRule } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
+
+/** Every test fails if the page wrote an error to the console or threw. */
+const test = base.extend<{ pageErrors: string[] }>({
+    pageErrors: [
+        async ({ page }, provide) => {
+            const errors: string[] = [];
+            page.on('console', (message) => {
+                if (message.type() === 'error') {
+                    errors.push(`${message.text()} (${message.location().url})`);
+                }
+            });
+            page.on('pageerror', (error) => errors.push(error.message));
+            await provide(errors);
+            expect(errors, 'errors in the page').toEqual([]);
+        },
+        { auto: true },
+    ],
+});
+
+interface CliReport {
+    status: string;
+    verdict: { kind: string; text: string };
+    rules: { ruleId: string; outcome: string }[];
+}
 
 async function expectAccessible(page: Page): Promise<void> {
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
@@ -13,10 +38,33 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
-function analyzeWithCli(dump: string): { status: string; verdict: { kind: string; text: string }; rules: { ruleId: string; outcome: string }[] } {
-    const run = spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
+    const run = spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
     expect(run.status, run.stderr).toBeLessThanOrEqual(1);
-    return JSON.parse(run.stdout) as ReturnType<typeof analyzeWithCli>;
+    return JSON.parse(run.stdout) as CliReport;
+}
+
+/** Opens a dump by its path and waits until its analysis ended. */
+async function analyze(page: Page, dump: string): Promise<void> {
+    await page.goto('/');
+    await page.getByLabel('Full path of a dump on this machine').fill(dump);
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+
+    await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+    await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+}
+
+/** Checks that the page shows the report's verdict and each check with the report's outcome. */
+async function expectReport(page: Page, expected: CliReport): Promise<void> {
+    const verdict = page.getByRole('region', { name: 'Verdict' });
+    await expect(verdict.locator('.sentence')).toHaveText(expected.verdict.text);
+    await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
+    const items = await page.locator('.checks li').all();
+    const shown = await Promise.all(
+        items.map(async (item) => `${(await item.locator('.mono').textContent()) ?? ''} ${(await item.getAttribute('class')) ?? ''}`),
+    );
+    expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
 }
 
 test.beforeAll(() => {
@@ -55,26 +103,30 @@ test.describe('on the corpus', () => {
         test(`${id}: the page shows every check and the command-line tool's verdict`, async ({ page }) => {
             const dump = join(corpus ?? '', id, 'dump.dmp');
             const expected = analyzeWithCli(dump);
-            await page.goto('/');
+            expect(expected.status).toBe('complete');
 
-            await page.getByLabel('Full path of a dump on this machine').fill(dump);
-            await page.getByRole('button', { name: 'Open', exact: true }).click();
-
-            await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
-            await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
-            const verdict = page.getByRole('region', { name: 'Verdict' });
-            await expect(verdict.locator('.sentence')).toHaveText(expected.verdict.text);
-            await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
-            await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
-            const items = await page.locator('.checks li').all();
-            const shown = await Promise.all(
-                items.map(async (item) => `${(await item.locator('.mono').textContent()) ?? ''} ${(await item.getAttribute('class')) ?? ''}`),
-            );
-            expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
+            await analyze(page, dump);
+            await expectReport(page, expected);
             await expectAccessible(page);
 
             await page.getByRole('button', { name: 'Open another dump' }).click();
             await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
         });
     }
+
+    test.describe('with an engine that crashes', () => {
+        test.use({ baseURL: 'http://127.0.0.1:4174' });
+
+        test('the page shows the partial report, as the command-line tool does', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_CRASH_ON: crashAfterRule });
+            expect(expected.status).toBe('partial');
+            expect(expected.rules.filter((rule) => rule.outcome === 'failed').length).toBeGreaterThan(0);
+
+            await analyze(page, dump);
+            await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+            await expectReport(page, expected);
+            await expectAccessible(page);
+        });
+    });
 });

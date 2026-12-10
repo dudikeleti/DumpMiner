@@ -18,12 +18,14 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", optional = true }
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 
 [features]
-# For CI only: the app exits once its page has reached the host, or fails after a time limit (src/smoke.rs).
-smoke-test = []
+# For CI only: the app prints what its page shows once the page has reached the host (and analysed a dump, if one is
+# named), then exits; it fails after a time limit (src/smoke.rs).
+smoke-test = ["dep:serde_json"]
 
 [profile.release]
 codegen-units = 1

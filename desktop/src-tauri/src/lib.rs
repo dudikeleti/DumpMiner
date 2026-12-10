@@ -48,7 +48,7 @@ pub fn run() {
         host_start,
         host_send,
         host_stop,
-        smoke::launch_test_rendered
+        smoke::launch_test_report
     ]);
 
     builder
@@ -60,7 +60,7 @@ pub fn run() {
                 .on_navigation(|url| navigation::allowed(url, tauri::is_dev()))
                 .on_new_window(|_, _| NewWindowResponse::Deny);
             #[cfg(feature = "smoke-test")]
-            let window = window.initialization_script(smoke::INITIALIZATION_SCRIPT);
+            let window = window.initialization_script(smoke::initialization_script());
             window.build()?;
 
             #[cfg(feature = "smoke-test")]

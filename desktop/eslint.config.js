@@ -17,6 +17,20 @@ export default tseslint.config(
             ...reactHooks.configs.recommended.rules,
             '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
             '@typescript-eslint/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
+            // The page shows text written by the dumped program: it goes into the page only as text, which React escapes.
+            'no-restricted-syntax': [
+                'error',
+                { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: 'Text from a dump must not become markup.' },
+                {
+                    selector: 'MemberExpression[property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/]',
+                    message: 'Text from a dump must not become markup.',
+                },
+                {
+                    selector: "MemberExpression[object.name='document'][property.name=/^(write|writeln)$/]",
+                    message: 'Text from a dump must not become markup.',
+                },
+                { selector: "CallExpression[callee.name='eval'], NewExpression[callee.name='Function']", message: 'The page runs no code made from text.' },
+            ],
         },
     },
     {
