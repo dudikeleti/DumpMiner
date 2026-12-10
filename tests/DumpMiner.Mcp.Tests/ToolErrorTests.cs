@@ -117,6 +117,13 @@ public sealed class ToolErrorTests : IAsyncLifetime
     public async Task An_out_of_range_roots_page_is_rejected(int maxItems, int maxSteps) =>
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("find_roots", new { handle = "zzzz-1", address = "0x1000", maxItems, maxSteps }));
 
+    [Fact]
+    public async Task Get_memory_checks_its_arguments_before_the_handle()
+    {
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("get_memory", new { handle = "zzzz-1", freeSpace = "no" }));
+        Assert.Equal("unknown-handle", await _server.CallFailingAsync("get_memory", new { handle = "zzzz-1", freeSpace = false }));
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(201, 0)]

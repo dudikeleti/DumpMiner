@@ -127,6 +127,22 @@ LiveType.bytes                           generated
 LiveType.count                           generated
 LiveType.type                            dump-name
 LockEntry.kind                           generated
+MemoryCategoryNode.bytes                 generated
+MemoryCategoryNode.category              generated
+MemoryCategoryNode.count                 generated
+MemoryCategoryNode.freeBytes             generated
+MemoryCategoryNode.missingBytes          generated
+MemoryCategoryNode.writtenBytes          generated
+MemoryTotals.committedBytes              generated
+MemoryTotals.privateBytes                generated
+MemoryTotals.reservedBytes               generated
+MemoryTotals.residentBytes               dump-name        # the working set the dump recorded
+MemoryView.handle                        generated
+MemoryView.note                          generated-text
+MemoryView.reasonCode                    generated
+MemoryView.schemaVersion                 generated
+MemoryView.source                        generated
+MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
 ModuleList.handle                        generated
@@ -175,6 +191,9 @@ PathRoot.name                            dump-name
 PathStep.address                         dump-name
 PathStep.field                           dump-name
 PathStep.type                            dump-name
+ProcessMemoryCounters.privateBytes       dump-name        # the operating system's counters, as the dump recorded them
+ProcessMemoryCounters.virtualBytes       dump-name
+ProcessMemoryCounters.workingSetBytes    dump-name
 Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated

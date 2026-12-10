@@ -151,6 +151,16 @@ internal sealed record FindRootsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_memory</c>.</summary>
+internal sealed record GetMemoryArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Whether to walk the managed heap to measure the free space between objects (default true). The walk takes seconds on a large heap; false skips it and leaves free space unknown.")]
+    public bool FreeSpace { get; init; } = true;
+}
+
 /// <summary>Arguments of <c>get_retained</c>.</summary>
 internal sealed record GetRetainedArguments
 {

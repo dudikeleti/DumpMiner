@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","types","object","roots","retained","whatif","census","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"2","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","types","object","roots","retained","whatif","memory","census","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -43,6 +43,7 @@ started with.
 | `roots` | `address`, `maxPaths` (0 for all; default 10), `maxSteps` (0 for all; default 30) | The [root path report](../schemas/0.2/root-path-report.schema.json) of `dumpminer roots --json`. The engine builds the heap's reference graph once per open dump and searches it again for each request. An address where no object starts fails with `unknown-object`, and a heap too large to index with `resource-limit`. |
 | `retained` | `top` (0 for all; default 50), `minBytes` (default 1048576) | The [retained report](../schemas/0.2/retained-report.schema.json) of `dumpminer retained --json`. The engine measures the heap once per open dump and lists each later request from that measurement; only a request with a smaller `minBytes` than every earlier one measures again. A heap too large to index fails with `resource-limit`. |
 | `whatif` | `cuts` (`root:`, `field:` or `owner:` text, at least one), `top` (0 for all; default 50), `minBytes` (default 1048576) | The [what-if report](../schemas/0.2/whatif-report.schema.json) of `dumpminer whatif --json`, measured on each request. A cut that matches no reference fails with `invalid-arguments`, and a heap too large to index with `resource-limit`. |
+| `memory` | `measureFreeSpace` (default true) | The [memory report](../schemas/0.2/memory-report.schema.json) of `dumpminer memory --json`, measured on each request; `measureFreeSpace` false skips the heap walk, as `--no-free-space` does. A dump that does not describe all of the process's memory gives a `partial` report, not an error. |
 | `census` | `owners` (default true) | The dump's live objects by type, and by owner, which `dumpminer diff` compares: a `HeapCensus` in a format that passes only between processes of one build and has no schema. The host compares the censuses of several engines with `DumpDiff.Compare`. The first request walks the heap, and so does the first request with `owners` after one without; every other request reuses the census, and one without `owners` leaves them out. A dump whose heap cannot be walked gives a census that says why, and owners that cannot be measured are left out with a note, instead of an error. |
 | `close` | none | `{}`. Closes the open dump, if any, so that the engine can open another, as `dumpminer eval` does to analyse a corpus with one engine. |
 
@@ -116,7 +117,7 @@ A request that cannot be served gets a JSON-RPC error. For the codes -32602 and
 | -32700, -32600 | The line is not JSON, or not a JSON-RPC request. No `data`. |
 | -32601 | The engine does not serve the method. No `data`. |
 | -32602 | The parameters are not valid, including unknown properties and an empty `rules` list (`invalid-arguments`). |
-| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `object`, `roots`, `retained`, `whatif` and `census` before `open`, or for a `whatif` cut that matches no reference. |
+| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `object`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
 
 When the engine process ends while requests wait for an answer, `EngineClient`
 fails them with `EngineCrashedException`: the error code `engine-crashed`, the exit
