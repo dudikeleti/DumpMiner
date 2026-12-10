@@ -93,6 +93,53 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
 }
 
+const WIDTHS = [1440, 720, 400];
+
+/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
+async function expectNoOverflow(page: Page, state: string): Promise<void> {
+    const wider = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+            .filter((element) => element.scrollWidth > element.clientWidth + 1)
+            .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
+    );
+    expect(wider, `elements wider than the window: ${state}`).toEqual([]);
+}
+
+/**
+ * Checks the report in both color schemes at every width, and each piece of evidence it cites in the drawer, which
+ * must give focus back when it closes.
+ */
+async function expectEveryState(page: Page): Promise<void> {
+    for (const colorScheme of ['light', 'dark'] as const) {
+        // Without motion, so that no color is measured halfway through its transition to the other scheme.
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `report, ${colorScheme}, ${String(width)} px`);
+        }
+    }
+
+    const drawer = page.getByRole('dialog');
+    for (const show of await page.getByRole('button', { name: /^Show the evidence/ }).all()) {
+        await show.click();
+        await expect(drawer).toBeVisible();
+        await expectAccessible(page);
+        await expectNoOverflow(page, `evidence ${(await show.textContent()) ?? ''}`);
+        for (const more of await drawer.getByRole('region', { name: 'More evidence for this finding' }).getByRole('button').all()) {
+            const name = (await more.textContent()) ?? '';
+            await more.click();
+            await expect(drawer).toHaveAccessibleName(name);
+            await expectAccessible(page);
+            await expectNoOverflow(page, `evidence ${name}`);
+        }
+
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(show).toBeFocused();
+    }
+}
+
 test.beforeAll(() => {
     expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
 });
@@ -190,11 +237,11 @@ test.describe('on the corpus', () => {
         test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
 
         for (const id of corpusCases()) {
-            test(`${id}: the page shows the command-line tool's report`, async ({ page }) => {
+            test(`${id}: the page shows the command-line tool's report, and every state of it reads well`, async ({ page }) => {
                 const dump = join(corpus ?? '', id, 'dump.dmp');
                 const [expected] = await Promise.all([analyzeWithCliAsync(dump), analyze(page, dump)]);
                 await expectReport(page, expected);
-                await expectAccessible(page);
+                await expectEveryState(page);
             });
         }
     });

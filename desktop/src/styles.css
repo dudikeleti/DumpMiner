@@ -27,6 +27,8 @@
 
 body {
     margin: 0;
+    /* Names from a dump, such as a namespace-qualified method, can be longer than a narrow window is wide. */
+    overflow-wrap: anywhere;
 }
 
 code,
