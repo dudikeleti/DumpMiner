@@ -286,18 +286,39 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
-      # One browser covers the page; the app's web views are covered by the launch test.
-      - name: Set up Node.js (Linux)
-        if: runner.os == 'Linux'
+  # The page on every corpus dump must show what the command-line tool reports. One browser covers the page; the app's
+  # web views are covered by the launch test. macOS is left out because its runners are few: the host tests above cover
+  # it on its own corpus.
+  desktop-page-corpus:
+    name: Desktop page on the corpus (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      - *generate-corpus
+
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
-      - name: Test the desktop page against the host on the corpus (Linux)
-        if: runner.os == 'Linux'
+      - name: Test the desktop page against the host on every corpus dump
         working-directory: desktop
+        shell: bash
         run: |
           npm ci
           npx playwright install --with-deps chromium
@@ -305,7 +326,8 @@ jobs:
           npm run e2e
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-          DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer
+          DUMPMINER_E2E_EVERY_DUMP: '1'
+          DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer${{ runner.os == 'Windows' && '.exe' || '' }}
 
   corpus-runs:
     name: Command-line tool on the corpus (${{ matrix.os }})

@@ -1,12 +1,22 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { crashAfterRule } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
+const everyDump = process.env.DUMPMINER_E2E_EVERY_DUMP === '1';
+
+/** The corpus cases that have a full dump. */
+const corpusCases = (): string[] =>
+    corpus === undefined || !existsSync(corpus)
+        ? []
+        : readdirSync(corpus, { withFileTypes: true })
+              .filter((entry) => entry.isDirectory() && existsSync(join(corpus, entry.name, 'dump.dmp')))
+              .map((entry) => entry.name)
+              .sort();
 
 /** Every test fails if the page wrote an error to the console or threw. */
 const test = base.extend<{ pageErrors: string[] }>({
@@ -44,6 +54,21 @@ function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
     return JSON.parse(run.stdout) as CliReport;
 }
 
+/** The command-line tool's report on the same dump, without holding up the page while the tool runs. */
+function analyzeWithCliAsync(dump: string): Promise<CliReport> {
+    return new Promise((resolve, reject) => {
+        execFile(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+            // Exit code 1 means the analysis found a problem; only a higher one is an error.
+            if (error !== null && (typeof error.code !== 'number' || error.code > 1)) {
+                reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as CliReport);
+        });
+    });
+}
+
 /** Opens a dump by its path and waits until its analysis ended. */
 async function analyze(page: Page, dump: string): Promise<void> {
     await page.goto('/');
@@ -58,6 +83,7 @@ async function analyze(page: Page, dump: string): Promise<void> {
 async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const verdict = page.getByRole('region', { name: 'Verdict' });
     await expect(verdict.locator('.sentence')).toHaveText(expected.verdict.text);
+    await expect(verdict.locator('.banner b')).toHaveText(expected.status === 'complete' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed']);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
@@ -158,6 +184,19 @@ test.describe('on the corpus', () => {
         await expect(station).toContainText('Best lead, not proven');
         await expect(station).not.toContainText('Root cause');
         await expectAccessible(page);
+    });
+
+    test.describe('every dump', () => {
+        test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
+
+        for (const id of corpusCases()) {
+            test(`${id}: the page shows the command-line tool's report`, async ({ page }) => {
+                const dump = join(corpus ?? '', id, 'dump.dmp');
+                const [expected] = await Promise.all([analyzeWithCliAsync(dump), analyze(page, dump)]);
+                await expectReport(page, expected);
+                await expectAccessible(page);
+            });
+        }
     });
 
     test.describe('with an engine that crashes', () => {

@@ -125,7 +125,7 @@ content security policy, so check anything the policy affects with a build:
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
 | `npm test` | Unit tests of the page's host client and state, with a host played by the test, and of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, and a lead that is not shown as a cause. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, and a lead that is not shown as a cause. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the
