@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.AI;
@@ -14,11 +15,11 @@ namespace DumpMiner.AI;
 /// general advice, so their code names are not checked: a suggestion may name an API the dump does not contain,
 /// such as <c>Task.ConfigureAwait</c>.
 /// </remarks>
-internal static class StatementCheck
+internal static partial class StatementCheck
 {
-    public static Statement Check(StatementKind kind, string text, IEnumerable<string?> citations, GroundingContext context)
+    public static Statement Check(StatementKind kind, string text, IEnumerable<string?> citations, IGrounding context)
     {
-        string[] cited = [.. citations.OfType<string>().Select(c => c.Trim().ToUpperInvariant()).Where(c => c.Length > 0).Distinct()];
+        string[] cited = [.. citations.OfType<string>().Select(Citation).Where(c => c.Length > 0).Distinct()];
         StatementRejection? rejection = Reject(kind, text, cited, context);
         return new Statement
         {
@@ -30,14 +31,22 @@ internal static class StatementCheck
         };
     }
 
-    private static StatementRejection? Reject(StatementKind kind, string text, string[] cited, GroundingContext context)
+    // Small models often write a citation as the ID and what it shows, such as "O1: rule DM0003 found a deadlock". The ID
+    // is what is cited; the rest is not checked, so it is dropped, and the statement's own text is checked as usual.
+    internal static string Citation(string citation) =>
+        (LeadingId().Match(citation) is { Success: true } id ? id.Value : citation.Trim()).ToUpperInvariant();
+
+    [GeneratedRegex(@"(?<=^\s*)(?:[OEF][1-9]\d*|DM\d{4})\b", RegexOptions.IgnoreCase)]
+    private static partial Regex LeadingId();
+
+    private static StatementRejection? Reject(StatementKind kind, string text, string[] cited, IGrounding context)
     {
         if (cited.Length == 0)
         {
             return Rejection(RejectionCode.NoCitation, "It cites no finding, evidence or rule.");
         }
 
-        string[] named = [.. cited, .. Mentions.Ids(text)];
+        string[] named = [.. cited, .. context.IdsIn(text)];
         if (named.FirstOrDefault(id => !context.Contains(id)) is { } unknown)
         {
             return Rejection(RejectionCode.UnknownCitation, $"It refers to {unknown}, which is not in what the model was given.");

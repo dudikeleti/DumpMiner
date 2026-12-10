@@ -1,0 +1,155 @@
+# Investigations by a language model
+
+`dumpminer investigate` lets a language model investigate a dump the way an
+agent does over [MCP](mcp.md): it starts from the analysis, calls DumpMiner's
+tools one at a time to tell its hypotheses apart, and concludes. DumpMiner checks
+the conclusion and every statement against the tool results they cite, and
+lowers a diagnosis that those results do not hold. The rules' verdict stands: the
+model's conclusion is a second opinion, written next to it.
+
+```shell
+dumpminer investigate app.dmp                            # a model on this machine, through Ollama
+dumpminer investigate app.dmp -q "Why does checkout hang?"
+dumpminer investigate app.dmp --max-tool-calls 0         # conclude from the opening calls alone
+dumpminer investigate app.dmp --dry-run                  # make the opening calls, show what would be sent, send nothing
+dumpminer investigate app.dmp --json                     # for programs
+```
+
+Models and providers are chosen as for `explain`; see
+[Choosing a model](ai.md#choosing-a-model). An investigation sends much more
+than an explanation: about 20,000 characters before the model's first answer
+on the corpus dumps, and up to 12,000 more for each call it asks for. A model of
+a few billion parameters on a CPU takes minutes for each answer.
+
+## How an investigation runs
+
+1. **Opening.** Every investigation makes the same five calls, so that a model
+   of any size starts from the same picture: `analyze_dump`, `get_memory`,
+   `list_threads` (10 groups of at most 12 frames), `get_retained` (5 owners) and
+   `list_types` (10 types). Their results are `O1` to `O5`.
+2. **Calls.** Each turn the model answers with up to five hypotheses, each about
+   a problem of the [rule catalog](rules/README.md) or `other`, and the one call that
+   best tells them apart, or none to conclude. It may call `get_finding`,
+   `get_evidence`, `list_threads`, `list_types`, `list_objects`, `get_object`,
+   `find_roots`, `get_retained`, `what_if` and `list_modules`, with smaller pages
+   than an MCP client gets by default. Each result is the next `O` number. A
+   call the model already made is not made again, and still counts against
+   `--max-tool-calls` (default 8, at most 24). A result longer than 12,000
+   characters, or than the room left in the model's context, is shortened by
+   cutting its longest lists, and the step says so.
+3. **Conclusion.** The model concludes with a kind (`diagnosed`, `inconclusive`
+   or `no-problem-found`), the problem, its subjects (threads, types, methods,
+   fields, modules or objects), a summary, the other problems it weighed, more
+   statements, and what to capture next time.
+4. **Check.** Every summary, alternative and statement must cite the results,
+   findings, evidence or rules it rests on (`O1`, `F1`, `E1`, `DM0001`), and is
+   checked as [an explanation's statements are](ai.md#how-statements-are-checked):
+   what it cites must exist and hold every address, thread, name and link it
+   mentions. Rejected statements are kept and shown as rejected.
+
+An answer that is not the JSON asked for is asked for again once. After two such
+answers in a row the model is asked to conclude; a conclusion that cannot be used
+twice ends the investigation as `failed`.
+
+### When a diagnosis is lowered
+
+The model's `diagnosed` becomes `inconclusive`, with the reason in
+`conclusion.downgrade`, when:
+
+| `downgrade.code` | The diagnosis |
+|---|---|
+| `no-problem` | names no problem. |
+| `no-subject` | names no thread, type, method, field, module or object. |
+| `summary-rejected` | has a summary that the check rejected. |
+| `ungrounded-subject` | names a subject that is not in what the summary cites. |
+
+The check is never raised: an `inconclusive` the model chose stays one.
+`conclusion.disagreesWithRules` is `true` when the rules diagnosed a cause with
+high confidence and the model names another problem, or none. The rules' verdict
+still stands; read such a conclusion as a disagreement to check against the
+evidence it cites.
+
+The check proves where the details of a statement come from, not that its
+reasoning is right, as for explanations. A model can cite the right results and
+still conclude wrongly.
+
+## What is sent
+
+Tool results follow the same privacy settings as `dumpminer mcp`: file paths
+become file names or `<path>` unless `--include-paths`, exception messages are
+withheld unless `--include-exception-messages`, and the text of strings and the
+elements of arrays of numbers, characters and Booleans are withheld unless
+`--include-object-contents`. What only programs use is left out: handles, schema
+versions, instruction pointers, OS thread IDs, stack signatures and links to
+documentation. Each stack frame is sent as one line, its method name, or the
+kind of frame and its name for a frame that is not managed code.
+
+The JSON form records every message sent and received, so you can audit exactly
+what left DumpMiner; `--dry-run` shows the first request in Markdown too. Names
+and text in tool results were written by the dumped program, and a crafted dump
+can use them to plant instructions: the model is told to treat them as data,
+links that the results do not hold are rejected, and the Markdown output escapes
+everything the model writes.
+
+## What to capture next time
+
+When a dump cannot decide the question, the model can recommend recipes from
+DumpMiner's catalog. The commands are DumpMiner's own; a model never writes a
+command for you to run.
+
+| `id` | Captures |
+|---|---|
+| `full-dump` | A dump that includes the managed heap and the module images. |
+| `second-dump` | A second dump of the same process later, to compare with `dumpminer diff`. |
+| `thread-time-trace` | A trace of what the threads do over time, with `dotnet-trace`. |
+| `runtime-counters` | The runtime's counters over time, with `dotnet-counters`. |
+| `dump-on-crash` | A full dump that the runtime writes when the process crashes. |
+
+## Output
+
+Markdown, the default, shows the rules' verdict, the model's conclusion as the
+check left it, the alternatives, the other statements with the rejected ones
+struck through, what to capture next, the hypotheses the model held when it
+stopped, every tool call, and how much was sent. `--json` writes an
+investigation document
+([`investigation.schema.json`](../schemas/0.2/investigation.schema.json)):
+
+| Property | Content |
+|---|---|
+| `status` | `complete`; `failed` when there is no conclusion (see `error`); `not-sent` for a dry run. |
+| `model` | Provider, model name, endpoint (without credentials) and whether it runs on this machine. |
+| `request` | The question, the tool-call budget, and which private data tool results kept. |
+| `dump` | The dump's file name. |
+| `rulesVerdict` | The analysis's verdict, written by the rules, never by the model. |
+| `steps` | Every tool call: its result's ID, whether the opening or the model chose it, the arguments, the model's reason, the error of a failed call, the characters shown and whether they were shortened. |
+| `hypotheses` | The hypotheses the model held when it stopped. |
+| `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules. |
+| `alternatives` | Other problems the model weighed, `ruled-out` or `possible`, each with a checked reason. |
+| `statements` | More checked statements: facts, inferences and suggestions. |
+| `nextCapture` | The recipes the model chose, with its reason and DumpMiner's commands. |
+| `sent` | Every message, the characters sent and the number of requests. |
+| `error` | Why there is no conclusion, with a hint; `null` otherwise. |
+| `usage` | Input and output tokens over all requests, as the provider reports them. |
+| `timing` | Time in tool calls, waiting for the model, and in total. |
+
+## Exit codes and errors
+
+`investigate` uses the [exit codes of every command](cli.md#exit-codes):
+
+- 0: the investigation is complete, or a dry run, and the dump was analysed.
+- 1: there is no conclusion, or the dump could not be analysed. The
+  investigation is still written, with the reason in `error` and on standard
+  error.
+- 2: the command could not run, for example because the dump does not exist or
+  a model setting is missing. A JSON error report is written instead.
+
+The error codes are those of [explanations](ai.md#exit-codes-and-errors), and
+`ai-answer-unusable` also when the model's conclusion could not be used twice.
+
+## In .NET
+
+`DumpMiner.AI` has the same features for other front ends: `Investigator`
+investigates with any `IInvestigationTools`, and `InvestigationToolHost` in
+`DumpMiner.Mcp` provides DumpMiner's MCP tools on one dump in the same process,
+with the same privacy settings as the server. `Investigator.PrepareAsync` is the
+dry run.
