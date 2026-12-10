@@ -417,7 +417,7 @@ public sealed class Investigator
                         "refuted" => HypothesisStatus.Refuted,
                         _ => HypothesisStatus.Open,
                     },
-                    Citations = Citations(item["citations"]),
+                    Citations = [.. Citations(item["citations"]).Select(StatementCheck.Citation).Where(c => c.Length > 0).Distinct()],
                 });
             }
 

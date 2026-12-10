@@ -93,4 +93,17 @@ public sealed class StatementCheckTests
         Assert.Equal(["E1", "DM9001"], statement.Citations.ToArray());
         Assert.Equal(StatementStatus.Accepted, statement.Status);
     }
+
+    [Theory]
+    [InlineData("E1: lock table shows thread 4 owns the lock", "E1")]
+    [InlineData(" f1 - the deadlock finding", "F1")]
+    [InlineData("DM9003 (finalizer idle)", "DM9003")]
+    [InlineData("lock table E1", "LOCK TABLE E1")]
+    [InlineData("E12x", "E12X")]
+    public void A_citation_with_text_after_its_id_cites_the_id(string citation, string cited)
+    {
+        Statement statement = StatementCheck.Check(StatementKind.Fact, "Thread 4 is blocked.", [citation], Context);
+
+        Assert.Equal([cited], statement.Citations.ToArray());
+    }
 }

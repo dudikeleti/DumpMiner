@@ -273,6 +273,6 @@ internal sealed class InvestigationPrompt
     {
         ["type"] = "array",
         ["items"] = new JsonObject { ["type"] = "string" },
-        ["description"] = "IDs of results (O1), findings (F1), evidence (E1) or rules (DM0001).",
+        ["description"] = "IDs of results (O1), findings (F1), evidence (E1) or rules (DM0001), each on its own, without text.",
     };
 }
