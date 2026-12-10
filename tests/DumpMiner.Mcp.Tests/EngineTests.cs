@@ -235,6 +235,35 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_retained_measurement_with_no_minimum_serves_the_types_and_the_census_as_the_library_counts_them()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        RetainedReport all = await Retained(engine, new RetainedOptions { Top = 0, MinBytes = 0 });
+        TypeReport types = await Types(engine, new TypeOptions { Top = 0 });
+        HeapCensus typesOnly = await Census(engine, owners: false);
+        HeapCensus withOwners = await Census(engine, owners: true);
+        TypeReport expectedTypes;
+        HeapCensus expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expectedTypes = TypeCensus.Take(session, Cancellation).Report(new TypeOptions { Top = 0 });
+            expected = HeapCensus.Take(session, owners: true, Cancellation);
+        }
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expectedTypes with { Tool = types.Tool, Dump = types.Dump, Timing = types.Timing }, AnalysisJsonContext.Default.TypeReport),
+            JsonSerializer.Serialize(types, AnalysisJsonContext.Default.TypeReport));
+        Assert.Equal(Wire(expected with { Dump = withOwners.Dump, ElapsedMs = withOwners.ElapsedMs }), Wire(withOwners));
+        Assert.Equal(Wire(expected with { Dump = typesOnly.Dump, ElapsedMs = typesOnly.ElapsedMs, Heap = expected.Heap! with { Owners = null } }), Wire(typesOnly));
+
+        // The types and the census without owners are the count of the retained measurement's walk, and the census's
+        // owners come from the measurement itself: so do their times.
+        Assert.Equal(((long)types.Timing.TotalMs, (long)all.Timing.TotalMs), (typesOnly.ElapsedMs, withOwners.ElapsedMs));
+    }
+
+    [Fact]
     public async Task A_census_counts_what_the_library_counts_and_serves_every_later_request()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
@@ -247,8 +276,8 @@ public sealed class EngineTests
             expected = HeapCensus.Take(session, owners: true, Cancellation);
         }
 
-        // A census without owners cannot serve a request with them, which counts again; every request after it reuses
-        // that census, and one without owners leaves them out.
+        // A census without owners cannot serve a request with them, which counts again; each kind of request reuses its
+        // first census.
         HeapCensus typesOnly = await Census(engine, owners: false);
         HeapCensus withOwners = await Census(engine, owners: true);
         HeapCensus typesAgain = await Census(engine, owners: false);
@@ -258,13 +287,8 @@ public sealed class EngineTests
         Assert.NotNull(expected.Heap?.Owners);
         Assert.Equal(Wire(expected with { Dump = withOwners.Dump, ElapsedMs = withOwners.ElapsedMs }), Wire(withOwners));
         Assert.Equal(Wire(expected with { Dump = typesOnly.Dump, ElapsedMs = typesOnly.ElapsedMs, Heap = expected.Heap with { Owners = null } }), Wire(typesOnly));
-        Assert.Equal(Wire(withOwners with { Heap = withOwners.Heap! with { Owners = null } }), Wire(typesAgain));
+        Assert.Equal(Wire(typesOnly), Wire(typesAgain));
         Assert.Equal(Wire(withOwners), Wire(ownersAgain));
-
-        // Reused, not counted again: the time is that of the first count.
-        Assert.Equal((withOwners.ElapsedMs, withOwners.ElapsedMs), (typesAgain.ElapsedMs, ownersAgain.ElapsedMs));
-
-        static string Wire(HeapCensus census) => JsonSerializer.Serialize(census, EngineJsonContext.Default.HeapCensus);
     }
 
     [Fact]
@@ -451,6 +475,8 @@ public sealed class EngineTests
 
     private static Task<MemoryReport> Memory(EngineClient engine, MemoryOptions options) =>
         engine.RequestAsync(EngineProtocol.Memory, options, EngineJsonContext.Default.MemoryOptions, AnalysisJsonContext.Default.MemoryReport, null, Cancellation);
+
+    private static string Wire(HeapCensus census) => JsonSerializer.Serialize(census, EngineJsonContext.Default.HeapCensus);
 
     private static Task<HeapCensus> Census(EngineClient engine, bool owners) =>
         engine.RequestAsync(EngineProtocol.Census, new CensusRequest { Owners = owners }, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, Cancellation);

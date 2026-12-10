@@ -40,13 +40,8 @@ public sealed class EngineServer : IDisposable
     private readonly HashSet<string> _cancelledBeforeStart = [];
     private DumpSession? _session;
     private ThreadReport? _threads;
-    private TypeCensus? _types;
-    private ObjectList? _objects;
+    private HeapMeasurements? _heap;
     private RootIndex? _roots;
-    private RetainedReport? _retained;
-
-    // The census, and whether owners were asked for when it was taken: they can be missing because they could not be measured.
-    private (HeapCensus Census, bool Owners)? _census;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
@@ -380,10 +375,7 @@ public sealed class EngineServer : IDisposable
         _session?.Dispose();
         _session = null;
         _threads = null;
-        _types = null;
-        _objects = null;
-        _retained = null;
-        _census = null;
+        _heap = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -394,12 +386,9 @@ public sealed class EngineServer : IDisposable
     private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
     {
         ThrowIfNegative(options.Top, options.MinBytes);
-
-        DumpSession session = SessionOrFail();
-        return (_types ??= TypeCensus.Take(session, cancellationToken)).Report(options);
+        return Heap().Types(options, cancellationToken);
     }
 
-    // A host pages through one type's objects, so the last type's list serves every page; another type walks again.
     private ObjectListReport ListObjects(ObjectListOptions options, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(options.Type) || options.Skip < 0 || options.Top < 0)
@@ -407,16 +396,7 @@ public sealed class EngineServer : IDisposable
             throw new InvalidParamsException("type must name a type, and skip and top must be 0 or more.");
         }
 
-        DumpSession session = SessionOrFail();
-        if (_objects?.Type != options.Type)
-        {
-            // Let the last type's list go before the walk, which may take a while and allocate much; a cancelled walk
-            // keeps none.
-            _objects = null;
-            _objects = ObjectList.Take(session, options.Type, cancellationToken);
-        }
-
-        return _objects.Report(options);
+        return Heap().Objects(options, cancellationToken);
     }
 
     private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)
@@ -467,19 +447,11 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    // A page with a larger minimum lists from the measurement of a smaller one, so paging measures the heap once. That
-    // measurement keeps every owner of its minimum until the dump closes.
     private RetainedReport MeasureRetained(RetainedOptions options, CancellationToken cancellationToken)
     {
         ThrowIfNegative(options.Top, options.MinBytes);
-
-        DumpSession session = SessionOrFail();
-        if (_retained is not { } measured || measured.Thresholds.MinBytes > options.MinBytes)
-        {
-            _retained = measured = OrResourceLimit(() => RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = options.MinBytes }, cancellationToken));
-        }
-
-        return RetainedAnalysis.Narrow(measured, options);
+        HeapMeasurements heap = Heap();
+        return OrResourceLimit(() => heap.Retained(options, cancellationToken));
     }
 
     // Each request measures the heap again: the graph depends on the cuts.
@@ -511,20 +483,8 @@ public sealed class EngineServer : IDisposable
     private MemoryReport MeasureMemory(MemoryOptions options, CancellationToken cancellationToken) =>
         MemoryComposition.Measure(SessionOrFail(), options, cancellationToken);
 
-    // Each diff that includes this dump compares the same census. One taken with owners serves a request without them,
-    // which leaves them out so that the diff does not compare them.
-    private HeapCensus TakeCensus(CensusRequest request, CancellationToken cancellationToken)
-    {
-        DumpSession session = SessionOrFail();
-        if (_census is not { } taken || (request.Owners && !taken.Owners))
-        {
-            _census = taken = (HeapCensus.Take(session, request.Owners, cancellationToken), request.Owners);
-        }
-
-        return request.Owners || taken.Census.Heap is not { Owners: not null } heap
-            ? taken.Census
-            : taken.Census with { Heap = heap with { Owners = null } };
-    }
+    private HeapCensus TakeCensus(CensusRequest request, CancellationToken cancellationToken) =>
+        Heap().Census(request.Owners, cancellationToken);
 
     // A heap too large to index in memory, or a temporary folder too small for its graph. ClrMD failing on a damaged
     // dump can throw the same types: those go on to be reported as an unreadable dump.
@@ -644,6 +604,9 @@ public sealed class EngineServer : IDisposable
 
     private DumpSession SessionOrFail() =>
         _session ?? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "No dump is open.", $"Send {EngineProtocol.Open} first."));
+
+    // The types, objects, retained measurements and census of the open dump, which share walks of its heap.
+    private HeapMeasurements Heap() => _heap ??= new HeapMeasurements(SessionOrFail());
 
     private static T Read<T>(JsonElement parameters, JsonTypeInfo<T> type)
     {

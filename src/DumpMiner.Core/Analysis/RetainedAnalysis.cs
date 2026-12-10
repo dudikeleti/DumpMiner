@@ -16,19 +16,28 @@ public static class RetainedAnalysis
     /// The retained sizes of the roots and owners of the first runtime in <paramref name="session"/> that opened. A dump
     /// whose heap a walk cannot see whole gives a partial report without a heap.
     /// </summary>
-    public static RetainedReport Measure(DumpSession session, RetainedOptions options, CancellationToken cancellationToken = default)
+    public static RetainedReport Measure(DumpSession session, RetainedOptions options, CancellationToken cancellationToken = default) =>
+        Measure(session, options, counted: null, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="Measure(DumpSession, RetainedOptions, CancellationToken)"/>, and when <paramref name="counted"/> is
+    /// set, the walk counts the live objects by type too and hands them to it.
+    /// </summary>
+    internal static RetainedReport Measure(DumpSession session, RetainedOptions options, Action<LiveCount>? counted, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         Validate(options);
         long start = Stopwatch.GetTimestamp();
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         OutcomeReason? shortfall = Shortfall(session);
         if (shortfall is not null || session.Runtime is null)
         {
-            return Report(session.Summary with { SymbolNotes = session.SymbolNotes }, options, shortfall, measured: null, new RetainedTiming(Elapsed(start), null, null));
+            return Report(dump, options, shortfall, measured: null, new RetainedTiming(Elapsed(start), null, null));
         }
 
-        var heap = new HeapGraph(session.Runtime, cancellationToken);
-        return Measure(session.Summary with { SymbolNotes = session.SymbolNotes }, heap, options, start, cancellationToken);
+        var heap = new HeapGraph(session.Runtime, cancellationToken, takeCensus: counted is not null);
+        counted?.Invoke(LiveCount.Of(dump, heap, start));
+        return Measure(dump, heap, options, start, cancellationToken);
     }
 
     /// <summary>The retained report of a heap whose marking is complete; the time since <paramref name="start"/> counts as graph time.</summary>
