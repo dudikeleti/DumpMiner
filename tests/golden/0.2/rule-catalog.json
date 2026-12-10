@@ -1,0 +1,231 @@
+{
+  "schemaVersion": "0.2",
+  "rules": [
+    {
+      "id": "DM0001",
+      "title": "Exception in flight",
+      "problem": "exception-in-flight",
+      "cost": "stacks",
+      "heapAccess": "none",
+      "description": "Reports managed exceptions that a thread was throwing when the dump was taken. In a crash dump this is usually the exception that ended the process. In a dump taken while the process was running, the exception may still have been caught, so the finding has medium confidence.",
+      "messageTemplates": [
+        "Thread {0} was throwing {1} in {2} when the dump was taken."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0001.md"
+    },
+    {
+      "id": "DM0002",
+      "title": "Unhandled exception",
+      "problem": "unhandled-exception",
+      "cost": "stacks",
+      "heapAccess": "none",
+      "description": "Reports the managed exception that ended the process. From .NET 11 the runtime marks an exception unhandled when its dispatch finds no handler, and a thread with that mark is reported with high confidence on every OS. Otherwise, a Linux core records the thread whose signal ended the process; when that thread was throwing a managed exception, the finding has high confidence. A Windows minidump records an exception, but tools also write one for a first-chance exception, so the finding has medium confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
+      "messageTemplates": [
+        "Thread {0} ended the process with an unhandled {1} thrown in {2}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0002.md"
+    },
+    {
+      "id": "DM0003",
+      "title": "Deadlock",
+      "problem": "deadlock",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports threads that wait for each other\u0027s locks in a cycle, so that none of them can continue. It covers Monitor, which the C# lock statement uses, and System.Threading.Lock: owners come from the sync block table up to .NET 10 and on .NET Framework, and from the lock\u0027s owner field and the runtime\u0027s data descriptor from .NET 11. Events, semaphores, tasks and reader-writer locks do not record an owner, so a cycle that passes through one of them is not found.",
+      "messageTemplates": [
+        "Threads {0} wait for each other\u0027s locks on {1} in a cycle, so none of them can continue."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0003.md"
+    },
+    {
+      "id": "DM0004",
+      "title": "Lock contention",
+      "problem": "lock-contention",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports a Monitor or System.Threading.Lock held by a live thread that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner and waiters confirms it.",
+      "messageTemplates": [
+        "{0} wait for the lock on {1}, held by thread {2}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0004.md"
+    },
+    {
+      "id": "DM0005",
+      "title": "Blocked finalizer",
+      "problem": "blocked-finalizer",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports a finalizer thread that is blocked in a finalizer, waiting for a lock, an event, a task or another thread. The runtime runs all finalizers on that one thread, so while it waits no other finalizer runs, and every object queued for finalization stays in memory with everything it references. A finalizer that is only slow, such as one that sleeps, is not reported.",
+      "messageTemplates": [
+        "The finalizer thread is blocked in {0}, waiting for {1}, so no other finalizer can run."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0005.md"
+    },
+    {
+      "id": "DM0006",
+      "title": "Sync over async",
+      "problem": "sync-over-async",
+      "cost": "stacks",
+      "heapAccess": "none",
+      "description": "Reports thread-pool threads and UI threads that block until a task completes, with Task.Wait, Task.Result or GetAwaiter().GetResult(), instead of awaiting it. Each pool thread is lost to the pool until its task completes, and when the task needs a pool thread to complete, the pool starves; one finding per method that blocks. A UI thread, one that runs a Windows Forms or WPF message loop, stops responding; one finding per thread. When the dump holds the heap and a callback queued to that thread must run before the task can complete, the finding cites the references from the thread to the task, and when the wait has no timeout or cancellation token, says it is a deadlock. Any other thread that blocks on a task, such as the main thread of a console app, is not reported.",
+      "messageTemplates": [
+        "{0} blocks on a task instead of awaiting it, on {1}.",
+        "{0} blocks on a task instead of awaiting it, on {1}, which must run a callback queued to it before the task can complete: a deadlock.",
+        "{0} blocks on a task instead of awaiting it, on {1}, which must run a callback queued to it before the task can complete: a deadlock, unless the wait times out or is canceled.",
+        "{0} blocks on a task instead of awaiting it, on {1}; the task it waits for can also complete through another task, a timeout or a cancellation.",
+        "{0} blocks on a task instead of awaiting it, on {1}; whether the task waits for a callback queued to this thread was not checked, because {2}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0006.md"
+    },
+    {
+      "id": "DM0007",
+      "title": "Thread-pool starvation",
+      "problem": "thread-pool-starvation",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports a thread pool in which at least half of the threads are blocked and none is idle, while work items wait in its queues. The pool adds threads slowly when it starves, so queued work, which may include the continuations that would unblock the waiting threads, waits seconds or minutes. Findings of other rules that block pool threads, such as sync over async, are linked as causes. The queues are read on .NET 10 and later; a runtime that keeps them in other fields, such as .NET Framework, is not analyzed.",
+      "messageTemplates": [
+        "The thread pool is starved: {0}, none is idle, and its queues hold {1}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0007.md"
+    },
+    {
+      "id": "DM0008",
+      "title": "Excessive threads",
+      "problem": "excessive-threads",
+      "cost": "stacks",
+      "heapAccess": "none",
+      "description": "Reports 50 or more threads that the program started outside the thread pool and whose stacks are the same, as when a server dedicates a thread to each client, request or item of work. Each thread reserves a stack of its own and the operating system schedules it, so their number follows the load instead of the machine, and most of them wait. Thread-pool threads, and threads with no method of the program on their stack, are not counted. One finding per stack, at most 5 findings, most threads first.",
+      "messageTemplates": [
+        "{0} outside the thread pool run {1} with the same stack."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0008.md"
+    },
+    {
+      "id": "DM0103",
+      "title": "Finalization queue backlog",
+      "problem": "finalizer-backlog",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports 1,000 or more objects that are ready for finalization and still wait for the finalizer thread. Their memory, and everything they reference, cannot be reclaimed until their finalizers run. A healthy process drains the queue soon after each garbage collection, so a long queue means the finalizer thread is blocked or slower than the rate at which finalizable objects die. When a blocked-finalizer finding exists, the backlog is linked to it as its effect.",
+      "messageTemplates": [
+        "{0} objects are waiting for the finalizer thread; the most common type is {1}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0103.md"
+    },
+    {
+      "id": "DM0200",
+      "title": "Native memory outside the runtime",
+      "problem": "native-memory",
+      "cost": "stacks",
+      "heapAccess": "objects",
+      "description": "Reports native memory that no managed heap, runtime heap, thread stack, loaded image or mapped file holds, when it is at least 64 MiB and a quarter of the process\u0027s private memory. On Windows it counts committed memory, which the system charges whether or not it was written; on Linux and macOS it counts the pages that hold data, because those systems back a page with memory only once it is written, and leaves the native pages that hold none out of the private memory as well. Native code the process calls allocated it: a C or C\u002B\u002B library, P/Invoke, NativeMemory.Alloc or Marshal.AllocHGlobal. One dump cannot tell a leak from a large native cache, so compare it with a later dump. Severity is high when it is at least half of the private memory.",
+      "messageTemplates": [
+        "{0} of native memory, {1} of the process\u0027s private memory, belongs to no managed heap, runtime heap, thread stack, image or mapped file; the managed heap is {2}, and the largest block of the native memory is {3} at {4}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0200.md"
+    },
+    {
+      "id": "DM0009",
+      "title": "Unobserved task exception",
+      "problem": "unobserved-task-exception",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports tasks that faulted and whose exception no code observed: nothing awaited them, waited for them, or read their Exception property. The work they did failed without anyone knowing, as with a fire-and-forget call to an async method. Tasks are grouped by the async method or delegate that faulted and by the exception, and counted whether they are still referenced or unreachable but not yet collected. A faulted task that a pending task references, directly or in an array or list of tasks as Task.WhenAll keeps them, is not counted, because that task may still observe it when it resumes.",
+      "messageTemplates": [
+        "{0} of {1} faulted with {2}, and no code observed the exception.",
+        "{0} faulted with {1}, and no code observed the exception."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0009.md"
+    },
+    {
+      "id": "DM0010",
+      "title": "Async hang",
+      "problem": "async-hang",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports async methods of the program whose calls wait forever: each awaits, directly or through the calls it awaits, a task that nothing but hung calls can reach, so no code can complete it. Such a task is the task of a TaskCompletionSource, or a SemaphoreSlim wait, that was dropped or that only hung calls hold, as when a table of pending calls forgets a call without completing it; or a task that was created but never started. Code that can still run, through a root, a weak or dependent handle, or an object that waits for its finalizer, and calls whose wait can end, may complete such a task, so their waits are not reported. Only calls that are still referenced count. Task.WhenAny, WaitAsync and a cancellation token end a wait on their own, and Task.Delay(Timeout.Infinite) waits forever by design, so these are not reported. One finding per method and kind of task it waits for, at most 5 findings.",
+      "messageTemplates": [
+        "{0} of {1} wait forever: each awaits the task of a TaskCompletionSource that nothing but hung calls can reach.",
+        "{0} of {1} waits forever: it awaits the task of a TaskCompletionSource that nothing but hung calls can reach.",
+        "{0} of {1} wait forever: each awaits a SemaphoreSlim that nothing but hung calls can reach.",
+        "{0} of {1} waits forever: it awaits a SemaphoreSlim that nothing but hung calls can reach.",
+        "{0} of {1} wait forever: each awaits a task that was never started, which nothing but hung calls can reach.",
+        "{0} of {1} waits forever: it awaits a task that was never started, which nothing but hung calls can reach."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0010.md"
+    },
+    {
+      "id": "DM0100",
+      "title": "Event subscribers kept alive only by the event",
+      "problem": "memory-leak",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports at least 100 objects of one type that nothing references except the delegate of an event they subscribed to. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still listen. A subscriber that anything else also references is not counted, and an event that only a thread\u0027s stack holds is skipped. Medium confidence: a program can keep handler objects alive through an event on purpose. At most 5 findings, largest first.",
+      "messageTemplates": [
+        "{0} {1} objects are referenced only by the event {2}, which keeps at least {3} alive through them."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0100.md"
+    },
+    {
+      "id": "DM0101",
+      "title": "Collection that only grows",
+      "problem": "memory-growth",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports a List, Dictionary, HashSet, Queue or Stack that keeps a large part of the live heap alive (at least 16 MiB and 10%) and that nothing was ever removed from: its modification counter equals its count, so every change added one item. That is the shape of a cache without eviction or a registry that is never cleaned. A collection that only a thread\u0027s stack holds is work in progress and is skipped. Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
+      "messageTemplates": [
+        "Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0101.md"
+    },
+    {
+      "id": "DM0102",
+      "title": "Memory held by one root",
+      "problem": "large-retention",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports a static field, thread-static field or GC handle that by itself keeps at least 16 MiB and 10% of the live managed heap alive, and the field inside it that holds most of that memory. A thread-static field counts what its values on all threads keep alive. The size is the root\u0027s retained size: exactly the bytes that only this root keeps alive, from the heap\u0027s dominator tree. Memory that several roots share is not attributed to any of them. A large cache can be intended, so the finding is information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the field that holds it is not reported again: the rule cites that finding instead. At most 5 findings, largest first.",
+      "messageTemplates": [
+        "{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0102.md"
+    },
+    {
+      "id": "DM0104",
+      "title": "Fragmented large object heap",
+      "problem": "loh-fragmentation",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports a large object heap (LOH) that is more than half free space between live objects, when that free space is at least 16 MiB and 10% of the managed heap. The GC does not compact the LOH unless asked to, so the process keeps this memory, and only objects that fit in a hole can reuse it. The finding names the type and the field of the most common objects between the holes. Severity is high when the free space is at least half of the managed heap or a thread is throwing OutOfMemoryException.",
+      "messageTemplates": [
+        "{0} of the large object heap is free space, {1} of it, in {2} holes between live objects; the largest hole is {3}, and the most common objects next to a hole are {4} held by {5}."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0104.md"
+    },
+    {
+      "id": "DM0105",
+      "title": "Timer leak",
+      "problem": "timer-leak",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports objects that only their own timers keep alive: objects that started a periodic System.Threading.Timer or System.Timers.Timer, hold it, and were dropped without disposing it. The runtime\u0027s timer queue references every timer that has not been disposed, the timer its callback and state, and the callback the object, so the object and everything only it references stay in memory, and the callback keeps running, until the process ends. An object counts when nothing but the timer references it, through its callback or its state, and nothing outside the object can still stop the timer: the object, or what only it references, holds the timer, and nothing else holds a System.Threading.Timer; or nothing at all holds a started System.Timers.Timer. A lambda stands for the object it runs for, or for a captured variable that holds the timer. One finding per callback method with at least 100 such objects, at most 5 findings.",
+      "messageTemplates": [
+        "{0} objects that nothing else references stay alive only because periodic timers that call {1} hold them."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0105.md"
+    },
+    {
+      "id": "DM0106",
+      "title": "HttpClient created per use",
+      "problem": "http-client-misuse",
+      "cost": "heap",
+      "heapAccess": "objects",
+      "description": "Reports an origin to which 20 or more HttpClient handlers that the program dropped each have a connection pool of their own: the sign of a new HttpClient, or a new handler, for each use. A handler\u0027s connections serve only its own requests, so each new handler opens new connections: every request pays for a new TCP connection and TLS handshake, and the connections left behind hold sockets, and ports in TIME_WAIT, until the process runs out of them. A handler counts as dropped when nothing references its last stage, the HttpConnectionHandler, any more and that stage is still in generation 0 or 1, or when only its idle connections keep it, or its pool manager, live, which they do until they have been idle for the pool\u0027s idle timeout. A handler in use may be shared, and so may one whose connection serves a request, such as a response the program still reads; a dropped one in generation 2 lived long before it was dropped, as a handler replaced now and then does. Handlers that IHttpClientFactory rotated out do not count, nor do handlers that never reuse a connection, as ClientWebSocket\u0027s; handlers that connect as different users, with credentials or client certificates of their own, are kept apart on purpose and are counted only with handlers that connect the same way. A garbage collection frees the dropped handlers, so a dump taken right after one can miss the problem. At most 5 findings, largest first; each also counts the handlers to that origin still in use, and names the program\u0027s async methods whose running calls, or the System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient pools connections in another way, is not checked.",
+      "messageTemplates": [
+        "{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."
+      ],
+      "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0106.md"
+    }
+  ]
+}

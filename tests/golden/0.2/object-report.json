@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a29c0b088",
+    "type": "Shop.Pricing.PriceWidget",
+    "size": 40,
+    "generation": "gen2"
+  },
+  "fields": [
+    {
+      "name": "_buffer",
+      "declaringType": null,
+      "type": null,
+      "kind": "reference",
+      "value": null,
+      "enumMember": null,
+      "address": "0x7f3a29c0b0b0",
+      "objectType": "System.Byte[]"
+    },
+    {
+      "name": "LastPrice._flags",
+      "declaringType": null,
+      "type": "System.Int32",
+      "kind": "value",
+      "value": "0",
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "LastPrice._hi32",
+      "declaringType": null,
+      "type": "System.UInt32",
+      "kind": "value",
+      "value": "0",
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    },
+    {
+      "name": "LastPrice._lo64",
+      "declaringType": null,
+      "type": "System.UInt64",
+      "kind": "value",
+      "value": "0",
+      "enumMember": null,
+      "address": null,
+      "objectType": null
+    }
+  ],
+  "elements": null,
+  "text": null
+}

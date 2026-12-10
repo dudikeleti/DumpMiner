@@ -1,0 +1,254 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 178872,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "note": null,
+  "source": "elf-core",
+  "totals": {
+    "committedBytes": 389849088,
+    "privateBytes": 327614464,
+    "reservedBytes": null,
+    "residentBytes": null
+  },
+  "processCounters": null,
+  "categories": [
+    {
+      "category": "native-unclaimed",
+      "bytes": 273027072,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": 270348288,
+      "missingBytes": 0,
+      "children": []
+    },
+    {
+      "category": "images",
+      "bytes": 61997056,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "managed-images",
+          "bytes": 45953024,
+          "count": 20,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "native-images",
+          "bytes": 16044032,
+          "count": 13,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "stacks",
+      "bytes": 50479104,
+      "count": 7,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": []
+    },
+    {
+      "category": "runtime",
+      "bytes": 3694592,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "loader-heaps",
+          "bytes": 3289088,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "stubs",
+          "bytes": 299008,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "code",
+          "bytes": 102400,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "other-runtime-heaps",
+          "bytes": 4096,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "managed-heap",
+      "bytes": 413696,
+      "count": null,
+      "freeBytes": 288,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": [
+        {
+          "category": "bookkeeping",
+          "bytes": 122880,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "gen0",
+          "bytes": 105672,
+          "count": null,
+          "freeBytes": 288,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "committed-unused",
+          "bytes": 103752,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "frozen-objects",
+          "bytes": 65016,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "handles",
+          "bytes": 8192,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "pinned-object-heap",
+          "bytes": 8184,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "gen1",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "gen2",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "large-object-heap",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": 0,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        },
+        {
+          "category": "free-regions",
+          "bytes": 0,
+          "count": null,
+          "freeBytes": null,
+          "writtenBytes": null,
+          "missingBytes": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "category": "mapped-files",
+      "bytes": 237568,
+      "count": null,
+      "freeBytes": null,
+      "writtenBytes": null,
+      "missingBytes": null,
+      "children": []
+    }
+  ],
+  "timing": {
+    "totalMs": 901,
+    "heapWalkMs": 16
+  }
+}

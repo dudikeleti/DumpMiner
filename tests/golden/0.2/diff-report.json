@@ -1,0 +1,307 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "status": "complete",
+  "verdict": {
+    "kind": "growth",
+    "text": "2 types grew over the 3 dumps compared; the most, System.Byte[], by 6.0 MiB and 6,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field Shop.Auditing.AuditTrail.Entries \u003E System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E, by 6.5 MiB and 12,000 objects."
+  },
+  "sameProcess": true,
+  "thresholds": {
+    "minBytes": 1048576,
+    "minCount": 1000
+  },
+  "dumps": [
+    {
+      "dump": {
+        "path": "/dumps/shop-1.dmp",
+        "os": "linux",
+        "architecture": "X64",
+        "runtimes": [
+          {
+            "kind": "core",
+            "version": "11.0.0",
+            "fileVersion": "11.0.26.53018",
+            "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+            "dac": {
+              "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+              "source": "runtime-directory",
+              "verification": "build-identity"
+            },
+            "dacNotes": [
+              "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+            ],
+            "threads": 3,
+            "managedHeapBytes": 3561440,
+            "managedHeapCoverage": 1,
+            "managedHeapWalkable": true,
+            "isServerGC": false,
+            "error": null,
+            "errorCode": null
+          }
+        ],
+        "symbolNotes": []
+      },
+      "processId": 6577,
+      "compared": true,
+      "liveObjects": 6565,
+      "liveBytes": 3428342,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    },
+    {
+      "dump": {
+        "path": "/dumps/shop-2.dmp",
+        "os": "linux",
+        "architecture": "X64",
+        "runtimes": [
+          {
+            "kind": "core",
+            "version": "11.0.0",
+            "fileVersion": "11.0.26.53018",
+            "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+            "dac": {
+              "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+              "source": "runtime-directory",
+              "verification": "build-identity"
+            },
+            "dacNotes": [
+              "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+            ],
+            "threads": 3,
+            "managedHeapBytes": 7052856,
+            "managedHeapCoverage": 1,
+            "managedHeapWalkable": true,
+            "isServerGC": false,
+            "error": null,
+            "errorCode": null
+          }
+        ],
+        "symbolNotes": []
+      },
+      "processId": 6577,
+      "compared": true,
+      "liveObjects": 12565,
+      "liveBytes": 6790702,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    },
+    {
+      "dump": {
+        "path": "/dumps/shop-3.dmp",
+        "os": "linux",
+        "architecture": "X64",
+        "runtimes": [
+          {
+            "kind": "core",
+            "version": "11.0.0",
+            "fileVersion": "11.0.26.53018",
+            "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+            "dac": {
+              "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+              "source": "runtime-directory",
+              "verification": "build-identity"
+            },
+            "dacNotes": [
+              "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+            ],
+            "threads": 3,
+            "managedHeapBytes": 10798672,
+            "managedHeapCoverage": 1,
+            "managedHeapWalkable": true,
+            "isServerGC": false,
+            "error": null,
+            "errorCode": null
+          }
+        ],
+        "symbolNotes": []
+      },
+      "processId": 6577,
+      "compared": true,
+      "liveObjects": 18566,
+      "liveBytes": 10285954,
+      "unscannedStacks": 0,
+      "reasonCode": null,
+      "note": null
+    }
+  ],
+  "types": {
+    "total": 5,
+    "truncated": true,
+    "items": [
+      {
+        "type": "System.Byte[]",
+        "counts": [
+          3015,
+          6015,
+          9015
+        ],
+        "bytes": [
+          3165018,
+          6309018,
+          9453018
+        ],
+        "countDelta": 6000,
+        "bytesDelta": 6288000,
+        "bytesTrend": "grew",
+        "countTrend": "grew",
+        "growing": true
+      },
+      {
+        "type": "Shop.Auditing.AuditEntry",
+        "counts": [
+          3000,
+          6000,
+          9000
+        ],
+        "bytes": [
+          96000,
+          192000,
+          288000
+        ],
+        "countDelta": 6000,
+        "bytesDelta": 192000,
+        "bytesTrend": "grew",
+        "countTrend": "grew",
+        "growing": true
+      },
+      {
+        "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[]",
+        "counts": [
+          1,
+          1,
+          1
+        ],
+        "bytes": [
+          97200,
+          202080,
+          420480
+        ],
+        "countDelta": 0,
+        "bytesDelta": 323280,
+        "bytesTrend": "grew",
+        "countTrend": "unchanged",
+        "growing": false
+      }
+    ]
+  },
+  "owners": {
+    "signatureVersion": "dumpminer-owner-1",
+    "total": 8,
+    "truncated": true,
+    "items": [
+      {
+        "signature": "092af16a80b750c4",
+        "parent": null,
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          }
+        ],
+        "counts": [
+          6003,
+          12003,
+          18003
+        ],
+        "bytes": [
+          3353500,
+          6715860,
+          10210660
+        ],
+        "countDelta": 12000,
+        "bytesDelta": 6857160,
+        "bytesTrend": "grew",
+        "countTrend": "grew",
+        "growing": true
+      },
+      {
+        "signature": "48b922710edcdf2c",
+        "parent": "092af16a80b750c4",
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          },
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[]",
+            "field": "_entries"
+          }
+        ],
+        "counts": [
+          6001,
+          12001,
+          18001
+        ],
+        "bytes": [
+          3337200,
+          6682080,
+          10140480
+        ],
+        "countDelta": 12000,
+        "bytesDelta": 6803280,
+        "bytesTrend": "grew",
+        "countTrend": "grew",
+        "growing": true
+      },
+      {
+        "signature": "a347159348721205",
+        "parent": "48b922710edcdf2c",
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          },
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[]",
+            "field": "_entries"
+          },
+          {
+            "type": "Shop.Auditing.AuditEntry",
+            "field": null
+          }
+        ],
+        "counts": [
+          6000,
+          12000,
+          18000
+        ],
+        "bytes": [
+          3240000,
+          6480000,
+          9720000
+        ],
+        "countDelta": 12000,
+        "bytesDelta": 6480000,
+        "bytesTrend": "grew",
+        "countTrend": "grew",
+        "growing": true
+      }
+    ]
+  },
+  "timing": {
+    "totalMs": 3152,
+    "dumpMs": [
+      1339,
+      804,
+      990
+    ]
+  }
+}
