@@ -23,6 +23,7 @@ public sealed class DocumentCompatibilityTests
         ["dump-info"] = AnalysisJsonContext.Default.DumpInfo,
         ["error-report"] = AnalysisJsonContext.Default.ErrorReport,
         ["explanation"] = AnalysisJsonContext.Default.Explanation,
+        ["investigation"] = AnalysisJsonContext.Default.Investigation,
         ["memory-report"] = AnalysisJsonContext.Default.MemoryReport,
         ["module-report"] = AnalysisJsonContext.Default.ModuleReport,
         ["object-list-report"] = AnalysisJsonContext.Default.ObjectListReport,

@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../DumpMiner.Core.Tests/Analysis/SampleReport.cs" LinkBase="Shared" />
     <Compile Include="../Shared/AI/*.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/RepositoryFiles.cs" LinkBase="Shared" />
   </ItemGroup>
 
 </Project>

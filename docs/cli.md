@@ -10,6 +10,7 @@ dumpminer analyze crash.dmp --json          # the analysis report as JSON
 dumpminer analyze crash.dmp --format sarif --output crash.sarif
 dumpminer diff app-1.dmp app-2.dmp app-3.dmp # which live objects grew between dumps, and what keeps them
 dumpminer explain crash.dmp                 # a language model explains the report
+dumpminer investigate app.dmp               # a language model investigates with DumpMiner's tools
 dumpminer memory app.dmp                    # where the process's memory goes
 dumpminer retained app.dmp                  # what keeps the heap alive, by root and owner
 dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing references would free
@@ -117,6 +118,20 @@ Exception messages and file paths are not sent unless asked for, and
 `--dry-run` shows exactly what would be. A dump is opened and analysed with the
 same DAC, symbol and `--time-limit` options as `analyze`. [Explanations by a language model](ai.md) describes
 the options, the providers, what is sent and how statements are checked.
+
+### `investigate <dump>`
+
+Lets a language model, on this machine by default, investigate a dump with the
+MCP server's tools: five fixed opening calls, then up to `--max-tool-calls` calls
+it chooses (default 8, at most 24; 0 concludes from the opening alone). Its
+conclusion and statements must cite the tool results, and a diagnosis they do
+not hold is lowered to inconclusive. The rules' verdict stands. Tool results
+follow the MCP server's privacy settings: `--include-paths`,
+`--include-exception-messages` and `--include-object-contents` keep what is
+withheld by default, and `--dry-run` makes the opening calls and shows exactly
+what would be sent first. The model options are `explain`'s, and the dump options
+are `analyze`'s but `--dac` and `--time-limit`. [Investigations by a language
+model](investigate.md) describes the steps, the check, the output and the errors.
 
 ### `info <dump>`
 
@@ -439,7 +454,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object` or `roots` reads, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object` or `roots` reads, a rule could not decide because the dump lacks part of the heap, the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, or a dump beyond what this version can measure. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
