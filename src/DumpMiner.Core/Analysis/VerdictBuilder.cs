@@ -13,21 +13,23 @@ internal static class VerdictBuilder
     // Names the DAC by what it does, for readers who have never heard of it.
     private const string Dac = "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with";
 
-    // A missing or unusable DAC is a fact about this machine, not about the dump, and readers take an unanalysed dump
-    // for a damaged one unless told otherwise.
-    private const string NotTheDump = " Nothing shows that the dump is damaged.";
-
     public static Verdict NotAnalyzed(DumpSummary dump)
     {
         string text = dump.Runtimes.FirstOrDefault(r => r.Error is not null) switch
         {
             null => "The dump could not be analysed: it contains no .NET runtime.",
-            { ErrorCode: RuntimeOpenError.DacUnavailableOffline } => $"The dump was not analysed: this machine does not have {Dac}, and downloads are off.{NotTheDump}",
-            { ErrorCode: RuntimeOpenError.DacNotFound } => $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}.{NotTheDump}",
-            { ErrorCode: RuntimeOpenError.DacFetchFailed } => $"The dump was not analysed: {Dac}, could not be downloaded or trusted.{NotTheDump}",
-            { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check.{NotTheDump}",
-            { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there.{NotTheDump}",
-            { ErrorCode: RuntimeOpenError.CrossArchitecture } => $"The dump was not analysed: its process has another architecture, and {Dac}, cannot run in this process.{NotTheDump}",
+            // Readers take an unanalysed dump for a damaged one; each text says what would let the analysis run instead.
+            // Only DacNotFound names the dump as a possible cause, because a dump cut short is reported that way.
+            { ErrorCode: RuntimeOpenError.DacUnavailableOffline } =>
+                $"The dump was not analysed: this machine does not have {Dac}, and downloads are off. Allowing the download, or opening the dump on a machine with the same .NET build, such as the one that made it, can let DumpMiner analyse it.",
+            { ErrorCode: RuntimeOpenError.DacNotFound } =>
+                $"The dump was not analysed: neither this machine nor the symbol servers have {Dac}. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.",
+            { ErrorCode: RuntimeOpenError.DacFetchFailed } =>
+                $"The dump was not analysed: {Dac}, could not be downloaded or trusted. Trying again later, or opening the dump on a machine with the same .NET build, can let DumpMiner analyse it.",
+            { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it.",
+            { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there. Analyse it on that operating system.",
+            { ErrorCode: RuntimeOpenError.CrossArchitecture } =>
+                $"The dump was not analysed: its process has another architecture, and {Dac}, cannot run in this process. Analyse it with a DumpMiner built for that architecture.",
             { Error: var error } => $"The dump could not be analysed: no .NET runtime in it could be opened ({error!.TrimEnd('.')}).",
         };
         return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = text, FindingIds = [] };
