@@ -542,7 +542,7 @@ public sealed class DacLocator
     /// Returns whether <paramref name="path"/> is an absolute path on a local drive of this machine: a drive letter
     /// path on Windows, a path from the root elsewhere. Network, device and namespace paths are not.
     /// </summary>
-    internal static bool IsLocalPath(string path) => OperatingSystem.IsWindows()
+    public static bool IsLocalPath(string path) => OperatingSystem.IsWindows()
         ? path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive)
         : path is ['/', ..] && !path.StartsWith("//", StringComparison.Ordinal);
 }

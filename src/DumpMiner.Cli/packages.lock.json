@@ -111,6 +111,12 @@
           "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
         }
       },
+      "dumpminer.desktop": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.Core": "[2.0.0-dev, )"
+        }
+      },
       "dumpminer.evaluation": {
         "type": "Project",
         "dependencies": {

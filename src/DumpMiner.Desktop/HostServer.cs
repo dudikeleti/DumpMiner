@@ -1,0 +1,377 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Desktop;
+
+/// <summary>
+/// The desktop host: serves the app's page over JSON-RPC (<see cref="HostProtocol"/>) and runs one engine process per
+/// open dump. Requests on different dumps run at the same time; those on one dump run one after another.
+/// </summary>
+public sealed class HostServer : IAsyncDisposable
+{
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+    private readonly HostSettings _settings;
+    private readonly JsonRpcWriter _rpc;
+    private readonly DumpRegistry _dumps;
+    private readonly AnalysisRunner _runner;
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Task, byte> _requests = new();
+
+    private HostServer(Stream output, HostSettings settings, AnalysisRunner runner)
+    {
+        _settings = settings;
+        _rpc = new JsonRpcWriter(output);
+        _dumps = new DumpRegistry(settings.ToRegistrySettings());
+        _runner = runner;
+    }
+
+    /// <summary>
+    /// Serves requests from <paramref name="input"/> until it ends or <paramref name="cancellationToken"/> is cancelled,
+    /// then cancels the requests that still run and ends every engine.
+    /// </summary>
+    /// <param name="input">Requests and notifications, one JSON object per line.</param>
+    /// <param name="output">Responses and notifications, one JSON object per line.</param>
+    /// <param name="settings">How to run engines.</param>
+    /// <param name="runner">The rules the engines run; null for the built-in rules.</param>
+    /// <param name="cancellationToken">Stops the host.</param>
+    public static async Task RunAsync(Stream input, Stream output, HostSettings settings, AnalysisRunner? runner, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(settings);
+        await using var server = new HostServer(output, settings, runner ?? AnalysisRunner.CreateDefault());
+        await server.ServeAsync(input, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Only RunAsync makes a server, so stopping it is not part of the public surface.
+    async ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        try
+        {
+            foreach (CancellationTokenSource running in _running.Values)
+            {
+                await CancelAsync(running).ConfigureAwait(false);
+            }
+
+            await Task.WhenAll(_requests.Keys).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await _dumps.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _rpc.Dispose();
+            }
+        }
+    }
+
+    // The request may end, and dispose its source, between finding the source and cancelling it.
+    private static async Task CancelAsync(CancellationTokenSource running)
+    {
+        try
+        {
+            await running.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // It ended: nothing is left to cancel.
+        }
+    }
+
+    private async Task ServeAsync(Stream input, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(input, Utf8);
+        try
+        {
+            while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            {
+                if (line.Length > 0)
+                {
+                    await ReceiveAsync(line).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopping, as when the input ends.
+        }
+    }
+
+    private async Task ReceiveAsync(string line)
+    {
+        JsonElement message;
+        try
+        {
+            message = JsonElement.Parse(line);
+        }
+        catch (JsonException ex)
+        {
+            await _rpc.WriteErrorAsync(null, JsonRpc.ParseError, $"The line is not JSON: {ex.Message}", null).ConfigureAwait(false);
+            return;
+        }
+
+        if (message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("method", out JsonElement methodElement) || methodElement.ValueKind != JsonValueKind.String)
+        {
+            await _rpc.WriteErrorAsync(JsonRpc.IdOf(message), JsonRpc.InvalidRequest, "A request needs a method.", null).ConfigureAwait(false);
+            return;
+        }
+
+        message.TryGetProperty("params", out JsonElement parameters);
+        if (methodElement.ValueEquals(EngineProtocol.CancelRequest))
+        {
+            if (parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("id", out JsonElement cancelled)
+                && _running.TryGetValue(cancelled.GetRawText(), out CancellationTokenSource? running))
+            {
+                await CancelAsync(running).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (JsonRpc.IdOf(message) is not { } id)
+        {
+            // An unknown notification: JSON-RPC says it gets no answer.
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        string key = id.GetRawText();
+        if (!_running.TryAdd(key, cancellation))
+        {
+            cancellation.Dispose();
+            await _rpc.WriteErrorAsync(id, JsonRpc.InvalidRequest, $"A request with the id {id.GetRawText()} is still running.", null).ConfigureAwait(false);
+            return;
+        }
+
+        string method = methodElement.GetString()!;
+        Task request = Task.Run(() => ServeRequestAsync(id, key, method, parameters, cancellation), CancellationToken.None);
+        _requests.TryAdd(request, 0);
+        _ = request.ContinueWith(done => _requests.TryRemove(done, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task ServeRequestAsync(JsonElement id, string key, string method, JsonElement parameters, CancellationTokenSource cancellation)
+    {
+        try
+        {
+            Func<Task> answer = await DispatchAsync(id, method, parameters, cancellation.Token).ConfigureAwait(false);
+
+            // The page may send the ID again as soon as it reads the answer, so the ID is free before the answer goes.
+            _running.TryRemove(KeyValuePair.Create(key, cancellation));
+            await answer().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The shell stopped reading: no one is left to answer.
+        }
+        finally
+        {
+            // Only this request's own entry: a later request may already use the ID.
+            _running.TryRemove(KeyValuePair.Create(key, cancellation));
+            cancellation.Dispose();
+        }
+    }
+
+    // Returns how to answer, so the answer is written after the request is done with its ID.
+    private async Task<Func<Task>> DispatchAsync(JsonElement id, string method, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        try
+        {
+            switch (method)
+            {
+                case HostProtocol.Initialize:
+                    JsonRpc.ReadParams(parameters, HostJsonContext.Default.Empty);
+                    return Result(id, HostInfo.Current, HostJsonContext.Default.HostInfo);
+                case HostProtocol.Rules:
+                    JsonRpc.ReadParams(parameters, HostJsonContext.Default.Empty);
+                    return Result(id, RuleCatalog.Create(_runner.Rules), AnalysisJsonContext.Default.RuleCatalog);
+                case HostProtocol.Open:
+                    return Result(id, await OpenAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.OpenParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.OpenResult);
+                case HostProtocol.Analyze:
+                    return Result(id, await AnalyzeAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.AnalyzeParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport);
+                case HostProtocol.Close:
+                    await _dumps.CloseAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle).ConfigureAwait(false);
+                    return Result(id, new Empty(), HostJsonContext.Default.Empty);
+                case var engineMethod when HostProtocol.EngineMethods.Contains(engineMethod):
+                    return Result(id, await ForwardAsync(engineMethod, parameters, cancellationToken).ConfigureAwait(false), HostJsonContext.Default.JsonElement);
+                default:
+                    return Error(id, JsonRpc.MethodNotFound, $"There is no method {method}.", null);
+            }
+        }
+        catch (JsonRpcParamsException ex)
+        {
+            return Error(id, JsonRpc.InvalidParams, ex.Message, Detail(ErrorCode.InvalidArguments, ex.Message));
+        }
+        catch (EngineException ex)
+        {
+            return Error(id, ex.Error.Code == ErrorCode.InvalidArguments ? JsonRpc.InvalidParams : EngineProtocol.RequestFailed, ex.Error.Message, ex.Error);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return Failure(id, ErrorCode.Cancelled, $"The {method} request was cancelled.");
+        }
+        catch (Exception ex) when (ex is not (IOException or ObjectDisposedException))
+        {
+            _settings.Log($"The {method} request failed: {ex}");
+            return Failure(id, ErrorCode.InternalError, $"DumpMiner failed unexpectedly: {ex.GetType().Name}: {ex.Message}", "Please report it at https://github.com/dudikeleti/DumpMiner/issues.");
+        }
+    }
+
+    private Func<Task> Result<T>(JsonElement id, T result, JsonTypeInfo<T> type) => () => _rpc.WriteResultAsync(id, result, type);
+
+    private Func<Task> Error(JsonElement id, int code, string message, ErrorDetail? data) => () => _rpc.WriteErrorAsync(id, code, message, data);
+
+    private Func<Task> Failure(JsonElement id, ErrorCode code, string message, string? hint = null) =>
+        Error(id, EngineProtocol.RequestFailed, message, Detail(code, message, hint));
+
+    private async Task<OpenResult> OpenAsync(OpenParams parameters, CancellationToken cancellationToken)
+    {
+        string path = parameters.Path;
+
+        // The page names files the user chose, but a script injected into it could name others: a network path would
+        // make Windows sign in to that host with the user's credentials, so only paths on this machine are opened.
+        if (!DacLocator.IsLocalPath(path))
+        {
+            throw new JsonRpcParamsException("path must be a full path on this machine, such as C:\\dumps\\app.dmp or /dumps/app.dmp: network and device paths are not opened.");
+        }
+
+        if (!File.Exists(path))
+        {
+            throw new EngineException(Detail(ErrorCode.DumpNotFound, $"Dump not found: {path}"));
+        }
+
+        // The page never names a DAC: one it chose would load native code into the engine.
+        var request = new OpenRequest
+        {
+            Path = path,
+            VerifyDacSignature = _settings.VerifyDacSignature,
+            SymbolServers = _settings.SymbolServers,
+            SymbolCache = _settings.SymbolCache,
+            Offline = _settings.Offline,
+        };
+        RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
+        return new OpenResult { Handle = dump.Handle, Info = dump.Info };
+    }
+
+    private Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeParams parameters, CancellationToken cancellationToken)
+    {
+        if (parameters.Rules is { Count: 0 })
+        {
+            throw new JsonRpcParamsException("rules lists no rule; leave it out to run every rule.");
+        }
+
+        if (parameters.Rules?.Any(string.IsNullOrWhiteSpace) == true)
+        {
+            throw new JsonRpcParamsException("rules has an empty rule ID.");
+        }
+
+        if (parameters.TimeLimitSeconds is { } seconds && (seconds <= 0 || seconds > AnalysisOptions.MaxTimeLimit.TotalSeconds))
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"timeLimitSeconds must be more than 0 and at most {AnalysisOptions.MaxTimeLimit.TotalSeconds}."));
+        }
+
+        return _dumps.UseAsync(
+            parameters.Handle,
+            async (dump, engine, budget) =>
+            {
+                TimeSpan limit = parameters.TimeLimitSeconds is { } requested && TimeSpan.FromSeconds(requested) < budget.Remaining ? TimeSpan.FromSeconds(requested) : budget.Remaining;
+                var options = new AnalysisOptions
+                {
+                    RuleIds = parameters.Rules?.Select(r => r.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal),
+                    MaxCost = parameters.MaxCost ?? RuleCost.Heap,
+                    TimeLimit = limit,
+                };
+                AnalysisReport report;
+                try
+                {
+                    report = await EngineAnalysis.AnalyzeAsync(
+                        engine,
+                        _runner,
+                        dump.Info.Dump,
+                        options,
+                        opening: TimeSpan.Zero,
+                        rule => Notify(new AnalysisProgress { RequestId = id, Handle = dump.Handle, Run = rule.Run, Findings = rule.Findings }),
+                        stage => Notify(new AnalysisProgress { RequestId = id, Handle = dump.Handle, StageCost = stage.Cost, Verdict = stage.Verdict }),
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new EngineException(Detail(ErrorCode.UnknownRule, ex.Message));
+                }
+
+                // A cancelled analysis lacks rules the page did not stop on purpose; later requests must not take it
+                // for the dump's result.
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    dump.LatestReport = report;
+                }
+
+                return report;
+            },
+            cancellationToken);
+    }
+
+    // Progress arrives on the engine's reader thread, in order; writing it there keeps it in order and ahead of the
+    // report.
+    private void Notify(AnalysisProgress progress)
+    {
+        try
+        {
+            _rpc.WriteNotificationAsync(HostProtocol.AnalyzeProgressNotification, progress, HostJsonContext.Default.AnalysisProgress).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The shell stopped reading; the request ends when the host stops.
+        }
+    }
+
+    private Task<JsonElement> ForwardAsync(string method, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        if (parameters.ValueKind != JsonValueKind.Object || !parameters.TryGetProperty("handle", out JsonElement value) || value.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonRpcParamsException("handle is missing: name the open dump with the handle that open returned.");
+        }
+
+        string handle = value.GetString()!;
+        JsonElement forwarded = WithoutHandle(parameters);
+        return _dumps.UseAsync(
+            handle,
+            (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
+            cancellationToken);
+    }
+
+    private static JsonElement WithoutHandle(JsonElement parameters)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (JsonProperty property in parameters.EnumerateObject())
+            {
+                if (!property.NameEquals("handle"))
+                {
+                    property.WriteTo(writer);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return JsonElement.Parse(buffer.WrittenSpan);
+    }
+
+    private static ErrorDetail Detail(ErrorCode code, string message, string? hint = null) => new() { Code = code, Message = message, Hint = hint };
+}

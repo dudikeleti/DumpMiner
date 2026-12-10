@@ -44,6 +44,8 @@ commits or remote services, and do not attach dumps anywhere.
 - A new property in an MCP tool result must be classified in
   [`tests/DumpMiner.Mcp.Tests/output-inventory.txt`](tests/DumpMiner.Mcp.Tests/output-inventory.txt).
 - Every capability lives in `DumpMiner.Core` and is exposed by the command-line tool
-  and the MCP server alike; neither has its own implementation.
+  and the MCP server alike; neither has its own implementation. The desktop app's
+  host (`dumpminer host`, [docs/desktop.md](docs/desktop.md)) serves the same Core
+  calls to the app's page.
 - Never commit a dump, a core file or anything generated from one, and never add
   a `Signed-off-by` line for a person ([CONTRIBUTING.md](CONTRIBUTING.md#ai-assisted-contributions)).

@@ -1,0 +1,164 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Desktop;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Tests.Desktop;
+
+/// <summary>The host's protocol and its errors, without dumps.</summary>
+public sealed class HostProtocolTests
+{
+    [Fact]
+    public async Task Initialize_names_the_build_the_protocol_and_the_methods()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement info = await host.ResultAsync("initialize");
+
+        Assert.Equal(ToolInfo.Current.Version, info.GetProperty("hostVersion").GetString());
+        Assert.Equal(HostProtocol.Version, info.GetProperty("protocolVersion").GetString());
+        Assert.Equal(AnalysisReport.CurrentSchemaVersion, info.GetProperty("schemaVersion").GetString());
+        Assert.Equal(HostProtocol.Methods, info.GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+    }
+
+    [Theory]
+    [InlineData("initialize")]
+    [InlineData("rules")]
+    public async Task Methods_without_parameters_refuse_parameters(string method)
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement error = await host.ErrorAsync(method, new { unknown = true });
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", Code(error));
+    }
+
+    [Fact]
+    public async Task Rules_returns_the_catalog_of_this_version()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement catalog = await host.ResultAsync("rules");
+
+        Assert.Equal(AnalysisRunner.CreateDefault().Rules.Select(r => r.Id), catalog.GetProperty("rules").EnumerateArray().Select(r => r.GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task Lines_that_are_not_requests_get_errors_and_the_host_goes_on()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        await host.WriteLineAsync("not json");
+        await host.WriteLineAsync("""{"jsonrpc":"2.0","id":"no-method"}""");
+        await host.WriteLineAsync("""{"jsonrpc":"2.0","method":"some/notification"}""");
+        JsonElement unknown = await host.ErrorAsync("no-such-method");
+        await host.ResultAsync("initialize");
+
+        Assert.Equal(JsonRpc.MethodNotFound, unknown.GetProperty("code").GetInt32());
+        Assert.Equal([JsonRpc.ParseError, JsonRpc.InvalidRequest], host.Unmatched.Select(m => m.GetProperty("error").GetProperty("code").GetInt32()).Order());
+    }
+
+    [Theory]
+    [InlineData("""{"path":"dump.dmp"}""", "full path")]
+    [InlineData("""{"path":"/dumps/app.dmp","unknown":true}""", "unknown")]
+    [InlineData("""{"path":"/dumps/app.dmp","dacPath":"/dumps/libmscordaccore.so"}""", "dacPath")]
+    [InlineData("""{}""", "path")]
+    public async Task Open_refuses_parameters_that_are_not_valid(string parameters, string expected)
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement error = await host.ErrorAsync("open", JsonElement.Parse(parameters));
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", error.GetProperty("data").GetProperty("code").GetString());
+        Assert.Contains(expected, error.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static TheoryData<string> NetworkPaths() => OperatingSystem.IsWindows()
+        ? [@"\\server\share\app.dmp", "//server/share/app.dmp", @"\\?\UNC\server\share\app.dmp", @"\??\UNC\server\share\app.dmp", @"\\.\pipe\app", @"\\?\C:\dumps\app.dmp", @"C:dumps\app.dmp"]
+        : ["//server/share/app.dmp"];
+
+    [Theory]
+    [MemberData(nameof(NetworkPaths))]
+    public async Task Open_refuses_network_and_device_paths(string path)
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement error = await host.ErrorAsync("open", new { path });
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Contains("on this machine", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Open_reports_a_missing_dump_and_a_file_that_is_no_dump()
+    {
+        await using HostProcess host = HostProcess.Start();
+        string missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dmp");
+        string notADump = typeof(HostProtocolTests).Assembly.Location;
+
+        Assert.Equal("dump-not-found", Code(await host.ErrorAsync("open", new { path = missing })));
+        Assert.Equal("dump-unreadable", Code(await host.ErrorAsync("open", new { path = notADump })));
+    }
+
+    [Fact]
+    public async Task Requests_on_a_dump_need_the_handle_of_an_open_dump()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement noHandle = await host.ErrorAsync("threads", new { });
+        JsonElement unknown = await host.ErrorAsync("threads", new { handle = "x-1" });
+        JsonElement analyze = await host.ErrorAsync("analyze", new { handle = "x-1" });
+
+        Assert.Equal(JsonRpc.InvalidParams, noHandle.GetProperty("code").GetInt32());
+        Assert.Equal("unknown-handle", Code(unknown));
+        Assert.Equal("unknown-handle", Code(analyze));
+        string hint = unknown.GetProperty("data").GetProperty("hint").GetString()!;
+        Assert.Contains("Open the dump again", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("open_dump", hint, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"handle":"x-1","rules":[]}""")]
+    [InlineData("""{"handle":"x-1","rules":[""]}""")]
+    [InlineData("""{"handle":"x-1","rules":[null]}""")]
+    [InlineData("""{"handle":"x-1","timeLimitSeconds":0}""")]
+    [InlineData("""{"handle":"x-1","timeLimitSeconds":3000000}""")]
+    [InlineData("""{"handle":"x-1","maxCost":"cheap"}""")]
+    public async Task Analyze_refuses_parameters_that_are_not_valid_before_it_looks_for_the_dump(string parameters)
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement error = await host.ErrorAsync("analyze", JsonElement.Parse(parameters));
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", Code(error));
+    }
+
+    [Fact]
+    public async Task An_id_can_be_used_again_as_soon_as_its_answer_arrives()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        for (int i = 0; i < 200; i++)
+        {
+            JsonElement answer = await host.RequestWithIdAsync(1_000_000, "initialize");
+            Assert.True(answer.TryGetProperty("result", out _), $"Attempt {i}: {answer}");
+        }
+    }
+
+    [Fact]
+    public async Task The_host_ends_when_its_input_ends()
+    {
+        await using HostProcess host = HostProcess.Start();
+        await host.ResultAsync("initialize");
+
+        Assert.Equal(0, await host.CloseInputAsync(TimeSpan.FromSeconds(30)));
+    }
+
+    private static string? Code(JsonElement error) => error.GetProperty("data").GetProperty("code").GetString();
+}
