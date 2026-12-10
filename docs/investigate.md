@@ -175,16 +175,19 @@ the case's labels. The scoring is deterministic: no model grades another.
 | `diagnosed` | Problem cases diagnosed with a labelled problem and at least one of its labelled subjects (top-1). |
 | `rightProblem` | Problem cases diagnosed with a labelled problem, whatever the subjects. |
 | `topThree` | Problem cases whose labelled problem is the conclusion's or one of the next two `possible` alternatives. |
-| `wrongDiagnosis` | Problem cases diagnosed with a problem that the case neither expects nor tolerates. |
-| `overclaim` | Control and trap cases diagnosed with a problem that the case does not tolerate. |
-| `inconclusive` | All cases that ended inconclusive, diagnoses lowered by the check included. |
+| `wrongDiagnosis` | Completed problem cases diagnosed with a problem that the case neither expects nor tolerates. |
+| `overclaim` | Completed control and trap cases diagnosed with a problem that the case does not tolerate. |
+| `inconclusive` | Completed cases that ended inconclusive, diagnoses lowered by the check included. |
 | `lowered` | Diagnoses that the check lowered to inconclusive. |
 | `statementsRejected` | Statements, summaries and alternatives' reasons included, that the check rejected. |
 
-A diagnosis counts only as the check left it, and a failed investigation counts
-against every score. Each score comes with its 95% Wilson interval: with the 24
-problem cases of the Linux corpus an interval spans up to about 40 points, so a
-smaller difference between two models or two versions is not one.
+A diagnosis counts only as the check left it. A failed investigation, such as a
+model that did not answer in time, counts against the first three scores and is
+left out of the next three, which count completed cases: it is neither a right
+answer nor a wrong one. `corpus.failed` says how many failed. Each score comes
+with its 95% Wilson interval: with the 24 problem cases of the Linux corpus an
+interval spans up to about 40 points, so a smaller difference between two models
+or two versions is not one.
 
 The `Investigation accuracy` workflow measures a model that runs on the CPUs of
 GitHub's runners through Ollama (`qwen3.5:9b` by default), in three conditions:

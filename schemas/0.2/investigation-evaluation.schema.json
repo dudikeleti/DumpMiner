@@ -101,7 +101,7 @@
           "type": "integer"
         },
         "failed": {
-          "description": "Cases whose investigation failed or could not start; they count as wrong in every score.",
+          "description": "Cases whose investigation failed or could not start; they count against diagnosed, rightProblem and topThree, and are left out of the other scores.",
           "type": "integer"
         },
         "operatingSystems": {
@@ -259,7 +259,7 @@
           ]
         },
         "wrongDiagnosis": {
-          "description": "Problem cases diagnosed with a problem that the case neither expects nor tolerates.",
+          "description": "Completed problem cases diagnosed with a problem that the case neither expects nor tolerates.",
           "type": "object",
           "properties": {
             "numerator": {
@@ -301,7 +301,7 @@
           ]
         },
         "overclaim": {
-          "description": "Control and trap cases diagnosed with a problem that the case does not tolerate.",
+          "description": "Completed control and trap cases diagnosed with a problem that the case does not tolerate.",
           "type": "object",
           "properties": {
             "numerator": {
@@ -343,7 +343,7 @@
           ]
         },
         "inconclusive": {
-          "description": "All cases that ended inconclusive, including diagnoses that DumpMiner lowered.",
+          "description": "Completed cases that ended inconclusive, including diagnoses that DumpMiner lowered.",
           "type": "object",
           "properties": {
             "numerator": {

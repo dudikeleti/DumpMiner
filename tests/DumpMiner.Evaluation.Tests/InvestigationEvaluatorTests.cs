@@ -148,7 +148,8 @@ public sealed class InvestigationEvaluatorTests
         Assert.Equal(InvestigationOutcome.Failed, report.Cases[0].Outcome);
         Assert.Equal("InvalidOperationException: The engine stopped.", report.Cases[0].Error);
         Assert.Equal(new Ratio(1, 1), report.Scores.Diagnosed);
-        Assert.Equal(new Ratio(0, 2), report.Scores.Overclaim);
+        Assert.Equal(new Ratio(0, 1), report.Scores.Overclaim);
+        Assert.Equal(new Ratio(0, 2), report.Scores.Inconclusive);
         Assert.Equal(1, report.Corpus.Failed);
         Assert.Equal((1, 2), (report.Corpus.ProblemCases, report.Corpus.CasesWithoutProblem));
     }
