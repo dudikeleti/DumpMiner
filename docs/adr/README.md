@@ -22,6 +22,7 @@ supersedes it and links back.
 | [0013](0013-download-dacs-into-a-verified-cache.md) | Download DACs from symbol servers into a verified cache | Accepted |
 | [0014](0014-rule-out-only-what-the-dump-holds.md) | A rule rules out a problem only when the dump holds what it reads | Accepted |
 | [0016](0016-one-engine-process-per-dump.md) | Front ends analyse each dump in its own engine process | Proposed |
+| [0017](0017-desktop-shell-tauri-with-dotnet-host.md) | The desktop app is a Tauri shell over a .NET host | Accepted |
 
 ## Format
 
