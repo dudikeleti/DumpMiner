@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
 
@@ -13,7 +14,7 @@ namespace DumpMiner.Mcp;
 /// DumpMiner's MCP tools on one dump, for a model that investigates it in this process: the same tools, privacy
 /// settings and redaction as <c>dumpminer mcp</c>, without the protocol.
 /// </summary>
-public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposable
+public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncDisposable
 {
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
@@ -59,7 +60,8 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
     /// <param name="settings">The server settings, privacy included, that every result follows.</param>
     /// <param name="hiddenRules">
     /// Rules to keep from the model, for measuring what it finds without them: <c>analyze_dump</c> runs the others and
-    /// shows no rule's outcome, so the hidden rules' absence tells the model nothing. Null or empty hides none.
+    /// shows neither any rule's outcome nor how many rules ran, so the absence of the hidden ones tells the model nothing,
+    /// even when the list is empty. Null hides nothing and shows the analysis as it is.
     /// </param>
     /// <param name="cancellationToken">Cancels opening.</param>
     /// <exception cref="EngineException">The dump could not be opened; <see cref="EngineException.Error"/> says why.</exception>
@@ -69,7 +71,7 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
         ArgumentNullException.ThrowIfNull(dumpPath);
         ArgumentNullException.ThrowIfNull(settings);
         string[]? rules = null;
-        if (hiddenRules?.ToHashSet(StringComparer.Ordinal) is { Count: > 0 } hidden)
+        if (hiddenRules?.ToHashSet(StringComparer.Ordinal) is { } hidden)
         {
             string[] all = [.. AnalysisRunner.CreateDefault().Rules.Select(r => r.Id)];
             if (hidden.FirstOrDefault(id => !all.Contains(id, StringComparer.Ordinal)) is { } unknown)
@@ -138,6 +140,10 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
         if (tool == "analyze_dump" && _rules is not null && document is JsonObject analysis)
         {
             analysis.Remove("rules");
+            if (analysis["verdict"]?["text"] is JsonValue text && text.TryGetValue(out string? verdict))
+            {
+                analysis["verdict"]!["text"] = RuleTally().Replace(verdict, string.Empty);
+            }
         }
 
         // Calls the model cannot make, such as analyze_dump again, are left out of the suggested next calls.
@@ -154,6 +160,10 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
 
     /// <inheritdoc/>
     public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    // The verdict's count of the rules that ran, which would tell how many were held out.
+    [GeneratedRegex(@" ?Ruled out \d+ of \d+ problems(?:; \d+ not checked)?\.")]
+    private static partial Regex RuleTally();
 
     private static ErrorDetail ErrorOf(ToolResult result)
     {

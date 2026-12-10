@@ -146,6 +146,58 @@ investigation document
 The error codes are those of [explanations](ai.md#exit-codes-and-errors), and
 `ai-answer-unusable` also when the model's conclusion could not be used twice.
 
+## Measuring investigations
+
+`dumpminer eval-investigate <corpus>` has the model investigate every case of
+the [labelled corpus](../corpus/README.md) and scores each conclusion against
+the case's labels. The scoring is deterministic: no model grades another.
+
+- **Conditions.** With every rule, the model starts from the rules' verdict,
+  which is already right on the corpus, so the score mostly says whether the
+  model keeps to it. `--held-out` measures the model's own investigation: the
+  rules of the case's problem, and for a trap the rules of the problems it is
+  built to be mistaken for (`trapFor` in its labels), do not run. The analysis
+  then shows no rule's outcome and not how many rules ran, in every case, so
+  that neither tells the model which kind of case it has. `--max-tool-calls 0`
+  measures what the opening calls alone give: a model whose calls do not beat
+  that is not worth the time they take.
+- **Neutral names.** A corpus dump shows the scenario that made it:
+  `DumpMiner.Corpus.Scenarios.DeadlockScenario` on a stack names the answer.
+  Every result the model reads shows `Shop` for `DumpMiner.Corpus.Scenarios`,
+  `ShopApp` for the rest of `DumpMiner.Corpus`, `Workload` for a scenario's
+  class, `Runner` for its host and `Setup` for the methods that arrange it.
+  Names the model writes are mapped back before each call and before scoring.
+  Domain names such as `Shop.Banking.Account` stay, as a real program shows
+  them.
+
+| Score | Share of |
+|---|---|
+| `diagnosed` | Problem cases diagnosed with a labelled problem and at least one of its labelled subjects (top-1). |
+| `rightProblem` | Problem cases diagnosed with a labelled problem, whatever the subjects. |
+| `topThree` | Problem cases whose labelled problem is the conclusion's or one of the next two `possible` alternatives. |
+| `wrongDiagnosis` | Problem cases diagnosed with a problem that the case neither expects nor tolerates. |
+| `overclaim` | Control and trap cases diagnosed with a problem that the case does not tolerate. |
+| `inconclusive` | All cases that ended inconclusive, diagnoses lowered by the check included. |
+| `lowered` | Diagnoses that the check lowered to inconclusive. |
+| `statementsRejected` | Statements, summaries and alternatives' reasons included, that the check rejected. |
+
+A diagnosis counts only as the check left it, and a failed investigation counts
+against every score. Each score comes with its 95% Wilson interval: with the 24
+problem cases of the Linux corpus an interval spans up to about 40 points, so a
+smaller difference between two models or two versions is not one.
+
+The `Investigation accuracy` workflow measures a model that runs on the CPUs of
+GitHub's runners through Ollama (`qwen3.5:9b` by default), in three conditions:
+every rule with 8 calls, rules held out with 8 calls, and rules held out with
+the opening calls alone. It runs weekly and on demand, splits the cases across
+jobs, and writes the scores to the run's summary and the reports and
+investigations to its artifacts.
+
+The measure has limits. The corpus is synthetic, from one OS and runtime, and
+each case is about one problem. Domain names, such as a `Ledger.Transfer` on
+the stacks of a deadlock, are hints a real program also gives, but a scenario
+written to show one problem gives them more plainly.
+
 ## In .NET
 
 `DumpMiner.AI` has the same features for other front ends: `Investigator`
