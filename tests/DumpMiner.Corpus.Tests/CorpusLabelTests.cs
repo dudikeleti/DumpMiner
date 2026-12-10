@@ -120,6 +120,13 @@ public sealed class CorpusLabelTests
 
         Assert.All(all, f => Assert.Contains(f.Problem, KnownProblems));
 
+        // A trap names the problems it is built to be mistaken for; the evaluation of investigations hides their rules.
+        var trapFor = corpusCase.Parsed.Scenario.TrapFor;
+        bool isTrap = corpusCase.Labels["scenario"]!["title"]!.GetValue<string>().Contains("trap", StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(isTrap, trapFor.Count > 0);
+        Assert.True(corpusCase.Problem == "none" || trapFor.Count == 0);
+        Assert.All(trapFor, p => Assert.Contains(p, KnownProblems));
+
         // A dump records no owner of native memory, so its labels name none.
         Assert.All(expected.Where(static f => f.Problem != "native-memory"), f => Assert.NotEmpty(f.Subjects));
         Assert.Empty(expected.Select(f => f.Problem).Intersect(tolerated.Select(f => f.Problem)));

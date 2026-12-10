@@ -62,6 +62,8 @@ internal sealed class TaskFailuresScenario : Scenario
 
     public override string Problem => _observed ? "none" : "unobserved-task-exception";
 
+    public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["unobserved-task-exception"] : [];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => _observed
         ? []
         : [new(Problem, [Subject.Method(facts["faultedMethod"]!.GetValue<string>()), Subject.Type(facts["exceptionType"]!.GetValue<string>())])];
