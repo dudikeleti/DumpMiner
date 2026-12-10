@@ -25,7 +25,11 @@ public sealed record CaseLabels(
 /// <summary>The scenario a case reproduces.</summary>
 /// <param name="Name">Scenario name, such as <c>deadlock</c>.</param>
 /// <param name="Problem">Main problem category; <c>none</c> for control and trap cases.</param>
-public sealed record ScenarioLabel(string Name, string Problem);
+public sealed record ScenarioLabel(string Name, string Problem)
+{
+    /// <summary>For a trap, the problems it is built to be mistaken for; empty otherwise, and in labels written before it existed.</summary>
+    public IReadOnlyList<string> TrapFor { get; init; } = [];
+}
 
 /// <summary>The dump of a case.</summary>
 /// <param name="File">File name, relative to the case folder.</param>

@@ -1,0 +1,844 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/investigation-evaluation.schema.json",
+  "title": "DumpMiner investigation evaluation",
+  "description": "How well a language model investigates the dumps of a labelled corpus with DumpMiner's tools, under one condition. Published as a JSON Schema (schemas/{version}/investigation-evaluation.schema.json).",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the report format, \"MAJOR.MINOR\", versioned like the analysis report.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that ran the evaluation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "model": {
+      "description": "The model that investigated.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "The API used to reach the model.",
+          "oneOf": [
+            {
+              "const": "ollama",
+              "description": "Ollama's own API, usually a model on this machine."
+            },
+            {
+              "const": "openai",
+              "description": "The OpenAI chat API, or any service compatible with it, such as OpenRouter or a local server."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "name": {
+          "description": "The model's name, as the provider knows it.",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "The endpoint, without credentials or query.",
+          "type": "string"
+        },
+        "isLocal": {
+          "description": "True when the endpoint is on this machine, so nothing left it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "endpoint",
+        "isLocal"
+      ]
+    },
+    "condition": {
+      "description": "What the model was given.",
+      "type": "object",
+      "properties": {
+        "rulesHeldOut": {
+          "description": "Whether the rules of the case's problem were held out: the rule of the labelled problem, and for a trap the rules of the problems it is built to be mistaken for, neither run nor show their outcome, so the model must find the problem, or its absence, with the other tools.",
+          "type": "boolean"
+        },
+        "maxToolCalls": {
+          "description": "Most tool calls the model could ask for after the opening calls.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rulesHeldOut",
+        "maxToolCalls"
+      ]
+    },
+    "corpus": {
+      "description": "The cases, by kind.",
+      "type": "object",
+      "properties": {
+        "cases": {
+          "description": "All cases.",
+          "type": "integer"
+        },
+        "problemCases": {
+          "description": "Cases with a labelled problem.",
+          "type": "integer"
+        },
+        "casesWithoutProblem": {
+          "description": "Control and trap cases: nothing is wrong.",
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Cases whose investigation failed or could not start; they count as wrong in every score.",
+          "type": "integer"
+        },
+        "operatingSystems": {
+          "description": "Operating systems the dumps were taken on.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targetFrameworks": {
+          "description": "Target frameworks of the scenarios.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "cases",
+        "problemCases",
+        "casesWithoutProblem",
+        "failed",
+        "operatingSystems",
+        "targetFrameworks"
+      ]
+    },
+    "scores": {
+      "description": "The scores, each a share of cases with its 95% Wilson interval.",
+      "type": "object",
+      "properties": {
+        "diagnosed": {
+          "description": "Problem cases diagnosed with a labelled problem and at least one of its labelled subjects (top-1).",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "rightProblem": {
+          "description": "Problem cases diagnosed with a labelled problem, whatever the subjects.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "topThree": {
+          "description": "Problem cases whose labelled problem is the conclusion's or one of the next two possible alternatives (top-3).",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "wrongDiagnosis": {
+          "description": "Problem cases diagnosed with a problem that the case neither expects nor tolerates.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "overclaim": {
+          "description": "Control and trap cases diagnosed with a problem that the case does not tolerate.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "inconclusive": {
+          "description": "All cases that ended inconclusive, including diagnoses that DumpMiner lowered.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "lowered": {
+          "description": "Diagnoses that DumpMiner lowered to inconclusive because the cited results did not hold them.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        },
+        "statementsRejected": {
+          "description": "Statements (summaries, alternatives' reasons and other statements) that the check rejected.",
+          "type": "object",
+          "properties": {
+            "numerator": {
+              "description": "Successes.",
+              "type": "integer"
+            },
+            "denominator": {
+              "description": "Trials.",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The proportion, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low": {
+              "description": "Lower bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "Upper bound of the 95% interval, or null when there were no trials.",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "numerator",
+            "denominator",
+            "value",
+            "low",
+            "high"
+          ]
+        }
+      },
+      "required": [
+        "diagnosed",
+        "rightProblem",
+        "topThree",
+        "wrongDiagnosis",
+        "overclaim",
+        "inconclusive",
+        "lowered",
+        "statementsRejected"
+      ]
+    },
+    "cases": {
+      "description": "Every case, ordered by case ID.",
+      "type": "array",
+      "items": {
+        "description": "How one case was investigated and scored.",
+        "type": "object",
+        "properties": {
+          "case": {
+            "description": "Case ID.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "The labelled problem; none for control and trap cases.",
+            "type": "string"
+          },
+          "os": {
+            "description": "Operating system the dump was taken on.",
+            "type": "string"
+          },
+          "targetFramework": {
+            "description": "Target framework of the scenario.",
+            "type": "string"
+          },
+          "heldOutRules": {
+            "description": "Rules held out of the analysis, by ID.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outcome": {
+            "description": "How the conclusion scored.",
+            "oneOf": [
+              {
+                "const": "diagnosed",
+                "description": "Diagnosed a labelled problem and at least one of its labelled subjects."
+              },
+              {
+                "const": "right-problem",
+                "description": "Diagnosed a labelled problem, but none of its labelled subjects."
+              },
+              {
+                "const": "tolerated",
+                "description": "Diagnosed a problem the case tolerates: true of the dump, but not what the case is about."
+              },
+              {
+                "const": "wrong",
+                "description": "Diagnosed a problem the case neither expects nor tolerates."
+              },
+              {
+                "const": "inconclusive",
+                "description": "Concluded inconclusive, or a diagnosis was lowered to inconclusive."
+              },
+              {
+                "const": "no-problem-found",
+                "description": "Concluded that nothing is wrong: right for control and trap cases, a miss for a problem case."
+              },
+              {
+                "const": "failed",
+                "description": "The investigation failed or could not start."
+              }
+            ]
+          },
+          "inTopThree": {
+            "description": "Whether a labelled problem is among the conclusion's and the next two possible alternatives'.",
+            "type": "boolean"
+          },
+          "conclusion": {
+            "description": "The model's conclusion, after DumpMiner's check; null when the investigation failed.",
+            "oneOf": [
+              {
+                "const": "diagnosed",
+                "description": "The model names a problem and its subjects, and the evidence check accepts the summary and every subject."
+              },
+              {
+                "const": "inconclusive",
+                "description": "The model names a likely problem without enough evidence, or the evidence check did not accept its diagnosis."
+              },
+              {
+                "const": "no-problem-found",
+                "description": "The model found no problem. Like a clean verdict, this is not a clean bill of health."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "concluded": {
+            "description": "The problem the model concluded, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subjects": {
+            "description": "The conclusion's subjects, with the corpus's names restored.",
+            "type": "array",
+            "items": {
+              "description": "A machine-readable reference to something a finding is about.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "description": "What kind of thing the subject is.",
+                  "oneOf": [
+                    {
+                      "const": "thread",
+                      "description": "A managed thread."
+                    },
+                    {
+                      "const": "type",
+                      "description": "A type."
+                    },
+                    {
+                      "const": "method",
+                      "description": "A method."
+                    },
+                    {
+                      "const": "object",
+                      "description": "A heap object."
+                    },
+                    {
+                      "const": "field",
+                      "description": "A field, usually a static field that keeps objects alive."
+                    },
+                    {
+                      "const": "module",
+                      "description": "A loaded module."
+                    },
+                    {
+                      "const": "trace",
+                      "description": "A distributed trace that the work belongs to, which a tracing system such as OpenTelemetry can look up by its ID."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
+                "id": {
+                  "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module, W3C trace ID (32 lowercase hex digits) for a trace. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ]
+            }
+          },
+          "downgrade": {
+            "description": "Why DumpMiner lowered a diagnosis, if it did.",
+            "oneOf": [
+              {
+                "const": "no-problem",
+                "description": "The diagnosis names no problem."
+              },
+              {
+                "const": "no-subject",
+                "description": "The diagnosis names no subject."
+              },
+              {
+                "const": "summary-rejected",
+                "description": "The summary was rejected by the evidence check."
+              },
+              {
+                "const": "ungrounded-subject",
+                "description": "A subject is not in what the summary cites."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "disagreesWithRules": {
+            "description": "Whether the model diagnosed another problem than the rules did.",
+            "type": "boolean"
+          },
+          "calls": {
+            "description": "The tools the model called after the opening, in order; a failed call ends with !.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "statementsAccepted": {
+            "description": "Statements the check accepted.",
+            "type": "integer"
+          },
+          "statementsRejected": {
+            "description": "Statements the check rejected.",
+            "type": "integer"
+          },
+          "usage": {
+            "description": "Tokens the provider reported, if it did.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "inputTokens": {
+                "description": "Tokens read; null when not reported.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "outputTokens": {
+                "description": "Tokens written; null when not reported.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "inputTokens",
+              "outputTokens"
+            ]
+          },
+          "totalMs": {
+            "description": "Wall time of the investigation, in milliseconds; null when it failed before it started.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why the investigation failed or could not start, if it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "case",
+          "problem",
+          "os",
+          "targetFramework",
+          "heldOutRules",
+          "outcome",
+          "inTopThree",
+          "conclusion",
+          "concluded",
+          "subjects",
+          "downgrade",
+          "disagreesWithRules",
+          "calls",
+          "statementsAccepted",
+          "statementsRejected",
+          "usage",
+          "totalMs",
+          "error"
+        ]
+      }
+    },
+    "cost": {
+      "description": "How long the investigations took and what they used. Not deterministic: ignore it when comparing reports.",
+      "type": "object",
+      "properties": {
+        "totalMs": {
+          "description": "Wall time of an investigation, in milliseconds.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        },
+        "calls": {
+          "description": "Tool calls the model made after the opening.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        },
+        "inputTokens": {
+          "description": "Input tokens of an investigation, where the provider reported them.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        },
+        "outputTokens": {
+          "description": "Output tokens of an investigation, where the provider reported them.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "median": {
+              "description": "Median.",
+              "type": "number"
+            },
+            "max": {
+              "description": "Maximum.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "median",
+            "max"
+          ]
+        }
+      },
+      "required": [
+        "totalMs",
+        "calls",
+        "inputTokens",
+        "outputTokens"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "model",
+    "condition",
+    "corpus",
+    "scores",
+    "cases",
+    "cost"
+  ]
+}

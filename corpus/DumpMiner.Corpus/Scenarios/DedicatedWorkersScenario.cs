@@ -26,6 +26,8 @@ internal sealed class DedicatedWorkersScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["excessive-threads"];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         PrintQueue.Start(Workers);

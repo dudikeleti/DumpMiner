@@ -21,6 +21,8 @@ internal sealed class HandledExceptionScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["unhandled-exception"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>

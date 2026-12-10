@@ -51,7 +51,7 @@ internal sealed partial class CliApp
 
     private static readonly EvaluationJsonContext EvaluationJson = new(Relaxed(EvaluationJsonContext.Default.Options));
 
-    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, .. McpSchemas.All];
+    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, InvestigationEvaluation.Schema, .. McpSchemas.All];
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
@@ -232,6 +232,7 @@ internal sealed partial class CliApp
         Option[] dumpOptions = [dacOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption];
         FormattedCommand explain = CreateExplain(dumpOptions, timeLimitOption, OpenOptions);
         FormattedCommand investigate = CreateInvestigate(dumpArgument, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        FormattedCommand evalInvestigate = CreateEvalInvestigate(outputOption, markdownOutputOption, noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         FormattedCommand memory = CreateMemory(dumpArgument, outputOption, dumpOptions, OpenOptions);
         FormattedCommand diff = CreateDiff(dumpOptions, OpenOptions);
         FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
@@ -243,9 +244,9 @@ internal sealed partial class CliApp
         FormattedCommand roots = CreateRoots(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, mcp, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, memory, diff, retained, whatIf, threads, types, objects, heapObject, roots];
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, types, objects, heapObject, roots];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)

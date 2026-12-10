@@ -39,11 +39,11 @@ public sealed class DocumentCompatibilityTests
     public static TheoryData<string> Names => [.. Documents.Keys];
 
     [Fact]
-    public void Every_published_document_but_the_evaluation_report_has_a_golden_document()
+    public void Every_published_document_but_the_evaluation_reports_has_a_golden_document()
     {
         string[] schemas = [.. Directory.EnumerateFiles(RepositoryFiles.PathOf($"schemas/{AnalysisReport.CurrentSchemaVersion}"), "*.schema.json")
             .Select(f => Path.GetFileName(f)[..^".schema.json".Length])
-            .Where(name => name != "evaluation-report")];
+            .Where(name => name is not ("evaluation-report" or "investigation-evaluation"))];
         string[] goldens = [.. Directory.EnumerateFiles(RepositoryFiles.PathOf($"{Golden}/{AnalysisReport.CurrentSchemaVersion}"), "*.json")
             .Select(f => Path.GetFileNameWithoutExtension(f))];
 
