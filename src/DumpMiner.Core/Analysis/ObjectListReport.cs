@@ -137,7 +137,11 @@ public sealed class ObjectList
     /// <param name="cancellationToken">Cancels the walk.</param>
     /// <exception cref="ArgumentException"><paramref name="type"/> is empty.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static ObjectList Take(DumpSession session, string type, CancellationToken cancellationToken = default)
+    public static ObjectList Take(DumpSession session, string type, CancellationToken cancellationToken = default) =>
+        Take(session, type, counted: null, cancellationToken);
+
+    /// <summary>As <see cref="Take(DumpSession, string, CancellationToken)"/>, and hands what the walk counted to <paramref name="counted"/>.</summary>
+    internal static ObjectList Take(DumpSession session, string type, Action<LiveCount>? counted, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentException.ThrowIfNullOrEmpty(type);
@@ -150,11 +154,12 @@ public sealed class ObjectList
 
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
         var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, collect: t => string.Equals(t.Name ?? HeapGraph.UnknownType, type, StringComparison.Ordinal));
-        LiveHeapTotals heap = graph.Totals(graph.CensusByName().Count);
+        LiveCount live = LiveCount.Of(dump, graph, start);
+        counted?.Invoke(live);
         List<(ulong Address, ulong Size)> objects = graph.Collected!;
         CollectionsMarshal.AsSpan(objects).Sort(static (a, b) => b.Size != a.Size ? b.Size.CompareTo(a.Size) : a.Address.CompareTo(b.Address));
         objects.TrimExcess();
-        return new(dump, null, type, session.Runtime!.Heap, objects, heap, RetainedAnalysis.Elapsed(start));
+        return new(dump, null, type, session.Runtime!.Heap, objects, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>The report of this list with <paramref name="options"/>.</summary>

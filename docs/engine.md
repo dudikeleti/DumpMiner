@@ -38,14 +38,14 @@ started with.
 | `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`), `timeLimitSeconds` (more than 0; no limit when left out) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. Rules still running when the time limit passes, and the rules after them, are `cancelled` with `reasonCode` `time-limit`. |
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
 | `threads` | none | The [thread report](../schemas/0.2/thread-report.schema.json) of `dumpminer threads --json`. The engine reads the stacks once per open dump and returns the same report again, so a host can page through it with one request per page. |
-| `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine walks the heap once per open dump and lists that census again with each request's parameters. |
+| `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine keeps the first count of the live objects on the open dump (see [Shared walks](#shared-walks)) and lists it again with each request's parameters. |
 | `objects` | `type` (its full name, as the type report names it), `skip` (default 0), `top` (0 for all; default 50) | The [object list](../schemas/0.2/object-list-report.schema.json) of `dumpminer objects --json`. The engine walks the heap once for each new type and lists the last type's objects again with each request's `skip` and `top`, so a host can page through them with one request per page. |
 | `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. |
 | `roots` | `address`, `maxPaths` (0 for all; default 10), `maxSteps` (0 for all; default 30) | The [root path report](../schemas/0.2/root-path-report.schema.json) of `dumpminer roots --json`. The engine builds the heap's reference graph once per open dump and searches it again for each request. An address where no object starts fails with `unknown-object`, and a heap too large to index with `resource-limit`. |
-| `retained` | `top` (0 for all; default 50), `minBytes` (default 1048576) | The [retained report](../schemas/0.2/retained-report.schema.json) of `dumpminer retained --json`. The engine measures the heap once per open dump and lists each later request from that measurement; only a request with a smaller `minBytes` than every earlier one measures again. A heap too large to index fails with `resource-limit`. |
+| `retained` | `top` (0 for all; default 50), `minBytes` (default 1048576) | The [retained report](../schemas/0.2/retained-report.schema.json) of `dumpminer retained --json`. The engine measures the heap once per open dump and lists each later request from that measurement; only a request with a smaller `minBytes` than every earlier one measures again (see [Shared walks](#shared-walks)). A heap too large to index fails with `resource-limit`. |
 | `whatif` | `cuts` (`root:`, `field:` or `owner:` text, at least one), `top` (0 for all; default 50), `minBytes` (default 1048576) | The [what-if report](../schemas/0.2/whatif-report.schema.json) of `dumpminer whatif --json`, measured on each request. A cut that matches no reference fails with `invalid-arguments`, and a heap too large to index with `resource-limit`. |
 | `memory` | `measureFreeSpace` (default true) | The [memory report](../schemas/0.2/memory-report.schema.json) of `dumpminer memory --json`, measured on each request; `measureFreeSpace` false skips the heap walk, as `--no-free-space` does. A dump that does not describe all of the process's memory gives a `partial` report, not an error. |
-| `census` | `owners` (default true) | The dump's live objects by type, and by owner, which `dumpminer diff` compares: a `HeapCensus` in a format that passes only between processes of one build and has no schema. The host compares the censuses of several engines with `DumpDiff.Compare`. The first request walks the heap, and so does the first request with `owners` after one without; every other request reuses the census, and one without `owners` leaves them out. A dump whose heap cannot be walked gives a census that says why, and owners that cannot be measured are left out with a note, instead of an error. |
+| `census` | `owners` (default true) | The dump's live objects by type, and by owner, which `dumpminer diff` compares: a `HeapCensus` in a format that passes only between processes of one build and has no schema. The host compares the censuses of several engines with `DumpDiff.Compare`. The engine takes the census once for requests without `owners` and once for requests with them (see [Shared walks](#shared-walks)), and every later request of the same kind reuses it. A dump whose heap cannot be walked gives a census that says why, and owners that cannot be measured are left out with a note, instead of an error. |
 | `close` | none | `{}`. Closes the open dump, if any, so that the engine can open another, as `dumpminer eval` does to analyse a corpus with one engine. |
 
 Results are DumpMiner's JSON documents as the command-line tool writes them, with
@@ -73,6 +73,21 @@ both use it.
 
 A host matches each response to its request by `id`, and must not rely on their
 order. The engine serves one request at a time, in the order they arrive.
+
+## Shared walks
+
+`types`, `objects`, `retained` and `census` share the walks of the open dump's
+heap, which take seconds on a large dump. A shared result is the one that the
+request would have got at the time of the walk or measurement it comes from, its
+timing included.
+
+- Every walk these requests make counts the live objects by type, and the engine
+  keeps the first count. `types`, and a `census` without `owners`, list that count
+  instead of walking the heap.
+- A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
+  Without one, it walks the heap and measures every owner itself; once it has,
+  `retained` requests with a `minBytes` of 1048576 or more do not measure again.
+- `analyze`, `roots`, `whatif` and `memory` do not share these walks.
 
 ## Versions
 
