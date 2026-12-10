@@ -94,7 +94,8 @@ jobs:
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows runners take from 7 to 18 minutes for the MCP step alone, so the whole job can pass 30 minutes.
+    timeout-minutes: 45
     strategy: *os-matrix
 
     steps:
