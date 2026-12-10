@@ -300,7 +300,8 @@ public sealed class AnalysisRunnerTests
         Assert.Equal(VerdictKind.NotAnalyzed, report.Verdict.Kind);
         Assert.Equal(
             "The dump was not analysed: neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads "
-            + "that runtime with. Nothing shows that the dump is damaged.",
+            + "that runtime with. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the "
+            + "same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.",
             report.Verdict.Text);
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal((RuleOutcome.Skipped, OutcomeReason.NoRuntime), (run.Outcome, run.ReasonCode));

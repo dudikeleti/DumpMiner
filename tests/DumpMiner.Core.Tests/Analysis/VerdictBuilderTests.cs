@@ -122,18 +122,18 @@ public sealed class VerdictBuilderTests
     }
 
     [Theory]
-    [InlineData(RuntimeOpenError.DacUnavailableOffline, "this machine does not have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, and downloads are off.")]
-    [InlineData(RuntimeOpenError.DacNotFound, "neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with.")]
-    [InlineData(RuntimeOpenError.DacFetchFailed, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, could not be downloaded or trusted.")]
-    [InlineData(RuntimeOpenError.DacSignatureRejected, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, failed the signature check.")]
-    [InlineData(RuntimeOpenError.CrossPlatform, "it comes from another operating system, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, runs only there.")]
-    [InlineData(RuntimeOpenError.CrossArchitecture, "its process has another architecture, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, cannot run in this process.")]
-    public void A_dump_not_analysed_for_want_of_a_DAC_is_not_called_damaged(RuntimeOpenError code, string reason)
+    [InlineData(RuntimeOpenError.DacUnavailableOffline, "this machine does not have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, and downloads are off. Allowing the download, or opening the dump on a machine with the same .NET build, such as the one that made it, can let DumpMiner analyse it.")]
+    [InlineData(RuntimeOpenError.DacNotFound, "neither this machine nor the symbol servers have the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with. That happens with a .NET build that Microsoft did not publish, such as one built from source, and then a machine with the same build can analyse the dump; it also happens with a dump that was cut short or damaged, so check that the dump is complete.")]
+    [InlineData(RuntimeOpenError.DacFetchFailed, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, could not be downloaded or trusted. Trying again later, or opening the dump on a machine with the same .NET build, can let DumpMiner analyse it.")]
+    [InlineData(RuntimeOpenError.DacSignatureRejected, "the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, failed the signature check, so DumpMiner did not load it.")]
+    [InlineData(RuntimeOpenError.CrossPlatform, "it comes from another operating system, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, runs only there. Analyse it on that operating system.")]
+    [InlineData(RuntimeOpenError.CrossArchitecture, "its process has another architecture, and the DAC for the .NET build in the dump, the file DumpMiner reads that runtime with, cannot run in this process. Analyse it with a DumpMiner built for that architecture.")]
+    public void A_dump_not_analysed_for_want_of_a_DAC_says_what_would_let_it_run(RuntimeOpenError code, string reason)
     {
         var verdict = VerdictBuilder.NotAnalyzed(Dump(new RuntimeError("The DAC is missing.", code)));
 
         Assert.Equal(VerdictKind.NotAnalyzed, verdict.Kind);
-        Assert.Equal($"The dump was not analysed: {reason} Nothing shows that the dump is damaged.", verdict.Text);
+        Assert.Equal($"The dump was not analysed: {reason}", verdict.Text);
     }
 
     [Fact]
