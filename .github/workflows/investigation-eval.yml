@@ -5,6 +5,8 @@ name: Investigation accuracy
 # A model of a few billion parameters takes minutes per answer on a CPU, so the cases are split across jobs.
 
 on:
+  push:
+    branches: [claude/project-thread-hexoup-probe]
   workflow_dispatch:
     inputs:
       model:
