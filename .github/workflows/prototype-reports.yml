@@ -1,0 +1,93 @@
+name: Prototype reports
+
+# Writes the reports that the desktop prototype renders, from the current engine, and prints each job's reports
+# as a base64 tar.gz in the log, between "::group::reports.tar.gz.b64" and "::endgroup::".
+on:
+  push:
+    branches: [claude/project-thread-7r94nf-reports]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
+
+jobs:
+  reports:
+    name: Reports (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            scenarios: sync-over-async deadlock finalizer-lock-wait loh-fragmentation-oom unhandled-exception event-handler-leak busy-lock handled-exception idle
+          - os: windows-latest
+            scenarios: winforms-sync-over-async wpf-sync-over-async winforms-blocked-on-task deadlock unhandled-exception
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build --configuration Release
+
+      - name: Generate the cases
+        run: |
+          args=()
+          for s in ${{ matrix.scenarios }}; do args+=(--scenario "$s"); done
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- \
+            generate --out "$RUNNER_TEMP/corpus" "${args[@]}"
+
+      - name: Analyse every dump
+        run: |
+          out="$RUNNER_TEMP/reports"
+          mkdir -p "$out/explain"
+          for dump in $(find "$RUNNER_TEMP/corpus" -name '*.dmp'); do
+            case=$(basename "$(dirname "$dump")")
+            variant=$(basename "$dump" .dmp | sed 's/^dump\.mini$/mini/')
+            dotnet "$DUMPMINER_CLI" analyze "$dump" --json --output "$out/$case.$variant.json" || echo "$case $variant exited with $?"
+            if [ "$variant" = dump ]; then
+              dotnet "$DUMPMINER_CLI" explain "$out/$case.$variant.json" --dry-run --json --output "$out/explain/$case.json" || echo "explain $case exited with $?"
+            fi
+          done
+          dotnet "$DUMPMINER_CLI" rules --json > "$out/rules.json"
+          dotnet "$DUMPMINER_CLI" analyze missing.dmp --json > "$out/error.dump-not-found.json" || echo "missing dump exited with $?"
+
+      - name: Analyse without the runtime's DAC, offline
+        if: runner.os == 'Linux'
+        run: |
+          out="$RUNNER_TEMP/reports"
+          dump="$RUNNER_TEMP/corpus/deadlock.net10.0/dump.dmp"
+          # Hide the .NET 10 runtime, so that no DAC for the dump's build is on this machine.
+          root=$(dirname "$(readlink -f "$(command -v dotnet)")")
+          sudo mkdir -p "$RUNNER_TEMP/hidden"
+          sudo mv "$root"/shared/Microsoft.NETCore.App/10.* "$RUNNER_TEMP/hidden/"
+          mkdir -p "$RUNNER_TEMP/emptycache"
+          dotnet "$DUMPMINER_CLI" analyze "$dump" --offline --symbol-cache "$RUNNER_TEMP/emptycache" --json \
+            --output "$out/deadlock.net10.0.dac-offline.json" || echo "dac-offline exited with $?"
+          # A dump cut in half, as a copy that stopped part way.
+          size=$(stat -c %s "$RUNNER_TEMP/corpus/deadlock.net11.0/dump.dmp")
+          head -c $((size / 2)) "$RUNNER_TEMP/corpus/deadlock.net11.0/dump.dmp" > "$RUNNER_TEMP/truncated.dmp"
+          dotnet "$DUMPMINER_CLI" analyze "$RUNNER_TEMP/truncated.dmp" --json > "$out/error.truncated.json" || echo "truncated exited with $?"
+
+      - name: Print the reports
+        run: |
+          ls -R "$RUNNER_TEMP/reports"
+          echo "::group::reports.tar.gz.b64"
+          tar -C "$RUNNER_TEMP" -czf - reports | base64 | tr -d '\n'
+          echo
+          echo "::endgroup::"
