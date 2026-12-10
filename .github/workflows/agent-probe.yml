@@ -1,0 +1,41 @@
+name: Agent probe
+
+on:
+  push:
+    branches: [claude/project-thread-hexoup-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    name: Model speed (${{ matrix.model }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b", "gpt-oss:20b"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Machine
+        run: |
+          echo "::notice title=machine ${{ matrix.model }}::$(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), flags avx512f=$(grep -c avx512f /proc/cpuinfo) avx2=$(grep -c avx2 /proc/cpuinfo), disk $(df -h / | awk 'NR==2{print $4}') free"
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama --version
+          (OLLAMA_KEEP_ALIVE=60m ollama serve > ollama.log 2>&1 &)
+          sleep 5
+      - name: Pull
+        run: |
+          start=$(date +%s)
+          ollama pull "${{ matrix.model }}"
+          echo "::notice title=pull ${{ matrix.model }}::$(( $(date +%s) - start )) s, $(ollama list | tail -n +2 | awk '{print $3,$4}')"
+      - name: Measure
+        run: |
+          python3 .github/probe/speed.py "${{ matrix.model }}"
+          echo "::notice title=speed ${{ matrix.model }}::$(cat notice.txt | tr '\n' ' ')"
+      - name: Server log
+        if: always()
+        run: tail -n 40 ollama.log || true
