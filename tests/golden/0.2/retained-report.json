@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop-3.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 10798672,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "thresholds": {
+    "top": 3,
+    "minBytes": 1048576
+  },
+  "heap": {
+    "liveObjects": 18566,
+    "liveBytes": 10285954,
+    "rootCount": 133,
+    "sharedBytes": 18518
+  },
+  "roots": {
+    "total": 1,
+    "truncated": false,
+    "items": [
+      {
+        "kind": "static-field",
+        "name": "Shop.Auditing.AuditTrail.Entries",
+        "retainedBytes": 10210660
+      }
+    ]
+  },
+  "owners": {
+    "signatureVersion": "dumpminer-owner-1",
+    "total": 4,
+    "truncated": true,
+    "items": [
+      {
+        "signature": "092af16a80b750c4",
+        "parent": null,
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          }
+        ],
+        "retainedBytes": 10210660,
+        "shallowBytes": 80,
+        "objectCount": 1
+      },
+      {
+        "signature": "48b922710edcdf2c",
+        "parent": "092af16a80b750c4",
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          },
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[]",
+            "field": "_entries"
+          }
+        ],
+        "retainedBytes": 10140480,
+        "shallowBytes": 420480,
+        "objectCount": 1
+      },
+      {
+        "signature": "a347159348721205",
+        "parent": "48b922710edcdf2c",
+        "root": {
+          "kind": "static-field",
+          "name": "Shop.Auditing.AuditTrail.Entries"
+        },
+        "steps": [
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E",
+            "field": null
+          },
+          {
+            "type": "System.Collections.Generic.Dictionary\u003CSystem.Int64, Shop.Auditing.AuditEntry\u003E\u002BEntry[]",
+            "field": "_entries"
+          },
+          {
+            "type": "Shop.Auditing.AuditEntry",
+            "field": null
+          }
+        ],
+        "retainedBytes": 9720000,
+        "shallowBytes": 288000,
+        "objectCount": 9000
+      }
+    ]
+  },
+  "timing": {
+    "totalMs": 214.209,
+    "graphMs": 168.671,
+    "dominatorsMs": 45.53800000000001
+  }
+}

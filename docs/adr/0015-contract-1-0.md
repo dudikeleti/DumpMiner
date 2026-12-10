@@ -77,8 +77,8 @@ the format for nothing.
   once, as `schemas/<version>/<name>.schema.json` with that file's URL as its
   `$id`. `schemas/SHA256SUMS` lists the files of every released version, and a
   test fails when one of them changes. `tests/golden/<version>/` keeps
-  documents of each version, named after their schemas: the analysis report and
-  each MCP tool result. Every document of the current major version must read
+  documents of each version, named after their schemas: one for every document
+  in this scope. Every document of the current major version must read
   with the tolerant options, and CI validates each one against the schema of its
   own version.
 - **Releasing a version.** The release commit appends the hashes of

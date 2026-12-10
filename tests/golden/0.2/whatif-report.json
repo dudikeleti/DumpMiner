@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop-3.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 10798672,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "thresholds": {
+    "top": 3,
+    "minBytes": 1048576
+  },
+  "cuts": [
+    {
+      "cut": "owner:092af16a80b750c4",
+      "matchedReferences": 1
+    }
+  ],
+  "before": {
+    "liveObjects": 18566,
+    "liveBytes": 10285954
+  },
+  "after": {
+    "liveObjects": 563,
+    "liveBytes": 75294
+  },
+  "freed": {
+    "objects": 18003,
+    "bytes": 10210660,
+    "types": {
+      "total": 1,
+      "truncated": false,
+      "items": [
+        {
+          "type": "System.Byte[]",
+          "objects": 9000,
+          "bytes": 9432000
+        }
+      ]
+    }
+  },
+  "owners": {
+    "signatureVersion": "dumpminer-owner-1",
+    "total": 0,
+    "truncated": false,
+    "items": []
+  },
+  "timing": {
+    "totalMs": 328.175,
+    "graphMs": 250.729,
+    "whatIfMs": 77.446
+  }
+}

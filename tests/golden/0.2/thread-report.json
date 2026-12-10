@@ -1,0 +1,253 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": []
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "threads": 5,
+  "groups": [
+    {
+      "title": "2 threads in no managed code",
+      "stackSignature": "6e5970078a60c411",
+      "threads": [
+        {
+          "managedThreadId": 2,
+          "osThreadId": 6301
+        },
+        {
+          "managedThreadId": 3,
+          "osThreadId": 6302
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "DebuggerU2MCatchHandlerFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        }
+      ],
+      "frameCount": 1,
+      "frameCountIsLowerBound": false
+    },
+    {
+      "title": "2 threads in System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+      "stackSignature": "6abeb59b6b7896ef",
+      "threads": [
+        {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        },
+        {
+          "managedThreadId": 5,
+          "osThreadId": 6304
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        },
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80585389"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitHandle.WaitOneNoCheck",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8057dc72"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Lock.TryEnterSlow",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8056e7ce"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Lock.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8056e14c"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80571469"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Monitor.Enter",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80571486"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Accounts.Ledger.Transfer",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d4252"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Checkout\u002B\u003C\u003Ec__DisplayClass4_0.\u003CStart\u003Eb__0",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d41b2"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Workers\u002B\u003C\u003Ec__DisplayClass2_0.\u003CStartThread\u003Eb__0",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814d40ff"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Thread.StartCallback",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80566664"
+        },
+        {
+          "kind": "runtime",
+          "name": "DebuggerU2MCatchHandlerFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff5b1e69"
+        }
+      ],
+      "frameCount": 14,
+      "frameCountIsLowerBound": false
+    },
+    {
+      "title": "Thread 1 in System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+      "stackSignature": "a9a4f8eccfb74099",
+      "threads": [
+        {
+          "managedThreadId": 1,
+          "osThreadId": 6297
+        }
+      ],
+      "frames": [
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3aff898e31"
+        },
+        {
+          "kind": "runtime",
+          "name": "InlinedCallFrame",
+          "module": null,
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Wait",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586868"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.WaitSubsystem\u002BThreadWaitInfo.Sleep",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a80586bbd"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Threading.Thread.Sleep",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a805678da"
+        },
+        {
+          "kind": "managed",
+          "name": "Shop.Program.Main",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814cfc17"
+        },
+        {
+          "kind": "managed",
+          "name": "Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003C\u003CMain\u003E$\u003Eb__3",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814cf499"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.Invocation.AnonymousSynchronousCommandLineAction.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cf437"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.Invocation.InvocationPipeline.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cf24f"
+        },
+        {
+          "kind": "managed",
+          "name": "System.CommandLine.ParseResult.Invoke",
+          "module": "System.CommandLine.dll",
+          "instructionPointer": "0x7f3a814cee1a"
+        },
+        {
+          "kind": "managed",
+          "name": "Program.\u003CMain\u003E$",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f3a814c2729"
+        },
+        {
+          "kind": "managed",
+          "name": "System.Environment.CallEntryPoint",
+          "module": "System.Private.CoreLib.dll",
+          "instructionPointer": "0x7f3a8046e593"
+        }
+      ],
+      "frameCount": 12,
+      "frameCountIsLowerBound": false
+    }
+  ]
+}
