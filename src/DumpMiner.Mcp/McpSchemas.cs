@@ -38,6 +38,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.RootPathView"/>, the result of <c>find_roots</c>.</summary>
     public static PublishedSchema RootPathView { get; } = new("mcp-root-path-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP find_roots result", typeof(RootPathView));
 
+    /// <summary>The schema of <see cref="Mcp.MemoryView"/>, the result of <c>get_memory</c>.</summary>
+    public static PublishedSchema MemoryView { get; } = new("mcp-memory-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_memory result", typeof(MemoryView));
+
     /// <summary>The schema of <see cref="Mcp.RetainedView"/>, the result of <c>get_retained</c>.</summary>
     public static PublishedSchema RetainedView { get; } = new("mcp-retained-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_retained result", typeof(RetainedView));
 
@@ -48,5 +51,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView, RetainedView, WhatIfView, DiffView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, TypeList, ObjectView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
 }

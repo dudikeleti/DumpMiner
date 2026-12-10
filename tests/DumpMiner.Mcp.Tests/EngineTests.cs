@@ -7,6 +7,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
+using DumpMiner.Memory;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -220,6 +221,36 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_memory_request_measures_what_the_library_measures()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var before = await Assert.ThrowsAsync<EngineException>(() => Memory(engine, new MemoryOptions()));
+        await Open(engine, dump);
+        MemoryReport withFreeSpace = await Memory(engine, new MemoryOptions());
+        MemoryReport withoutFreeSpace = await Memory(engine, new MemoryOptions { MeasureFreeSpace = false });
+        MemoryReport expectedWith, expectedWithout;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expectedWith = MemoryComposition.Measure(session, new MemoryOptions(), Cancellation);
+            expectedWithout = MemoryComposition.Measure(session, new MemoryOptions { MeasureFreeSpace = false }, Cancellation);
+        }
+
+        Assert.Equal(ErrorCode.InvalidArguments, before.Error.Code);
+        Assert.Equal(Serialized(expectedWith, withFreeSpace), JsonSerializer.Serialize(withFreeSpace, AnalysisJsonContext.Default.MemoryReport));
+        Assert.Equal(Serialized(expectedWithout, withoutFreeSpace), JsonSerializer.Serialize(withoutFreeSpace, AnalysisJsonContext.Default.MemoryReport));
+
+        // Corpus dumps hold the heap, so the walk measures the free space that is unknown without it.
+        Assert.NotNull(ManagedHeap(withFreeSpace).FreeBytes);
+        Assert.Null(ManagedHeap(withoutFreeSpace).FreeBytes);
+
+        static string Serialized(MemoryReport expected, MemoryReport actual) =>
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump, Timing = actual.Timing }, AnalysisJsonContext.Default.MemoryReport);
+
+        static MemoryCategoryNode ManagedHeap(MemoryReport report) => Assert.Single(report.Categories, static c => c.Category == MemoryCategory.ManagedHeap);
+    }
+
+    [Fact]
     public async Task Retained_and_what_if_requests_measure_what_the_library_measures()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
@@ -370,6 +401,9 @@ public sealed class EngineTests
 
     private static Task<RetainedReport> Retained(EngineClient engine, RetainedOptions options) =>
         engine.RequestAsync(EngineProtocol.Retained, options, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, Cancellation);
+
+    private static Task<MemoryReport> Memory(EngineClient engine, MemoryOptions options) =>
+        engine.RequestAsync(EngineProtocol.Memory, options, EngineJsonContext.Default.MemoryOptions, AnalysisJsonContext.Default.MemoryReport, null, Cancellation);
 
     private static Task<HeapCensus> Census(EngineClient engine, bool owners) =>
         engine.RequestAsync(EngineProtocol.Census, new CensusRequest { Owners = owners }, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, Cancellation);

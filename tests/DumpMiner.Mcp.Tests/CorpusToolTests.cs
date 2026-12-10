@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Mcp;
+using DumpMiner.Memory;
 using DumpMiner.Privacy;
 
 namespace DumpMiner.Tests.Mcp;
@@ -65,6 +66,25 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         JsonElement opened = await Call("open_dump", McpSchemas.OpenedDump.Name, new { path = dump });
         string handle = opened.GetProperty("handle").GetString()!;
         Assert.Equal("dump.dmp", opened.GetProperty("dump").GetProperty("path").GetString());
+
+        // Where the memory goes, before any analysis, and the call its largest cost points to, made as suggested.
+        JsonElement memory = await Call("get_memory", McpSchemas.MemoryView.Name, new { handle });
+        JsonElement[] memoryHints = [.. memory.GetProperty("next").EnumerateArray()];
+        switch (LargestCost(AssertSameMemoryAsCli(dump, memory, freeSpace: true)))
+        {
+            case MemoryCategory.ManagedHeap:
+                AssertHint(Assert.Single(memoryHints), "get_retained", new JsonObject { ["handle"] = handle });
+                break;
+            case MemoryCategory.NativeUnclaimed:
+                JsonElement hint = Assert.Single(memoryHints);
+                AssertHint(hint, "analyze_dump", new JsonObject { ["handle"] = handle, ["rules"] = new JsonArray("DM0200") });
+                JsonElement native = await Call("analyze_dump", McpSchemas.AnalysisOverview.Name, hint.GetProperty("arguments"));
+                Assert.Equal("DM0200", Assert.Single(native.GetProperty("rules").EnumerateArray()).GetProperty("ruleId").GetString());
+                break;
+            default:
+                Assert.Empty(memoryHints);
+                break;
+        }
 
         JsonElement overview = await Call("analyze_dump", McpSchemas.AnalysisOverview.Name, new { handle });
         AssertSameAnalysisAsCli(dump, overview);
@@ -131,6 +151,24 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
         while (cursor is not null);
         AssertSameTypesAsCli(dump, typePage, types);
+
+        // Without the free space, and after the analysis: the native hint now points to its DM0200 finding instead of an
+        // analysis that would replace it.
+        JsonElement memoryWithoutFreeSpace = await Call("get_memory", McpSchemas.MemoryView.Name, new { handle, freeSpace = false });
+        memoryHints = [.. memoryWithoutFreeSpace.GetProperty("next").EnumerateArray()];
+        string? nativeFinding = overview.GetProperty("findings").EnumerateArray().Where(f => f.GetProperty("ruleId").GetString() == "DM0200").Select(f => f.GetProperty("id").GetString()).FirstOrDefault();
+        switch (LargestCost(AssertSameMemoryAsCli(dump, memoryWithoutFreeSpace, freeSpace: false)))
+        {
+            case MemoryCategory.ManagedHeap:
+                AssertHint(Assert.Single(memoryHints), "get_retained", new JsonObject { ["handle"] = handle });
+                break;
+            case MemoryCategory.NativeUnclaimed when nativeFinding is not null:
+                AssertHint(Assert.Single(memoryHints), "get_finding", new JsonObject { ["handle"] = handle, ["findingId"] = nativeFinding });
+                break;
+            default:
+                Assert.Empty(memoryHints);
+                break;
+        }
 
         // The objects on the paths the analysis cites, an array's elements two pages of 50 at most.
         foreach (string address in objects.Distinct().Take(10))
@@ -313,6 +351,50 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(report.Types?.Items ?? [], types);
         Assert.Equal(report.Heap, lastPage.GetProperty("heap").Deserialize(AnalysisJsonContext.Default.LiveHeapTotals));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
+    }
+
+    // get_memory measures what the CLI's memory command measures.
+    // get_memory measures what the CLI's memory command measures, with or without the free space.
+    private static MemoryReport AssertSameMemoryAsCli(string dump, JsonElement view, bool freeSpace)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(freeSpace ? ["memory", dump, "--json"] : ["memory", dump, "--json", "--no-free-space"], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        MemoryReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.MemoryReport)!;
+
+        var expected = new JsonObject
+        {
+            ["schemaVersion"] = report.SchemaVersion,
+            ["status"] = JsonSerializer.SerializeToNode(report.Status, AnalysisJsonContext.Default.AnalysisStatus),
+            ["reasonCode"] = JsonSerializer.SerializeToNode(report.ReasonCode, AnalysisJsonContext.Default.NullableOutcomeReason),
+            ["note"] = report.Note,
+            ["source"] = JsonSerializer.SerializeToNode(report.Source, AnalysisJsonContext.Default.MemoryMapKind),
+            ["totals"] = JsonSerializer.SerializeToNode(report.Totals, AnalysisJsonContext.Default.MemoryTotals),
+            ["processCounters"] = JsonSerializer.SerializeToNode(report.ProcessCounters, AnalysisJsonContext.Default.ProcessMemoryCounters),
+            ["categories"] = JsonSerializer.SerializeToNode(report.Categories, AnalysisJsonContext.Default.IReadOnlyListMemoryCategoryNode),
+        };
+        var actual = new JsonObject();
+        foreach ((string name, _) in expected)
+        {
+            actual[name] = JsonNode.Parse(view.GetProperty(name).GetRawText());
+        }
+
+        Assert.Equal(expected.ToJsonString(), actual.ToJsonString());
+        return report;
+    }
+
+    // The top-level category that costs the most, as get_memory ranks them for its hint: native memory by its written
+    // pages off Windows, as DM0200 counts it; none for a partial report.
+    private static MemoryCategory? LargestCost(MemoryReport report) =>
+        report.Status == AnalysisStatus.Complete
+            ? report.Categories.MaxBy(c => (c.Category == MemoryCategory.NativeUnclaimed && report.Source != MemoryMapKind.MinidumpMemoryInfo ? c.WrittenBytes : c.Bytes) ?? 0)?.Category
+            : null;
+
+    private static void AssertHint(JsonElement hint, string tool, JsonObject arguments)
+    {
+        Assert.Equal(tool, hint.GetProperty("tool").GetString());
+        Assert.Equal(arguments.ToJsonString(), JsonNode.Parse(hint.GetProperty("arguments").GetRawText())!.ToJsonString());
     }
 
     // find_roots finds what the CLI's roots command finds, page by page.

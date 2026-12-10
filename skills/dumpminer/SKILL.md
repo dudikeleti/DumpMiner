@@ -51,9 +51,16 @@ without claiming more than the evidence shows.
    call `list_threads(handle)`: every live managed thread, grouped by identical
    stack, most threads first. A group that no finding cites is not a diagnosis:
    what you conclude from its stack is your inference, so label it.
-6. When the user asks what takes the memory, call `list_types(handle)`: the
-   types of the live objects, most bytes first. Use `nameContains` to find a
-   type, and cite the counts and bytes as returned.
+6. When the user asks what takes the memory, call `get_memory(handle)` first:
+   where the process's memory goes among the managed heap, the runtime,
+   thread stacks, images, mapped files and native memory that nothing accounts
+   for, each byte counted once. In a `partial` result a null size is unknown,
+   not zero. When that native memory costs the most, read DM0200's outcome in
+   the analysis's `rules` and its finding: no managed type holds that memory.
+   When the managed heap does, call `get_retained` (step 9) for who holds it,
+   and `list_types(handle)` for the types of the live objects, most bytes
+   first. Use `nameContains` to find a type, and cite the counts and bytes as
+   returned.
 7. To look inside an object that a finding, a path or another object names, call
    `get_object(handle, address)`: its fields with their values and the objects
    they reference, an array's elements, or a string's length. Follow a reference
