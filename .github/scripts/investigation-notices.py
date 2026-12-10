@@ -1,11 +1,15 @@
 """Writes GitHub notices from investigation evaluation reports (dumpminer eval-investigate --json).
 
-usage: investigation-notices.py <title> <report.json>...
+usage: investigation-notices.py [--investigations <dir>] <title> <report.json>...
 
-Prints one notice per report: its scores, then one line per case.
+Prints one notice per report: its scores, then one line per case. With --investigations, each case's line is
+followed by what its investigation (<dir>/<case>.json) shows: the calls the model chose and their errors, the
+summary, why the check lowered the diagnosis and the statements it rejected. Logs and artifacts are not always
+at hand; the notices are.
 """
 
 import json
+import os
 import sys
 
 
@@ -34,12 +38,51 @@ def case_line(case):
     return " | ".join(parts)
 
 
+def clip(text, length):
+    text = " ".join(str(text).split())
+    return text if len(text) <= length else text[:length - 3] + "..."
+
+
+def reason(rejection):
+    return f"{rejection['code']}: {rejection['message']}" if isinstance(rejection, dict) else str(rejection or "")
+
+
+def investigation_lines(path):
+    with open(path, encoding="utf-8") as stream:
+        investigation = json.load(stream)
+    lines = []
+    for step in investigation.get("steps", []):
+        if step.get("origin") != "model":
+            continue
+        arguments = clip(json.dumps(step.get("arguments") or {}, separators=(",", ":")), 120)
+        error = step.get("error")
+        result = f"error {error['code']}: {clip(error['message'], 160)}" if error else f"{step.get('characters')} chars"
+        lines.append(f"  {step['observationId']} {step['tool']} {arguments} -> {result}")
+    conclusion = investigation.get("conclusion") or {}
+    summary = conclusion.get("summary") or {}
+    if summary.get("text"):
+        cited = ",".join(summary.get("citations") or [])
+        lines.append(f"  summary [{cited}] {summary.get('status')}: {clip(summary['text'], 240)}")
+        if summary.get("rejection"):
+            lines.append(f"  summary rejected: {clip(reason(summary['rejection']), 200)}")
+    if conclusion.get("downgrade"):
+        lines.append(f"  lowered: {clip(conclusion['downgrade']['message'], 240)}")
+    rejected = [s for s in investigation.get("statements", []) if s.get("status") == "rejected"]
+    for statement in rejected[:3]:
+        lines.append(f"  rejected: {clip(statement['text'], 140)} -- {clip(reason(statement.get('rejection')), 140)}")
+    return lines
+
+
 def escape(text):
     return text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
 
 
 def main():
-    title, paths = sys.argv[1], sys.argv[2:]
+    arguments = sys.argv[1:]
+    investigations = None
+    if arguments[:1] == ["--investigations"]:
+        investigations, arguments = arguments[1], arguments[2:]
+    title, paths = arguments[0], arguments[1:]
     for path in paths:
         with open(path, encoding="utf-8") as stream:
             report = json.load(stream)
@@ -57,7 +100,11 @@ def main():
             f"lowered {percent(scores['lowered'])}",
             f"statements rejected {percent(scores['statementsRejected'])}",
         ]
-        lines += [case_line(c) for c in report["cases"]]
+        for case in report["cases"]:
+            lines.append(case_line(case))
+            path = os.path.join(investigations, f"{case['case']}.json") if investigations else None
+            if path and os.path.isfile(path):
+                lines += investigation_lines(path)
         print(f"::notice title={title}::{escape(chr(10).join(lines))}")
 
 
