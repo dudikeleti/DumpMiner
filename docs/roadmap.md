@@ -7,9 +7,9 @@ tested.
 |---|---|---|
 | P0 | Repository foundations, CI on Linux, Windows and macOS, labelled dump corpus generator | Done |
 | P1 | Analysis engine, command-line tool, first rules, AI integration interface | In progress |
-| P2 | MCP server, retained-size (dominator) analysis, dump comparison; result format frozen | Planned |
+| P2 | MCP server, retained-size (dominator) analysis, dump comparison; versioning rules for the result format (1.0 comes with the first public release) | Planned |
 | P3 | Investigation agent | Planned |
-| P4 | Desktop app (built alongside P3 once the result format is frozen) | Planned |
+| P4 | Desktop app (built alongside P3 on the result format) | Planned |
 | P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions | Planned |
 
 The reasons behind these choices are recorded in the
