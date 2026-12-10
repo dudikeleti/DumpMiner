@@ -1,0 +1,1061 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/investigation.schema.json",
+  "title": "DumpMiner investigation",
+  "description": "An investigation of a dump by a language model that calls DumpMiner's tools, with every statement it made checked against what the tools returned. Published as a JSON Schema (schemas/{version}/investigation.schema.json); see docs/investigate.md.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the investigation.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "status": {
+      "description": "Whether the model reached a conclusion.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "The model concluded, and every statement was checked."
+        },
+        {
+          "const": "failed",
+          "description": "There is no conclusion: the dump could not be opened, or the model could not be reached, failed, or gave no usable answer. The steps taken so far are kept."
+        },
+        {
+          "const": "not-sent",
+          "description": "A dry run: the opening calls ran and the first request was prepared, but nothing was sent."
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "model": {
+      "description": "The model that investigated, or would in a dry run.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "The API used to reach the model.",
+          "oneOf": [
+            {
+              "const": "ollama",
+              "description": "Ollama's own API, usually a model on this machine."
+            },
+            {
+              "const": "openai",
+              "description": "The OpenAI chat API, or any service compatible with it, such as OpenRouter or a local server."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "name": {
+          "description": "The model's name, as the provider knows it.",
+          "type": "string"
+        },
+        "endpoint": {
+          "description": "The endpoint, without credentials or query.",
+          "type": "string"
+        },
+        "isLocal": {
+          "description": "True when the endpoint is on this machine, so nothing left it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "endpoint",
+        "isLocal"
+      ]
+    },
+    "request": {
+      "description": "What the model was asked, and the limits it worked within.",
+      "type": "object",
+      "properties": {
+        "question": {
+          "description": "The user's question; null to find out what is wrong with the process.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxToolCalls": {
+          "description": "Most tool calls the model may ask for after the opening calls; 0 asks for a conclusion from the opening alone.",
+          "type": "integer"
+        },
+        "includePaths": {
+          "description": "Whether tool results kept file paths, which can contain user and machine names.",
+          "type": "boolean"
+        },
+        "includeExceptionMessages": {
+          "description": "Whether tool results kept exception messages, which are text from the process's memory.",
+          "type": "boolean"
+        },
+        "includeObjectContents": {
+          "description": "Whether tool results kept the text of strings and the elements of arrays of numbers, characters and Booleans, which can hold passwords, keys and personal data.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "question",
+        "maxToolCalls",
+        "includePaths",
+        "includeExceptionMessages",
+        "includeObjectContents"
+      ]
+    },
+    "dump": {
+      "description": "The dump's file name, without its directory.",
+      "type": "string"
+    },
+    "rulesVerdict": {
+      "description": "The verdict of the analysis the investigation started with, built by the rules' templates, never by a model; null when the analysis failed.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "kind": {
+          "description": "How firm the conclusion is.",
+          "oneOf": [
+            {
+              "const": "diagnosed",
+              "description": "A cause was found with high confidence."
+            },
+            {
+              "const": "inconclusive",
+              "description": "Findings exist, but none is a cause with high confidence, and the verdict names the best candidate; or there is no finding, but some rules did not decide, because they were inconclusive, failed or were cancelled, and the verdict says why."
+            },
+            {
+              "const": "no-findings",
+              "description": "No rule found its problem, and every rule that ran decided: none was inconclusive, failed or was cancelled. This does not mean the process was healthy, only that the problems the rules look for were ruled out, cannot occur or were not checked by the caller's choice; the text says which."
+            },
+            {
+              "const": "not-analyzed",
+              "description": "The dump could not be analysed; the text says why."
+            }
+          ]
+        },
+        "text": {
+          "description": "The conclusion as one or two sentences.",
+          "type": "string"
+        },
+        "findingIds": {
+          "description": "The findings the verdict is built from, most important first.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "findingIds"
+      ]
+    },
+    "steps": {
+      "description": "Every tool call, in order: first the fixed opening calls, then those the model asked for.",
+      "type": "array",
+      "items": {
+        "description": "One tool call of an investigation.",
+        "type": "object",
+        "properties": {
+          "observationId": {
+            "description": "The ID the model cites the result by: O1, O2, and so on.",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Who chose the call: DumpMiner's fixed opening, or the model.",
+            "oneOf": [
+              {
+                "const": "opening",
+                "description": "One of the calls every investigation starts with."
+              },
+              {
+                "const": "model",
+                "description": "A call the model asked for."
+              }
+            ]
+          },
+          "tool": {
+            "description": "The tool, as the MCP server names it, such as list_threads.",
+            "type": "string"
+          },
+          "arguments": true,
+          "reason": {
+            "description": "Why the model asked for the call, in its words; null for an opening call.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "The error code of a call that failed, such as unknown-object; null when it succeeded.",
+            "oneOf": [
+              {
+                "const": "invalid-arguments",
+                "description": "The command line is not valid: an unknown option, a missing argument or a malformed value."
+              },
+              {
+                "const": "dump-not-found",
+                "description": "The dump file does not exist."
+              },
+              {
+                "const": "dump-unreadable",
+                "description": "The dump file could not be read: it is not a dump, or it is damaged or inaccessible."
+              },
+              {
+                "const": "dac-not-found",
+                "description": "The DAC file given on the command line does not exist."
+              },
+              {
+                "const": "unknown-rule",
+                "description": "A rule ID given on the command line is not a rule of this version."
+              },
+              {
+                "const": "output-not-writable",
+                "description": "An output file or folder could not be written, an output file is an input of the command, or the folder to extract modules into is not empty."
+              },
+              {
+                "const": "cancelled",
+                "description": "The command was cancelled before it had a result."
+              },
+              {
+                "const": "internal-error",
+                "description": "DumpMiner failed unexpectedly. This is a bug; the message says where."
+              },
+              {
+                "const": "report-unreadable",
+                "description": "The file given as a report is not an analysis report of this version."
+              },
+              {
+                "const": "ai-not-configured",
+                "description": "The model to use is not set, or its API key is missing."
+              },
+              {
+                "const": "ai-unavailable",
+                "description": "The model's endpoint could not be reached, or the model did not answer in time."
+              },
+              {
+                "const": "ai-model-not-found",
+                "description": "The endpoint does not have the requested model."
+              },
+              {
+                "const": "ai-request-failed",
+                "description": "The endpoint refused or failed the request, for example because the API key was rejected."
+              },
+              {
+                "const": "ai-answer-unusable",
+                "description": "The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for."
+              },
+              {
+                "const": "corpus-not-found",
+                "description": "The corpus folder does not exist."
+              },
+              {
+                "const": "corpus-invalid",
+                "description": "The corpus folder has no cases, or a labels file in it cannot be read."
+              },
+              {
+                "const": "unknown-handle",
+                "description": "The dump handle was not issued by this server, or its dump was closed; open the dump again."
+              },
+              {
+                "const": "unknown-item",
+                "description": "The finding, evidence or other item named in the request is not in the result it refers to."
+              },
+              {
+                "const": "engine-crashed",
+                "description": "The analysis engine process for the dump stopped while it worked on the request, for example because the runtime's DAC crashed on this dump. Other requests on the same dump may still succeed."
+              },
+              {
+                "const": "resource-limit",
+                "description": "The dump is beyond what this version can measure, such as more references than an index can number, or the temporary folder has no room for the reference graph."
+              },
+              {
+                "const": "time-limit",
+                "description": "The command or request ran out of the time it was allowed before it had a result, for example while the dump was opened. A larger limit may help; a dump that runs past a generous limit may be damaged."
+              },
+              {
+                "const": "unknown-object",
+                "description": "No object of the dump's managed heap starts at the address given: it is inside an object, in free space, or outside the heap."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "characters": {
+            "description": "Characters of the result shown to the model.",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "Whether the result was cut to fit the model's context.",
+            "type": "boolean"
+          },
+          "durationMs": {
+            "description": "How long the tool took, in milliseconds. Not deterministic.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "observationId",
+          "origin",
+          "tool",
+          "arguments",
+          "reason",
+          "error",
+          "characters",
+          "truncated",
+          "durationMs"
+        ]
+      }
+    },
+    "hypotheses": {
+      "description": "The hypotheses the model held when it stopped: at most five, each supported, refuted or still open.",
+      "type": "array",
+      "items": {
+        "description": "A possible explanation the model kept track of while it investigated.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "H1 to H5.",
+            "type": "string"
+          },
+          "problem": {
+            "description": "The problem, in the vocabulary of the rule catalog's problem, or other.",
+            "type": "string"
+          },
+          "claim": {
+            "description": "The hypothesis in the model's words.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Where the model left it.",
+            "oneOf": [
+              {
+                "const": "open",
+                "description": "Neither supported nor refuted yet."
+              },
+              {
+                "const": "supported",
+                "description": "The model says the evidence supports it."
+              },
+              {
+                "const": "refuted",
+                "description": "The model says the evidence refutes it."
+              }
+            ]
+          },
+          "citations": {
+            "description": "Observation, finding, evidence or rule IDs the model gave for its status.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "problem",
+          "claim",
+          "status",
+          "citations"
+        ]
+      }
+    },
+    "conclusion": {
+      "description": "What the model concluded, after the evidence check; null when it reached no usable conclusion.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "kind": {
+          "description": "How firm the conclusion is, after the evidence check.",
+          "oneOf": [
+            {
+              "const": "diagnosed",
+              "description": "The model names a problem and its subjects, and the evidence check accepts the summary and every subject."
+            },
+            {
+              "const": "inconclusive",
+              "description": "The model names a likely problem without enough evidence, or the evidence check did not accept its diagnosis."
+            },
+            {
+              "const": "no-problem-found",
+              "description": "The model found no problem. Like a clean verdict, this is not a clean bill of health."
+            }
+          ]
+        },
+        "problem": {
+          "description": "The problem, in the vocabulary of the rule catalog's problem, or other for one no rule names; null when the model names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subjects": {
+          "description": "The threads, types, methods, fields or modules the conclusion is about, named as findings name them.",
+          "type": "array",
+          "items": {
+            "description": "A machine-readable reference to something a finding is about.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "What kind of thing the subject is.",
+                "oneOf": [
+                  {
+                    "const": "thread",
+                    "description": "A managed thread."
+                  },
+                  {
+                    "const": "type",
+                    "description": "A type."
+                  },
+                  {
+                    "const": "method",
+                    "description": "A method."
+                  },
+                  {
+                    "const": "object",
+                    "description": "A heap object."
+                  },
+                  {
+                    "const": "field",
+                    "description": "A field, usually a static field that keeps objects alive."
+                  },
+                  {
+                    "const": "module",
+                    "description": "A loaded module."
+                  },
+                  {
+                    "const": "trace",
+                    "description": "A distributed trace that the work belongs to, which a tracing system such as OpenTelemetry can look up by its ID."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "id": {
+                "description": "The subject's identity: managed thread ID for a thread, full type name for a type, Namespace.Type.Method for a method, address for an object, Namespace.Type.Field for a field, file name for a module, W3C trace ID (32 lowercase hex digits) for a trace. An async method or iterator is named as written, such as Shop.Notifier.OnShipped, not by the Shop.Notifier+<OnShipped>d__0.MoveNext that stacks show.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          }
+        },
+        "summary": {
+          "description": "The conclusion in the model's words, with the IDs it rests on, checked like every statement.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "description": "What kind of statement the model says it is.",
+              "oneOf": [
+                {
+                  "const": "fact",
+                  "description": "Something the cited items show."
+                },
+                {
+                  "const": "inference",
+                  "description": "A conclusion the model draws from the cited items."
+                },
+                {
+                  "const": "suggestion",
+                  "description": "What to check or change next. General advice, so the code names in it are not checked."
+                }
+              ]
+            },
+            "text": {
+              "description": "The statement as the model wrote it.",
+              "type": "string"
+            },
+            "citations": {
+              "description": "IDs of the findings, evidence or rules the model cites for it.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "status": {
+              "description": "Whether the statement passed the evidence check.",
+              "oneOf": [
+                {
+                  "const": "accepted",
+                  "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name, appears in what it cites."
+                },
+                {
+                  "const": "rejected",
+                  "description": "The check failed; show the statement as rejected, never as a fact."
+                }
+              ]
+            },
+            "rejection": {
+              "description": "Why the statement was rejected; null when it was accepted.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "code": {
+                  "description": "What failed, for programs to act on.",
+                  "oneOf": [
+                    {
+                      "const": "no-citation",
+                      "description": "The statement cites nothing."
+                    },
+                    {
+                      "const": "unknown-citation",
+                      "description": "The statement cites or names an ID that was not sent to the model."
+                    },
+                    {
+                      "const": "ungrounded-address",
+                      "description": "The statement names an address that is not in the items it cites."
+                    },
+                    {
+                      "const": "ungrounded-thread",
+                      "description": "The statement names a thread that is not in the items it cites."
+                    },
+                    {
+                      "const": "ungrounded-name",
+                      "description": "The statement names a type, method or module that is not in the items it cites."
+                    },
+                    {
+                      "const": "ungrounded-link",
+                      "description": "The statement contains a web or file link that is not in the items it cites."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
+                "message": {
+                  "description": "What failed, as a sentence.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "citations",
+            "status",
+            "rejection"
+          ]
+        },
+        "downgrade": {
+          "description": "Why the evidence check lowered the model's own kind to Inconclusive; null when it kept it.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "code": {
+              "description": "What failed, for programs to act on.",
+              "oneOf": [
+                {
+                  "const": "no-problem",
+                  "description": "The diagnosis names no problem."
+                },
+                {
+                  "const": "no-subject",
+                  "description": "The diagnosis names no subject."
+                },
+                {
+                  "const": "summary-rejected",
+                  "description": "The summary was rejected by the evidence check."
+                },
+                {
+                  "const": "ungrounded-subject",
+                  "description": "A subject is not in what the summary cites."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "message": {
+              "description": "What failed, as a sentence.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        },
+        "disagreesWithRules": {
+          "description": "True when the conclusion names another problem than the cause the rules diagnosed with high confidence. The rules' verdict stands; read the conclusion as a disagreement to check.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "problem",
+        "subjects",
+        "summary",
+        "downgrade",
+        "disagreesWithRules"
+      ]
+    },
+    "alternatives": {
+      "description": "Other problems the model weighed, with whether the evidence rules them out.",
+      "type": "array",
+      "items": {
+        "description": "Another problem the model weighed.",
+        "type": "object",
+        "properties": {
+          "problem": {
+            "description": "The problem, in the vocabulary of the rule catalog's problem, or other.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Whether the model says the evidence rules it out.",
+            "oneOf": [
+              {
+                "const": "ruled-out",
+                "description": "The model says the evidence rules it out."
+              },
+              {
+                "const": "possible",
+                "description": "The model says it remains possible."
+              }
+            ]
+          },
+          "reason": {
+            "description": "Why, with the IDs it rests on, checked like every statement.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "What kind of statement the model says it is.",
+                "oneOf": [
+                  {
+                    "const": "fact",
+                    "description": "Something the cited items show."
+                  },
+                  {
+                    "const": "inference",
+                    "description": "A conclusion the model draws from the cited items."
+                  },
+                  {
+                    "const": "suggestion",
+                    "description": "What to check or change next. General advice, so the code names in it are not checked."
+                  }
+                ]
+              },
+              "text": {
+                "description": "The statement as the model wrote it.",
+                "type": "string"
+              },
+              "citations": {
+                "description": "IDs of the findings, evidence or rules the model cites for it.",
+                "$ref": "#/properties/conclusion/properties/summary/properties/citations"
+              },
+              "status": {
+                "description": "Whether the statement passed the evidence check.",
+                "oneOf": [
+                  {
+                    "const": "accepted",
+                    "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name, appears in what it cites."
+                  },
+                  {
+                    "const": "rejected",
+                    "description": "The check failed; show the statement as rejected, never as a fact."
+                  }
+                ]
+              },
+              "rejection": {
+                "description": "Why the statement was rejected; null when it was accepted.",
+                "$ref": "#/properties/conclusion/properties/summary/properties/rejection"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "citations",
+              "status",
+              "rejection"
+            ]
+          }
+        },
+        "required": [
+          "problem",
+          "status",
+          "reason"
+        ]
+      }
+    },
+    "statements": {
+      "description": "The model's other statements, each accepted or rejected by the evidence check.",
+      "type": "array",
+      "items": {
+        "description": "One statement of a model, and whether the evidence supports it.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "What kind of statement the model says it is.",
+            "oneOf": [
+              {
+                "const": "fact",
+                "description": "Something the cited items show."
+              },
+              {
+                "const": "inference",
+                "description": "A conclusion the model draws from the cited items."
+              },
+              {
+                "const": "suggestion",
+                "description": "What to check or change next. General advice, so the code names in it are not checked."
+              }
+            ]
+          },
+          "text": {
+            "description": "The statement as the model wrote it.",
+            "type": "string"
+          },
+          "citations": {
+            "description": "IDs of the findings, evidence or rules the model cites for it.",
+            "$ref": "#/properties/conclusion/properties/summary/properties/citations"
+          },
+          "status": {
+            "description": "Whether the statement passed the evidence check.",
+            "oneOf": [
+              {
+                "const": "accepted",
+                "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name, appears in what it cites."
+              },
+              {
+                "const": "rejected",
+                "description": "The check failed; show the statement as rejected, never as a fact."
+              }
+            ]
+          },
+          "rejection": {
+            "description": "Why the statement was rejected; null when it was accepted.",
+            "$ref": "#/properties/conclusion/properties/summary/properties/rejection"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "citations",
+          "status",
+          "rejection"
+        ]
+      }
+    },
+    "nextCapture": {
+      "description": "What to capture next time to decide what this dump cannot: recipes the model chose from DumpMiner's catalog, with commands DumpMiner wrote, never the model.",
+      "type": "array",
+      "items": {
+        "description": "A way to capture what a dump lacks, from DumpMiner's catalog.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The recipe's ID in the catalog, such as full-dump.",
+            "type": "string"
+          },
+          "title": {
+            "description": "What it captures.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the model chose it, in its words.",
+            "type": "string"
+          },
+          "commands": {
+            "description": "Commands to run, written by DumpMiner; <pid> stands for the process ID.",
+            "type": "array",
+            "items": {
+              "description": "A command of a capture recipe.",
+              "type": "object",
+              "properties": {
+                "platform": {
+                  "description": "Where it runs: any, windows, linux or macos.",
+                  "type": "string"
+                },
+                "command": {
+                  "description": "The command line.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "platform",
+                "command"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "reason",
+          "commands"
+        ]
+      }
+    },
+    "sent": {
+      "description": "Exactly what was sent to the model, so a person can audit what left DumpMiner.",
+      "type": "object",
+      "properties": {
+        "messages": {
+          "description": "The messages, in order, including the model's own earlier answers, which are sent back with each request.",
+          "type": "array",
+          "items": {
+            "description": "One message of an investigation's conversation with the model.",
+            "type": "object",
+            "properties": {
+              "role": {
+                "description": "Who the message is from, in the model's terms.",
+                "oneOf": [
+                  {
+                    "const": "system",
+                    "description": "DumpMiner's instructions."
+                  },
+                  {
+                    "const": "user",
+                    "description": "DumpMiner's requests and the tools' results."
+                  },
+                  {
+                    "const": "assistant",
+                    "description": "The model's answers."
+                  }
+                ]
+              },
+              "text": {
+                "description": "The message text.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "role",
+              "text"
+            ]
+          }
+        },
+        "characters": {
+          "description": "Characters in the messages.",
+          "type": "integer"
+        },
+        "requests": {
+          "description": "Requests made to the model.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "messages",
+        "characters",
+        "requests"
+      ]
+    },
+    "error": {
+      "description": "Why the investigation stopped without a conclusion; null unless the status is failed.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "code": {
+          "description": "What went wrong, for programs to act on.",
+          "oneOf": [
+            {
+              "const": "invalid-arguments",
+              "description": "The command line is not valid: an unknown option, a missing argument or a malformed value."
+            },
+            {
+              "const": "dump-not-found",
+              "description": "The dump file does not exist."
+            },
+            {
+              "const": "dump-unreadable",
+              "description": "The dump file could not be read: it is not a dump, or it is damaged or inaccessible."
+            },
+            {
+              "const": "dac-not-found",
+              "description": "The DAC file given on the command line does not exist."
+            },
+            {
+              "const": "unknown-rule",
+              "description": "A rule ID given on the command line is not a rule of this version."
+            },
+            {
+              "const": "output-not-writable",
+              "description": "An output file or folder could not be written, an output file is an input of the command, or the folder to extract modules into is not empty."
+            },
+            {
+              "const": "cancelled",
+              "description": "The command was cancelled before it had a result."
+            },
+            {
+              "const": "internal-error",
+              "description": "DumpMiner failed unexpectedly. This is a bug; the message says where."
+            },
+            {
+              "const": "report-unreadable",
+              "description": "The file given as a report is not an analysis report of this version."
+            },
+            {
+              "const": "ai-not-configured",
+              "description": "The model to use is not set, or its API key is missing."
+            },
+            {
+              "const": "ai-unavailable",
+              "description": "The model's endpoint could not be reached, or the model did not answer in time."
+            },
+            {
+              "const": "ai-model-not-found",
+              "description": "The endpoint does not have the requested model."
+            },
+            {
+              "const": "ai-request-failed",
+              "description": "The endpoint refused or failed the request, for example because the API key was rejected."
+            },
+            {
+              "const": "ai-answer-unusable",
+              "description": "The model's answer could not be used: it was cut off, has no statements, or is not the JSON that was asked for."
+            },
+            {
+              "const": "corpus-not-found",
+              "description": "The corpus folder does not exist."
+            },
+            {
+              "const": "corpus-invalid",
+              "description": "The corpus folder has no cases, or a labels file in it cannot be read."
+            },
+            {
+              "const": "unknown-handle",
+              "description": "The dump handle was not issued by this server, or its dump was closed; open the dump again."
+            },
+            {
+              "const": "unknown-item",
+              "description": "The finding, evidence or other item named in the request is not in the result it refers to."
+            },
+            {
+              "const": "engine-crashed",
+              "description": "The analysis engine process for the dump stopped while it worked on the request, for example because the runtime's DAC crashed on this dump. Other requests on the same dump may still succeed."
+            },
+            {
+              "const": "resource-limit",
+              "description": "The dump is beyond what this version can measure, such as more references than an index can number, or the temporary folder has no room for the reference graph."
+            },
+            {
+              "const": "time-limit",
+              "description": "The command or request ran out of the time it was allowed before it had a result, for example while the dump was opened. A larger limit may help; a dump that runs past a generous limit may be damaged."
+            },
+            {
+              "const": "unknown-object",
+              "description": "No object of the dump's managed heap starts at the address given: it is inside an object, in free space, or outside the heap."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "message": {
+          "description": "What went wrong, as a sentence.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "What to do about it; null when there is no advice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "hint"
+      ]
+    },
+    "usage": {
+      "description": "Tokens the model reported over all its answers; null when it reported none or was not asked.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "inputTokens": {
+          "description": "Tokens read; null when not reported.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outputTokens": {
+          "description": "Tokens written; null when not reported.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "inputTokens",
+        "outputTokens"
+      ]
+    },
+    "timing": {
+      "description": "How long it took. Not deterministic: ignore it when comparing investigations.",
+      "type": "object",
+      "properties": {
+        "toolsMs": {
+          "description": "Time in tool calls.",
+          "type": "number"
+        },
+        "modelMs": {
+          "description": "Time waiting for the model.",
+          "type": "number"
+        },
+        "totalMs": {
+          "description": "Time for the whole investigation.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "toolsMs",
+        "modelMs",
+        "totalMs"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "status",
+    "model",
+    "request",
+    "dump",
+    "rulesVerdict",
+    "steps",
+    "hypotheses",
+    "conclusion",
+    "alternatives",
+    "statements",
+    "nextCapture",
+    "sent",
+    "error",
+    "usage",
+    "timing"
+  ]
+}

@@ -1,0 +1,82 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using DumpMiner.Engine;
+using DumpMiner.Mcp;
+
+namespace DumpMiner.Tests.Mcp;
+
+/// <summary>The MCP tools as an investigating model calls them, in this process, on corpus dumps.</summary>
+public sealed class InvestigationToolHostTests
+{
+    [Fact]
+    public async Task A_missing_dump_is_an_error_that_says_so()
+    {
+        EngineException failure = await Assert.ThrowsAsync<EngineException>(() => InvestigationToolHost.OpenAsync(
+            Path.Combine(Path.GetTempPath(), "no-such-dump.dmp"), Settings(), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(ErrorCode.DumpNotFound, failure.Error.Code);
+    }
+
+    [Fact]
+    public async Task An_unknown_hidden_rule_is_refused()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => InvestigationToolHost.OpenAsync(
+            Path.Combine(Path.GetTempPath(), "no-such-dump.dmp"), Settings(), ["DM9999"], TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task The_model_gets_the_tools_that_read_the_dump_without_the_handle()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
+        Assert.All(host.Tools, t => Assert.DoesNotContain("handle", t.Arguments.GetRawText(), StringComparison.Ordinal));
+        Assert.Equal("dump.dmp", host.DumpName);
+
+        ToolObservation refused = await host.CallAsync("list_rules", [], TestContext.Current.CancellationToken);
+        Assert.Equal(ErrorCode.InvalidArguments, refused.Error?.Code);
+    }
+
+    [Fact]
+    public async Task Calls_get_shorter_pages_and_only_suggest_calls_the_model_can_make()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        ToolObservation analysis = await host.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+        ToolObservation threads = await host.CallAsync("list_threads", [], TestContext.Current.CancellationToken);
+        ToolObservation memory = await host.CallAsync("get_memory", [], TestContext.Current.CancellationToken);
+
+        Assert.Contains(analysis.Document!["findings"]!.AsArray(), f => f!["problem"]!.GetValue<string>() == "deadlock");
+        Assert.NotNull(analysis.Document["rules"]);
+        Assert.InRange(threads.Document!["groups"]!.AsArray().Count, 1, 10);
+        Assert.All(threads.Document["groups"]!.AsArray(), g => Assert.InRange(g!["frames"]!.AsArray().Count, 0, 12));
+        string[] suggested = [.. new[] { analysis, threads, memory }.SelectMany(o => o.Document!["next"]?.AsArray() ?? []).Select(n => n!["tool"]!.GetValue<string>())];
+        Assert.DoesNotContain("analyze_dump", suggested);
+        Assert.DoesNotContain("list_rules", suggested);
+    }
+
+    [Fact]
+    public async Task A_hidden_rule_does_not_run_and_no_rule_outcome_is_shown()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0", ["DM0003"]);
+
+        ToolObservation analysis = await host.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+
+        JsonObject document = analysis.Document!.AsObject();
+        Assert.False(document.ContainsKey("rules"));
+        Assert.DoesNotContain(document["findings"]!.AsArray(), f => f!["ruleId"]!.GetValue<string>() == "DM0003");
+        Assert.DoesNotContain("DM0003", document.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };
+
+    private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null)
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id)
+            ?? throw CorpusToolTests.SkipNoCorpus();
+        return InvestigationToolHost.OpenAsync(dump, Settings(), hiddenRules, TestContext.Current.CancellationToken);
+    }
+}

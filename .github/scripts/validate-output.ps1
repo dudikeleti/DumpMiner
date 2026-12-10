@@ -22,6 +22,7 @@ $schemas = @{
     evaluation = 'evaluation-report'
     explanation = 'explanation'
     info = 'dump-info'
+    investigation = 'investigation'
     memory = 'memory-report'
     modules = 'module-report'
     object = 'object-report'
