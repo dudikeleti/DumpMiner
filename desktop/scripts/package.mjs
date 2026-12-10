@@ -6,7 +6,7 @@
 //
 // The version defaults to the one the .NET build uses (Directory.Build.props). Set TAURI_SIGNING_PRIVATE_KEY to sign
 // updates. The installers are written to src-tauri/target/release/bundle/.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -58,6 +58,10 @@ run('dotnet', [
     `-p:Version=${version}`,
     '-p:SatelliteResourceLanguages=en',
 ]);
+
+// The installers carry the notices of everything they ship, so the page is built here, before the app.
+execSync('npm run build', { cwd: desktop, stdio: 'inherit' });
+run(process.execPath, [join(desktop, 'scripts', 'notices.mjs'), host, join(desktop, 'src-tauri', 'notices', 'THIRD-PARTY-NOTICES.txt')]);
 
 rmSync(bundles, { recursive: true, force: true });
 const versionConfig = join(mkdtempSync(join(tmpdir(), 'dumpminer-package-')), 'version.json');

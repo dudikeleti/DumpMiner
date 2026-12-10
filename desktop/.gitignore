@@ -6,3 +6,4 @@ playwright-report/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/host/
+src-tauri/notices/

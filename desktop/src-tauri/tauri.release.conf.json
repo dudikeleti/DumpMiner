@@ -7,7 +7,10 @@
     "license": "Apache-2.0",
     "longDescription": "Open a .NET memory or crash dump and see what went wrong: deadlocks, blocked threads, leaks and crashes, each claim with the evidence from the dump behind it.",
     "resources": {
-      "host/": "host/"
+      "host/": "host/",
+      "notices/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "../../LICENSE": "LICENSE.txt",
+      "../../NOTICE": "NOTICE.txt"
     },
     "windows": {
       "nsis": {

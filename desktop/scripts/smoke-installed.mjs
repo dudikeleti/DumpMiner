@@ -6,6 +6,7 @@
 //    the app's resources opened the dump.
 // 3. Once the app is killed, its host and engines end too.
 // 4. The file association is registered, and uninstalling removes the app and the association.
+// 5. The app carries its license and the notices of the components it ships.
 //
 //   node scripts/smoke-installed.mjs <installer: .exe, .dmg or .deb> <dump>
 //
@@ -177,6 +178,13 @@ step(`Install ${installer}`);
 system.install();
 if (!existsSync(system.host)) {
     throw new Error(`The installed app has no host at ${system.host}.`);
+}
+
+// The licenses travel with the app, next to its host.
+for (const file of ['LICENSE.txt', 'NOTICE.txt', 'THIRD-PARTY-NOTICES.txt']) {
+    if (!existsSync(join(dirname(dirname(system.host)), file))) {
+        throw new Error(`The installed app has no ${file}.`);
+    }
 }
 
 step('Analyse the dump with the installed dumpminer');

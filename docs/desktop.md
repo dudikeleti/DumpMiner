@@ -174,7 +174,12 @@ on ([`scripts/package.mjs`](../desktop/scripts/package.mjs)): it publishes a
 self-contained `dumpminer` into `src-tauri/host/`, builds the app with
 [`tauri.release.conf.json`](../desktop/src-tauri/tauri.release.conf.json),
 which ships that folder as the app's `host` resource, and fails when an
-installer is larger than its budget.
+installer is larger than its budget. Next to the host, the app ships DumpMiner's
+`LICENSE.txt` and `NOTICE.txt`, and `THIRD-PARTY-NOTICES.txt`, which
+[`scripts/notices.mjs`](../desktop/scripts/notices.mjs) writes from what that
+build ships: the host's NuGet packages and .NET runtime, the Rust crates linked
+into the shell, and the npm packages and fonts bundled into the page, each with
+its license text.
 
 | System | Installer | Budget | Signing |
 |---|---|---|---|
@@ -197,7 +202,8 @@ installs each one as a person would and checks the installed app
 `dumpminer` analyses a corpus dump from the app's folder; the app, given that
 dump as "Open with" gives it (on macOS through Launch Services), starts its host
 and an engine for it; once the app is killed, its host and engines end; the file
-association is in place; and uninstalling removes the app and the association.
+association is in place; the license files are there; and uninstalling removes
+the app and the association.
 The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
 the same dump.
 
