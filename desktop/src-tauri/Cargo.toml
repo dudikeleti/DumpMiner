@@ -1,0 +1,38 @@
+[package]
+name = "dumpminer-desktop"
+version = "0.0.0"
+description = "The DumpMiner desktop app's shell: a window for the page, and a relay to the DumpMiner host."
+authors = ["Dudi Keleti and DumpMiner contributors"]
+license = "Apache-2.0"
+repository = "https://github.com/dudikeleti/DumpMiner"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[lib]
+name = "dumpminer_desktop"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2.9.0"
+
+[features]
+# For CI only: the app exits once its page has reached the host, or fails after a time limit (src/smoke.rs).
+smoke-test = []
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

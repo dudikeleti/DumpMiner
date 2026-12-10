@@ -27,3 +27,23 @@ updates:
     groups:
       schema-validation:
         patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+    groups:
+      desktop-page:
+        patterns: ["*"]
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1.
+      - dependency-name: "typescript"
+        versions: [">=6.1"]
+
+  - package-ecosystem: cargo
+    directory: /desktop/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      desktop-shell:
+        patterns: ["*"]

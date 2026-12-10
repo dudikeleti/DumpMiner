@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-launch-test-rendered"
+description = "Enables the launch_test_rendered command without any pre-configured scope."
+commands.allow = ["launch_test_rendered"]
+
+[[permission]]
+identifier = "deny-launch-test-rendered"
+description = "Denies the launch_test_rendered command without any pre-configured scope."
+commands.deny = ["launch_test_rendered"]

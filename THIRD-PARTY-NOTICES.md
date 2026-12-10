@@ -34,6 +34,22 @@ Microsoft.Extensions.AI, OpenAI and OllamaSharp are used by `dumpminer explain`
 to talk to a language model; System.Numerics.Tensors is a dependency of
 Microsoft.Extensions.AI.
 
+### The desktop app
+
+The desktop app ([docs/desktop.md](docs/desktop.md)) adds the components below,
+which its page and its shell are built from. The app is not released yet; its
+first release will list every package it ships, from `desktop/package-lock.json`
+and `desktop/src-tauri/Cargo.lock`, with the license texts they require.
+
+| Component | Version | License | Copyright | Source |
+|---|---|---|---|---|
+| React, React DOM | 19.3.1 | MIT | Meta Platforms, Inc. and affiliates | https://github.com/facebook/react |
+| React Aria Components | 1.23.0 | Apache-2.0 | Adobe | https://github.com/adobe/react-spectrum |
+| IBM Plex Sans, IBM Plex Mono (fonts, packaged by Fontsource) | 5.3.1, 5.3.2 | OFL-1.1 | IBM Corp. | https://github.com/IBM/plex |
+| Tauri, @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/tauri |
+| tauri-plugin-dialog, @tauri-apps/plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/plugins-workspace |
+| serde | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar and David Tolnay | https://github.com/serde-rs/serde |
+
 ModelContextProtocol.Core implements the Model Context Protocol for `dumpminer mcp`.
 It is licensed under the Apache License 2.0, the same license as DumpMiner; its
 text is in [LICENSE](LICENSE). The package has no NOTICE file.
