@@ -297,6 +297,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the type report, written by `dumpminer types --json`
   ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json), described in
   [the command-line tool](cli.md#types-dump));
+- the object list, written by `dumpminer objects --json`
+  ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json), described in
+  [the command-line tool](cli.md#objects-dump---type-name));
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
@@ -357,7 +360,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, the object report of `dumpminer object`, the root path
+  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the root path
   report of `dumpminer roots`, and the results of the MCP server's tools,
   `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them

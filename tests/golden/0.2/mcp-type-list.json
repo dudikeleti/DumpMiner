@@ -42,6 +42,14 @@
         "minBytes": 0
       },
       "reason": "More types follow."
+    },
+    {
+      "tool": "list_objects",
+      "arguments": {
+        "handle": "abcd-1",
+        "type": "System.Byte[]"
+      },
+      "reason": "List the objects of the type with the most bytes on this page."
     }
   ]
 }

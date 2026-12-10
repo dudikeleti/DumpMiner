@@ -91,6 +91,13 @@ public sealed class ToolErrorTests : IAsyncLifetime
         Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_types", new { handle = "zzzz-1", minBytes = -1 }));
 
     [Theory]
+    [InlineData("", 20)]
+    [InlineData("System.String", 0)]
+    [InlineData("System.String", 201)]
+    public async Task An_empty_type_or_an_out_of_range_object_list_page_is_rejected(string type, int maxItems) =>
+        Assert.Equal("invalid-arguments", await _server.CallFailingAsync("list_objects", new { handle = "zzzz-1", type, maxItems }));
+
+    [Theory]
     [InlineData("1000")]
     [InlineData("0x")]
     [InlineData("0x12345678901234567")]
