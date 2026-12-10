@@ -1,6 +1,7 @@
 # 0012. The analysis report is a versioned JSON contract
 
-- Status: Accepted
+- Status: Accepted; its versioning rules are superseded by
+  [0015](0015-contract-1-0.md)
 - Date: 2026-12-05
 
 ## Context

@@ -9,10 +9,14 @@ their documentation, and a test fails if the two drift apart.
 
 ## Versioning
 
-`schemaVersion` is `MAJOR.MINOR`. Until 1.0, which comes with the P2 contract
-freeze, a minor version may make breaking changes; each one is listed at the end
-of this page. From 1.0 on, a minor version only adds properties and enum values,
-and a breaking change needs a new major version.
+`schemaVersion` is `MAJOR.MINOR`. Until 1.0, which comes with DumpMiner's first
+public release, a minor version may make breaking changes; each one is listed at
+the end of this page. From 1.0 on, a minor version only adds properties and enum values,
+and a breaking change needs a new major version. A property that a minor version
+adds can be `null`, so a reader of that version reads an older document, which
+lacks the property, as if it were `null`. Sentences, titles, notes and message
+templates are not part of the contract and may change in any version; programs
+use the codes, kinds, IDs, subjects and evidence links.
 
 A consumer must:
 
@@ -40,8 +44,11 @@ an unknown value of an open enum becomes that enum's `Unknown` member, evidence
 of an unknown kind becomes `UnknownEvidence` with its kind and title, and
 unknown properties are skipped. `Unknown` and `UnknownEvidence` are never
 written, and a rule that returns them fails. `TolerantJson.For` gives the same
-options for another serializer context. Until 1.0 a minor version may still
-break the format, so `Tolerant` cannot read every 0.x document.
+options for another serializer context. It does not check `schemaVersion`; a
+caller refuses a document of another major version. Until 1.0 a minor version
+may still break the format, so `Tolerant` cannot read every 0.x document.
+[Decision 0015](adr/0015-contract-1-0.md) gives the reasons and the release
+steps.
 
 ## Conventions
 
@@ -253,9 +260,9 @@ The verdict is built from the findings by fixed templates, never by a model.
 
 | `kind` | When |
 |---|---|
-| `diagnosed` | A finding with role `cause` has high confidence. When some rules were `inconclusive`, or were cut off by a time limit or an engine crash, the text also says how many problems could not be ruled out, why, and, when it helps, how to capture a dump that can decide. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that could not be ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, or were cut off by a time limit or an engine crash, and the text says what the dump lacks or what stopped the analysis, and what can decide. |
-| `no-findings` | No rule found its problem, none was inconclusive, and none was cut off by a time limit or an engine crash. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many problems were not ruled out, why, and, when it helps, how to capture a dump that can decide. It names the rules that failed. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
+| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 ## Other JSON documents
@@ -321,7 +328,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   of `skipped` and `inconclusive`. A `not-applicable` rule no longer means that
   the dump has no heap; that is now `inconclusive` with `heap-not-in-dump`.
 - `verdict.kind` is `inconclusive`, with no findings, when some rules could not
-  decide; `status` is then `partial`.
+  decide; `status` is then `partial`. This includes a rule that `failed` or was
+  `cancelled`, which used to allow `no-findings`.
 - The rule catalog gives each rule's `heapAccess`.
 - Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
   `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from
