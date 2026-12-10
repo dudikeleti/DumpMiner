@@ -20,6 +20,7 @@ public sealed class ToolListTests
         ["list_modules"] = McpSchemas.ModuleList,
         ["list_threads"] = McpSchemas.ThreadList,
         ["list_types"] = McpSchemas.TypeList,
+        ["list_objects"] = McpSchemas.ObjectListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["find_roots"] = McpSchemas.RootPathView,
         ["get_memory"] = McpSchemas.MemoryView,

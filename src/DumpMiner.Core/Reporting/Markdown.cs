@@ -42,12 +42,25 @@ internal static class Markdown
         return builder.ToString();
     }
 
+    /// <summary>A number of bytes, exact below 1 KiB: "80 bytes", "1.0 MiB (1,048,600 bytes)".</summary>
+    public static string Size(long bytes) => bytes < 1024
+        ? string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} bytes")
+        : string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Bytes(bytes)} ({bytes:N0} bytes)");
+
+    /// <summary>Writes the lines that describe the live heap of a type report or an object list.</summary>
+    public static void WriteLiveHeap(LiveHeapTotals heap, TextWriter writer)
+    {
+        writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Live heap: {heap.LiveObjects:N0} objects of {heap.TypeCount:N0} types, {HeapFindings.Bytes(heap.LiveBytes)} ({heap.LiveBytes:N0} bytes)"));
+        if (heap.UnscannedThreadStacks > 0)
+        {
+            writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Not counted: objects that only the stacks of {heap.UnscannedThreadStacks:N0} threads referenced, because the dump lacks those stacks"));
+        }
+    }
+
     /// <summary>An object's size and the part of the heap it is in: "80 bytes, in generation 0".</summary>
     public static string SizeAndPlace(HeapObject heapObject)
     {
-        string size = heapObject.Size < 1024
-            ? string.Create(CultureInfo.InvariantCulture, $"{heapObject.Size:N0} bytes")
-            : string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Bytes(heapObject.Size)} ({heapObject.Size:N0} bytes)");
+        string size = Size(heapObject.Size);
         string place = heapObject.Generation switch
         {
             null => string.Empty,

@@ -40,6 +40,13 @@ public static class EngineProtocol
     public const string Types = "types";
 
     /// <summary>
+    /// Lists the live objects of one type of the open dump, largest first: <see cref="ObjectListOptions"/> in,
+    /// <see cref="ObjectListReport"/> out. The heap is walked once per type; later requests for the same type list the
+    /// same objects with their own <see cref="ObjectListOptions.Skip"/> and <see cref="ObjectListOptions.Top"/>.
+    /// </summary>
+    public const string Objects = "objects";
+
+    /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
     /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
@@ -107,7 +114,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -280,6 +287,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
 [JsonSerializable(typeof(TypeOptions))]
+[JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

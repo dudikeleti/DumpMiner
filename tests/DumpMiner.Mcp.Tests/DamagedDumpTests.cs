@@ -59,7 +59,14 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
 
                 await Call("list_modules", new { handle });
                 await Call("list_threads", new { handle });
-                await Call("list_types", new { handle });
+                CallToolResult typeList = await Call("list_types", new { handle });
+                await Call("list_objects", new
+                {
+                    handle,
+                    type = typeList.IsError != true && typeList.StructuredContent!.Value.GetProperty("types") is { ValueKind: JsonValueKind.Array } types && types.GetArrayLength() > 0
+                        ? types[0].GetProperty("type").GetString()
+                        : "(unknown type)",
+                });
                 await Call("get_memory", new { handle });
                 CallToolResult retained = await Call("get_retained", new { handle, minBytes = 0, maxItems = 200 });
                 if (retained.IsError != true && retained.StructuredContent!.Value.GetProperty("owners") is { ValueKind: JsonValueKind.Array } owners && owners.GetArrayLength() > 0)

@@ -224,6 +224,43 @@ public sealed record TypeList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>list_objects</c>: one page of the live objects of one type, largest first.</summary>
+public sealed record ObjectListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The type listed.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>The whole live heap; null when it was not measured.</summary>
+    public required LiveHeapTotals? Heap { get; init; }
+
+    /// <summary>Bytes of all the live objects of the type, as <c>list_types</c> gives them; null when the heap was not measured.</summary>
+    public required long? Bytes { get; init; }
+
+    /// <summary>Where this page is in the list of the type's live objects; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The objects on this page, each by the address that <c>get_object</c> and <c>find_roots</c> take.</summary>
+    public required IReadOnlyList<HeapObject> Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>
 /// Result of <c>get_object</c>: one object of the dump's heap, with its fields, one page of an array's elements, or a
 /// string's text.
