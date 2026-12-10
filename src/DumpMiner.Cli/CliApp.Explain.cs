@@ -21,23 +21,7 @@ internal sealed partial class CliApp
         var input = new Argument<FileInfo>("input") { Description = "A dump, or an analysis report written by dumpminer analyze --json." };
         var question = new Option<string?>("--question", "-q") { Description = "What to ask about the report. Default: explain the verdict and each finding." };
         var finding = new Option<string[]>("--finding") { Description = "Explain only this finding, such as F1; repeat the option for several." };
-        var provider = new Option<string?>("--provider")
-        {
-            Description = $"ollama (default; a model on this machine) or openai (the OpenAI API or any compatible service). Default from {ModelSettings.ProviderVariable}.",
-        };
-        provider.AcceptOnlyFromAmong("ollama", "openai");
-        var model = new Option<string?>("--model")
-        {
-            Description = $"Model name. Default from {ModelSettings.ModelVariable}, else {ModelSettings.DefaultOllamaModel} for Ollama; required for openai.",
-        };
-        var endpoint = new Option<string?>("--endpoint")
-        {
-            Description = $"Base URL of the API, such as https://openrouter.ai/api/v1. HTTPS unless on this machine. Default from {ModelSettings.EndpointVariable}, else OLLAMA_HOST or the provider's own.",
-        };
-        var apiKeyVariable = new Option<string?>("--api-key-env")
-        {
-            Description = $"Environment variable that holds the API key. Default: {ModelSettings.DefaultApiKeyVariable}. Keys are never taken on the command line.",
-        };
+        ModelOptions modelOptions = CreateModelOptions();
         var includeExceptionMessages = new Option<bool>("--include-exception-messages")
         {
             Description = "Also send exception messages. They are text from the process's memory and can contain personal data or secrets.",
@@ -61,10 +45,10 @@ internal sealed partial class CliApp
             input,
             question,
             finding,
-            provider,
-            model,
-            endpoint,
-            apiKeyVariable,
+            modelOptions.Provider,
+            modelOptions.Model,
+            modelOptions.Endpoint,
+            modelOptions.ApiKeyVariable,
             includeExceptionMessages,
             includePaths,
             dryRun,
@@ -87,7 +71,7 @@ internal sealed partial class CliApp
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
                 IncludePaths = parse.GetValue(includePaths),
             },
-            dryRun => ModelSettings.Resolve(parse.GetValue(provider), parse.GetValue(model), parse.GetValue(endpoint), parse.GetValue(apiKeyVariable), _environment, dryRun),
+            dryRun => modelOptions.Resolve(parse, _environment, dryRun),
             parse.GetValue(dryRun),
             parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
             parse.GetValue(output),
@@ -237,5 +221,35 @@ internal sealed partial class CliApp
         }
 
         return true;
+    }
+
+    private static ModelOptions CreateModelOptions()
+    {
+        var provider = new Option<string?>("--provider")
+        {
+            Description = $"ollama (default; a model on this machine) or openai (the OpenAI API or any compatible service). Default from {ModelSettings.ProviderVariable}.",
+        };
+        provider.AcceptOnlyFromAmong("ollama", "openai");
+        var model = new Option<string?>("--model")
+        {
+            Description = $"Model name. Default from {ModelSettings.ModelVariable}, else {ModelSettings.DefaultOllamaModel} for Ollama; required for openai.",
+        };
+        var endpoint = new Option<string?>("--endpoint")
+        {
+            Description = $"Base URL of the API, such as https://openrouter.ai/api/v1. HTTPS unless on this machine. Default from {ModelSettings.EndpointVariable}, else OLLAMA_HOST or the provider's own.",
+        };
+        var apiKeyVariable = new Option<string?>("--api-key-env")
+        {
+            Description = $"Environment variable that holds the API key. Default: {ModelSettings.DefaultApiKeyVariable}. Keys are never taken on the command line.",
+        };
+        return new ModelOptions(provider, model, endpoint, apiKeyVariable);
+    }
+
+    /// <summary>The options that choose a language model, shared by the commands that ask one.</summary>
+    private sealed record ModelOptions(Option<string?> Provider, Option<string?> Model, Option<string?> Endpoint, Option<string?> ApiKeyVariable)
+    {
+        /// <exception cref="ModelConfigurationException">The options or the environment do not describe a usable model.</exception>
+        public ModelSettings Resolve(ParseResult parse, Func<string, string?> environment, bool dryRun) =>
+            ModelSettings.Resolve(parse.GetValue(Provider), parse.GetValue(Model), parse.GetValue(Endpoint), parse.GetValue(ApiKeyVariable), environment, dryRun);
     }
 }

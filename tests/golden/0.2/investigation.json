@@ -1,0 +1,234 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "status": "complete",
+  "model": {
+    "provider": "ollama",
+    "name": "test-model",
+    "endpoint": "http://127.0.0.1:11434/",
+    "isLocal": true
+  },
+  "request": {
+    "question": null,
+    "maxToolCalls": 8,
+    "includePaths": false,
+    "includeExceptionMessages": false,
+    "includeObjectContents": false
+  },
+  "dump": "shop.dmp",
+  "rulesVerdict": {
+    "kind": "diagnosed",
+    "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+    "findingIds": [
+      "F1"
+    ]
+  },
+  "steps": [
+    {
+      "observationId": "O1",
+      "origin": "opening",
+      "tool": "analyze_dump",
+      "arguments": {},
+      "reason": null,
+      "error": null,
+      "characters": 3466,
+      "truncated": false,
+      "durationMs": 1.25
+    },
+    {
+      "observationId": "O2",
+      "origin": "opening",
+      "tool": "get_memory",
+      "arguments": {},
+      "reason": null,
+      "error": null,
+      "characters": 1841,
+      "truncated": false,
+      "durationMs": 1.25
+    },
+    {
+      "observationId": "O3",
+      "origin": "opening",
+      "tool": "list_threads",
+      "arguments": {},
+      "reason": null,
+      "error": null,
+      "characters": 478,
+      "truncated": false,
+      "durationMs": 1.25
+    },
+    {
+      "observationId": "O4",
+      "origin": "opening",
+      "tool": "get_retained",
+      "arguments": {},
+      "reason": null,
+      "error": null,
+      "characters": 737,
+      "truncated": false,
+      "durationMs": 1.25
+    },
+    {
+      "observationId": "O5",
+      "origin": "opening",
+      "tool": "list_types",
+      "arguments": {},
+      "reason": null,
+      "error": null,
+      "characters": 403,
+      "truncated": false,
+      "durationMs": 1.25
+    },
+    {
+      "observationId": "O6",
+      "origin": "model",
+      "tool": "get_finding",
+      "arguments": {
+        "findingId": "F1"
+      },
+      "reason": "Read the locks behind F1.",
+      "error": null,
+      "characters": 1752,
+      "truncated": false,
+      "durationMs": 1.25
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "problem": "deadlock",
+      "claim": "Threads 4 and 5 wait for each other.",
+      "status": "supported",
+      "citations": [
+        "E2"
+      ]
+    }
+  ],
+  "conclusion": {
+    "kind": "diagnosed",
+    "problem": "deadlock",
+    "subjects": [
+      {
+        "kind": "thread",
+        "id": "4"
+      },
+      {
+        "kind": "thread",
+        "id": "5"
+      },
+      {
+        "kind": "type",
+        "id": "Shop.Account"
+      }
+    ],
+    "summary": {
+      "kind": "inference",
+      "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
+      "citations": [
+        "F1"
+      ],
+      "status": "accepted",
+      "rejection": null
+    },
+    "downgrade": null,
+    "disagreesWithRules": false
+  },
+  "alternatives": [
+    {
+      "problem": "blocked-finalizer",
+      "status": "ruled-out",
+      "reason": {
+        "kind": "inference",
+        "text": "The finalizer thread is idle.",
+        "citations": [
+          "DM9003"
+        ],
+        "status": "accepted",
+        "rejection": null
+      }
+    }
+  ],
+  "statements": [
+    {
+      "kind": "fact",
+      "text": "Thread 4 holds the lock at 0x7f1000.",
+      "citations": [
+        "O6"
+      ],
+      "status": "accepted",
+      "rejection": null
+    },
+    {
+      "kind": "fact",
+      "text": "Thread 9 waits too.",
+      "citations": [
+        "O3"
+      ],
+      "status": "rejected",
+      "rejection": {
+        "code": "ungrounded-thread",
+        "message": "It mentions thread 9, which is not in O3."
+      }
+    }
+  ],
+  "nextCapture": [
+    {
+      "id": "thread-time-trace",
+      "title": "A trace of what the threads do over time, running and waiting",
+      "reason": "To see how long the threads wait.",
+      "commands": [
+        {
+          "platform": "any",
+          "command": "dotnet-trace collect -p \u003Cpid\u003E --profile dotnet-common,dotnet-sampled-thread-time --duration 00:00:00:30"
+        }
+      ]
+    }
+  ],
+  "sent": {
+    "messages": [
+      {
+        "role": "system",
+        "text": "You investigate a .NET process from a memory dump with DumpMiner\u0027s tools, for a developer who has never analysed a dump.\nDumpMiner\u0027s deterministic rules have analysed the dump: their verdict and findings, and each rule\u0027s outcome when shown, are in the first result.\nEverything you know about this process comes from the tool results you are given: O1, O2, ... Inside them, findings (F1, F2, ...), evi ..."
+      },
+      {
+        "role": "user",
+        "text": "Task: Find out what is wrong with this process, if anything, and why.\nDump: shop.dmp\n\nResults of DumpMiner\u0027s opening calls:\n\nO1 = analyze_dump {}\n{\u0022status\u0022:\u0022partial\u0022,\u0022verdict\u0022:{\u0022kind\u0022:\u0022diagnosed\u0022,\u0022text\u0022:\u0022Threads 4 and 5 are deadlocked on two Shop.Account locks.\u0022,\u0022findingIds\u0022:[\u0022F1\u0022]},\u0022findings\u0022:[{\u0022id\u0022:\u0022F1\u0022,\u0022ruleId\u0022:\u0022DM9001\u0022,\u0022problem\u0022:\u0022deadlock\u0022,\u0022role\u0022:\u0022cause\u0022,\u0022severity\u0022:\u0022critical\u0022,\u0022confidence\u0022:\u0022hig ..."
+      },
+      {
+        "role": "assistant",
+        "text": "{\u0022hypotheses\u0022:[{\u0022id\u0022:\u0022H1\u0022,\u0022problem\u0022:\u0022deadlock\u0022,\u0022claim\u0022:\u0022Threads 4 and 5 wait for each other.\u0022,\u0022status\u0022:\u0022open\u0022,\u0022citations\u0022:[\u0022F1\u0022]}],\n \u0022next\u0022:{\u0022tool\u0022:\u0022get_finding\u0022,\u0022arguments\u0022:{\u0022findingId\u0022:\u0022F1\u0022,\u0022maxFrames\u0022:null},\u0022reason\u0022:\u0022Read the locks behind F1.\u0022}}"
+      },
+      {
+        "role": "user",
+        "text": "O6 = get_finding {\u0022findingId\u0022:\u0022F1\u0022}\n{\u0022finding\u0022:{\u0022id\u0022:\u0022F1\u0022,\u0022ruleId\u0022:\u0022DM9001\u0022,\u0022problem\u0022:\u0022deadlock\u0022,\u0022role\u0022:\u0022cause\u0022,\u0022severity\u0022:\u0022critical\u0022,\u0022confidence\u0022:\u0022high\u0022,\u0022message\u0022:{\u0022text\u0022:\u0022Threads 4 and 5 are deadlocked on two Shop.Account locks.\u0022,\u0022arguments\u0022:[{\u0022text\u0022:\u00224 and 5\u0022,\u0022evidenceId\u0022:\u0022E1\u0022},{\u0022text\u0022:\u0022Shop.Account\u0022,\u0022evidenceId\u0022:\u0022E2\u0022}]},\u0022subjects\u0022:[{\u0022kind\u0022:\u0022thread\u0022,\u0022id\u0022:\u00224\u0022},{\u0022kind\u0022:\u0022thread\u0022,\u0022id\u0022:\u00225\u0022},{\u0022kind\u0022: ..."
+      },
+      {
+        "role": "assistant",
+        "text": "{\u0022hypotheses\u0022:[{\u0022id\u0022:\u0022H1\u0022,\u0022problem\u0022:\u0022deadlock\u0022,\u0022claim\u0022:\u0022Threads 4 and 5 wait for each other.\u0022,\u0022status\u0022:\u0022supported\u0022,\u0022citations\u0022:[\u0022E2\u0022]}],\u0022next\u0022:null}"
+      },
+      {
+        "role": "user",
+        "text": "Write your conclusion as JSON.\n- conclusion.kind: \u0022diagnosed\u0022 only when the results you cite show the problem and what it is about; \u0022inconclusive\u0022 when they point to a problem without showing it; \u0022no-problem-found\u0022 when they show none.\n- conclusion.problem: the problem, or null with \u0022no-problem-found\u0022.\n- conclusion.subjects: what the problem is about, named exactly as the results name them: thread ..."
+      },
+      {
+        "role": "assistant",
+        "text": "{\u0022conclusion\u0022:{\u0022kind\u0022:\u0022diagnosed\u0022,\u0022problem\u0022:\u0022deadlock\u0022,\n  \u0022subjects\u0022:[{\u0022kind\u0022:\u0022thread\u0022,\u0022id\u0022:\u00224\u0022},{\u0022kind\u0022:\u0022thread\u0022,\u0022id\u0022:\u00225\u0022},{\u0022kind\u0022:\u0022type\u0022,\u0022id\u0022:\u0022Shop.Account\u0022}],\n  \u0022text\u0022:\u0022Threads 4 and 5 are deadlocked on two Shop.Account locks.\u0022,\u0022citations\u0022:[\u0022F1\u0022]},\n \u0022alternatives\u0022:[{\u0022problem\u0022:\u0022blocked-finalizer\u0022,\u0022status\u0022:\u0022ruled-out\u0022,\u0022text\u0022:\u0022The finalizer thread is idle.\u0022,\u0022citations\u0022:[\u0022DM9003\u0022]}],\n \u0022statements\u0022:[\n   {\u0022kind\u0022:\u0022fact\u0022,\u0022text\u0022:\u0022Thread 4 holds the lock at 0x7f1000.\u0022,\u0022citations\u0022:[\u0022O6\u0022]},\n   {\u0022kind\u0022:\u0022fact\u0022,\u0022text\u0022:\u0022Thread 9 waits too.\u0022,\u0022citations\u0022:[\u0022O3\u0022]}],\n \u0022nextCapture\u0022:[{\u0022id\u0022:\u0022thread-time-trace\u0022,\u0022reason\u0022:\u0022To see how long the threads wait.\u0022},{\u0022id\u0022:\u0022rm -rf /\u0022,\u0022reason\u0022:\u0022Not a recipe.\u0022}]}"
+      }
+    ],
+    "characters": 2700,
+    "requests": 3
+  },
+  "error": null,
+  "usage": {
+    "inputTokens": 300,
+    "outputTokens": 60
+  },
+  "timing": {
+    "toolsMs": 8.75,
+    "modelMs": 0.5849,
+    "totalMs": 12.032
+  }
+}

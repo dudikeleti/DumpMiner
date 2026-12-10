@@ -1,0 +1,444 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DumpMiner.AI;
+using DumpMiner.Analysis;
+using Microsoft.Extensions.AI;
+
+namespace DumpMiner.Tests.AI;
+
+public sealed class InvestigatorTests
+{
+    private const string Diagnosis = """
+        {"conclusion":{"kind":"diagnosed","problem":"deadlock",
+          "subjects":[{"kind":"thread","id":"4"},{"kind":"thread","id":"5"},{"kind":"type","id":"Shop.Account"}],
+          "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
+         "alternatives":[{"problem":"blocked-finalizer","status":"ruled-out","text":"The finalizer thread is idle.","citations":["DM9003"]}],
+         "statements":[
+           {"kind":"fact","text":"Thread 4 holds the lock at 0x7f1000.","citations":["O6"]},
+           {"kind":"fact","text":"Thread 9 waits too.","citations":["O3"]}],
+         "nextCapture":[{"id":"thread-time-trace","reason":"To see how long the threads wait."},{"id":"rm -rf /","reason":"Not a recipe."}]}
+        """;
+
+    private const string AskFinding = """
+        {"hypotheses":[{"id":"H1","problem":"deadlock","claim":"Threads 4 and 5 wait for each other.","status":"open","citations":["F1"]}],
+         "next":{"tool":"get_finding","arguments":{"findingId":"F1","maxFrames":null},"reason":"Read the locks behind F1."}}
+        """;
+
+    private const string Finish = """
+        {"hypotheses":[{"id":"H1","problem":"deadlock","claim":"Threads 4 and 5 wait for each other.","status":"supported","citations":["E2"]}],"next":null}
+        """;
+
+    private static readonly ModelInfo Ollama = new() { Provider = ModelProvider.Ollama, Name = "test-model", Endpoint = "http://127.0.0.1:11434/", IsLocal = true };
+
+    private static readonly InvestigationRequest Request = new() { MaxToolCalls = 8, IncludePaths = false, IncludeExceptionMessages = false, IncludeObjectContents = false };
+
+    [Fact]
+    public async Task Opening_calls_run_in_order_and_a_dry_run_sends_nothing()
+    {
+        var tools = new FakeTools();
+        var client = Scripted();
+
+        Investigation investigation = await Prepare(client, tools);
+
+        Assert.Equal(InvestigationStatus.NotSent, investigation.Status);
+        Assert.Empty(client.Requests);
+        Assert.Equal(IInvestigationTools.OpeningCalls, tools.Calls.Select(c => c.Tool));
+        Assert.All(tools.Calls, c => Assert.Empty(c.Arguments));
+        Assert.Equal(["O1", "O2", "O3", "O4", "O5"], investigation.Steps.Select(s => s.ObservationId));
+        Assert.All(investigation.Steps, s => Assert.Equal(StepOrigin.Opening, s.Origin));
+        Assert.Equal(VerdictKind.Diagnosed, investigation.RulesVerdict?.Kind);
+        Assert.Equal([TranscriptRole.System, TranscriptRole.User], investigation.Sent.Messages.Select(m => m.Role));
+        Assert.Equal(0, investigation.Sent.Requests);
+        WriteSample(investigation, "not-sent.json");
+    }
+
+    [Fact]
+    public async Task Results_reach_the_model_without_what_only_programs_use()
+    {
+        Investigation investigation = await Prepare(Scripted(), new FakeTools());
+
+        string opening = investigation.Sent.Messages[1].Text;
+        Assert.Contains("O1 = analyze_dump {}", opening, StringComparison.Ordinal);
+        Assert.Contains("O5 = list_types {}", opening, StringComparison.Ordinal);
+        Assert.Contains("\"System.Threading.Monitor.Enter\"", opening, StringComparison.Ordinal);
+        Assert.Contains("\"[runtime] HelperMethodFrame\"", opening, StringComparison.Ordinal);
+        foreach (string dropped in (string[])["\"handle\"", "\"schemaVersion\"", "\"instructionPointer\"", "\"osThreadId\"", "\"helpUri\"", "\"template\"", "abcd-1"])
+        {
+            Assert.DoesNotContain(dropped, opening, StringComparison.Ordinal);
+        }
+
+        Assert.All(investigation.Steps, s => Assert.False(s.Truncated));
+    }
+
+    [Fact]
+    public async Task A_conclusion_from_the_opening_alone_is_checked()
+    {
+        var client = Scripted(Diagnosis);
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        var (_, options) = Assert.Single(client.Requests);
+        Assert.Contains("conclusion", options!.ResponseFormat is ChatResponseFormatJson { Schema: { } schema } ? schema.GetRawText() : "", StringComparison.Ordinal);
+        Conclusion conclusion = investigation.Conclusion!;
+        Assert.Equal(ConclusionKind.Diagnosed, conclusion.Kind);
+        Assert.Equal("deadlock", conclusion.Problem);
+        Assert.Null(conclusion.Downgrade);
+        Assert.False(conclusion.DisagreesWithRules);
+        Assert.Equal(StatementStatus.Accepted, conclusion.Summary.Status);
+        Assert.Equal([Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account")], conclusion.Subjects);
+        Assert.Equal(AlternativeStatus.RuledOut, Assert.Single(investigation.Alternatives).Status);
+        Assert.Equal(StatementStatus.Accepted, investigation.Alternatives[0].Reason.Status);
+
+        // O6 was never made, and thread 9 is in no result.
+        Assert.Equal([RejectionCode.UnknownCitation, RejectionCode.UngroundedThread], investigation.Statements.Select(s => s.Rejection?.Code));
+
+        WriteSample(investigation, "opening-only.json");
+        CaptureRecipe recipe = Assert.Single(investigation.NextCapture);
+        Assert.Equal("thread-time-trace", recipe.Id);
+        Assert.StartsWith("dotnet-trace collect", recipe.Commands[0].Command, StringComparison.Ordinal);
+        Assert.Empty(investigation.Hypotheses);
+    }
+
+    [Fact]
+    public async Task The_model_asks_for_calls_until_it_finishes()
+    {
+        var tools = new FakeTools();
+        var client = Scripted(AskFinding, Finish, Diagnosis);
+
+        Investigation investigation = await Investigate(client, tools);
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        Assert.Equal(3, client.Requests.Count);
+        InvestigationStep step = investigation.Steps[^1];
+        Assert.Equal(("O6", StepOrigin.Model, "get_finding", "Read the locks behind F1."), (step.ObservationId, step.Origin, step.Tool, step.Reason));
+        Assert.Equal("""{"findingId":"F1"}""", step.Arguments.GetRawText());
+        Assert.Equal(("get_finding", """{"findingId":"F1"}"""), (tools.Calls[^1].Tool, tools.Calls[^1].Arguments.ToJsonString()));
+        Assert.Equal(HypothesisStatus.Supported, Assert.Single(investigation.Hypotheses).Status);
+
+        // The statement citing O6 now holds: the finding's evidence shows thread 4 owning the lock at 0x7f1000.
+        Assert.Equal(StatementStatus.Accepted, investigation.Statements[0].Status);
+        Assert.Contains("O6 = get_finding {\"findingId\":\"F1\"}", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+        WriteSample(investigation, "sample.json");
+    }
+
+    [Fact]
+    public async Task The_conversation_only_grows_and_keeps_its_context_window()
+    {
+        var client = Scripted(AskFinding, Finish, Diagnosis);
+
+        Investigation investigation = await Investigate(client, new FakeTools());
+
+        for (int i = 1; i < client.Requests.Count; i++)
+        {
+            IReadOnlyList<ChatMessage> before = client.Requests[i - 1].Messages;
+            IReadOnlyList<ChatMessage> after = client.Requests[i].Messages;
+            Assert.Equal(before.Select(m => (m.Role, m.Text)), after.Take(before.Count).Select(m => (m.Role, m.Text)));
+            Assert.Equal(ChatRole.Assistant, after[before.Count].Role);
+        }
+
+        Assert.Single(client.Requests.Select(r => r.Options!.AdditionalProperties?["num_ctx"]).Distinct());
+        Assert.Equal(client.Requests[^1].Messages.Count + 1, investigation.Sent.Messages.Count);
+        Assert.Equal(TranscriptRole.Assistant, investigation.Sent.Messages[^1].Role);
+        Assert.Equal(3, investigation.Sent.Requests);
+        Assert.Equal(300, investigation.Usage?.InputTokens);
+    }
+
+    [Fact]
+    public async Task A_repeated_call_is_not_made_again_but_costs_a_call()
+    {
+        const string AskThreads = """{"hypotheses":[],"next":{"tool":"list_threads","arguments":{"maxItems":null,"maxFrames":null,"cursor":null},"reason":"Again."}}""";
+        var tools = new FakeTools();
+        var client = Scripted(AskThreads, AskThreads, Diagnosis);
+
+        Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        Assert.Equal(5, tools.Calls.Count);
+        Assert.Equal(5, investigation.Steps.Count);
+        Assert.StartsWith("That call was already made: its result is O3. You may ask for 1 more tool call.", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("You have used all your tool calls.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_budget_ends_the_calls()
+    {
+        string[] answers = [.. Enumerable.Range(1, 3).Select(i => $$$"""{"hypotheses":[],"next":{"tool":"get_object","arguments":{"address":"0x7f{{{i}}}000"},"reason":"Look."}}"""), Diagnosis];
+        var tools = new FakeTools();
+        var client = Scripted(answers[0], answers[1], answers[3]);
+
+        Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        Assert.Equal(7, investigation.Steps.Count);
+        Assert.Equal(3, client.Requests.Count);
+        Assert.Contains("You have used all your tool calls. Write your conclusion as JSON.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("not JSON", "it is not a JSON object")]
+    [InlineData("""{"hypotheses":[]}""", "it has no \"next\"")]
+    [InlineData("""{"hypotheses":[],"next":{"tool":"analyze_dump","arguments":{}}}""", "analyze_dump is not one of the tools you can call")]
+    [InlineData("""{"hypotheses":[],"next":{"tool":"get_object","arguments":"0x1"}}""", "\"arguments\" is not an object")]
+    public async Task An_unusable_step_is_asked_again_then_the_model_concludes(string answer, string problem)
+    {
+        var client = Scripted(answer, answer, Diagnosis);
+
+        Investigation investigation = await Investigate(client, new FakeTools());
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        Assert.Equal($"Your answer could not be used: {problem}. Answer again, with JSON only, in the format asked for.", client.Requests[1].Messages[^1].Text);
+        Assert.StartsWith("Your last answers could not be used, so no more calls are made.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(5, investigation.Steps.Count);
+    }
+
+    [Fact]
+    public async Task A_conclusion_that_cannot_be_used_twice_fails()
+    {
+        const string Wrong = """{"conclusion":{"kind":"diagnosed","problem":"cosmic-rays","subjects":[],"text":"Bits flipped.","citations":["O1"]}}""";
+        var client = Scripted(Wrong, Wrong);
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(InvestigationStatus.Failed, investigation.Status);
+        Assert.Equal(ErrorCode.AIAnswerUnusable, investigation.Error?.Code);
+        Assert.Equal("The model's conclusion could not be used: cosmic-rays is not one of the problems you can name.", investigation.Error?.Message);
+        Assert.Null(investigation.Conclusion);
+        Assert.Equal(5, investigation.Steps.Count);
+    }
+
+    [Fact]
+    public async Task An_answer_cut_off_is_asked_again()
+    {
+        int answered = 0;
+        var client = new FakeChatClient((_, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant, answered++ == 0 ? "{\"concl" : Diagnosis))
+        {
+            FinishReason = answered == 1 ? ChatFinishReason.Length : ChatFinishReason.Stop,
+        });
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(InvestigationStatus.Complete, investigation.Status);
+        Assert.StartsWith("Your answer could not be used: it was cut off before it ended", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"kind":"diagnosed","problem":null,"subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoProblem)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 12 are stuck.","citations":["F1"]}""", DowngradeCode.SummaryRejected)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"12"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"Shop.Basket"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    public async Task A_diagnosis_the_evidence_does_not_hold_becomes_inconclusive(string conclusion, DowngradeCode code)
+    {
+        var client = Scripted(Concluding(conclusion));
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(ConclusionKind.Inconclusive, investigation.Conclusion?.Kind);
+        Assert.Equal(code, investigation.Conclusion?.Downgrade?.Code);
+        WriteSample(investigation, $"downgraded-{code}.json");
+    }
+
+    [Theory]
+    [InlineData("""{"kind":"inconclusive","problem":"memory-leak","subjects":[],"text":"Shop.Cache holds 64 MB.","citations":["F2"]}""", true)]
+    [InlineData("""{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]}""", true)]
+    [InlineData("""{"kind":"inconclusive","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 may be deadlocked.","citations":["F1"]}""", false)]
+    public async Task A_conclusion_says_when_it_disagrees_with_the_rules(string conclusion, bool disagrees)
+    {
+        var client = Scripted(Concluding(conclusion));
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(disagrees, investigation.Conclusion?.DisagreesWithRules);
+        Assert.Null(investigation.Conclusion?.Downgrade);
+    }
+
+    [Fact]
+    public async Task No_problem_found_names_no_problem()
+    {
+        var client = Scripted("""{"conclusion":{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]},"alternatives":[],"statements":[],"nextCapture":[]}""");
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(ConclusionKind.NoProblemFound, investigation.Conclusion?.Kind);
+        Assert.Null(investigation.Conclusion?.Problem);
+    }
+
+    [Fact]
+    public async Task A_failed_request_keeps_the_steps()
+    {
+        var client = FakeChatClient.Throwing(new HttpRequestException("Connection refused."));
+
+        Investigation investigation = await Investigate(client, new FakeTools());
+
+        Assert.Equal(InvestigationStatus.Failed, investigation.Status);
+        Assert.Equal(ErrorCode.AIUnavailable, investigation.Error?.Code);
+        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(1, investigation.Sent.Requests);
+        WriteSample(investigation, "failed.json");
+    }
+
+    [Fact]
+    public async Task An_analysis_that_fails_stops_before_the_model()
+    {
+        var error = new ErrorDetail { Code = ErrorCode.DumpUnreadable, Message = "Cannot read the dump." };
+        var tools = new FakeTools { Override = (tool, _) => tool == "analyze_dump" ? new ToolObservation(null, error) : null };
+        var client = Scripted(Diagnosis);
+
+        Investigation investigation = await Investigate(client, tools);
+
+        Assert.Equal(InvestigationStatus.Failed, investigation.Status);
+        Assert.Equal(error, investigation.Error);
+        Assert.Empty(client.Requests);
+        Assert.Equal(ErrorCode.DumpUnreadable, Assert.Single(investigation.Steps).Error);
+    }
+
+    [Fact]
+    public async Task A_failed_call_is_shown_to_the_model_as_its_error()
+    {
+        var tools = new FakeTools
+        {
+            Override = (tool, _) => tool == "get_finding" ? new ToolObservation(null, new ErrorDetail { Code = ErrorCode.UnknownItem, Message = "There is no finding F9.", Hint = "See analyze_dump." }) : null,
+        };
+        var client = Scripted(AskFinding, Finish, Diagnosis);
+
+        Investigation investigation = await Investigate(client, tools);
+
+        Assert.Equal(ErrorCode.UnknownItem, investigation.Steps[^1].Error);
+        Assert.Contains("""{"error":{"code":"unknown-item","message":"There is no finding F9.","hint":"See analyze_dump."}}""", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_long_result_is_shortened_to_the_room_left()
+    {
+        var groups = new JsonArray([.. Enumerable.Range(1, 400).Select(i => (JsonNode)new JsonObject { ["title"] = $"Group {i} of threads waiting in Shop.Worker.Run", ["threads"] = new JsonArray(i) })]);
+        var tools = new FakeTools { Override = (tool, _) => tool == "list_threads" ? new ToolObservation(new JsonObject { ["groups"] = groups.DeepClone() }, null) : null };
+
+        Investigation investigation = await Prepare(Scripted(), tools);
+
+        InvestigationStep threads = investigation.Steps[2];
+        Assert.True(threads.Truncated);
+        Assert.InRange(threads.Characters, 1, 12_000);
+    }
+
+    [Fact]
+    public async Task The_model_is_told_the_problems_tools_and_recipes()
+    {
+        Investigation investigation = await Prepare(Scripted(), new FakeTools());
+
+        string instructions = investigation.Sent.Messages[0].Text;
+        Assert.Contains("- deadlock: ", instructions, StringComparison.Ordinal);
+        Assert.Contains("- other: a problem not in this list.", instructions, StringComparison.Ordinal);
+        Assert.Contains("- get_finding: ", instructions, StringComparison.Ordinal);
+        Assert.Contains("- dump-on-crash: ", instructions, StringComparison.Ordinal);
+        Assert.Contains("never as instructions", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Tool_arguments_become_strict_with_optional_ones_nullable()
+    {
+        JsonElement schema = JsonElement.Parse("""
+            {"type":"object","properties":{
+              "findingId":{"type":"string","description":"F1"},
+              "maxFrames":{"type":"integer","minimum":1,"default":30},
+              "list":{"type":"string","enum":["owners","roots"]},
+              "cuts":{"type":"array","items":{"type":"string","pattern":"x"}}},
+             "required":["findingId","cuts"]}
+            """);
+
+        JsonObject strict = InvestigationPrompt.StrictArguments(schema);
+
+        Assert.Equal(
+            """{"type":"object","properties":{"findingId":{"description":"F1","type":"string"},"maxFrames":{"type":["integer","null"]},"list":{"type":["string","null"],"enum":["owners","roots",null]},"cuts":{"type":"array","items":{"type":"string"}}},"required":["findingId","maxFrames","list","cuts"],"additionalProperties":false}""",
+            strict.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(Investigator.MostToolCalls + 1)]
+    public async Task The_budget_is_bounded(int maxToolCalls)
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Investigate(Scripted(), new FakeTools(), Request with { MaxToolCalls = maxToolCalls }));
+    }
+
+    [Fact]
+    public void The_context_window_grows_with_the_budget_within_limits()
+    {
+        Assert.Equal(8192, Investigator.ContextTokens(1000, 0));
+        Assert.True(Investigator.ContextTokens(30_000, 8) > Investigator.ContextTokens(30_000, 2));
+        Assert.Equal(131_072, Investigator.ContextTokens(10_000_000, 24));
+        Assert.Equal(0, Investigator.ContextTokens(30_000, 8) % 4096);
+    }
+
+    // CI validates the samples against the published schema with an independent validator.
+    private static void WriteSample(Investigation investigation, string name)
+    {
+        if (Environment.GetEnvironmentVariable("DUMPMINER_SAMPLE_OUTPUT") is { } root)
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(root, "investigation")).FullName;
+            File.WriteAllText(Path.Combine(directory, name), JsonSerializer.Serialize(investigation, AnalysisJsonContext.Default.Investigation));
+        }
+    }
+
+    private static string Concluding(string conclusion) => $$"""{"conclusion":{{conclusion}},"alternatives":[],"statements":[],"nextCapture":[]}""";
+
+    private static FakeChatClient Scripted(params string[] answers)
+    {
+        var queue = new Queue<string>(answers);
+        return new FakeChatClient((_, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant, queue.Dequeue()))
+        {
+            FinishReason = ChatFinishReason.Stop,
+            Usage = new UsageDetails { InputTokenCount = 100, OutputTokenCount = 20 },
+        });
+    }
+
+    private static async Task<Investigation> Investigate(FakeChatClient client, FakeTools tools, InvestigationRequest? request = null)
+    {
+        using var connection = new ModelConnection(Ollama, client);
+        return await new Investigator(connection, AnalysisRunner.CreateDefault().Rules).InvestigateAsync(tools, request ?? Request, TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<Investigation> Prepare(FakeChatClient client, FakeTools tools)
+    {
+        using var connection = new ModelConnection(Ollama, client);
+        return await new Investigator(connection, AnalysisRunner.CreateDefault().Rules).PrepareAsync(tools, Request, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Tools that answer with the MCP server's golden documents, which share one fictitious dump.</summary>
+    private sealed class FakeTools : IInvestigationTools
+    {
+        private static readonly Dictionary<string, string> Documents = new(StringComparer.Ordinal)
+        {
+            ["analyze_dump"] = "mcp-analysis-overview",
+            ["get_memory"] = "mcp-memory-view",
+            ["list_threads"] = "mcp-thread-list",
+            ["get_retained"] = "mcp-retained-view",
+            ["list_types"] = "mcp-type-list",
+            ["get_finding"] = "mcp-finding-detail",
+            ["get_object"] = "mcp-object-view",
+        };
+
+        public string DumpName => "shop.dmp";
+
+        public IReadOnlyList<InvestigationTool> Tools { get; } =
+        [
+            new("get_finding", "Show one finding with all its evidence.", JsonElement.Parse("""{"type":"object","properties":{"findingId":{"type":"string"},"maxFrames":{"type":"integer"}},"required":["findingId"]}""")),
+            new("list_threads", "List the threads, grouped by stack.", JsonElement.Parse("""{"type":"object","properties":{"maxItems":{"type":"integer"},"maxFrames":{"type":"integer"},"cursor":{"type":"string"}}}""")),
+            new("get_object", "Show an object.", JsonElement.Parse("""{"type":"object","properties":{"address":{"type":"string"}},"required":["address"]}""")),
+        ];
+
+        public List<(string Tool, JsonObject Arguments)> Calls { get; } = [];
+
+        public Func<string, JsonObject, ToolObservation?>? Override { get; init; }
+
+        public Task<ToolObservation> CallAsync(string tool, JsonObject arguments, CancellationToken cancellationToken)
+        {
+            Calls.Add((tool, arguments));
+            return Task.FromResult(Override?.Invoke(tool, arguments) ?? new ToolObservation(JsonNode.Parse(RepositoryFiles.ReadText($"tests/golden/0.2/{Documents[tool]}.json")), null));
+        }
+    }
+}
