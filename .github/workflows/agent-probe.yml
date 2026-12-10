@@ -8,34 +8,54 @@ permissions:
   contents: read
 
 jobs:
-  speed:
-    name: Model speed (${{ matrix.model }})
+  investigate:
+    name: Investigate (${{ matrix.model }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        model: ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b", "gpt-oss:20b"]
+        model: ["qwen3.5:4b", "qwen3.5:9b"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Machine
-        run: |
-          echo "::notice title=machine ${{ matrix.model }}::$(nproc) CPUs, $(free -g | awk '/Mem/{print $2}') GB RAM, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), flags avx512f=$(grep -c avx512f /proc/cpuinfo) avx2=$(grep -c avx2 /proc/cpuinfo), disk $(df -h / | awk 'NR==2{print $4}') free"
+        with:
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: claude/project-thread-hexoup
+          path: src
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/global.json
       - name: Install Ollama
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama --version
-          (OLLAMA_KEEP_ALIVE=60m ollama serve > ollama.log 2>&1 &)
+          (OLLAMA_KEEP_ALIVE=120m ollama serve > ollama.log 2>&1 &)
           sleep 5
-      - name: Pull
-        run: |
-          start=$(date +%s)
           ollama pull "${{ matrix.model }}"
-          echo "::notice title=pull ${{ matrix.model }}::$(( $(date +%s) - start )) s, $(ollama list | tail -n +2 | awk '{print $3,$4}')"
-      - name: Measure
+      - name: Build
+        working-directory: src
         run: |
-          python3 .github/probe/speed.py "${{ matrix.model }}"
-          echo "::notice title=speed ${{ matrix.model }}::$(cat notice.txt | tr '\n' ' ')"
+          dotnet restore --locked-mode
+          dotnet build --no-restore --configuration Release
+      - name: Generate dumps
+        working-directory: src
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/corpus" --framework net11.0
+          --scenario deadlock --scenario busy-lock --scenario event-handler-leak
+      - name: Investigate
+        run: |
+          for c in deadlock busy-lock event-handler-leak; do
+            dump="${{ runner.temp }}/corpus/$c.net11.0/dump.dmp"
+            start=$(date +%s)
+            dotnet src/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll investigate "$dump" \
+              --provider ollama --model "${{ matrix.model }}" --json --output "$c.json" 2> "$c.err" || echo "exit $?" >> "$c.err"
+            echo "::notice title=wall ${{ matrix.model }} $c::$(( $(date +%s) - start )) s; stderr: $(tail -c 600 $c.err | tr '\n' ' ')"
+            python3 probe/.github/probe/report.py "$c" "${{ matrix.model }}" "$c.json"
+          done
       - name: Server log
         if: always()
-        run: tail -n 40 ollama.log || true
+        run: |
+          grep -iE "error|ctx|offload|memory|level=WARN" ollama.log | tail -n 30 || true
+          free -g
