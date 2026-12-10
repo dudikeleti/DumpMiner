@@ -25,7 +25,9 @@
 - [Serving AI agents over MCP](mcp.md): `dumpminer mcp`, setting it up in an AI
   client, its tools, results and privacy settings.
 - [The engine protocol](engine.md): how a host runs one engine process per dump
-  and talks to it, for front ends such as the MCP server and the planned desktop app.
+  and talks to it, for front ends such as the MCP server and the desktop app.
+- [The desktop app](desktop.md): its processes, and the protocol between its page
+  and `dumpminer host`.
 - [Roadmap](roadmap.md): the phases of DumpMiner 2.0 and where each one stands.
 - [Architecture decision records](adr/README.md): the significant decisions behind
   DumpMiner 2.0, with their context and consequences.

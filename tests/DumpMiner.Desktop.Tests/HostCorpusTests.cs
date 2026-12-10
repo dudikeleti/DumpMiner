@@ -1,0 +1,231 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using System.Text.Json;
+using DumpMiner.Analysis;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Tests.Desktop;
+
+/// <summary>The host on the generated dump corpus: the same analysis as the command-line tool, its progress, and engines that fail.</summary>
+public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFixture>
+{
+    private const string CorpusVariable = "DUMPMINER_CORPUS";
+
+    // The cases of one runtime: the command-line tool's own tests cover every case, and this compares the host with it.
+    public static TheoryData<string> Cases()
+    {
+        var data = new TheoryData<string>();
+        foreach (string id in CorpusDumps().Select(d => Path.GetFileName(Path.GetDirectoryName(d))!).Where(id => id.EndsWith(".net11.0", StringComparison.Ordinal)))
+        {
+            data.Add(id);
+        }
+
+        if (data.Count == 0)
+        {
+            data.Add("(no corpus)");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task The_analysis_is_the_command_line_tools_and_its_progress_comes_first_in_rule_order(string id)
+    {
+        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        long request = await host.SendAsync("analyze", new { handle });
+        JsonElement report = (await host.AnswerAsync(request)).GetProperty("result");
+
+        // The host writes progress before the answer, and the test reads its output in order.
+        JsonElement[] progress = [.. host.Notifications.Select(n => n.GetProperty("params")).Where(p => p.GetProperty("requestId").GetInt64() == request)];
+        JsonElement cli = await AnalyzeWithCliAsync(dump);
+
+        Assert.Equal(cli.GetProperty("status").GetString(), report.GetProperty("status").GetString());
+        Assert.Equal(cli.GetProperty("verdict").GetProperty("kind").GetString(), report.GetProperty("verdict").GetProperty("kind").GetString());
+        Assert.Equal(cli.GetProperty("verdict").GetProperty("text").GetString(), report.GetProperty("verdict").GetProperty("text").GetString());
+        Assert.Equal(Outcomes(cli), Outcomes(report));
+
+        Assert.All(progress, p => Assert.Equal(handle, p.GetProperty("handle").GetString()));
+        Assert.Equal(
+            report.GetProperty("rules").EnumerateArray().Select(r => r.GetProperty("ruleId").GetString()),
+            progress.Where(p => p.GetProperty("run").ValueKind == JsonValueKind.Object).Select(p => p.GetProperty("run").GetProperty("ruleId").GetString()));
+        JsonElement[] stages = [.. progress.Where(p => p.GetProperty("verdict").ValueKind == JsonValueKind.Object)];
+        Assert.NotEmpty(stages);
+        Assert.Equal(report.GetProperty("verdict").GetProperty("kind").GetString(), stages[^1].GetProperty("verdict").GetProperty("kind").GetString());
+
+        await host.ResultAsync("close", new { handle });
+        Assert.Equal("unknown-handle", (await host.ErrorAsync("threads", new { handle })).GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Engine_methods_return_the_engines_documents()
+    {
+        string dump = Dump("deadlock.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement threads = await host.ResultAsync("threads", new { handle });
+        JsonElement types = await host.ResultAsync("types", new { handle, top = 5 });
+        JsonElement largest = types.GetProperty("types").GetProperty("items")[0];
+        JsonElement objects = await host.ResultAsync("objects", new { handle, type = largest.GetProperty("type").GetString(), top = 3 });
+        JsonElement bad = await host.ErrorAsync("types", new { handle, top = -1 });
+
+        Assert.Equal("complete", threads.GetProperty("status").GetString());
+        Assert.True(threads.GetProperty("groups").GetArrayLength() > 0);
+        Assert.InRange(types.GetProperty("types").GetProperty("items").GetArrayLength(), 1, 5);
+        Assert.Equal(largest.GetProperty("count").GetInt64(), objects.GetProperty("objects").GetProperty("total").GetInt64());
+        Assert.InRange(objects.GetProperty("objects").GetProperty("items").GetArrayLength(), 1, 3);
+        Assert.Equal(JsonRpc.InvalidParams, bad.GetProperty("code").GetInt32());
+        await host.ResultAsync("close", new { handle });
+    }
+
+    [Fact]
+    public async Task An_unknown_rule_is_refused()
+    {
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = Dump("deadlock.net11.0") })).GetProperty("handle").GetString()!;
+
+        JsonElement error = await host.ErrorAsync("analyze", new { handle, rules = (string[])["DM9999"] });
+
+        Assert.Equal("unknown-rule", error.GetProperty("data").GetProperty("code").GetString());
+        await host.ResultAsync("close", new { handle });
+    }
+
+    [Fact]
+    public async Task Past_the_open_dump_limit_the_dump_used_least_recently_is_closed()
+    {
+        string[] dumps = [Dump("deadlock.net11.0", "dump.mini.dmp"), Dump("busy-lock.net11.0", "dump.mini.dmp")];
+        await using HostProcess host = HostProcess.Start(options: ["--max-open-dumps", "1"]);
+
+        string first = (await host.ResultAsync("open", new { path = dumps[0] })).GetProperty("handle").GetString()!;
+        string second = (await host.ResultAsync("open", new { path = dumps[1] })).GetProperty("handle").GetString()!;
+        JsonElement closed = await host.ErrorAsync("threads", new { handle = first });
+
+        Assert.Equal("unknown-handle", closed.GetProperty("data").GetProperty("code").GetString());
+        Assert.Contains("too many were open", closed.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+        Assert.Equal("complete", (await host.ResultAsync("threads", new { handle = second })).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task An_engine_that_crashes_leaves_a_partial_report_and_the_dump_open()
+    {
+        string dump = Dump("deadlock.net11.0");
+        string firstRule = AnalysisRunner.CreateDefault().Rules.First().Id;
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.CrashOnVariable] = firstRule });
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement report = await host.ResultAsync("analyze", new { handle });
+        JsonElement threads = await host.ResultAsync("threads", new { handle });
+
+        JsonElement[] rules = [.. report.GetProperty("rules").EnumerateArray()];
+        Assert.Equal(AnalysisRunner.CreateDefault().Rules.Count(), rules.Length);
+        Assert.Equal(firstRule, rules[0].GetProperty("ruleId").GetString());
+        Assert.NotEqual("cancelled", rules[0].GetProperty("outcome").GetString());
+        Assert.Equal("failed", rules[1].GetProperty("outcome").GetString());
+        Assert.All(rules.Skip(1), r => Assert.Equal("engine-crashed", r.GetProperty("reasonCode").GetString()));
+        Assert.Equal("complete", threads.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Dumps_analyse_at_the_same_time_in_engines_of_their_own_and_each_analysis_can_be_cancelled()
+    {
+        string[] dumps = [Dump("deadlock.net11.0"), Dump("unhandled-exception.net11.0")];
+        string firstRule = AnalysisRunner.CreateDefault().Rules.First().Id;
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = firstRule });
+        string[] handles = await Task.WhenAll(dumps.Select(async d => (await host.ResultAsync("open", new { path = d })).GetProperty("handle").GetString()!));
+
+        // Each engine hangs on the first rule and ignores cancellation, so both engines report the hang only when the
+        // host runs the two analyses at the same time.
+        long[] requests = await Task.WhenAll(handles.Select(h => host.SendAsync("analyze", new { handle = h })));
+        var watch = Stopwatch.StartNew();
+        while (Enumerable.Count(host.Errors, line => line.StartsWith(EngineProtocol.HangOnVariable, StringComparison.Ordinal)) < 2)
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(60), "The engines never both reached the rule they hang on.");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        foreach (long request in requests)
+        {
+            await host.WriteLineAsync($$$"""{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":{{{request}}}}}""");
+        }
+
+        JsonElement[] reports = await Task.WhenAll(requests.Select(async r => (await host.AnswerAsync(r)).GetProperty("result")));
+
+        Assert.Equal(2, handles.Distinct().Count());
+        Assert.All(reports, report =>
+        {
+            JsonElement[] rules = [.. report.GetProperty("rules").EnumerateArray()];
+            Assert.Equal(firstRule, rules[0].GetProperty("ruleId").GetString());
+            Assert.All(rules.Skip(1), r => Assert.Equal("cancelled", r.GetProperty("outcome").GetString()));
+        });
+    }
+
+    internal static IEnumerable<string> CorpusDumps() =>
+        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
+            ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            : [];
+
+    private static string Dump(string id, string file = "dump.dmp") =>
+        CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) is { } dump
+            ? Path.Combine(Path.GetDirectoryName(dump)!, file)
+            : throw SkipNoCorpus();
+
+    private static IEnumerable<string> Outcomes(JsonElement report) =>
+        report.GetProperty("rules").EnumerateArray().Select(r => $"{r.GetProperty("ruleId").GetString()} {r.GetProperty("outcome").GetString()}");
+
+    private static async Task<JsonElement> AnalyzeWithCliAsync(string dump)
+    {
+        var start = new ProcessStartInfo(HostProcess.Executable) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string argument in (string[])["analyze", dump, "--json", "--offline"])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        try
+        {
+            Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
+            string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            JsonElement report = JsonElement.Parse(output);
+
+            // 0 for a complete report and 1 for a partial one; 2 and 3 mean the command could not run.
+            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"analyze exited with {process.ExitCode}: {await error}");
+            return report;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    private static Xunit.Sdk.SkipException SkipNoCorpus() => Xunit.Sdk.SkipException.ForSkip($"Set {CorpusVariable} to a generated corpus to run this test.");
+}
+
+/// <summary>One host for the corpus tests, as one app session would use it.</summary>
+public sealed class HostFixture : IAsyncLifetime
+{
+    private HostProcess? _host;
+
+    internal HostProcess Host => _host ??= HostProcess.Start();
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_host is not null)
+        {
+            await _host.DisposeAsync();
+        }
+    }
+}

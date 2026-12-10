@@ -90,11 +90,159 @@ jobs:
           # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
           $global:LASTEXITCODE = 0
 
+  desktop-page:
+    name: Desktop app's page
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - *checkout
+
+      - &setup-node
+        name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - &npm-ci
+        name: Install the page's packages
+        working-directory: desktop
+        run: npm ci
+
+      - name: Check formatting
+        working-directory: desktop
+        run: npm run format:check
+
+      - name: Lint
+        working-directory: desktop
+        run: npm run lint
+
+      - name: Check types
+        working-directory: desktop
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: desktop
+        run: npm test
+
+  desktop-app:
+    name: Desktop app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # A cold build compiles Tauri twice: for the tests and for the app.
+    timeout-minutes: 50
+    strategy: *os-matrix
+    defaults:
+      run:
+        # Every line of a step counts, on Windows too.
+        shell: bash
+    env:
+      # The launch test runs the app against the host built here.
+      DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      DUMPMINER_HOST_ARGS: --offline
+
+    steps:
+      - *checkout
+
+      - name: Install the web view and build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+
+      - *setup-node
+
+      - *npm-ci
+
+      - name: Set up Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy rustfmt
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri
+          cache-on-failure: true
+
+      # The shell embeds the built page, so it compiles only once the page is built.
+      - name: Build the page
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        working-directory: desktop/src-tauri
+        run: cargo fmt --check
+
+      - name: Lint the shell
+        working-directory: desktop/src-tauri
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --features smoke-test -- -D warnings
+
+      - name: Test the shell
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+      - *setup-dotnet
+
+      - name: Build the host and the corpus tool
+        run: |
+          dotnet restore --locked-mode src/DumpMiner.Cli
+          dotnet restore --locked-mode corpus/DumpMiner.Corpus
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli
+          dotnet build --no-restore --configuration Release --framework net11.0 corpus/DumpMiner.Corpus
+
+      - name: Generate a dump for the launch test
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/corpus" --scenario deadlock --framework net11.0
+
+      - name: Build the app for the launch test
+        working-directory: desktop
+        run: npx tauri build --debug --no-bundle --features smoke-test --ci -- --locked
+
+      # The app prints what its page shows (src-tauri/src/smoke.rs): first the open screen, then a dump's analysis,
+      # which must match the command-line tool's report on the same dump.
+      - name: Launch the app, render its page, and analyse a dump with the host
+        working-directory: desktop/src-tauri/target/debug
+        env:
+          DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
+        run: |
+          launch() {
+            if [ "$RUNNER_OS" = Linux ]; then
+              dbus-run-session -- xvfb-run -a ./dumpminer-desktop
+            else
+              ./dumpminer-desktop
+            fi
+          }
+          launch | tee open.txt
+          grep -Fqx 'launch test: {"screen":"open"}' open.txt
+          DUMPMINER_LAUNCH_TEST_DUMP="$DUMP" launch | tee analysis.txt
+          "$DUMPMINER_HOST" analyze "$DUMP" --json --offline > cli.json || [ $? -le 1 ]
+          node -e '
+            const { readFileSync } = require("node:fs");
+            const { isDeepStrictEqual } = require("node:util");
+            const prefix = "launch test: ";
+            const line = readFileSync("analysis.txt", "utf8").split(/\r?\n/).find((l) => l.startsWith(prefix));
+            const shown = JSON.parse(line.slice(prefix.length));
+            const cli = JSON.parse(readFileSync("cli.json", "utf8"));
+            const expected = { screen: "analysis", phase: "done", status: cli.status, verdict: cli.verdict.kind, sentence: cli.verdict.text, checks: cli.rules.length };
+            if (!isDeepStrictEqual(shown, expected)) {
+              console.error("The app showed", shown, "but the command-line tool reported", expected);
+              process.exit(1);
+            }
+          '
+
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows runners take from 7 to 18 minutes for the MCP step alone, so the whole job can pass 30 minutes.
+    timeout-minutes: 45
     strategy: *os-matrix
 
     steps:
@@ -132,6 +280,32 @@ jobs:
       - name: Validate the output against its schemas
         shell: pwsh
         run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
+
+      - name: Test the desktop host on the corpus
+        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+
+      # One browser covers the page; the app's web views are covered by the launch test.
+      - name: Set up Node.js (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Test the desktop page against the host on the corpus (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run build
+          npm run e2e
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer
 
   corpus-runs:
     name: Command-line tool on the corpus (${{ matrix.os }})

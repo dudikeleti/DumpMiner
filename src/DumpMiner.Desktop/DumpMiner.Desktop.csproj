@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>DumpMiner.Desktop</RootNamespace>
+    <Description>The .NET host of the DumpMiner desktop app: serves the app's page over JSON-RPC and runs one analysis engine per open dump.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.Core/DumpMiner.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DumpMiner.Desktop.Tests" />
+  </ItemGroup>
+
+</Project>

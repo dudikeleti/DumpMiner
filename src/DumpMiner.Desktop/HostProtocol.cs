@@ -1,0 +1,164 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DumpMiner.Analysis;
+using DumpMiner.Engine;
+
+namespace DumpMiner.Desktop;
+
+/// <summary>
+/// Methods and notifications of the desktop host protocol, which the app's page speaks with <c>dumpminer host</c>
+/// through the shell (see docs/desktop.md). The framing and the rules are the engine's: JSON-RPC 2.0, one JSON object
+/// per line.
+/// </summary>
+public static class HostProtocol
+{
+    /// <summary>
+    /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
+    /// the page and the host ship together, and the page refuses a host of another version.
+    /// </summary>
+    public const string Version = "1";
+
+    /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
+    public const string Initialize = "initialize";
+
+    /// <summary>The rules of this version: no parameters, the <see cref="RuleCatalog"/> of <c>dumpminer rules --json</c> out.</summary>
+    public const string Rules = "rules";
+
+    /// <summary>Opens a dump in an engine of its own: <see cref="OpenParams"/> in, <see cref="OpenResult"/> out.</summary>
+    public const string Open = "open";
+
+    /// <summary>
+    /// Analyses an open dump: <see cref="AnalyzeParams"/> in, the <see cref="AnalysisReport"/> out, and an
+    /// <see cref="AnalyzeProgressNotification"/> for each rule and stage as it completes. The report is complete, or
+    /// partial when the analysis was cancelled, cut at its time limit or its engine crashed.
+    /// </summary>
+    public const string Analyze = "analyze";
+
+    /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
+    public const string Close = "close";
+
+    /// <summary>Notification from the host while an analysis runs, with <see cref="AnalysisProgress"/>.</summary>
+    public const string AnalyzeProgressNotification = "analyze/progress";
+
+    /// <summary>
+    /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
+    /// added, and the result is the engine's document (docs/engine.md).
+    /// </summary>
+    public static IReadOnlyList<string> EngineMethods { get; } =
+        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
+
+    /// <summary>The request methods a host of this version serves.</summary>
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Close, .. EngineMethods];
+}
+
+/// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
+public sealed record HostInfo
+{
+    /// <summary>Version of DumpMiner that runs the host and its engines.</summary>
+    public required string HostVersion { get; init; }
+
+    /// <summary>Version of the host protocol, <see cref="HostProtocol.Version"/>.</summary>
+    public required string ProtocolVersion { get; init; }
+
+    /// <summary>Version of the JSON documents the host returns.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The request methods the host serves.</summary>
+    public required IReadOnlyList<string> Methods { get; init; }
+
+    /// <summary>This host.</summary>
+    public static HostInfo Current { get; } = new()
+    {
+        HostVersion = ToolInfo.Current.Version,
+        ProtocolVersion = HostProtocol.Version,
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Methods = HostProtocol.Methods,
+    };
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.Open"/>.</summary>
+public sealed record OpenParams
+{
+    /// <summary>Full path of the dump, on this machine.</summary>
+    public required string Path { get; init; }
+}
+
+/// <summary>Result of <see cref="HostProtocol.Open"/>.</summary>
+public sealed record OpenResult
+{
+    /// <summary>Names the dump in later requests, until it is closed.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The dump information of <c>dumpminer info --json</c>.</summary>
+    public required DumpInfo Info { get; init; }
+}
+
+/// <summary>Parameters of a request on one open dump.</summary>
+public sealed record HandleParams
+{
+    /// <summary>The handle <see cref="HostProtocol.Open"/> returned.</summary>
+    public required string Handle { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.Analyze"/>.</summary>
+public sealed record AnalyzeParams
+{
+    /// <summary>The handle <see cref="HostProtocol.Open"/> returned.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>IDs of the rules to run; null for all.</summary>
+    public IReadOnlyList<string>? Rules { get; init; }
+
+    /// <summary>The most expensive rules to run; null for all.</summary>
+    public RuleCost? MaxCost { get; init; }
+
+    /// <summary>Most seconds the analysis may take; null for the host's limit on every request.</summary>
+    public double? TimeLimitSeconds { get; init; }
+}
+
+/// <summary>
+/// Parameters of <see cref="HostProtocol.AnalyzeProgressNotification"/>: a rule that completed, with its outcome and
+/// findings, or a stage of rules of one cost that completed, with the verdict so far.
+/// </summary>
+public sealed record AnalysisProgress
+{
+    /// <summary>The ID of the analyze request this progress belongs to.</summary>
+    public required JsonElement RequestId { get; init; }
+
+    /// <summary>The dump being analysed.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The outcome of a rule that completed; null for a stage.</summary>
+    public RuleRun? Run { get; init; }
+
+    /// <summary>The findings the rule reported; empty for a stage.</summary>
+    public IReadOnlyList<Finding> Findings { get; init; } = [];
+
+    /// <summary>The cost of the stage that completed; null for a rule.</summary>
+    public RuleCost? StageCost { get; init; }
+
+    /// <summary>The verdict at the end of the stage; null for a rule.</summary>
+    public Verdict? Verdict { get; init; }
+}
+
+/// <summary>
+/// Serializes the host protocol's own messages, and refuses parameters it does not know. The documents in results are
+/// serialized with <see cref="AnalysisJsonContext"/>, as the CLI writes them.
+/// </summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    RespectNullableAnnotations = true,
+    RespectRequiredConstructorParameters = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(HostInfo))]
+[JsonSerializable(typeof(OpenParams))]
+[JsonSerializable(typeof(OpenResult))]
+[JsonSerializable(typeof(HandleParams))]
+[JsonSerializable(typeof(AnalyzeParams))]
+[JsonSerializable(typeof(AnalysisProgress))]
+[JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(Empty))]
+public sealed partial class HostJsonContext : JsonSerializerContext;

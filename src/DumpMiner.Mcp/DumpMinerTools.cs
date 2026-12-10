@@ -38,7 +38,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     public DumpMinerTools(McpServerSettings settings)
     {
         _settings = settings;
-        _dumps = new DumpRegistry(settings);
+        _dumps = new DumpRegistry(settings.ToRegistrySettings());
 
         // Reading a dump can download its runtime's DAC and module images missing from it into the symbol cache.
         bool online = !settings.Offline;
@@ -159,7 +159,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             return Failure(new ErrorDetail { Code = ErrorCode.DumpNotFound, Message = $"Dump not found: {arguments.Path}" });
         }
 
-        OpenDump dump = await _dumps.OpenAsync(arguments.Path, cancellationToken).ConfigureAwait(false);
+        RegisteredDump dump = await _dumps.OpenAsync(_settings.OpenRequest(arguments.Path), cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         List<NextCall> next = [];
         if (dump.Info.Dump.Runtimes.Any(r => r.Error is null))
@@ -752,7 +752,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     // The analysis gets the time left of the call's limit, and ends with a report even when the engine does not stop
     // at it or crashes; clientCancellation is the client's own cancellation.
-    private async Task<AnalysisReport> AnalyzeOnAsync(OpenDump dump, EngineClient engine, AnalyzeRequest request, ToolCall call, CallBudget budget, CancellationToken clientCancellation)
+    private async Task<AnalysisReport> AnalyzeOnAsync(RegisteredDump dump, EngineClient engine, AnalyzeRequest request, ToolCall call, CallBudget budget, CancellationToken clientCancellation)
     {
         var options = new AnalysisOptions
         {

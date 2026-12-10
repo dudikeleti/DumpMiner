@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests the desktop host through a real `dumpminer host` process, as the app's shell starts it.
+    The corpus tests need a generated corpus in DUMPMINER_CORPUS (see corpus/README.md); without it, they are skipped.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
+    <ProjectReference Include="../../src/DumpMiner.Desktop/DumpMiner.Desktop.csproj" />
+  </ItemGroup>
+
+</Project>

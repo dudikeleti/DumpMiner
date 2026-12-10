@@ -24,6 +24,8 @@ supersedes it and links back.
 | [0015](0015-contract-1-0.md) | Version 1.0 of the JSON contract, and how it may change | Accepted |
 | [0016](0016-one-engine-process-per-dump.md) | Front ends analyse each dump in its own engine process | Proposed |
 | [0017](0017-desktop-shell-tauri-with-dotnet-host.md) | The desktop app is a Tauri shell over a .NET host | Accepted |
+| [0018](0018-desktop-host-protocol.md) | The desktop page talks to a .NET host through the shell | Proposed |
+| [0019](0019-desktop-page-stack.md) | The desktop page is React with React Aria Components, typed from the schemas | Proposed |
 
 ## Format
 

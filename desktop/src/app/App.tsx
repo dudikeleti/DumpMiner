@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from 'react-aria-components';
+import { HostClient } from '../host/client';
+import type { RuleCatalog } from '../host/protocol';
+import { relayTransport } from '../host/relay-transport';
+import { inTauri, tauriTransport } from '../host/tauri-transport';
+import { AnalysisSession } from './analysis-session';
+import { AnalysisScreen } from './AnalysisScreen';
+import { OpenScreen } from './OpenScreen';
+
+type Host = { kind: 'connecting' } | { kind: 'ready'; client: HostClient; catalog: RuleCatalog } | { kind: 'unavailable'; message: string };
+
+// One host at a time for the page: React may run effects twice in development, and a second host would be wasted.
+let connecting: Promise<{ client: HostClient; catalog: RuleCatalog }> | undefined;
+const connect = () =>
+    (connecting ??= HostClient.connect(inTauri() ? tauriTransport() : relayTransport()).then(async (client) => ({ client, catalog: await client.rules() })));
+
+export function App() {
+    const [host, setHost] = useState<Host>({ kind: 'connecting' });
+    const [session, setSession] = useState<AnalysisSession | null>(null);
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        let current = true;
+        let stopListening: () => void = () => undefined;
+        connect().then(
+            ({ client, catalog }) => {
+                if (!current) {
+                    return;
+                }
+
+                setHost({ kind: 'ready', client, catalog });
+                // A host that ends later takes every open dump with it: the page says so instead of failing each request.
+                stopListening = client.onClose((error) => {
+                    connecting = undefined;
+                    setSession(null);
+                    setHost({ kind: 'unavailable', message: error.message });
+                });
+            },
+            (error: unknown) => {
+                connecting = undefined;
+                if (current) {
+                    setHost({ kind: 'unavailable', message: error instanceof Error ? error.message : String(error) });
+                }
+            },
+        );
+        return () => {
+            current = false;
+            stopListening();
+        };
+    }, [attempt]);
+
+    const open = useCallback(
+        (path: string) => {
+            if (host.kind === 'ready') {
+                setSession(AnalysisSession.start(host.client, path));
+            }
+        },
+        [host],
+    );
+
+    const done = useCallback(() => {
+        void session?.close();
+        setSession(null);
+    }, [session]);
+
+    return (
+        <div className="app">
+            <header className="bar">
+                <span className="brand">DumpMiner</span>
+                {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
+            </header>
+            {host.kind === 'connecting' && (
+                <main className="screen">
+                    <p role="status">Starting DumpMiner…</p>
+                </main>
+            )}
+            {host.kind === 'unavailable' && (
+                <Unavailable
+                    message={host.message}
+                    onRetry={() => {
+                        setHost({ kind: 'connecting' });
+                        setAttempt((n) => n + 1);
+                    }}
+                />
+            )}
+            {host.kind === 'ready' &&
+                (session === null ? <OpenScreen onOpen={open} /> : <AnalysisScreen key={session.id} session={session} catalog={host.catalog} onDone={done} />)}
+        </div>
+    );
+}
+
+function Unavailable({ message, onRetry }: { message: string; onRetry: () => void }) {
+    const heading = useRef<HTMLHeadingElement>(null);
+    useEffect(() => {
+        heading.current?.focus();
+    }, []);
+
+    return (
+        <main className="screen">
+            <h1 ref={heading} tabIndex={-1}>
+                DumpMiner stopped working
+            </h1>
+            <p role="alert">{message}</p>
+            <p className="small mute">Dumps that were open are closed. Starting again opens nothing by itself.</p>
+            <Button onPress={onRetry}>Start again</Button>
+        </main>
+    );
+}

@@ -244,7 +244,8 @@ internal sealed partial class CliApp
         FormattedCommand roots = CreateRoots(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, CreateEngine() };
+        Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
         ParseResult parsed = root.Parse(args);
         FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, types, objects, heapObject, roots];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)

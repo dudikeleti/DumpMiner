@@ -4,15 +4,15 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using DumpMiner.Analysis;
-using DumpMiner.Engine;
 
-namespace DumpMiner.Mcp;
+namespace DumpMiner.Engine;
 
 /// <summary>
-/// The dumps the server has open, each in its own engine process, by handle. Requests on one dump run one at a time;
-/// different dumps run in parallel. An engine that crashed is started again on the next request for its dump.
+/// Open dumps, each in its own engine process, by handle: the part of a host that the MCP server and the desktop host
+/// share. Requests on one dump run one at a time; different dumps run in parallel. An engine that crashed is started
+/// again on the next request for its dump.
 /// </summary>
-internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposable
+public sealed class DumpRegistry(DumpRegistrySettings settings) : IAsyncDisposable
 {
     // Paths name the same file regardless of case where the file system usually ignores it.
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -20,23 +20,25 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
     // A per-process prefix, so a handle from an earlier server process is very unlikely to match one of this process.
     private readonly string _prefix = RandomNumberGenerator.GetString("abcdefghijklmnopqrstuvwxyz234567", 4);
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, OpenDump> _dumps = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task<OpenDump>> _opening = new(PathComparer);
+    private readonly Dictionary<string, RegisteredDump> _dumps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<RegisteredDump>> _opening = new(PathComparer);
     private readonly CancellationTokenSource _stopping = new();
     private bool _stopped;
     private int _opened;
     private long _clock;
 
     /// <summary>
-    /// Opens the dump at <paramref name="path"/>, or returns the handle it is already open under. Calls for the same
-    /// path while it opens share one engine. When more than <see cref="McpServerSettings.MaxOpenDumps"/> dumps are then
-    /// open, the one used least recently is closed, preferring one that is not busy.
+    /// Opens the dump that <paramref name="request"/> names, or returns the handle it is already open under, whatever
+    /// options that open used. Calls for the same path while it opens share one engine. When more than
+    /// <see cref="DumpRegistrySettings.MaxOpenDumps"/> dumps are then open, the one used least recently is closed,
+    /// preferring one that is not busy.
     /// </summary>
     /// <exception cref="EngineException">The engine could not start or open the dump.</exception>
-    public async Task<OpenDump> OpenAsync(string path, CancellationToken cancellationToken)
+    public async Task<RegisteredDump> OpenAsync(OpenRequest request, CancellationToken cancellationToken)
     {
-        string fullPath = Path.GetFullPath(path);
-        Task<OpenDump> opening;
+        ArgumentNullException.ThrowIfNull(request);
+        string fullPath = Path.GetFullPath(request.Path);
+        Task<RegisteredDump> opening;
         lock (_lock)
         {
             if (_stopped)
@@ -54,7 +56,7 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
             {
                 // Not cancelled by the caller: another call for the same path may wait for it. The server's stop cancels
                 // it. It runs on the thread pool, so it removes itself from _opening only after it was added.
-                opening = Task.Run(() => OpenNewAsync(fullPath), CancellationToken.None);
+                opening = Task.Run(() => OpenNewAsync(request with { Path = fullPath }), CancellationToken.None);
                 _opening.Add(fullPath, opening);
             }
         }
@@ -65,15 +67,16 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
     /// <summary>
     /// Runs <paramref name="action"/> with the engine of <paramref name="handle"/>, after the requests already
     /// running on it, and starts the engine again first if it crashed. The action gets
-    /// <paramref name="cancellationToken"/> limited to <see cref="McpServerSettings.CallTimeLimit"/>, and the part of the
+    /// <paramref name="cancellationToken"/> limited to <see cref="DumpRegistrySettings.CallTimeLimit"/>, and the part of the
     /// limit that is left when it starts.
     /// </summary>
     /// <exception cref="EngineException">
     /// The handle is unknown or was closed, the engine could not start again, the action failed, or it ran out of time.
     /// </exception>
-    public async Task<T> UseAsync<T>(string handle, Func<OpenDump, EngineClient, CallBudget, Task<T>> action, CancellationToken cancellationToken)
+    public async Task<T> UseAsync<T>(string handle, Func<RegisteredDump, EngineClient, CallBudget, Task<T>> action, CancellationToken cancellationToken)
     {
-        OpenDump dump = Find(handle);
+        ArgumentNullException.ThrowIfNull(action);
+        RegisteredDump dump = Find(handle);
         await dump.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -114,7 +117,7 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
     /// <exception cref="EngineException">The handle is unknown.</exception>
     public async Task CloseAsync(string handle)
     {
-        OpenDump dump = Find(handle);
+        RegisteredDump dump = Find(handle);
         lock (_lock)
         {
             _dumps.Remove(handle);
@@ -126,8 +129,8 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        OpenDump[] dumps;
-        Task<OpenDump>[] opening;
+        RegisteredDump[] dumps;
+        Task<RegisteredDump>[] opening;
         lock (_lock)
         {
             _stopped = true;
@@ -151,7 +154,7 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
                 }
                 catch (Exception ex)
                 {
-                    settings.Log($"Opening a dump failed while the server stopped: {ex}");
+                    settings.Log($"Opening a dump failed while the {settings.Owner} stopped: {ex}");
                 }
             })).ConfigureAwait(false);
         }
@@ -162,18 +165,10 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         }
     }
 
-    private async Task<OpenDump> OpenNewAsync(string fullPath)
+    private async Task<RegisteredDump> OpenNewAsync(OpenRequest request)
     {
         try
         {
-            var request = new OpenRequest
-            {
-                Path = fullPath,
-                VerifyDacSignature = settings.VerifyDacSignature,
-                SymbolServers = settings.SymbolServers,
-                SymbolCache = settings.SymbolCache,
-                Offline = settings.Offline,
-            };
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
             limit.CancelAfter(settings.CallTimeLimit);
             EngineClient engine;
@@ -192,9 +187,9 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
             }
 
             string handle = string.Create(CultureInfo.InvariantCulture, $"{_prefix}-{Interlocked.Increment(ref _opened)}");
-            var dump = new OpenDump(handle, fullPath, request, engine, info);
+            var dump = new RegisteredDump(handle, request.Path, request, engine, info);
             dump.Touch(Tick());
-            OpenDump? evicted;
+            RegisteredDump? evicted;
             lock (_lock)
             {
                 if (_stopped)
@@ -228,16 +223,16 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         {
             lock (_lock)
             {
-                _opening.Remove(fullPath);
+                _opening.Remove(request.Path);
             }
         }
     }
 
     // An idle dump first: closing a busy one ends the request that runs on it.
-    private OpenDump? LeastRecentlyUsed(OpenDump except) =>
+    private RegisteredDump? LeastRecentlyUsed(RegisteredDump except) =>
         _dumps.Values.Where(d => d != except).OrderBy(d => d.IsBusy).ThenBy(d => d.LastUsed).FirstOrDefault();
 
-    private async Task<EngineClient> RestartAsync(OpenDump dump, CancellationToken cancellationToken)
+    private async Task<EngineClient> RestartAsync(RegisteredDump dump, CancellationToken cancellationToken)
     {
         if (dump.TakeEngine() is { } ended)
         {
@@ -269,11 +264,11 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         }
     }
 
-    private OpenDump Find(string handle)
+    private RegisteredDump Find(string handle)
     {
         lock (_lock)
         {
-            if (_dumps.TryGetValue(handle, out OpenDump? dump))
+            if (_dumps.TryGetValue(handle, out RegisteredDump? dump))
             {
                 return dump;
             }
@@ -282,13 +277,13 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         throw UnknownHandle(handle, closedWhileRunning: false);
     }
 
-    private static EngineException Stopping() => new(new ErrorDetail { Code = ErrorCode.Cancelled, Message = "The server is stopping." });
+    private EngineException Stopping() => new(new ErrorDetail { Code = ErrorCode.Cancelled, Message = $"The {settings.Owner} is stopping." });
 
-    private static EngineException UnknownHandle(string handle, bool closedWhileRunning) => new(new ErrorDetail
+    private EngineException UnknownHandle(string handle, bool closedWhileRunning) => new(new ErrorDetail
     {
         Code = ErrorCode.UnknownHandle,
         Message = closedWhileRunning ? $"The dump with the handle {handle} was closed while the request ran." : $"There is no open dump with the handle {handle}.",
-        Hint = "Call open_dump to get a handle; handles end when the dump is closed, when too many dumps are open, or when the server restarts.",
+        Hint = settings.UnknownHandleHint,
     });
 
     private long Tick() => Interlocked.Increment(ref _clock);
@@ -307,9 +302,9 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
         {
             Code = ErrorCode.TimeLimit,
             Message = ex is EngineCrashedException
-                ? $"The dump's engine was ended because {what} ran longer than the server's limit of {seconds} seconds and did not stop when cancelled."
-                : $"{char.ToUpperInvariant(what[0])}{what[1..]} was cancelled because it ran longer than the server's limit of {seconds} seconds.",
-            Hint = "The runtime's DAC can loop on a damaged dump. The user can change the limit with --call-time-limit when starting the server.",
+                ? $"The dump's engine was ended because {what} ran longer than the {settings.Owner}'s limit of {seconds} seconds and did not stop when cancelled."
+                : $"{char.ToUpperInvariant(what[0])}{what[1..]} was cancelled because it ran longer than the {settings.Owner}'s limit of {seconds} seconds.",
+            Hint = settings.TimeLimitHint,
         });
     }
 
@@ -329,20 +324,24 @@ internal sealed class DumpRegistry(McpServerSettings settings) : IAsyncDisposabl
     }
 }
 
-/// <summary>A dump the server has open.</summary>
-internal sealed class OpenDump(string handle, string path, OpenRequest request, EngineClient engine, DumpInfo info) : IAsyncDisposable
+/// <summary>A dump that a <see cref="DumpRegistry"/> has open.</summary>
+public sealed class RegisteredDump(string handle, string path, OpenRequest request, EngineClient engine, DumpInfo info) : IAsyncDisposable
 {
     private readonly Lock _lock = new();
     private EngineClient? _engine = engine;
     private bool _closed;
     private long _lastUsed;
 
+    /// <summary>The handle that names the dump in requests.</summary>
     public string Handle { get; } = handle;
 
+    /// <summary>The dump's full path.</summary>
     public string Path { get; } = path;
 
+    /// <summary>How the dump was opened; a new engine for the dump opens it the same way.</summary>
     public OpenRequest Request { get; } = request;
 
+    /// <summary>What the engine read when it opened the dump.</summary>
     public DumpInfo Info { get; } = info;
 
     /// <summary>The engine; null once the dump is closed, or while a crashed engine is replaced.</summary>
@@ -357,14 +356,15 @@ internal sealed class OpenDump(string handle, string path, OpenRequest request, 
         }
     }
 
-    /// <summary>The latest complete analysis report, which <c>get_finding</c> and <c>get_evidence</c> read.</summary>
+    /// <summary>The latest complete analysis report, which later requests on the dump can read without analysing again.</summary>
     public AnalysisReport? LatestReport { get; set; }
 
     /// <summary>Lets one request at a time use the engine.</summary>
-    public SemaphoreSlim Gate { get; } = new(1, 1);
+    internal SemaphoreSlim Gate { get; } = new(1, 1);
 
-    public bool IsBusy => Gate.CurrentCount == 0;
+    internal bool IsBusy => Gate.CurrentCount == 0;
 
+    /// <summary>Whether the dump was closed; its handle is then unknown.</summary>
     public bool IsClosed
     {
         get
@@ -376,12 +376,12 @@ internal sealed class OpenDump(string handle, string path, OpenRequest request, 
         }
     }
 
-    public long LastUsed => Interlocked.Read(ref _lastUsed);
+    internal long LastUsed => Interlocked.Read(ref _lastUsed);
 
-    public void Touch(long tick) => Interlocked.Exchange(ref _lastUsed, tick);
+    internal void Touch(long tick) => Interlocked.Exchange(ref _lastUsed, tick);
 
     /// <summary>Takes the engine out, to replace it.</summary>
-    public EngineClient? TakeEngine()
+    internal EngineClient? TakeEngine()
     {
         lock (_lock)
         {
@@ -392,7 +392,7 @@ internal sealed class OpenDump(string handle, string path, OpenRequest request, 
     }
 
     /// <summary>Sets a new engine, unless the dump was closed meanwhile.</summary>
-    public bool TrySetEngine(EngineClient engine)
+    internal bool TrySetEngine(EngineClient engine)
     {
         lock (_lock)
         {
@@ -425,4 +425,6 @@ internal sealed class OpenDump(string handle, string path, OpenRequest request, 
 }
 
 /// <summary>What a request on an open dump may spend: <see cref="Token"/> ends at the call time limit, and <see cref="Remaining"/> is the time left when the request started.</summary>
-internal readonly record struct CallBudget(TimeSpan Remaining, CancellationToken Token);
+/// <param name="Remaining">The part of the call time limit left when the request started.</param>
+/// <param name="Token">Cancelled at the call time limit, or when the caller cancels.</param>
+public readonly record struct CallBudget(TimeSpan Remaining, CancellationToken Token);

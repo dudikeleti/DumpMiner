@@ -1,0 +1,7 @@
+dist
+src/generated
+src-tauri/target
+src-tauri/gen
+test-results
+playwright-report
+package-lock.json

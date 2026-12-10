@@ -218,6 +218,7 @@
         "dependencies": {
           "DumpMiner.AI": "[2.0.0-dev, )",
           "DumpMiner.Core": "[2.0.0-dev, )",
+          "DumpMiner.Desktop": "[2.0.0-dev, )",
           "DumpMiner.Evaluation": "[2.0.0-dev, )",
           "DumpMiner.Mcp": "[2.0.0-dev, )",
           "System.CommandLine": "[3.0.0, )"
@@ -227,6 +228,12 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
+        }
+      },
+      "dumpminer.desktop": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.Core": "[2.0.0-dev, )"
         }
       },
       "dumpminer.evaluation": {
