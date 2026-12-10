@@ -140,6 +140,23 @@ async function expectEveryState(page: Page): Promise<void> {
     }
 }
 
+/** Tab alone must reach every control on the page. */
+async function expectKeyboardReachesEverything(page: Page): Promise<void> {
+    const controls = await page
+        .locator('button, [role="button"], a[href], input, [tabindex="0"]')
+        .evaluateAll((elements) =>
+            elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
+        );
+    const reached: string[] = [];
+    await page.locator('body').focus();
+    for (let i = 0; i < controls.length + 5; i++) {
+        await page.keyboard.press('Tab');
+        reached.push(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.control ?? 'other'));
+    }
+
+    expect(new Set(reached.filter((control) => control !== 'other'))).toEqual(new Set(controls));
+}
+
 test.beforeAll(() => {
     expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
 });
@@ -207,6 +224,8 @@ test.describe('on the corpus', () => {
         await page.keyboard.press('Escape');
         await expect(drawer).toBeHidden();
         await expect(claim).toBeFocused();
+
+        await expectKeyboardReachesEverything(page);
 
         const show = chain
             .locator('.station')
