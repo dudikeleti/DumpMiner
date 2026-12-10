@@ -55,4 +55,24 @@ public sealed record McpServerSettings
     /// cancelled, and its engine ended if it does not stop; an analysis cancelled this way returns the rules that finished.
     /// </summary>
     public TimeSpan CallTimeLimit { get; init; } = TimeSpan.FromSeconds(DefaultCallTimeLimitSeconds);
+
+    internal DumpRegistrySettings ToRegistrySettings() => new()
+    {
+        Engine = Engine,
+        Log = Log,
+        MaxOpenDumps = MaxOpenDumps,
+        CallTimeLimit = CallTimeLimit,
+        Owner = "server",
+        UnknownHandleHint = "Call open_dump to get a handle; handles end when the dump is closed, when too many dumps are open, or when the server restarts.",
+        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The user can change the limit with --call-time-limit when starting the server.",
+    };
+
+    internal OpenRequest OpenRequest(string path) => new()
+    {
+        Path = path,
+        VerifyDacSignature = VerifyDacSignature,
+        SymbolServers = SymbolServers,
+        SymbolCache = SymbolCache,
+        Offline = Offline,
+    };
 }
