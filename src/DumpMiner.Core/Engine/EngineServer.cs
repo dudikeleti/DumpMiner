@@ -4,7 +4,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -22,18 +21,12 @@ namespace DumpMiner.Engine;
 /// </summary>
 public sealed class EngineServer : IDisposable
 {
-    private const int ParseError = -32700;
-    private const int InvalidRequest = -32600;
-    private const int MethodNotFound = -32601;
-    private const int InvalidParams = -32602;
-
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
-    private readonly Stream _output;
     private readonly TextWriter _log;
     private readonly Func<string, string?> _environment;
     private readonly AnalysisRunner _runner;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly JsonRpcWriter _rpc;
     private readonly Lock _currentLock = new();
     private readonly CancellationTokenSource _sessionCancellation;
     private readonly HashSet<string> _queued = [];
@@ -51,7 +44,7 @@ public sealed class EngineServer : IDisposable
     private EngineServer(Stream output, TextWriter log, Func<string, string?> environment, AnalysisRunner runner, CancellationToken cancellationToken)
     {
         _sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _output = output;
+        _rpc = new JsonRpcWriter(output);
         _log = log;
         _environment = environment;
         _runner = runner;
@@ -85,7 +78,7 @@ public sealed class EngineServer : IDisposable
         _roots?.Dispose();
         _session?.Dispose();
         _sessionCancellation.Dispose();
-        _writeLock.Dispose();
+        _rpc.Dispose();
     }
 
     private async Task ServeAsync(Stream input, CancellationToken cancellationToken)
@@ -125,13 +118,13 @@ public sealed class EngineServer : IDisposable
         }
         catch (JsonException ex)
         {
-            await WriteErrorAsync(null, ParseError, $"The line is not JSON: {ex.Message}", null).ConfigureAwait(false);
+            await _rpc.WriteErrorAsync(null, JsonRpc.ParseError, $"The line is not JSON: {ex.Message}", null).ConfigureAwait(false);
             return;
         }
 
         if (message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("method", out JsonElement method) || method.ValueKind != JsonValueKind.String)
         {
-            await WriteErrorAsync(IdOf(message), InvalidRequest, "A request needs a method.", null).ConfigureAwait(false);
+            await _rpc.WriteErrorAsync(JsonRpc.IdOf(message), JsonRpc.InvalidRequest, "A request needs a method.", null).ConfigureAwait(false);
             return;
         }
 
@@ -145,7 +138,7 @@ public sealed class EngineServer : IDisposable
             return;
         }
 
-        if (IdOf(message) is not { } requestId)
+        if (JsonRpc.IdOf(message) is not { } requestId)
         {
             // An unknown notification: JSON-RPC says it gets no answer.
             return;
@@ -164,7 +157,7 @@ public sealed class EngineServer : IDisposable
     {
         lock (_currentLock)
         {
-            if (_current is { } current && IdEquals(current.Id, id))
+            if (_current is { } current && JsonRpc.IdEquals(current.Id, id))
             {
                 current.Cancellation.Cancel();
             }
@@ -179,7 +172,7 @@ public sealed class EngineServer : IDisposable
     {
         await foreach (JsonElement request in requests.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            JsonElement id = IdOf(request)!.Value;
+            JsonElement id = JsonRpc.IdOf(request)!.Value;
             string method = request.GetProperty("method").GetString()!;
             JsonElement parameters = request.TryGetProperty("params", out JsonElement p) ? p : default;
 
@@ -243,57 +236,57 @@ public sealed class EngineServer : IDisposable
             switch (method)
             {
                 case EngineProtocol.Initialize:
-                    await WriteResultAsync(id, EngineInfo.Current, EngineJsonContext.Default.EngineInfo).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, EngineInfo.Current, EngineJsonContext.Default.EngineInfo).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Open:
-                    await WriteResultAsync(id, Open(Read(parameters, EngineJsonContext.Default.OpenRequest), cancellationToken), AnalysisJsonContext.Default.DumpInfo).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, Open(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.OpenRequest), cancellationToken), AnalysisJsonContext.Default.DumpInfo).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Analyze:
-                    await WriteResultAsync(id, await AnalyzeAsync(id, Read(parameters, EngineJsonContext.Default.AnalyzeRequest), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, await AnalyzeAsync(id, JsonRpc.ReadParams(parameters, EngineJsonContext.Default.AnalyzeRequest), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Modules:
-                    await WriteResultAsync(id, ListModules(Read(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Threads:
-                    await WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Types:
-                    await WriteResultAsync(id, CountTypes(Read(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, CountTypes(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.ReadObject:
-                    await WriteResultAsync(id, ReadObject(Read(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Roots:
-                    await WriteResultAsync(id, FindRoots(Read(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Retained:
-                    await WriteResultAsync(id, MeasureRetained(Read(parameters, EngineJsonContext.Default.RetainedOptions), cancellationToken), AnalysisJsonContext.Default.RetainedReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, MeasureRetained(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RetainedOptions), cancellationToken), AnalysisJsonContext.Default.RetainedReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.WhatIf:
-                    await WriteResultAsync(id, MeasureWhatIf(Read(parameters, EngineJsonContext.Default.WhatIfRequest), cancellationToken), AnalysisJsonContext.Default.WhatIfReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, MeasureWhatIf(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.WhatIfRequest), cancellationToken), AnalysisJsonContext.Default.WhatIfReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Memory:
-                    await WriteResultAsync(id, MeasureMemory(Read(parameters, EngineJsonContext.Default.MemoryOptions), cancellationToken), AnalysisJsonContext.Default.MemoryReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, MeasureMemory(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MemoryOptions), cancellationToken), AnalysisJsonContext.Default.MemoryReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Census:
-                    await WriteResultAsync(id, TakeCensus(Read(parameters, EngineJsonContext.Default.CensusRequest), cancellationToken), EngineJsonContext.Default.HeapCensus).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, TakeCensus(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CensusRequest), cancellationToken), EngineJsonContext.Default.HeapCensus).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Close:
                     Close();
-                    await WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, new Empty(), EngineJsonContext.Default.Empty).ConfigureAwait(false);
                     break;
                 default:
-                    await WriteErrorAsync(id, MethodNotFound, $"There is no method {method}.", null).ConfigureAwait(false);
+                    await _rpc.WriteErrorAsync(id, JsonRpc.MethodNotFound, $"There is no method {method}.", null).ConfigureAwait(false);
                     break;
             }
         }
-        catch (InvalidParamsException ex)
+        catch (JsonRpcParamsException ex)
         {
-            await WriteErrorAsync(id, InvalidParams, ex.Message, Detail(ErrorCode.InvalidArguments, ex.Message)).ConfigureAwait(false);
+            await _rpc.WriteErrorAsync(id, JsonRpc.InvalidParams, ex.Message, Detail(ErrorCode.InvalidArguments, ex.Message)).ConfigureAwait(false);
         }
         catch (RequestFailedException ex)
         {
-            await WriteErrorAsync(id, EngineProtocol.RequestFailed, ex.Error.Message, ex.Error).ConfigureAwait(false);
+            await _rpc.WriteErrorAsync(id, EngineProtocol.RequestFailed, ex.Error.Message, ex.Error).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -325,7 +318,7 @@ public sealed class EngineServer : IDisposable
     }
 
     private Task Fail(JsonElement id, ErrorCode code, string message, string? hint = null) =>
-        WriteErrorAsync(id, EngineProtocol.RequestFailed, message, Detail(code, message, hint));
+        _rpc.WriteErrorAsync(id, EngineProtocol.RequestFailed, message, Detail(code, message, hint));
 
     private static ErrorDetail Detail(ErrorCode code, string message, string? hint = null) => new() { Code = code, Message = message, Hint = hint };
 
@@ -350,7 +343,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (ArgumentException ex) when (ex is not ArgumentNullException)
         {
-            throw new InvalidParamsException(ex.Message);
+            throw new JsonRpcParamsException(ex.Message);
         }
 
         // A cancel that arrives from here on is too late for this request, and would cancel the session it opened.
@@ -399,7 +392,7 @@ public sealed class EngineServer : IDisposable
         ulong address = AddressOf(request.Address);
         if (request.ElementOffset < 0 || request.MaxElements < 0 || request.MaxTextLength < 0)
         {
-            throw new InvalidParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
+            throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
         var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength };
@@ -419,7 +412,7 @@ public sealed class EngineServer : IDisposable
         ulong address = AddressOf(request.Address);
         if (request.MaxPaths < 0 || request.MaxSteps < 0)
         {
-            throw new InvalidParamsException("maxPaths and maxSteps must be 0 or more.");
+            throw new JsonRpcParamsException("maxPaths and maxSteps must be 0 or more.");
         }
 
         DumpSession session = SessionOrFail();
@@ -463,13 +456,13 @@ public sealed class EngineServer : IDisposable
         ThrowIfNegative(request.Top, request.MinBytes);
         if (request.Cuts is not { Count: > 0 } texts || texts.Any(string.IsNullOrWhiteSpace))
         {
-            throw new InvalidParamsException("cuts lists no cut or an empty one.");
+            throw new JsonRpcParamsException("cuts lists no cut or an empty one.");
         }
 
         List<HeapCut> cuts = [];
         foreach (string text in texts)
         {
-            cuts.Add(HeapCut.TryParse(text, out HeapCut? cut, out string? error) ? cut : throw new InvalidParamsException(error));
+            cuts.Add(HeapCut.TryParse(text, out HeapCut? cut, out string? error) ? cut : throw new JsonRpcParamsException(error));
         }
 
         DumpSession session = SessionOrFail();
@@ -523,25 +516,25 @@ public sealed class EngineServer : IDisposable
     {
         if (top < 0 || minBytes < 0)
         {
-            throw new InvalidParamsException("top and minBytes must be 0 or more.");
+            throw new JsonRpcParamsException("top and minBytes must be 0 or more.");
         }
     }
 
     private static ulong AddressOf(string text) =>
-        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new InvalidParamsException($"address must be {ObjectReport.AddressFormat}.");
+        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {
         if (request.Rules is { } ids && (ids.Count == 0 || ids.Any(string.IsNullOrWhiteSpace)))
         {
-            throw new InvalidParamsException("rules lists no rule or an empty one; leave it out to run every rule.");
+            throw new JsonRpcParamsException("rules lists no rule or an empty one; leave it out to run every rule.");
         }
 
         DumpSession session = SessionOrFail();
 
         if (request.TimeLimitSeconds is { } seconds && !(seconds > 0 && seconds <= AnalysisOptions.MaxTimeLimit.TotalSeconds))
         {
-            throw new InvalidParamsException(string.Create(CultureInfo.InvariantCulture, $"timeLimitSeconds must be more than 0 and at most {AnalysisOptions.MaxTimeLimit.TotalSeconds}."));
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"timeLimitSeconds must be more than 0 and at most {AnalysisOptions.MaxTimeLimit.TotalSeconds}."));
         }
 
         var options = new AnalysisOptions
@@ -597,7 +590,7 @@ public sealed class EngineServer : IDisposable
 
             if (progress is not null)
             {
-                await WriteNotificationAsync(EngineProtocol.AnalyzeProgressNotification, progress, EngineJsonContext.Default.AnalyzeProgress).ConfigureAwait(false);
+                await _rpc.WriteNotificationAsync(EngineProtocol.AnalyzeProgressNotification, progress, EngineJsonContext.Default.AnalyzeProgress).ConfigureAwait(false);
             }
 
             if (afterRule is not null)
@@ -619,97 +612,6 @@ public sealed class EngineServer : IDisposable
 
     private DumpSession SessionOrFail() =>
         _session ?? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "No dump is open.", $"Send {EngineProtocol.Open} first."));
-
-    private static T Read<T>(JsonElement parameters, JsonTypeInfo<T> type)
-    {
-        if (parameters.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-        {
-            parameters = JsonElement.Parse("{}");
-        }
-
-        try
-        {
-            return parameters.Deserialize(type) ?? throw new InvalidParamsException("The parameters are null.");
-        }
-        catch (JsonException ex)
-        {
-            throw new InvalidParamsException($"The parameters are not valid: {ex.Message}");
-        }
-    }
-
-    private static JsonElement? IdOf(JsonElement message) =>
-        message.ValueKind == JsonValueKind.Object && message.TryGetProperty("id", out JsonElement id) && id.ValueKind is JsonValueKind.Number or JsonValueKind.String ? id : null;
-
-    private static bool IdEquals(JsonElement a, JsonElement b) => a.ValueKind == b.ValueKind && a.GetRawText() == b.GetRawText();
-
-    private Task WriteResultAsync<T>(JsonElement id, T result, JsonTypeInfo<T> type) =>
-        WriteAsync(writer =>
-        {
-            writer.WritePropertyName("id");
-            id.WriteTo(writer);
-            writer.WritePropertyName("result");
-            JsonSerializer.Serialize(writer, result, type);
-        });
-
-    private Task WriteNotificationAsync<T>(string method, T parameters, JsonTypeInfo<T> type) =>
-        WriteAsync(writer =>
-        {
-            writer.WriteString("method", method);
-            writer.WritePropertyName("params");
-            JsonSerializer.Serialize(writer, parameters, type);
-        });
-
-    private Task WriteErrorAsync(JsonElement? id, int code, string message, ErrorDetail? data) =>
-        WriteAsync(
-            writer =>
-            {
-                writer.WritePropertyName("id");
-                if (id is { } value)
-                {
-                    value.WriteTo(writer);
-                }
-                else
-                {
-                    writer.WriteNullValue();
-                }
-
-                writer.WriteStartObject("error");
-                writer.WriteNumber("code", code);
-                writer.WriteString("message", message);
-                if (data is not null)
-                {
-                    writer.WritePropertyName("data");
-                    JsonSerializer.Serialize(writer, data, EngineJsonContext.Default.ErrorDetail);
-                }
-
-                writer.WriteEndObject();
-            });
-
-    private async Task WriteAsync(Action<Utf8JsonWriter> body)
-    {
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", "2.0");
-            body(writer);
-            writer.WriteEndObject();
-        }
-
-        buffer.WriteByte((byte)'\n');
-        await _writeLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            await _output.WriteAsync(buffer.GetBuffer().AsMemory(0, (int)buffer.Length), CancellationToken.None).ConfigureAwait(false);
-            await _output.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    private sealed class InvalidParamsException(string message) : Exception(message);
 
     private sealed class RequestFailedException(ErrorDetail error) : Exception(error.Message)
     {

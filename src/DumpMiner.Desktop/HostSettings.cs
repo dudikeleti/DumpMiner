@@ -1,0 +1,54 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Engine;
+
+namespace DumpMiner.Desktop;
+
+/// <summary>How the desktop host runs, set by the shell when it starts the host.</summary>
+public sealed record HostSettings
+{
+    /// <summary>How to start an engine process for each open dump.</summary>
+    public required EngineLaunch Engine { get; init; }
+
+    /// <summary>Receives diagnostics, including the engines' standard error. Never standard output, which carries the protocol.</summary>
+    public required Action<string> Log { get; init; }
+
+    /// <summary>Whether DAC signatures are checked on Windows.</summary>
+    public bool VerifyDacSignature { get; init; } = true;
+
+    /// <summary>Symbol servers for DACs and missing module images; null for the default.</summary>
+    public IReadOnlyList<Uri>? SymbolServers { get; init; }
+
+    /// <summary>Directory for downloaded symbol files; null for the default.</summary>
+    public string? SymbolCache { get; init; }
+
+    /// <summary>Whether to use only this machine and the symbol cache.</summary>
+    public bool Offline { get; init; }
+
+    /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
+    public const int DefaultMaxOpenDumps = 8;
+
+    /// <summary>Most dumps open at once; opening another closes the one used least recently.</summary>
+    public int MaxOpenDumps { get; init; } = DefaultMaxOpenDumps;
+
+    /// <summary>Default of <see cref="CallTimeLimit"/>, in seconds: the command-line tool's default time limit.</summary>
+    public const int DefaultCallTimeLimitSeconds = 1800;
+
+    /// <summary>
+    /// Longest a request may work on a dump. The DAC can loop on a damaged dump, so a request that runs longer is
+    /// cancelled, and its engine ended if it does not stop; an analysis cut this way returns the rules that finished.
+    /// </summary>
+    public TimeSpan CallTimeLimit { get; init; } = TimeSpan.FromSeconds(DefaultCallTimeLimitSeconds);
+
+    internal DumpRegistrySettings ToRegistrySettings() => new()
+    {
+        Engine = Engine,
+        Log = Log,
+        MaxOpenDumps = MaxOpenDumps,
+        CallTimeLimit = CallTimeLimit,
+        Owner = "app",
+        UnknownHandleHint = "Open the dump again: it was closed, or the app closed it to open another because too many were open.",
+        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The rules that finished before the limit still hold.",
+    };
+}

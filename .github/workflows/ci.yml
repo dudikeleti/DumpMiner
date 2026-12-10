@@ -133,6 +133,11 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
 
+      - name: Test the desktop host on the corpus
+        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+
   corpus-runs:
     name: Command-line tool on the corpus (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

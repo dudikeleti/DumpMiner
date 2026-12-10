@@ -39,6 +39,31 @@ public static class EngineAnalysis
     /// <param name="cancellationToken">Cancels the analysis, which then ends with a partial report.</param>
     /// <exception cref="ArgumentException"><see cref="AnalysisOptions.RuleIds"/> names an unknown rule.</exception>
     /// <exception cref="EngineException">The engine refused the request, or did not report its rules as they completed.</exception>
+    public static Task<AnalysisReport> AnalyzeAsync(
+        EngineClient engine,
+        AnalysisRunner runner,
+        DumpSummary dump,
+        AnalysisOptions options,
+        TimeSpan opening,
+        Action<RuleCompleted>? completed,
+        CancellationToken cancellationToken) =>
+        AnalyzeAsync(engine, runner, dump, options, opening, completed, stageCompleted: null, cancellationToken);
+
+    /// <inheritdoc cref="AnalyzeAsync(EngineClient, AnalysisRunner, DumpSummary, AnalysisOptions, TimeSpan, Action{RuleCompleted}?, CancellationToken)"/>
+    /// <param name="engine">An engine with <paramref name="dump"/> open.</param>
+    /// <param name="runner">A runner with the engine's rules, which gives the rules that did not complete their outcomes.</param>
+    /// <param name="dump">The dump the engine has open.</param>
+    /// <param name="options">
+    /// The rules to run and the time left for them in <see cref="AnalysisOptions.TimeLimit"/>; when no time is left, the
+    /// engine is not asked and every rule is reported as cut off by the time limit.
+    /// </param>
+    /// <param name="opening">How long opening the dump took; the report's times count from when it started.</param>
+    /// <param name="completed">Receives each rule's outcome as it completes.</param>
+    /// <param name="stageCompleted">
+    /// Receives the verdict so far each time the rules of one cost have completed, so that a first verdict can be shown
+    /// while more expensive rules still run.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the analysis, which then ends with a partial report.</param>
     public static async Task<AnalysisReport> AnalyzeAsync(
         EngineClient engine,
         AnalysisRunner runner,
@@ -46,6 +71,7 @@ public static class EngineAnalysis
         AnalysisOptions options,
         TimeSpan opening,
         Action<RuleCompleted>? completed,
+        Action<StageCompleted>? stageCompleted,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -85,9 +111,10 @@ public static class EngineAnalysis
                         && method == EngineProtocol.AnalyzeProgressNotification
                         && parameters.Deserialize(EngineJsonContext.Default.AnalyzeProgress)?.ToRuleCompleted() is { } rule)
                     {
+                        StageCompleted? stage;
                         try
                         {
-                            recorder.Add(rule);
+                            stage = recorder.Add(rule);
                         }
                         catch (InvalidOperationException ex)
                         {
@@ -97,6 +124,10 @@ public static class EngineAnalysis
 
                         anyCompleted = true;
                         completed?.Invoke(rule);
+                        if (stage is not null)
+                        {
+                            stageCompleted?.Invoke(stage);
+                        }
                     }
                 },
                 backstop.Token).ConfigureAwait(false);
