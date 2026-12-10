@@ -72,13 +72,10 @@ internal sealed class DeadlockRule : IRule
     private static RuledOut RuleOut(RuleContext context, LockTable locks)
     {
         int waiters = locks.Locks.Sum(l => l.Waiters.Count);
-        string reason = waiters == 0 && locks.UnknownWaiters.Count == 0
-            ? "No thread is blocked acquiring a lock."
-            : $"{RuleSupport.Count(waiters, "thread waits", "threads wait")} for a lock, and no waits form a cycle.";
-        if (locks.UnknownWaiters.Count > 0)
-        {
-            reason += string.Create(CultureInfo.InvariantCulture, $" The lock that {RuleSupport.Count(locks.UnknownWaiters.Count, "more thread waits", "more threads wait")} for could not be identified.");
-        }
+        string reason = waiters == 0
+            ? locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock, so no threads are deadlocked on locks." : "No thread waits for a lock that could be identified."
+            : WhyNoCycle(locks, waiters);
+        reason += RuleSupport.UnidentifiedLockWaits(locks, more: waiters > 0);
 
         if (locks.Locks.Count == 0)
         {
@@ -91,5 +88,47 @@ internal sealed class DeadlockRule : IRule
             Locks = [.. locks.Locks.Select(l => l.ToEntry())],
         });
         return new RuledOut(reason) { EvidenceIds = [tableId] };
+    }
+
+    /// <summary>
+    /// Why the waits are no deadlock, without the word "cycle", which reads to many as contradicting the waits it counts:
+    /// each chain of waits, from a waiter to the owner of its lock and on, ends at a thread that waits for no lock.
+    /// </summary>
+    private static string WhyNoCycle(LockTable locks, int waiters)
+    {
+        string waiting = RuleSupport.Count(waiters, "thread waits", "threads wait");
+        HashSet<ulong> unidentified = [.. locks.UnknownWaiters.Select(t => t.Address)];
+        SortedSet<int> ends = [];
+        bool chained = false;
+        foreach (ContendedLock start in locks.Locks)
+        {
+            HashSet<ContendedLock> passed = [start];
+            ContendedLock current = start;
+            while (current.Owner is { } owner && locks.WaitedBy(owner) is { } next && passed.Add(next))
+            {
+                chained = true;
+                current = next;
+            }
+
+            // A chain that ends at a lock without a live owner, or at an owner whose own lock is unknown, does not
+            // show that the waiters will continue.
+            if (current.Owner is not { } end || unidentified.Contains(end.Address) || locks.WaitedBy(end) is not null)
+            {
+                return $"{waiting} for a lock, but following each wait to the thread that holds the lock never comes back to the same thread.";
+            }
+
+            ends.Add(end.ManagedThreadId);
+        }
+
+        string holders = ends.Count == 1
+            ? string.Create(CultureInfo.InvariantCulture, $"thread {ends.Min}, which does not wait for a lock")
+            : $"threads {RuleSupport.List([.. ends.Select(id => id.ToString(CultureInfo.InvariantCulture))])}, which do not wait for a lock";
+        string resume = waiters == 1 ? "it continues" : "they continue";
+        return (chained, locks.Locks.Count) switch
+        {
+            (false, 1) => $"{waiting} for a lock held by {holders}, so {resume} once the lock is released.",
+            (false, _) => $"{waiting} for locks held by {holders}, so {resume} once the locks are released.",
+            _ => $"{waiting} for locks, and each chain of waits, from a thread to the owner of the lock it waits for, ends at {holders}, so {resume} once the locks are released.",
+        };
     }
 }

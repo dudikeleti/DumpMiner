@@ -77,6 +77,14 @@ internal static class RuleSupport
         _ => $"{string.Join(", ", items.Take(items.Count - 1))} and {items[^1]}",
     };
 
+    /// <summary>
+    /// The sentence, with a leading space, that counts the threads blocked on a lock that could not be identified;
+    /// empty when there are none. <paramref name="more"/> says that other waiting threads were counted before.
+    /// </summary>
+    public static string UnidentifiedLockWaits(LockTable locks, bool more) => locks.UnknownWaiters.Count == 0
+        ? ""
+        : $" The lock that {Count(locks.UnknownWaiters.Count, more ? "more thread waits" : "thread waits", more ? "more threads wait" : "threads wait")} for could not be identified.";
+
     /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
     public static string Count(long count, string singular, string plural) =>
         string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? singular : plural)}");
