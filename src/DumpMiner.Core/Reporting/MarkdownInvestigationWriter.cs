@@ -186,7 +186,8 @@ public static class MarkdownInvestigationWriter
         string paths = investigation.Request.IncludePaths ? "kept file paths" : "had file paths reduced to file names or `<path>`";
         string messages = investigation.Request.IncludeExceptionMessages ? "kept exception messages" : "withheld exception messages";
         string contents = investigation.Request.IncludeObjectContents ? "kept the text of strings and the elements of arrays" : "withheld the text of strings and the elements of arrays";
-        writer.WriteLine(string.Create(Invariant, $"- {sent.Characters:N0} characters in {sent.Messages.Count} messages, over {sent.Requests} requests. Tool results {paths}, {messages}, and {contents}."));
+        string requests = dryRun ? "" : string.Create(Invariant, $", over {sent.Requests} requests");
+        writer.WriteLine(string.Create(Invariant, $"- {sent.Characters:N0} characters in {sent.Messages.Count} messages{requests}. Tool results {paths}, {messages}, and {contents}."));
         if (!dryRun)
         {
             writer.WriteLine("- The JSON form of this investigation holds the exact messages.");

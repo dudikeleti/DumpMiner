@@ -20,8 +20,6 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
     private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
 
-    private static readonly FrozenSet<string> OpeningTools = FrozenSet.Create(StringComparer.Ordinal, "analyze_dump", "get_memory", "list_threads", "get_retained", "list_types");
-
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
     private static readonly FrozenDictionary<string, (string Name, int Value)[]> Defaults = new Dictionary<string, (string, int)[]>
@@ -105,7 +103,7 @@ public sealed class InvestigationToolHost : IInvestigationTools, IAsyncDisposabl
     {
         ArgumentNullException.ThrowIfNull(tool);
         ArgumentNullException.ThrowIfNull(arguments);
-        if (!OpeningTools.Contains(tool) && !ModelTools.Contains(tool, StringComparer.Ordinal))
+        if (!IInvestigationTools.OpeningCalls.Contains(tool, StringComparer.Ordinal) && !ModelTools.Contains(tool, StringComparer.Ordinal))
         {
             return new ToolObservation(null, new ErrorDetail { Code = ErrorCode.InvalidArguments, Message = $"{tool} is not a tool of an investigation." });
         }

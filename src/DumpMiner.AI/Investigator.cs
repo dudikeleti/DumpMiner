@@ -28,9 +28,6 @@ public sealed class Investigator
     /// <summary>Most tool calls a model may be allowed.</summary>
     public const int MostToolCalls = 24;
 
-    /// <summary>The calls every investigation opens with, in order, with the host's default arguments.</summary>
-    public static IReadOnlyList<string> OpeningTools { get; } = ["analyze_dump", "get_memory", "list_threads", "get_retained", "list_types"];
-
     // Tokens planned for each call the model may ask for: its answer and a result of middling size. A larger result is
     // cut to the room left, and when no room is left the model is asked to conclude.
     private const int StepTokens = 2500;
@@ -128,7 +125,7 @@ public sealed class Investigator
         public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken)
         {
             List<string> opening = [];
-            foreach (string tool in OpeningTools)
+            foreach (string tool in IInvestigationTools.OpeningCalls)
             {
                 (string text, ErrorDetail? error) = await ObserveAsync(tool, [], StepOrigin.Opening, null, Observations.MaxCharacters, cancellationToken).ConfigureAwait(false);
                 if (tool == "analyze_dump" && error is not null)

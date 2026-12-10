@@ -18,6 +18,9 @@ dumpminer explain crash.dmp --json                # for programs
 The input is a dump, or a report written by `dumpminer analyze --json` with the
 same version. A saved report is not analysed again.
 
+To let a model go further than the report, calling DumpMiner's tools to test its
+own hypotheses, use [`dumpminer investigate`](investigate.md).
+
 ## Choosing a model
 
 By default `explain` uses [Ollama](https://ollama.com) on this machine, so

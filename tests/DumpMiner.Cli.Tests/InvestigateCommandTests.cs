@@ -12,8 +12,8 @@ namespace DumpMiner.Tests.Cli;
 public sealed class InvestigateCommandTests : IDisposable
 {
     private const string Conclusion = """
-        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"Shop.Account"}],
-          "text":"Two threads are deadlocked on Shop.Account locks.","citations":["F1"]},
+        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"DumpMiner.Corpus.Scenarios.Banking.Account"}],
+          "text":"Threads 4 and 5 are deadlocked on DumpMiner.Corpus.Scenarios.Banking.Account locks.","citations":["F1"]},
          "alternatives":[],"statements":[],"nextCapture":[]}
         """;
 
@@ -74,7 +74,7 @@ public sealed class InvestigateCommandTests : IDisposable
         Assert.Contains("Investigating with m at", error, StringComparison.Ordinal);
         Assert.Contains("## The model's conclusion", output, StringComparison.Ordinal);
         Assert.Contains("Diagnosed: deadlock.", output, StringComparison.Ordinal);
-        Assert.Contains("| O1 | analyze\\_dump | \\{\\} | opening |", output, StringComparison.Ordinal);
+        Assert.Contains("| O1 | analyze_dump | {} | opening |", output, StringComparison.Ordinal);
         Assert.Single(server.Requests);
     }
 

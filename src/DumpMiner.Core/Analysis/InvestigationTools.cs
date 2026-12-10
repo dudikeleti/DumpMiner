@@ -12,6 +12,12 @@ namespace DumpMiner.Analysis;
 /// </summary>
 public interface IInvestigationTools
 {
+    /// <summary>
+    /// The calls every investigation opens with, in order, each with the host's default arguments: the analysis, where
+    /// the memory goes, what the threads do, what holds the heap, and which types fill it.
+    /// </summary>
+    static IReadOnlyList<string> OpeningCalls { get; } = ["analyze_dump", "get_memory", "list_threads", "get_retained", "list_types"];
+
     /// <summary>The dump's file name, without its directory.</summary>
     string DumpName { get; }
 
@@ -19,8 +25,7 @@ public interface IInvestigationTools
     IReadOnlyList<InvestigationTool> Tools { get; }
 
     /// <summary>
-    /// Calls <paramref name="tool"/>: one of <see cref="Tools"/>, or one of the calls every investigation opens with
-    /// (<c>analyze_dump</c>, <c>get_memory</c>, <c>list_threads</c>, <c>get_retained</c>, <c>list_types</c>).
+    /// Calls <paramref name="tool"/>: one of <see cref="Tools"/>, or one of <see cref="OpeningCalls"/>.
     /// Failures of the call are returned, not thrown.
     /// </summary>
     /// <param name="tool">The tool's MCP name.</param>

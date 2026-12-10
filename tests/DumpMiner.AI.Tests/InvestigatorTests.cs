@@ -46,7 +46,7 @@ public sealed class InvestigatorTests
 
         Assert.Equal(InvestigationStatus.NotSent, investigation.Status);
         Assert.Empty(client.Requests);
-        Assert.Equal(Investigator.OpeningTools, tools.Calls.Select(c => c.Tool));
+        Assert.Equal(IInvestigationTools.OpeningCalls, tools.Calls.Select(c => c.Tool));
         Assert.All(tools.Calls, c => Assert.Empty(c.Arguments));
         Assert.Equal(["O1", "O2", "O3", "O4", "O5"], investigation.Steps.Select(s => s.ObservationId));
         Assert.All(investigation.Steps, s => Assert.Equal(StepOrigin.Opening, s.Origin));

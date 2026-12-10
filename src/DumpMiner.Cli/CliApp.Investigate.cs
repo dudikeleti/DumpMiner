@@ -22,7 +22,7 @@ internal sealed partial class CliApp
         var question = new Option<string?>("--question", "-q") { Description = "What to find out. Default: what is wrong with the process, if anything, and why." };
         var maxToolCalls = new Option<int>("--max-tool-calls")
         {
-            Description = $"Most tool calls the model may ask for after the {Investigator.OpeningTools.Count} that every investigation opens with; 0 asks for a conclusion from those alone.",
+            Description = $"Most tool calls the model may ask for after the {IInvestigationTools.OpeningCalls.Count} that every investigation opens with; 0 asks for a conclusion from those alone.",
             DefaultValueFactory = _ => Investigator.DefaultMaxToolCalls,
         };
         maxToolCalls.Validators.Add(result =>
