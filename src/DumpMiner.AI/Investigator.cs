@@ -58,10 +58,11 @@ public sealed class Investigator
         _connection = connection;
         _catalog = [.. catalog];
         _time = time ?? TimeProvider.System;
+        Timeout = connection.AnswerTimeout;
     }
 
     /// <summary>How long to wait for each of the model's answers.</summary>
-    internal TimeSpan Timeout { get; init; } = ModelConnection.Timeout;
+    internal TimeSpan Timeout { get; init; }
 
     /// <summary>Makes the opening calls and prepares the first request, without sending it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
@@ -306,7 +307,7 @@ public sealed class Investigator
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                return Answer.Failed(ErrorCode.AIUnavailable, $"The model did not answer within {owner.Timeout.TotalMinutes:0.#} minutes.", null);
+                return Answer.Failed(ErrorCode.AIUnavailable, $"The model did not answer within {owner.Timeout.TotalMinutes:0.#} minutes.", Explainer.TimeoutHint);
             }
             catch (Exception ex) when (Explainer.Classify(ex) is var (code, hint))
             {
