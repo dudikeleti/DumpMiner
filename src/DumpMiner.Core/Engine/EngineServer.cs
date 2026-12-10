@@ -41,6 +41,7 @@ public sealed class EngineServer : IDisposable
     private DumpSession? _session;
     private ThreadReport? _threads;
     private TypeCensus? _types;
+    private ObjectList? _objects;
     private RootIndex? _roots;
     private RetainedReport? _retained;
 
@@ -260,6 +261,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Types:
                     await WriteResultAsync(id, CountTypes(Read(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Objects:
+                    await WriteResultAsync(id, ListObjects(Read(parameters, EngineJsonContext.Default.ObjectListOptions), cancellationToken), AnalysisJsonContext.Default.ObjectListReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadObject:
                     await WriteResultAsync(id, ReadObject(Read(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
@@ -377,6 +381,7 @@ public sealed class EngineServer : IDisposable
         _session = null;
         _threads = null;
         _types = null;
+        _objects = null;
         _retained = null;
         _census = null;
     }
@@ -392,6 +397,26 @@ public sealed class EngineServer : IDisposable
 
         DumpSession session = SessionOrFail();
         return (_types ??= TypeCensus.Take(session, cancellationToken)).Report(options);
+    }
+
+    // A host pages through one type's objects, so the last type's list serves every page; another type walks again.
+    private ObjectListReport ListObjects(ObjectListOptions options, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(options.Type) || options.Skip < 0 || options.Top < 0)
+        {
+            throw new InvalidParamsException("type must name a type, and skip and top must be 0 or more.");
+        }
+
+        DumpSession session = SessionOrFail();
+        if (_objects?.Type != options.Type)
+        {
+            // Let the last type's list go before the walk, which may take a while and allocate much; a cancelled walk
+            // keeps none.
+            _objects = null;
+            _objects = ObjectList.Take(session, options.Type, cancellationToken);
+        }
+
+        return _objects.Report(options);
     }
 
     private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)

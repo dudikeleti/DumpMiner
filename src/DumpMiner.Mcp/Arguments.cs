@@ -113,6 +113,22 @@ internal sealed record ListTypesArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>list_objects</c>.</summary>
+internal sealed record ListObjectsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type).")]
+    public required string Type { get; init; }
+
+    [Description("Most objects to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>get_object</c>.</summary>
 internal sealed record GetObjectArguments
 {

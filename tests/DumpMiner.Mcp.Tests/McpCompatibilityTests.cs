@@ -156,9 +156,37 @@ public sealed class McpCompatibilityTests
                     Page = new Page { Total = 840, Truncated = true, NextCursor = "c2" },
                     Types = [new LiveType("System.Byte[]", 78, 67_108_864), new LiveType("Shop.CacheEntry", 4_096, 196_608)],
                     Redactions = redactor.Redactions,
-                    Next = [Next("list_types", "More types follow.", ("cursor", "c2"), ("maxItems", 2), ("minBytes", 0))],
+                    Next =
+                    [
+                        Next("list_types", "More types follow.", ("cursor", "c2"), ("maxItems", 2), ("minBytes", 0)),
+                        Next("list_objects", "List the objects of the type with the most bytes on this page.", ("type", "System.Byte[]")),
+                    ],
                 },
                 McpJsonContext.Default.TypeList),
+            "mcp-object-list" => Serialize(
+                new ObjectListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Type = "Shop.CacheEntry",
+                    Heap = new LiveHeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000, TypeCount: 840, UnscannedThreadStacks: 0),
+                    Bytes = 196_608,
+                    Page = new Page { Total = 4_096, Truncated = true, NextCursor = "c3" },
+                    Objects =
+                    [
+                        new HeapObject("0x7f3a1c02d6e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                        new HeapObject("0x7f3a1c02d718", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_objects", "More objects follow.", ("type", "Shop.CacheEntry"), ("cursor", "c3"), ("maxItems", 2)),
+                        Next("find_roots", "Find what keeps the largest object on this page alive.", ("address", "0x7f3a1c02d6e8")),
+                    ],
+                },
+                McpJsonContext.Default.ObjectListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {

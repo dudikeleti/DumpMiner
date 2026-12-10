@@ -154,8 +154,7 @@ public sealed class TypeCensus
             .Select(static t => new LiveType(t.Key, t.Value.Count, t.Value.Bytes))
             .OrderByDescending(static t => t.Bytes)
             .ThenBy(static t => t.Type, StringComparer.Ordinal)];
-        var heap = new LiveHeapTotals(graph.LiveObjects, graph.LiveBytes, types.Length, graph.UnscannedThreads.Count);
-        return new(dump, null, types, heap, RetainedAnalysis.Elapsed(start));
+        return new(dump, null, types, graph.Totals(types.Length), RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>The report of this census with <paramref name="options"/>.</summary>

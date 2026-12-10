@@ -66,7 +66,8 @@ agent must not be able to choose one.
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap. |
-| `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
+| `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `maxItems`, `cursor` | The live objects of one type, largest first, each with its address, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. They are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing a type other than the last one listed walks the whole heap again; the pages of one type reuse that walk. |
+| `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths, `list_objects` and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
 | `find_roots` | `handle`, `address`, `maxItems` (default 10), `maxSteps` (default 30, at most 200), `cursor` | Why the object at the address is alive: each root that reaches it, nearest first, with a shortest chain of references from the root and the chain's `signature`, computed like the signature of a finding's object path, as `dumpminer roots --json` ([schema](../schemas/0.2/mcp-root-path-view.schema.json)). `live` false means no root reaches it: the object is garbage, unless it is in a frozen segment. The first call builds the heap's reference graph. |
 | `get_memory` | `handle`, `freeSpace` (default true) | Where the process's memory goes, as `dumpminer memory --json` ([schema](../schemas/0.2/mcp-memory-view.schema.json)): the totals, the operating system's counters as the dump recorded them, and the categories, largest first, each byte counted in one only: the managed heap by generation, the runtime's own heaps, thread stacks, images, mapped files, and native memory that none of these accounts for (see [Memory composition](memory.md)). A dump that does not describe all of the process's memory, such as a minidump written without the heap, gives a `partial` result whose unknown sizes are null. `freeSpace` false skips the walk of the heap that measures the free space between objects. Each call measures again. |
 | `get_retained` | `handle`, `list` (`owners`, the default, or `roots`), `minBytes` (default 1 MiB), `maxItems`, `cursor` | What keeps the live objects alive, largest first, as `dumpminer retained --json` ([schema](../schemas/0.2/mcp-retained-view.schema.json)): the owners, each a root and the chain of types by which it holds objects, with the bytes it retains, its own bytes and objects, and a `signature` that is the same for the same ownership in another dump of the same program; or the roots and the bytes each alone retains. Owners nest: an owner's bytes include those of the owners below it, and `parent` names the owner one step up. The first call builds the heap's reference graph and its dominator tree. |
@@ -78,14 +79,15 @@ agent must not be able to choose one.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_types`, `get_retained`, `diff_dumps` and the elements of an array in
+`list_threads`, `list_types`, `list_objects`, `get_retained`, `diff_dumps` and the elements of an array in
 `get_object` are paged, and so are the roots of `find_roots`: `maxItems`
 (default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
 only works with the same query; each page says its `total`, whether it was
 `truncated`, and the `nextCursor`. The engine reads a dump's threads, counts its
 types, builds its reference graph, measures what is retained and takes its
 census for `diff_dumps` once (a census without owners is taken again the first
-time owners are asked for), so their pages are consistent; `get_retained` measures again only for a smaller
+time owners are asked for), and walks the heap once for the type `list_objects`
+last asked for, so their pages are consistent; `get_retained` measures again only for a smaller
 `minBytes` than any before on the handle, and keeps every owner and root of at
 least that size until the dump closes, so a small `minBytes` on a large dump
 costs time and memory. `what_if` is not paged: `maxItems` bounds its freed types
@@ -117,7 +119,10 @@ except those of `close_dump` and `list_rules` also has:
   finding, `get_retained` when the managed heap costs the most of a complete
   `get_memory` result, and when native memory that nothing accounts for does,
   DM0200's finding, or `analyze_dump` with DM0200 when the dump has no analysis
-  yet, `what_if` on the largest owner (or static field or GC handle) of a
+  yet, `list_objects` on the type with the most bytes of a `list_types` page,
+  `find_roots` on the largest object of a `list_objects` page, `list_types` by
+  the short name when `list_objects` finds no object of a type, `what_if`
+  on the largest owner (or static field or GC handle) of a
   `get_retained` page, the owners of a `diff_dumps` that found a growing owner,
   `what_if` on the last dump with the first growing owner of a `diff_dumps`
   page, or the next page.
@@ -182,7 +187,8 @@ instead, the call returns `dump-unreadable`, and other calls may still work.
 `close_dump` ends a dump's engine without waiting for the request it serves,
 which then fails with `unknown-handle`. CI calls the tools on 50 truncated and
 corrupted copies of corpus dumps through one server (`get_object` and
-`find_roots` on the first object of a cited path, `what_if` on the largest owner,
+`find_roots` on the first object of a cited path, `list_objects` of the largest
+type, `what_if` on the largest owner,
 `diff_dumps` of the dump with itself),
 and checks that each call returns a result or an error report other than
 `internal-error`, and that the server outlives them all.

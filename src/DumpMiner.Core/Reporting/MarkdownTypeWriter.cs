@@ -25,11 +25,7 @@ public static class MarkdownTypeWriter
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
         if (report.Heap is { } heap)
         {
-            writer.WriteLine(string.Create(Invariant, $"- Live heap: {heap.LiveObjects:N0} objects of {heap.TypeCount:N0} types, {HeapFindings.Bytes(heap.LiveBytes)} ({heap.LiveBytes:N0} bytes)"));
-            if (heap.UnscannedThreadStacks > 0)
-            {
-                writer.WriteLine(string.Create(Invariant, $"- Not counted: objects that only the stacks of {heap.UnscannedThreadStacks:N0} threads referenced, because the dump lacks those stacks"));
-            }
+            WriteLiveHeap(heap, writer);
         }
 
         if (report.Types is { } types)
