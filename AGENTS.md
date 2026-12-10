@@ -37,8 +37,9 @@ commits or remote services, and do not attach dumps anywhere.
   and again after a build that changes the corpus program, because some tests
   compare the modules in the dumps with the files the build wrote.
 - JSON outputs are versioned contracts. A change to a document type must update its
-  schema in `schemas/<version>/` (run the tests with `DUMPMINER_UPDATE_SCHEMA=1`
-  and review the diff) and follow the rules in
+  schema in `schemas/<version>/` and its golden document in `tests/golden/<version>/`
+  (run the tests with `DUMPMINER_UPDATE_SCHEMA=1` and review the diff; a new
+  `required` property must be added to the golden by hand) and follow the rules in
   [The analysis report](docs/analysis-report.md).
 - A new property in an MCP tool result must be classified in
   [`tests/DumpMiner.Mcp.Tests/output-inventory.txt`](tests/DumpMiner.Mcp.Tests/output-inventory.txt).
