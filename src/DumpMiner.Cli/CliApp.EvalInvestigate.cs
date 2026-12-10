@@ -78,6 +78,7 @@ internal sealed partial class CliApp
             modelOptions.Model,
             modelOptions.Endpoint,
             modelOptions.ApiKeyVariable,
+            modelOptions.Timeout,
             investigations,
             combine,
             format,

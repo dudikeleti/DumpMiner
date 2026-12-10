@@ -49,6 +49,7 @@ internal sealed partial class CliApp
             modelOptions.Model,
             modelOptions.Endpoint,
             modelOptions.ApiKeyVariable,
+            modelOptions.Timeout,
             includeExceptionMessages,
             includePaths,
             dryRun,
@@ -242,14 +243,18 @@ internal sealed partial class CliApp
         {
             Description = $"Environment variable that holds the API key. Default: {ModelSettings.DefaultApiKeyVariable}. Keys are never taken on the command line.",
         };
-        return new ModelOptions(provider, model, endpoint, apiKeyVariable);
+        var timeout = new Option<int?>("--model-timeout")
+        {
+            Description = $"Minutes to wait for each answer of the model, 1 to {ModelSettings.MostTimeoutMinutes}. Default from {ModelSettings.TimeoutVariable}, else 10. A model on a CPU can need more.",
+        };
+        return new ModelOptions(provider, model, endpoint, apiKeyVariable, timeout);
     }
 
     /// <summary>The options that choose a language model, shared by the commands that ask one.</summary>
-    private sealed record ModelOptions(Option<string?> Provider, Option<string?> Model, Option<string?> Endpoint, Option<string?> ApiKeyVariable)
+    private sealed record ModelOptions(Option<string?> Provider, Option<string?> Model, Option<string?> Endpoint, Option<string?> ApiKeyVariable, Option<int?> Timeout)
     {
         /// <exception cref="ModelConfigurationException">The options or the environment do not describe a usable model.</exception>
         public ModelSettings Resolve(ParseResult parse, Func<string, string?> environment, bool dryRun) =>
-            ModelSettings.Resolve(parse.GetValue(Provider), parse.GetValue(Model), parse.GetValue(Endpoint), parse.GetValue(ApiKeyVariable), environment, dryRun);
+            ModelSettings.Resolve(parse.GetValue(Provider), parse.GetValue(Model), parse.GetValue(Endpoint), parse.GetValue(ApiKeyVariable), environment, dryRun, parse.GetValue(Timeout));
     }
 }

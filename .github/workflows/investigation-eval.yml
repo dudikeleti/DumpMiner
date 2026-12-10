@@ -90,7 +90,7 @@ jobs:
               continue
             fi
             dotnet "$DUMPMINER_CLI" eval-investigate "$RUNNER_TEMP/corpus" --case "$c" ${{ matrix.arguments }} \
-              --provider ollama --model "$MODEL" --json --output "reports/$c.json" --investigations investigations || true
+              --provider ollama --model "$MODEL" --model-timeout 30 --json --output "reports/$c.json" --investigations investigations || true
             if [ -f "reports/$c.json" ]; then
               python3 .github/scripts/investigation-notices.py "${{ matrix.condition }} $c" "reports/$c.json"
             fi

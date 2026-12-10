@@ -154,13 +154,13 @@ public sealed class ExplainerTests
             await Task.Delay(Timeout.Infinite, cancellationToken);
             throw new UnreachableException();
         });
-        using var connection = new ModelConnection(Ollama, client);
-        var explainer = new Explainer(connection) { Timeout = TimeSpan.FromMilliseconds(50) };
+        using var connection = new ModelConnection(Ollama, client, TimeSpan.FromMilliseconds(50));
 
-        Explanation explanation = await explainer.ExplainAsync(SampleReport.Create(), Request, TestContext.Current.CancellationToken);
+        Explanation explanation = await new Explainer(connection).ExplainAsync(SampleReport.Create(), Request, TestContext.Current.CancellationToken);
 
         Assert.Equal(ErrorCode.AIUnavailable, explanation.Error?.Code);
         Assert.Contains("did not answer", explanation.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains(ModelSettings.TimeoutVariable, explanation.Error?.Hint, StringComparison.Ordinal);
     }
 
     [Fact]

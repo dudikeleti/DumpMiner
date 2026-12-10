@@ -53,6 +53,7 @@ dumpminer explain crash.dmp --provider openai --endpoint http://127.0.0.1:1234/v
 | `--model <name>` | `DUMPMINER_AI_MODEL` | `qwen3.5:9b` for Ollama; required for `openai` |
 | `--endpoint <url>` | `DUMPMINER_AI_ENDPOINT` | `OLLAMA_HOST`, else `http://127.0.0.1:11434` for Ollama; `https://api.openai.com/v1` for `openai` |
 | `--api-key-env <variable>` | | `OPENAI_API_KEY` for api.openai.com; required for other services, except on this machine, where no key is sent unless one is named |
+| `--model-timeout <minutes>` | `DUMPMINER_AI_TIMEOUT` | 10 minutes for each answer, 1 to 240 |
 
 An option wins over its environment variable. DumpMiner refuses an `http://`
 endpoint that is not on this machine: the request carries data from the dump.
@@ -63,7 +64,9 @@ cuts a longer prompt without an error; only its own API can ask for more.
 DumpMiner sizes the context from the prompt (at least 8,192 tokens), sets the
 temperature and seed to 0 so the same report gives the same answer, turns
 thinking off, and allows an answer of up to 4,096 tokens. A request times out
-after 10 minutes.
+after 10 minutes unless `--model-timeout` allows more: a model of 9 billion
+parameters on four CPU cores, with no GPU, writes about five tokens a second
+and can need longer for a long prompt and a full answer.
 
 ## What is sent
 
@@ -181,7 +184,7 @@ document
 | `code` | Meaning |
 |---|---|
 | `ai-not-configured` | No model is set for `openai`, or there is no API key for the endpoint. Exit code 2. |
-| `ai-unavailable` | The endpoint could not be reached, or the model did not answer within 10 minutes. |
+| `ai-unavailable` | The endpoint could not be reached, or the model did not answer in time (`--model-timeout`). |
 | `ai-model-not-found` | The endpoint does not have the model. For Ollama: `ollama pull <model>`. |
 | `ai-request-failed` | The endpoint refused or failed the request, for example because the API key was rejected. |
 | `ai-answer-unusable` | The answer was cut off, has no statements, or is not the JSON that was asked for. |
