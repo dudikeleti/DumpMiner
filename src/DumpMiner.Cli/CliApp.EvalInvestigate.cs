@@ -212,7 +212,7 @@ internal sealed partial class CliApp
                 },
                 ToolInfo.Current,
                 connection.Model,
-                new Progress(result => _error.WriteLine(string.Create(
+                new CaseProgress(result => _error.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
                     $"[{++done}/{cases.Count}] {result.Case}: {Describe(result)}"))),
                 _cancellationToken).ConfigureAwait(false);
@@ -309,7 +309,7 @@ internal sealed partial class CliApp
     private sealed record EvaluationOutputs(bool Json, FileInfo? Output, FileInfo? MarkdownOutput);
 
     /// <summary>Reports each case as it is scored, on the thread that scored it, so the lines keep their order.</summary>
-    private sealed class Progress(Action<InvestigationCaseResult> report) : IProgress<InvestigationCaseResult>
+    private sealed class CaseProgress(Action<InvestigationCaseResult> report) : IProgress<InvestigationCaseResult>
     {
         public void Report(InvestigationCaseResult value) => report(value);
     }
