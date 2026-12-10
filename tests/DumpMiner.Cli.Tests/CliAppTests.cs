@@ -293,12 +293,13 @@ public sealed class CliAppTests
     [InlineData("error-report")]
     [InlineData("module-report")]
     [InlineData("evaluation-report")]
+    [InlineData("investigation-evaluation")]
     public void Schema_writes_the_embedded_schema(params string[] name)
     {
         var (exitCode, output, _) = Run(["schema", .. name]);
 
         Assert.Equal(CliApp.Success, exitCode);
-        PublishedSchema[] schemas = [.. PublishedSchema.All, EvaluationReport.Schema];
+        PublishedSchema[] schemas = [.. PublishedSchema.All, EvaluationReport.Schema, InvestigationEvaluation.Schema];
         using var reader = new StreamReader(schemas.Single(s => s.Name == (name.Length == 0 ? "analysis-report" : name[0])).Open());
         Assert.Equal(reader.ReadToEnd(), output);
     }

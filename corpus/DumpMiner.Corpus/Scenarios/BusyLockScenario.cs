@@ -21,6 +21,8 @@ internal sealed class BusyLockScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["deadlock"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
