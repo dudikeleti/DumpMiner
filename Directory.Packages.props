@@ -7,7 +7,7 @@
 
   <ItemGroup Label="Product">
     <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
-    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 
   <ItemGroup Label="MCP server">
