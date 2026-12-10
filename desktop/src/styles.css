@@ -247,6 +247,11 @@ ol.plain li {
     margin: 0.25rem 0 0.5rem;
 }
 
+.verdict .detail {
+    color: var(--mute);
+    margin: 0 0 0.5rem;
+}
+
 .verdict.provisional {
     border-left: 3px solid var(--idle);
     padding-left: 0.75rem;

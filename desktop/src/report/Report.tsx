@@ -4,7 +4,7 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
-import { bytes, count, duration, plural, ruleGloss } from './format';
+import { bytes, count, duration, firstSentence, plural, ruleGloss } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 
@@ -28,8 +28,9 @@ export function Report({ report, catalog }: { report: AnalysisReport; catalog: R
                 {lead?.message.arguments.some((a) => a.evidenceId !== null) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
-                <PartialBanner report={report} />
+                {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
             </section>
+            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
             {report.verdict.kind === 'no-findings' && (
                 <div className="box" role="note">
@@ -51,10 +52,12 @@ export function Report({ report, catalog }: { report: AnalysisReport; catalog: R
                     </ul>
                 </section>
             )}
-            <div className="cols">
-                <Undecided report={report} />
-                <RuledOut report={report} />
-            </div>
+            {report.verdict.kind !== 'not-analyzed' && (
+                <div className="cols">
+                    <Undecided report={report} />
+                    <RuledOut report={report} />
+                </div>
+            )}
             <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
         </>
     );
@@ -90,12 +93,22 @@ function Summary({ report }: { report: AnalysisReport }) {
     return <p className="summary small mute">{parts.join(' · ')}</p>;
 }
 
-/** The verdict sentence, with the lead finding's words that open evidence. The text is the report's, unchanged. */
+/**
+ * The verdict sentence, with the lead finding's words that open evidence. The text is the report's, unchanged. A
+ * verdict without a lead, such as one that says why the dump was not analysed and what would let it be, can run to
+ * several sentences: its first one is the headline and the rest follows in smaller type.
+ */
 function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Finding | undefined; onOpen: Open }) {
     const text = report.verdict.text;
     const at = lead === undefined ? -1 : text.indexOf(lead.message.text);
     if (lead === undefined || at < 0) {
-        return <p className="sentence">{text}</p>;
+        const [head, rest] = firstSentence(text);
+        return (
+            <>
+                <p className="sentence">{head}</p>
+                {rest !== '' && <p className="detail">{rest}</p>}
+            </>
+        );
     }
 
     return (
@@ -146,6 +159,34 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
                 finish or decide. We do not know whether their problems are there.
             </p>
             <p className="small">What was found is real; what was not found is not ruled out.</p>
+        </div>
+    );
+}
+
+/**
+ * Why no check ran: what each runtime that could not be opened reported, and every step DumpMiner took to find the
+ * file it reads the runtime with.
+ */
+function NotAnalyzed({ report }: { report: AnalysisReport }) {
+    const failed = report.dump.runtimes.filter((runtime) => runtime.error !== null || runtime.dacNotes.length > 0);
+    const reasons = [...new Set(report.rules.map((run) => run.reasonCode).filter((code) => code !== null))];
+    return (
+        <div className="cols">
+            <section className="box" aria-labelledby="what-happened">
+                <h2 id="what-happened">What happened</h2>
+                {failed.map((runtime, i) => runtime.error !== null && <p key={i}>{runtime.error}</p>)}
+                <p className="small">
+                    None of the {plural(report.rules.length, 'check')} ran{reasons.length === 1 ? `: ${reasonText(reasons[0] ?? '')}` : ''}.
+                </p>
+            </section>
+            {failed.some((runtime) => runtime.dacNotes.length > 0) && (
+                <section className="box alt" aria-labelledby="tried">
+                    <h2 id="tried">What DumpMiner tried</h2>
+                    <ol className="small steps">
+                        {failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>))}
+                    </ol>
+                </section>
+            )}
         </div>
     );
 }

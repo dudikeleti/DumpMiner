@@ -70,3 +70,20 @@ export function ruleGloss(description: string): string {
     const gloss = first.replace(/^Reports\s+/, '');
     return gloss.charAt(0).toUpperCase() + gloss.slice(1);
 }
+
+/**
+ * A text cut after its first sentence: at the first full stop outside parentheses that a space follows, so that an
+ * error quoted in parentheses stays whole. The rest is empty when the text is one sentence.
+ */
+export function firstSentence(text: string): [head: string, rest: string] {
+    let depth = 0;
+    for (let i = 0; i < text.length - 1; i++) {
+        const c = text[i];
+        depth += c === '(' ? 1 : c === ')' ? -1 : 0;
+        if (c === '.' && depth === 0 && /\s/.test(text[i + 1] ?? '')) {
+            return [text.slice(0, i + 1), text.slice(i + 1).trim()];
+        }
+    }
+
+    return [text, ''];
+}

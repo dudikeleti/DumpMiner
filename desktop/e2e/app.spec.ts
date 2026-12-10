@@ -82,8 +82,12 @@ async function analyze(page: Page, dump: string): Promise<void> {
 /** Checks that the page shows the report's verdict and each check with the report's outcome. */
 async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const verdict = page.getByRole('region', { name: 'Verdict' });
-    await expect(verdict.locator('.sentence')).toHaveText(expected.verdict.text);
-    await expect(verdict.locator('.banner b')).toHaveText(expected.status === 'complete' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed']);
+    // A verdict without a lead shows its first sentence as the headline and the rest below it.
+    const sentence = (await verdict.locator('.sentence, .detail').allTextContents()).join(' ');
+    expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
+    // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
+    const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
+    await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();

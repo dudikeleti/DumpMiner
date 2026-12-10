@@ -63,6 +63,41 @@ describe('Report', () => {
         expect(textOf(sentence)).toBe(report.verdict.text);
     });
 
+    it('shows the first sentence of a verdict without a lead as the headline, and the rest below it', () => {
+        const report = sample();
+        Object.assign(report.verdict, {
+            kind: 'not-analyzed',
+            findingIds: [],
+            text: 'The dump was not analysed: this machine does not have the runtime (libmscordaccore.so 11.0.1). Copy the file to the cache. Then open the dump again.',
+        });
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        expect(textOf(/<p class="sentence">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '')).toBe(
+            'The dump was not analysed: this machine does not have the runtime (libmscordaccore.so 11.0.1).',
+        );
+        expect(textOf(/<p class="detail">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '')).toBe('Copy the file to the cache. Then open the dump again.');
+    });
+
+    it('says why a dump was not analysed instead of listing its checks as undecided', () => {
+        const report = sample();
+        Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
+        Object.assign(report, { findings: [], links: [] });
+        const runtime = report.dump.runtimes[0];
+        if (runtime === undefined) {
+            throw new Error('The golden report changed: it has no runtime.');
+        }
+
+        Object.assign(runtime, {
+            error: 'The DAC for this runtime build is not on this machine.',
+            dacNotes: ['No runtime build on this machine matches the dump.'],
+        });
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain('What happenedThe DAC for this runtime build is not on this machine.');
+        expect(text).toContain('What DumpMiner triedNo runtime build on this machine matches the dump.');
+        expect(text).toContain('None of the 8 checks ran.');
+        expect(text).not.toContain('Not ruled out');
+        expect(text).not.toContain('could not finish or decide');
+    });
+
     it('makes the lead finding words that cite evidence into claims', () => {
         const markup = renderToStaticMarkup(<Report report={sample()} catalog={catalog} />);
         const claims = [...markup.matchAll(/<span class="claim" role="button" tabindex="0">([^<]*)<\/span>/g)].map((m) => m[1]);

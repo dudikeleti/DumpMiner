@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bytes, duration, isUserFrame, nameParts, plural, ruleGloss, shortName } from './format';
+import { bytes, duration, firstSentence, isUserFrame, nameParts, plural, ruleGloss, shortName } from './format';
 
 describe('format', () => {
     it('counts with a separator and a plural', () => {
@@ -43,5 +43,13 @@ describe('format', () => {
     it('glosses a rule by the first sentence of its description', () => {
         expect(ruleGloss('Reports threads that wait on each other. In a crash dump this is rare.')).toBe('Threads that wait on each other.');
         expect(ruleGloss('Finds Shop.Cache growth')).toBe('Finds Shop.Cache growth');
+    });
+
+    it('cuts a text after its first sentence, but not inside parentheses', () => {
+        expect(firstSentence('The dump was not analysed (the engine said: no D.L.L. found. Retry.). Copy the file. Then open it again.')).toEqual([
+            'The dump was not analysed (the engine said: no D.L.L. found. Retry.).',
+            'Copy the file. Then open it again.',
+        ]);
+        expect(firstSentence('Version 11.0.1 is missing.')).toEqual(['Version 11.0.1 is missing.', '']);
     });
 });
