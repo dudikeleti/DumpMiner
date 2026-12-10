@@ -139,7 +139,10 @@ public sealed class TypeCensus
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="cancellationToken">Cancels the walk.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static TypeCensus Take(DumpSession session, CancellationToken cancellationToken = default)
+    public static TypeCensus Take(DumpSession session, CancellationToken cancellationToken = default) => Take(session, counted: null, cancellationToken);
+
+    /// <summary>As <see cref="Take(DumpSession, CancellationToken)"/>, and hands what the walk counted to <paramref name="counted"/>.</summary>
+    internal static TypeCensus Take(DumpSession session, Action<LiveCount>? counted, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         long start = Stopwatch.GetTimestamp();
@@ -149,12 +152,19 @@ public sealed class TypeCensus
             return new(dump, shortfall, [], null, RetainedAnalysis.Elapsed(start));
         }
 
-        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
-        LiveType[] types = [.. graph.CensusByName()
+        LiveCount live = LiveCount.Of(dump, new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true), start);
+        counted?.Invoke(live);
+        return Of(live);
+    }
+
+    /// <summary>The census of the live objects that a walk of a dump's heap counted.</summary>
+    internal static TypeCensus Of(LiveCount live)
+    {
+        LiveType[] types = [.. live.Heap.Types
             .Select(static t => new LiveType(t.Key, t.Value.Count, t.Value.Bytes))
             .OrderByDescending(static t => t.Bytes)
             .ThenBy(static t => t.Type, StringComparer.Ordinal)];
-        return new(dump, null, types, graph.Totals(types.Length), RetainedAnalysis.Elapsed(start));
+        return new(live.Dump, null, types, live.Totals, live.TotalMs);
     }
 
     /// <summary>The report of this census with <paramref name="options"/>.</summary>

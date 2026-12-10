@@ -49,7 +49,7 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
     {
         long start = Stopwatch.GetTimestamp();
         using DumpSession session = DumpSession.Open(dumpPath, options, cancellationToken);
-        return Take(session, owners, start, cancellationToken);
+        return Take(session, owners, start, counted: null, measured: null, cancellationToken);
     }
 
     /// <summary>Counts the live objects of an open dump by type and by owner.</summary>
@@ -66,14 +66,39 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
     public static HeapCensus Take(DumpSession session, bool owners, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return Take(session, owners, Stopwatch.GetTimestamp(), cancellationToken);
+        return Take(session, owners, Stopwatch.GetTimestamp(), counted: null, measured: null, cancellationToken);
     }
 
-    private static HeapCensus Take(DumpSession session, bool owners, long start, CancellationToken cancellationToken)
+    /// <summary>
+    /// As <see cref="Take(DumpSession, bool, CancellationToken)"/>, and hands what the walk counted to
+    /// <paramref name="counted"/>, and the retained report of every owner and root to <paramref name="measured"/>.
+    /// </summary>
+    internal static HeapCensus Take(DumpSession session, bool owners, Action<LiveCount>? counted, Action<RetainedReport>? measured, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return Take(session, owners, Stopwatch.GetTimestamp(), counted, measured, cancellationToken);
+    }
+
+    /// <summary>The census of an open dump whose live objects a walk counted.</summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="live">What the walk counted.</param>
+    /// <param name="owners">The owners, when they were measured.</param>
+    /// <param name="ownersMissing">Why owners were asked for but not measured, as a sentence; null when they were not asked for or were measured.</param>
+    /// <param name="elapsedMs">Milliseconds spent counting the dump.</param>
+    internal static HeapCensus Of(DumpSession session, LiveCount live, OwnerCensus? owners, string? ownersMissing, long elapsedMs)
+    {
+        int unscanned = live.Heap.UnscannedStacks;
+        string? gap = unscanned == 0
+            ? null
+            : $"{HeapFindings.Count(unscanned)} thread {(unscanned == 1 ? "stack is" : "stacks are")} not in the dump, so objects only {(unscanned == 1 ? "it holds were" : "they hold were")} not counted.";
+        string? note = gap is null || ownersMissing is null ? gap ?? ownersMissing : $"{gap} {ownersMissing}";
+        return new(live.Dump, ProcessIdOf(session), live.Heap with { Owners = owners }, null, note, elapsedMs);
+    }
+
+    private static HeapCensus Take(DumpSession session, bool owners, long start, Action<LiveCount>? counted, Action<RetainedReport>? measured, CancellationToken cancellationToken)
     {
         DumpSummary summary = session.Summary with { SymbolNotes = session.SymbolNotes };
-        int? processId = session.Target.DataReader.ProcessId is > 0 and var id ? id : null;
-        HeapCensus NotCompared(NotComparedReason reason, string note) => new(summary, processId, null, reason, note, Elapsed(start));
+        HeapCensus NotCompared(NotComparedReason reason, string note) => new(summary, ProcessIdOf(session), null, reason, note, Elapsed(start));
 
         if (session.Runtime is not { } runtime)
         {
@@ -100,30 +125,37 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             return NotCompared(NotComparedReason.HeapWalkFailed, $"It was not compared because its heap could not be walked: {ex.GetType().Name}: {ex.Message}");
         }
 
+        LiveCount live = LiveCount.Of(summary, graph, start);
+        counted?.Invoke(live);
+
         // The owners take a graph of the heap: more objects than it can number, no room for it in the temporary folder,
         // or ClrMD failing on a damaged part of the dump leaves this dump's owners out but keeps its types.
+        RetainedReport? all = null;
         OwnerCensus? ownerCensus = null;
         string? ownersMissing = null;
         if (owners)
         {
             try
             {
-                ownerCensus = OwnerCensus.Of(RetainedAnalysis.Measure(summary, graph, AllOwners, start, cancellationToken).Owners ?? throw new UnreachableException());
+                all = RetainedAnalysis.Measure(summary, graph, AllOwners, start, cancellationToken);
+                ownerCensus = OwnerCensus.Of(all.Owners ?? throw new UnreachableException());
             }
             catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException || DumpSession.ClrMDFailure(ex) is not null)
             {
+                all = null;
                 ownersMissing = $"What keeps its objects alive was not measured: {DumpSession.ClrMDFailure(ex) ?? ex.Message}";
             }
         }
 
-        Dictionary<string, TypeTotal> types = graph.CensusByName();
-        int unscanned = graph.UnscannedThreads.Count;
-        string? gap = unscanned == 0
-            ? null
-            : $"{HeapFindings.Count(unscanned)} thread {(unscanned == 1 ? "stack is" : "stacks are")} not in the dump, so objects only {(unscanned == 1 ? "it holds were" : "they hold were")} not counted.";
-        string? note = gap is null || ownersMissing is null ? gap ?? ownersMissing : $"{gap} {ownersMissing}";
-        return new(summary, processId, new LiveHeap(types, graph.LiveObjects, graph.LiveBytes, unscanned, ownerCensus), null, note, Elapsed(start));
+        if (all is not null)
+        {
+            measured?.Invoke(all);
+        }
+
+        return Of(session, live, ownerCensus, ownersMissing, Elapsed(start));
     }
+
+    private static int? ProcessIdOf(DumpSession session) => session.Target.DataReader.ProcessId is > 0 and var id ? id : null;
 
     private static readonly RetainedOptions AllOwners = new() { Top = 0, MinBytes = 0 };
 
