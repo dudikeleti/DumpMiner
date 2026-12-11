@@ -237,6 +237,27 @@ jobs:
             }
           '
 
+      # Reported in the job's summary, not enforced: a debug build of the shell on a shared runner measures how soon the
+      # page paints, how much memory the app holds once idle, and how soon a rule's progress reaches the screen.
+      - name: Measure the launch, idle memory and progress
+        working-directory: desktop/src-tauri/target/debug
+        env:
+          DUMP: ${{ runner.temp }}/corpus/deadlock.net11.0/dump.dmp
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m venv "$RUNNER_TEMP/measure"
+            python="$RUNNER_TEMP/measure/Scripts/python.exe"
+          else
+            python3 -m venv "$RUNNER_TEMP/measure"
+            python="$RUNNER_TEMP/measure/bin/python"
+          fi
+          "$python" -m pip install --disable-pip-version-check --quiet psutil==7.2.2
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP"
+          else
+            "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP"
+          fi
+
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})

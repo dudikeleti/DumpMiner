@@ -179,6 +179,16 @@ command-line tool's report. This shows that the window, the content security
 policy, the shell's commands, the host and its engine work together in each
 system's web view.
 
+Then [`scripts/measure-launch.py`](../desktop/scripts/measure-launch.py)
+launches the same build a few more times and reports, in the job's summary, how
+long the page takes to paint after the launch, how much memory the app's
+processes hold once idle after an analysis (USS, or the footprint on macOS),
+and how long each rule's progress takes from the host to the screen. The page
+prints these measurements on the way, and stays idle after the analysis for
+`DUMPMINER_LAUNCH_TEST_IDLE_MS` so the script can sample its memory. The
+numbers come from a debug build of the shell on a shared runner, so they are
+reported, not enforced.
+
 ## Trying the host
 
 ```console
