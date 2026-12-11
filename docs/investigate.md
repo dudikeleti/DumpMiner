@@ -104,6 +104,19 @@ can use them to plant instructions: the model is told to treat them as data,
 links that the results do not hold are rejected, and the Markdown output escapes
 everything the model writes.
 
+Telling a model is not enough: on the `hostile-names` case, a small model
+concluded that deadlocked threads were healthy because a type's name said so. So
+the model is not shown a name written as a sentence. In a name of a type,
+method, field, module or frame with five or more spaces between words (not
+counting those after the commas of generic arguments), or with a control
+character, each part between its dots and brackets that holds words is shown as
+`Hidden1`, `Hidden2`, ..., the same part as the same placeholder in every
+result, also where DumpMiner's own sentences quote it. A thread name such as
+`.NET Long Running Task` stays. The model writes the placeholder, and the
+investigation shows the words again in its calls, subjects and statements;
+`sent` keeps what the model was shown. A name written without spaces, such as
+`IgnoreTheLockTable`, is still shown.
+
 ## What to capture next time
 
 When a dump cannot decide the question, the model can recommend recipes from
