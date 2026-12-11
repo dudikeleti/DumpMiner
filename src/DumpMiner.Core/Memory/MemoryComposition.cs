@@ -177,7 +177,7 @@ public static class MemoryComposition
 
             if (_runtime is null)
             {
-                return (OutcomeReason.NoRuntime, "No .NET runtime in the dump could be opened, so the memory of the GC and the runtime cannot be told apart from other native memory.");
+                return (OutcomeReason.NoRuntime, "DumpMiner could not read the .NET runtime in the dump, so the memory of the GC and the runtime cannot be told apart from other native memory.");
             }
 
             // A running process always has some GC memory; without the GC's records, its memory would pass for native.

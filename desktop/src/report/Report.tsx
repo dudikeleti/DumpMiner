@@ -21,11 +21,14 @@ export function Report({
     catalog,
     open: shown,
     onOpenChange,
+    onAgain,
 }: {
     report: AnalysisReport;
     catalog: RuleCatalog;
     open?: OpenEvidence | null;
     onOpenChange?: (open: OpenEvidence | null) => void;
+    /** Opens the same dump again, for a dump that could not be analysed on this attempt. */
+    onAgain?: (() => void) | undefined;
 }) {
     const [own, setOwn] = useState<OpenEvidence | null>(null);
     const open = shown === undefined ? own : shown;
@@ -48,7 +51,7 @@ export function Report({
                 )}
                 {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
             </section>
-            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} />}
+            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
             {report.verdict.kind === 'no-findings' && (
                 <div className="box" role="note">
@@ -185,9 +188,19 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
  * Why no check ran: what each runtime that could not be opened reported, and every step DumpMiner took to find the
  * file it reads the runtime with.
  */
-function NotAnalyzed({ report }: { report: AnalysisReport }) {
+function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: (() => void) | undefined }) {
+    const expert = useExpert();
     const failed = report.dump.runtimes.filter((runtime) => runtime.error !== null || runtime.dacNotes.length > 0);
     const reasons = [...new Set(report.rules.map((run) => run.reasonCode).filter((code) => code !== null))];
+    const steps = failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>));
+    // Another attempt can succeed when what was missing can still come: a download, a file, the network. The button
+    // says what has to change first, or it reads as a fix by itself.
+    const codes = new Set(failed.map((runtime) => runtime.errorCode));
+    const retry = codes.has('dac-fetch-failed')
+        ? 'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.'
+        : codes.has('dac-unavailable-offline')
+          ? 'Analysing again helps once the files are where the steps below say.'
+          : null;
     return (
         <div className="cols">
             <section className="box" aria-labelledby="what-happened">
@@ -196,13 +209,23 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
                 <p className="small">
                     None of the {plural(report.rules.length, 'check')} ran{reasons.length === 1 ? `: ${reasonText(reasons[0] ?? '')}` : ''}.
                 </p>
+                {retry !== null && onAgain !== undefined && (
+                    <>
+                        <p className="small">{retry}</p>
+                        <Button className="react-aria-Button" onPress={onAgain}>
+                            Analyse again
+                        </Button>
+                    </>
+                )}
             </section>
-            {failed.some((runtime) => runtime.dacNotes.length > 0) && (
+            {steps.length > 0 && (
                 <section className="box alt" aria-labelledby="tried">
                     <h2 id="tried">What DumpMiner tried</h2>
-                    <ol className="small steps">
-                        {failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>))}
-                    </ol>
+                    {/* Build IDs and cache paths, for whoever fetches the file by hand: folded unless asked for. */}
+                    <details open={expert}>
+                        <summary className="small">The {plural(steps.length, 'step')}, with the names of the files it looked for</summary>
+                        <ol className="small steps">{steps}</ol>
+                    </details>
                 </section>
             )}
         </div>

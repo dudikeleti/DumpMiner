@@ -33,6 +33,22 @@ export function evidenceTitle(evidence: Evidence): string {
     return evidence.title;
 }
 
+/**
+ * Where a group of threads stopped, in the user's terms: their innermost method of the program and the .NET method it
+ * called, such as "Thread.Sleep" or "Monitor.Enter". The runtime methods above that, such as a wait inside the runtime,
+ * are how every blocking call ends and say nothing about which one it was.
+ */
+export function whereItStopped(frames: readonly Frame[], title: string): string {
+    const user = frames.findIndex(isUserFrame);
+    if (user < 0) {
+        return `The top of the stack: ${title.replace(/^(\d+ threads?|Thread \d+) in /, '')}.`;
+    }
+
+    const called = frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
+    const method = shortName(frames[user]?.name ?? '');
+    return called === undefined ? `Your code at the top of the stack: ${method}.` : `Your code: ${method}, in a call to ${shortName(called.name)}.`;
+}
+
 /** The evidence drawer: a dialog over the report that keeps the claim it came from in place for when it closes. */
 export function EvidenceDrawer({
     report,
@@ -148,7 +164,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             .join(', ')}
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
-                    <p className="small mute">The top of the stack: {evidence.title.replace(/^\d+ threads? in /, '')}.</p>
+                    <p className="small mute">{whereItStopped(evidence.frames, evidence.title)}</p>
                     {expert && (
                         <p className="small mute">
                             OS thread IDs:{' '}
@@ -218,7 +234,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
         case 'counter':
             return (
                 <p className="figure">
-                    {counterValue(evidence)} <span className="small mute">{evidence.name}</span>
+                    {counterValue(evidence)}
+                    {expert && <span className="small mute mono"> {evidence.name}</span>}
                 </p>
             );
         case 'gc-state':
@@ -307,16 +324,19 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
             <ul className="plain locks">
                 {evidence.locks.map((lock) => (
                     <li key={lock.lockObject.address}>
+                        {/* Named with its owner, so that the locks of a cycle, often of one type, read apart. */}
                         <p>
                             Lock on{' '}
                             <span className="mono" title={lock.lockObject.type}>
                                 {shortName(lock.lockObject.type)}
                             </span>
                             {expert && <span className="small mute mono"> {lock.lockObject.address}</span>}
+                            {lock.owner === null ? ', held by no live thread' : `, held by thread ${thread(lock.owner, expert)}`}
                         </p>
                         <p className="small">
-                            Held by {lock.owner === null ? 'no live thread' : `thread ${thread(lock.owner, expert)}`}; wanted by{' '}
-                            {lock.waiters.length === 0 ? 'no thread' : lock.waiters.map((w) => `thread ${thread(w, expert)}`).join(', ')}.
+                            {lock.waiters.length === 0
+                                ? 'No thread waits for it.'
+                                : `${lock.waiters.length === 1 ? 'Thread' : 'Threads'} ${lock.waiters.map((w) => thread(w, expert)).join(', ')} ${lock.waiters.length === 1 ? 'waits' : 'wait'} for it.`}
                         </p>
                     </li>
                 ))}

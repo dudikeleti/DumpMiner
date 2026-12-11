@@ -58,7 +58,9 @@ export function MemoryView({ session }: { session: MemorySession }) {
                           : state.phase === 'stopped'
                             ? 'Stopped: what was measured is kept.'
                             : state.compositionError === null && state.retainedError === null
-                              ? 'Measured.'
+                              ? nothingMeasured(state.composition, state.retained)
+                                  ? 'Done: none of it could be measured.'
+                                  : 'Measured.'
                               : 'Done: part of it could not be measured.'}
                 </p>
                 {running && (
@@ -73,6 +75,21 @@ export function MemoryView({ session }: { session: MemorySession }) {
             {state.retainedError !== null && <Failure title="What keeps the objects alive could not be measured" failure={state.retainedError} />}
         </div>
     );
+}
+
+/** A run that measured no part of the memory and no owner, as for a dump whose runtime could not be read. */
+function nothingMeasured(composition: MemoryReport | null, retained: RetainedReport | null): boolean {
+    return (composition === null || composition.categories.every((c) => c.bytes === null || c.bytes === 0)) && retained?.heap == null;
+}
+
+/** The reason in plain words, then the report's note, without saying the same thing twice when the note starts with it. */
+function why(code: string, note: string | null): string {
+    const text = reasonText(code);
+    if (note === null) {
+        return `${text}.`;
+    }
+
+    return note.toLowerCase().startsWith(text.toLowerCase()) ? note : `${text}. ${note}`;
 }
 
 function Failure({ title, failure }: { title: string; failure: MemoryFailure }) {
@@ -100,6 +117,8 @@ export function Composition({ report }: { report: MemoryReport }) {
                     <>
                         The process had <b>{bytes(total)}</b> committed.
                     </>
+                ) : measured.length === 0 ? (
+                    <>No part of the memory could be measured.</>
                 ) : (
                     <>
                         The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
@@ -114,7 +133,7 @@ export function Composition({ report }: { report: MemoryReport }) {
             </p>
             {report.status !== 'complete' && (
                 <p className="small banner">
-                    <b>Partly measured</b>: {reasonText(report.reasonCode ?? report.status)}.{report.note !== null && ` ${report.note}`}
+                    <b>{measured.length === 0 ? 'Not measured' : 'Partly measured'}</b>: {why(report.reasonCode ?? report.status, report.note)}
                 </p>
             )}
             <ul className="plain parts">
@@ -216,6 +235,13 @@ export function Owners({ report }: { report: RetainedReport }) {
                             {plural(heap.liveObjects, 'live object')}.
                         </>
                     )}
+                </p>
+            )}
+            {owners !== null && owners.items.some((owner) => owner.parent !== null) && (
+                // The deepest row is the most concrete and the easiest to blame, though it is only what the memory is made of.
+                <p className="small">
+                    Each row keeps the rows under it alive. The top row is what holds on to the memory; the rows at the bottom are what the memory is made of,
+                    not why it stays.
                 </p>
             )}
             {owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}

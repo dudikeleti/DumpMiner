@@ -105,6 +105,12 @@ public sealed class ThreadRuleTests
         Assert.Matches(
             $@"^[1-6] threads? waits? for a lock held by thread {owner}, which does not wait for a lock, so (it continues|they continue) once the lock is released\.",
             deadlock.Message);
+
+        // The contention finding answers the first question its reader asks.
+        Finding contention = report.Findings.Single(f => f.RuleId == "DM0004");
+        Assert.EndsWith(
+            string.Create(CultureInfo.InvariantCulture, $"held by thread {owner}. The dump shows no deadlock: that thread waits for no lock, so they continue once it releases this one."),
+            contention.Message.Text);
     }
 
     [Theory]

@@ -28,8 +28,13 @@ internal sealed class LockContentionRule : IRule
             + "once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
             + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
             + "and waiters confirms it.",
-        MessageFormat = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}."),
+        // Readers who see threads queued on a lock ask whether it is a deadlock first; the message answers when it can.
+        MessageFormat = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}. The dump shows no deadlock: that thread waits for no lock, so they continue once it releases this one."),
+        OtherMessageFormats = [OwnerWaits],
     };
+
+    /// <summary>For an owner that itself waits for another lock, or for a lock that could not be identified.</summary>
+    private static readonly CompositeFormat OwnerWaits = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -56,6 +61,7 @@ internal sealed class LockContentionRule : IRule
             List<string> evidenceIds = [tableId, .. ownerStack];
             evidenceIds.AddRange(context.AddStacksOf(contended.Waiters).Except(evidenceIds));
 
+            bool ownerFree = locks.WaitedBy(owner) is null && !locks.UnknownWaiters.Any(t => t.Address == owner.Address);
             findings.Add(context.CreateFinding(
                 FindingRole.Cause,
                 Severity.Medium,
@@ -67,7 +73,8 @@ internal sealed class LockContentionRule : IRule
                     new MessageArgument { Text = RuleSupport.Id(owner), EvidenceId = ownerStack is [var ownerStackId] ? ownerStackId : tableId },
                 ],
                 subjects: subjects,
-                evidenceIds: evidenceIds));
+                evidenceIds: evidenceIds,
+                messageFormat: ownerFree ? null : OwnerWaits));
         }
 
         if (findings.Count > 0)
