@@ -509,18 +509,25 @@ test.describe('on the corpus', () => {
             await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
         }
 
+        // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
         const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
-        if (cli.dumps.every((dump) => dump.dump.capturedAt !== null)) {
+        const [, step2At, step3At] = cli.dumps.map((dump) => dump.dump.capturedAt);
+        if (step2At != null && step3At != null) {
             await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
+        } else {
+            await expect(panel).toContainText('only Windows dumps record when they were written');
+        }
+
+        if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {
             await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
             await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
             await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
-            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
         } else {
-            await expect(panel).toContainText('only Windows dumps record when they were written');
             await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
-            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+            await expect(outOfOrder).toHaveCount(0);
         }
+
+        await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
 
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
         await expect(outOfOrder).toHaveCount(0);

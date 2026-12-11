@@ -59,6 +59,21 @@ describe('CompareSession', () => {
         expect(againstTime(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
     });
 
+    it('keeps dumps written in the same second in the order the user gives them, and never calls them out of order', async () => {
+        // Minidumps record whole seconds, so dumps written in a quick series can share one.
+        const { session } = fake((path) => Promise.resolve(opened(`h-${path}`, '2026-12-11T05:00:00+00:00')), {
+            capturedAt: '2026-12-11T04:00:00+00:00',
+            entryAssembly: null,
+        });
+        await session.add('/d/c.dmp');
+        await session.add('/d/b.dmp');
+        expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp']);
+
+        session.move(2, -1);
+        expect(handles(session)).toEqual(['h-own', 'h-/d/b.dmp', 'h-/d/c.dmp']);
+        expect(againstTime(session.getSnapshot().dumps)).toBeNull();
+    });
+
     it('names the apps when the dumps are of more than one, and none when the dumps do not say', async () => {
         const app: Record<string, string> = { '/d/b.dmp': 'Shop', '/d/c.dmp': 'Billing' };
         const { session } = fake((path) => Promise.resolve(opened(`h-${path}`, null, app[path] ?? null)));
