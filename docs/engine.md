@@ -122,6 +122,13 @@ every call with `--call-time-limit`.
 When its standard input ends, the engine answers the requests it has already read
 and exits.
 
+An engine never outlives the process that started it, even when that process is
+killed and the engine is busy or stuck in the DAC, so it never reads that its
+input ended. On Windows, `EngineClient` puts each engine it starts in a job object
+that ends the engine when the starting process ends. On Linux and macOS, the
+engine checks twice a second whether its parent process changed, which happens
+when the parent ends, and then ends itself.
+
 ## Errors
 
 A request that cannot be served gets a JSON-RPC error. For the codes -32602 and

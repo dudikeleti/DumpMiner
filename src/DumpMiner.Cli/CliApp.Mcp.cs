@@ -95,6 +95,7 @@ internal sealed partial class CliApp
         };
         command.SetAction(_ =>
         {
+            EngineLifetime.EndWithParent();
             EngineServer.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), TextWriter.Synchronized(_error), _environment, _runner, _cancellationToken).GetAwaiter().GetResult();
             return Success;
         });

@@ -143,6 +143,8 @@ public sealed class EngineClient : IAsyncDisposable
             throw new EngineException(new ErrorDetail { Code = ErrorCode.InternalError, Message = $"The analysis engine could not be started: {ex.Message}" });
         }
 
+        EngineLifetime.TieToThisProcess(process, log);
+
         var client = new EngineClient(process, log, launch.CancelGracePeriod);
         try
         {
