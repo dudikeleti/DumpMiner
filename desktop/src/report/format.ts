@@ -87,3 +87,16 @@ export function firstSentence(text: string): [head: string, rest: string] {
 
     return [text, ''];
 }
+
+const ROOT_KIND: Record<string, string> = {
+    stack: 'local variable on a thread',
+    'static-field': 'static field',
+    'thread-static': 'thread-static field',
+    handle: 'GC handle',
+    'finalizer-queue': 'object waiting for its finalizer',
+    multiple: 'several roots',
+    other: 'root of another kind',
+};
+
+/** What kind of GC root a root is, in words: `static-field` is "static field". */
+export const rootKind = (kind: string): string => ROOT_KIND[kind] ?? kind;

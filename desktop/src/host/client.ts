@@ -6,7 +6,11 @@ import {
     type AnalyzeParams,
     type ErrorDetail,
     type HostInfo,
+    type MemoryParams,
+    type MemoryReport,
     type OpenResult,
+    type RetainedParams,
+    type RetainedReport,
     type RuleCatalog,
 } from './protocol';
 import type { Transport } from './transport';
@@ -148,6 +152,16 @@ export class HostClient {
         } finally {
             request.dispose();
         }
+    }
+
+    /** What keeps the open dump's objects alive, by owner. */
+    retained(params: RetainedParams, signal?: AbortSignal): Promise<RetainedReport> {
+        return this.#request<RetainedReport>(Methods.retained, params, signal).result;
+    }
+
+    /** Where the dumped process's memory goes. */
+    memory(params: MemoryParams, signal?: AbortSignal): Promise<MemoryReport> {
+        return this.#request<MemoryReport>(Methods.memory, params, signal).result;
     }
 
     async close(handle: string): Promise<void> {

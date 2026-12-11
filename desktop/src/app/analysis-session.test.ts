@@ -111,4 +111,35 @@ describe('AnalysisSession', () => {
         expect(analyze).not.toHaveBeenCalled();
         expect(close).toHaveBeenCalledWith('h-1');
     });
+
+    it('measures memory only once the analysis has ended, once per dump, and stops it on close', async () => {
+        let finish: () => void = () => undefined;
+        const report = { status: 'complete', verdict: { kind: 'healthy', text: 'Healthy.', findingIds: [] } } as unknown as AnalysisReport;
+        const { client, close } = fakeClient(() => new Promise((resolve) => (finish = () => resolve(report))));
+        const memory = vi.fn(
+            (_params: unknown, signal?: AbortSignal) =>
+                new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')))),
+        );
+        const retained = vi.fn();
+        Object.assign(client, { memory, retained });
+        const session = AnalysisSession.start(client, '/dumps/app.dmp');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // The host runs one request at a time on a dump: memory waits for the analysis.
+        expect(session.memory()).toBeNull();
+        finish();
+        await settled(session);
+
+        const measuring = session.memory();
+        expect(measuring).not.toBeNull();
+        expect(session.memory()).toBe(measuring);
+        expect(memory).toHaveBeenCalledOnce();
+        expect(memory).toHaveBeenCalledWith({ handle: 'h-1' }, expect.any(AbortSignal));
+
+        await session.close();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(measuring?.getSnapshot().phase).toBe('stopped');
+        expect(retained).not.toHaveBeenCalled();
+        expect(close).toHaveBeenCalledWith('h-1');
+    });
 });

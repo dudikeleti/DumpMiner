@@ -1,0 +1,280 @@
+import { useSyncExternalStore } from 'react';
+import { Button } from 'react-aria-components';
+import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
+import { bytes, count, plural, rootKind, shortName } from '../report/format';
+import { reasonText } from '../report/reasons';
+import type { MemoryFailure, MemorySession } from './memory-session';
+
+// Every category of this schema version; one of a later version shows its code.
+const CATEGORY: Readonly<Record<string, string>> = {
+    'managed-heap': '.NET objects (the managed heap)',
+    gen0: 'Generation 0',
+    gen1: 'Generation 1',
+    gen2: 'Generation 2',
+    'large-object-heap': 'Large objects',
+    'pinned-object-heap': 'Pinned objects',
+    'frozen-objects': 'Frozen objects, such as string literals',
+    'committed-unused': 'Committed for new objects',
+    'free-regions': 'Free regions the GC keeps',
+    bookkeeping: "The GC's own structures",
+    handles: 'GC handles',
+    runtime: 'The .NET runtime',
+    'loader-heaps': 'Type and method data',
+    code: 'JIT-compiled code',
+    stubs: 'Stubs',
+    'other-runtime-heaps': 'Other runtime heaps',
+    stacks: 'Thread stacks',
+    images: 'Loaded modules',
+    'managed-images': '.NET assemblies',
+    'native-images': 'Native modules',
+    'mapped-files': 'Mapped files',
+    'native-unclaimed': 'Native memory nothing else accounts for',
+} satisfies Record<MemoryCategory['category'], string>;
+
+const categoryLabel = (category: string): string => CATEGORY[category] ?? category;
+/** A share in percent; one decimal near 100, so that a part short of the whole never reads as all of it. */
+function share(part: number, whole: number): string {
+    if (whole <= 0) {
+        return '';
+    }
+
+    const percent = (part / whole) * 100;
+    return percent > 99 && percent < 100 ? `${percent.toFixed(1)}%` : `${String(Math.round(percent))}%`;
+}
+
+/** Where the dumped process's memory goes, and what keeps its .NET objects alive. */
+export function MemoryView({ session }: { session: MemorySession }) {
+    const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+    const running = state.phase === 'composition' || state.phase === 'owners';
+    return (
+        <div className="memory">
+            <div className="memory-status">
+                <p className="status" role="status">
+                    {state.phase === 'composition'
+                        ? 'Measuring where the memory goes…'
+                        : state.phase === 'owners'
+                          ? 'Measuring what keeps the objects alive: this walks the heap…'
+                          : state.phase === 'stopped'
+                            ? 'Stopped: what was measured is kept.'
+                            : state.compositionError === null && state.retainedError === null
+                              ? 'Measured.'
+                              : 'Done: part of it could not be measured.'}
+                </p>
+                {running && (
+                    <Button className="react-aria-Button quiet" onPress={() => session.stop()}>
+                        Stop measuring
+                    </Button>
+                )}
+            </div>
+            {state.composition !== null && <Composition report={state.composition} />}
+            {state.compositionError !== null && <Failure title="Where the memory goes could not be measured" failure={state.compositionError} />}
+            {state.retained !== null && <Owners report={state.retained} />}
+            {state.retainedError !== null && <Failure title="What keeps the objects alive could not be measured" failure={state.retainedError} />}
+        </div>
+    );
+}
+
+function Failure({ title, failure }: { title: string; failure: MemoryFailure }) {
+    return (
+        <div className="banner error" role="alert">
+            <p>
+                <b>{title}.</b> {failure.message}
+            </p>
+            {failure.hint !== null && <p className="small">{failure.hint}</p>}
+        </div>
+    );
+}
+
+/** The process's memory by category, largest first, each with what it is made of. */
+export function Composition({ report }: { report: MemoryReport }) {
+    const measured = report.categories.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+    const total = report.totals.committedBytes ?? measured.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
+    const largest = measured[0];
+    const unmeasured = report.categories.filter((c) => c.bytes === null);
+    return (
+        <section aria-labelledby="composition">
+            <h2 id="composition">Where the memory goes</h2>
+            <p>
+                {report.totals.committedBytes !== null ? (
+                    <>
+                        The process had <b>{bytes(total)}</b> committed.
+                    </>
+                ) : (
+                    <>
+                        The parts that could be measured add up to <b>{bytes(total)}</b>; the shares below are of that, not of the whole process.
+                    </>
+                )}
+                {largest !== undefined && (
+                    <>
+                        {' '}
+                        The largest part: {categoryLabel(largest.category)}, {bytes(largest.bytes ?? 0)} ({share(largest.bytes ?? 0, total)}).
+                    </>
+                )}
+            </p>
+            {report.status !== 'complete' && (
+                <p className="small banner">
+                    <b>Partly measured</b>: {reasonText(report.reasonCode ?? report.status)}.{report.note !== null && ` ${report.note}`}
+                </p>
+            )}
+            <ul className="plain parts">
+                {measured.map((category) => (
+                    <Part key={category.category} category={category} total={total} />
+                ))}
+            </ul>
+            {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
+        </section>
+    );
+}
+
+function Part({ category, total }: { category: MemoryCategory | MemoryCategory['children'][number]; total: number }) {
+    const size = category.bytes ?? 0;
+    const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
+    const row = (
+        <>
+            <span className="part-name">
+                {children.length > 0 && (
+                    <span className="twisty" aria-hidden="true">
+                        ▸{' '}
+                    </span>
+                )}
+                {categoryLabel(category.category)}
+                {category.count !== null && <span className="small mute"> · {countOf(category.category, category.count)}</span>}
+            </span>
+            <span className="part-size">
+                {bytes(size)} <span className="small mute">{share(size, total)}</span>
+            </span>
+            <span className="meter" aria-hidden="true">
+                <span style={{ inlineSize: `${String(Math.max(0.5, (size / Math.max(total, 1)) * 100))}%` }} />
+            </span>
+        </>
+    );
+    return (
+        <li className={`part ${category.category}`}>
+            {children.length > 0 ? (
+                <details>
+                    <summary className="part-row">{row}</summary>
+                    <ul className="plain parts">
+                        {children.map((child) => (
+                            <Part key={child.category} category={child} total={total} />
+                        ))}
+                    </ul>
+                </details>
+            ) : (
+                <div className="part-row">{row}</div>
+            )}
+            {category.category === 'native-unclaimed' && category.writtenBytes !== null && (
+                <p className="small mute">
+                    {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}. A native leak
+                    or a native cache shows up here while the .NET heap stays small.
+                </p>
+            )}
+        </li>
+    );
+}
+
+function countOf(category: string, value: number): string {
+    switch (category) {
+        case 'stacks':
+            return plural(value, 'thread');
+        case 'images':
+        case 'managed-images':
+        case 'native-images':
+            return plural(value, 'module');
+        default:
+            return count(value);
+    }
+}
+
+const rootWords = (root: Owner['root']): string => (root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)} ${shortName(root.name)}`);
+
+/** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
+export function Owners({ report }: { report: RetainedReport }) {
+    const { heap, owners } = report;
+    const top = owners?.items.find((owner) => owner.parent === null);
+    return (
+        <section aria-labelledby="owners">
+            <h2 id="owners">What keeps the objects alive</h2>
+            {report.status !== 'complete' && (
+                <p className="small banner">
+                    <b>{report.status === 'failed' ? 'Not measured' : 'Partly measured'}</b>: {reasonText(report.reasonCode ?? report.status)}.
+                </p>
+            )}
+            {heap !== null && (
+                <p>
+                    {top === undefined ? (
+                        <>
+                            No single owner keeps {bytes(report.thresholds.minBytes)} or more alive. The heap holds {bytes(heap.liveBytes)} in{' '}
+                            {plural(heap.liveObjects, 'live object')}.
+                        </>
+                    ) : (
+                        <>
+                            <b className="owner-root" title={top.root.name ?? undefined}>
+                                {rootWords(top.root).replace(/^./, (c) => c.toUpperCase())}
+                            </b>{' '}
+                            keeps <b>{bytes(top.retainedBytes)}</b> alive: {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in{' '}
+                            {plural(heap.liveObjects, 'live object')}.
+                        </>
+                    )}
+                </p>
+            )}
+            {owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}
+            {heap !== null && heap.sharedBytes > 0 && (
+                <p className="small mute">{bytes(heap.sharedBytes)} is kept alive only by several roots together, so no single owner holds it.</p>
+            )}
+            {owners !== null && (
+                <p className="small mute">
+                    Owners that keep less than {bytes(report.thresholds.minBytes)} alive are not listed
+                    {owners.truncated && `, nor any past the first ${count(report.thresholds.top)}`}.
+                </p>
+            )}
+        </section>
+    );
+}
+
+function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
+    const bySignature = new Map(items.map((owner) => [owner.signature, owner]));
+    const depth = (owner: Owner): number => {
+        let level = 0;
+        for (let parent = owner.parent; parent !== null && level < items.length; level++) {
+            parent = bySignature.get(parent)?.parent ?? null;
+        }
+
+        return level;
+    };
+    return (
+        <ul className="plain owner-tree">
+            {items.map((owner) => {
+                const last = owner.steps.at(-1);
+                const level = depth(owner);
+                return (
+                    <li key={owner.signature} className="owner" style={{ paddingInlineStart: `${String(level * 1.25)}rem` }}>
+                        <span className="owner-name">
+                            {level === 0 ? (
+                                <span className="mute">
+                                    <span className="small">{rootKind(owner.root.kind)}</span>{' '}
+                                    {owner.root.name !== null && (
+                                        <span className="mono" title={owner.root.name}>
+                                            {shortName(owner.root.name)}
+                                        </span>
+                                    )}{' '}
+                                    →{' '}
+                                </span>
+                            ) : (
+                                <span className="mute">{last?.field == null ? '→ ' : `.${last.field} → `}</span>
+                            )}
+                            <span className="mono" title={last?.type}>
+                                {last === undefined ? '' : shortName(last.type)}
+                            </span>
+                        </span>
+                        <span className="part-size">
+                            {bytes(owner.retainedBytes)} <span className="small mute">{plural(owner.objectCount, 'object')}</span>
+                        </span>
+                        <span className="meter" aria-hidden="true">
+                            <span style={{ inlineSize: `${String(Math.max(0.5, (owner.retainedBytes / Math.max(live, 1)) * 100))}%` }} />
+                        </span>
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}

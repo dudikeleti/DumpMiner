@@ -29,6 +29,20 @@ their problems are not ruled out, and the checks that ruled their problem out,
 each with its reason. All text from the dump is shown as text: the page never
 turns it into markup.
 
+Once the analysis has ended, a Memory tab sits next to the report. Its first
+visit measures the dump twice, in turn, since the host runs one request at a
+time on a dump: where the process's memory goes (the `memory` method), then what
+keeps the managed heap's objects alive (the `retained` method, which walks the
+heap and can take a while on a large dump). The first part lists each category
+of committed memory, largest first, with what it is made of; native memory that
+nothing else accounts for says how much of it holds data, since a native leak
+shows up there while the .NET heap stays small. A report that could measure
+only part of the memory gives the sum of what it measured, never a process
+total. The second part names the owner that keeps the most alive and its share
+of the live heap, then lists each owner under the owner that holds it, with the
+limits the list was cut at. Either part can fail without the other, and a stop
+keeps what was measured.
+
 ## The host protocol
 
 The page and the host speak [JSON-RPC 2.0](https://www.jsonrpc.org/specification),
@@ -124,8 +138,8 @@ content security policy, so check anything the policy affects with a build:
 | Command, in `desktop/` | What it checks |
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
-| `npm test` | Unit tests of the page's host client and state, with a host played by the test, and of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, and a lead that is not shown as a cause. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, and every piece of evidence the report cites, opened in its panel and closed again. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, a lead that is not shown as a cause, and a memory view that names the owner the command-line tool names. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the

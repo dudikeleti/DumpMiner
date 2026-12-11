@@ -500,3 +500,106 @@ ul.chips {
     flex-wrap: wrap;
     gap: 0.5rem;
 }
+
+/* Views of one dump: the report and its memory. */
+.views {
+    display: flex;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--line);
+    margin: 0.5rem 0 1rem;
+}
+
+.react-aria-Tab {
+    padding: 0.4rem 0.9rem;
+    border-bottom: 3px solid transparent;
+    color: var(--mute);
+    cursor: pointer;
+}
+
+.react-aria-Tab[data-selected] {
+    color: var(--ink);
+    border-bottom-color: var(--claim);
+    font-weight: 600;
+}
+
+.react-aria-Tab[data-focus-visible],
+.react-aria-TabPanel[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.memory-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.memory-status .status {
+    margin: 0;
+}
+
+/* A part of memory or an owner: its name, its size, and a bar of its share. */
+.part-row,
+.owner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 1rem;
+    align-items: baseline;
+}
+
+.part-row .meter,
+.owner .meter {
+    grid-column: 1 / -1;
+}
+
+.meter {
+    display: block;
+    block-size: 6px;
+    background: var(--panel2);
+    border-radius: 3px;
+    margin: 0.2rem 0 0.4rem;
+}
+
+.meter > span {
+    display: block;
+    block-size: 100%;
+    background: var(--claim);
+    border-radius: 3px;
+}
+
+.part.native-unclaimed > .part-row .meter > span,
+.part.native-unclaimed > details > summary .meter > span {
+    background: var(--warn);
+}
+
+ul.parts ul.parts {
+    padding-inline-start: 1.25rem;
+}
+
+.part details > summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.part details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.part .twisty {
+    color: var(--mute);
+}
+
+.part details[open] > summary .twisty {
+    display: inline-block;
+    transform: rotate(90deg);
+}
+
+.part-size {
+    text-align: end;
+    white-space: nowrap;
+}
+
+.owner-tree {
+    margin: 0.5rem 0;
+}
