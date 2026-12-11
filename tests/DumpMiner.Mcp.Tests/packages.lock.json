@@ -54,8 +54,8 @@
       },
       "Microsoft.Extensions.AI.Abstractions": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "pG3n1nHRnVcYuMAiqhDPuKefXTtUGAhAtqhBUKpNsZXYef9Vm51iZhUAVfQ2EzYhechFaA5hCcgQgK18jTzuiw=="
+        "resolved": "11.1.0",
+        "contentHash": "LM+MEQoOk7r+QPXSWPePg6WY9qYKLa2kDyzsV6lkpoMCSifrrO5+XlqFmOPKRnqRQKjssVznBtRc2KkAC9U23A=="
       },
       "Microsoft.Identity.Client": {
         "type": "Transitive",
@@ -142,8 +142,8 @@
       },
       "System.Numerics.Tensors": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "thx6y1hMzB6LumB/aLcZoLHWq8wr+dbldk/FiNghyT+4ynxo9u2oCTFfb5iDMDG6hykDXLorXuaf4EPEij2BBg=="
+        "resolved": "11.0.1",
+        "contentHash": "uPSmX+cg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq+apW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
       },
       "System.Security.AccessControl": {
         "type": "Transitive",
@@ -217,7 +217,7 @@
         "type": "Project",
         "dependencies": {
           "DumpMiner.Core": "[2.0.0-dev, )",
-          "Microsoft.Extensions.AI": "[11.0.1, )",
+          "Microsoft.Extensions.AI": "[11.1.0, )",
           "Microsoft.Extensions.AI.OpenAI": "[11.0.1, )",
           "OllamaSharp": "[5.5.2, )"
         }
@@ -278,12 +278,12 @@
       },
       "Microsoft.Extensions.AI": {
         "type": "CentralTransitive",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "MP6zzZzPseaXu0DtZFCkPCWPXLTu7JY28ciyxqSoeDOP5Raf+wJT8+HapyLfXaI7F1CXpyr5PgiCQEE0CeVCqw==",
+        "requested": "[11.1.0, )",
+        "resolved": "11.1.0",
+        "contentHash": "Rst5gVdfCSwfd1/gk7XxtYjuSYLKGobCah8fvPbBkVL5yonD2DCgkeahcAziBijNvEyiiJFiehClkeDEGtrYiQ==",
         "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "11.0.1",
-          "System.Numerics.Tensors": "11.0.0"
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
+          "System.Numerics.Tensors": "11.0.1"
         }
       },
       "Microsoft.Extensions.AI.OpenAI": {

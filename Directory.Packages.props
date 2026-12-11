@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup Label="AI">
-    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
     <PackageVersion Include="OllamaSharp" Version="5.5.2" />
   </ItemGroup>
