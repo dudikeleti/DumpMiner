@@ -1,5 +1,9 @@
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
+import { AiNotes } from '../ai/notes';
+import { CompareSession } from '../compare/compare-session';
+import { MemorySession } from '../memory/memory-session';
+import { noteProgressReceived } from '../host/launch-test';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
 export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
@@ -33,6 +37,10 @@ export class AnalysisSession {
     readonly #stop = new AbortController();
     #state: AnalysisState;
     readonly #opened: Promise<string | null>;
+    #handle: string | null = null;
+    #memory: MemorySession | null = null;
+    #compare: CompareSession | null = null;
+    #notes: AiNotes | null = null;
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
@@ -65,9 +73,54 @@ export class AnalysisSession {
         }
     }
 
-    /** Stops what runs and closes the dump, ending its engine. */
+    /**
+     * Where the dump's memory goes and what keeps its objects alive, measured once, from the first call on. Null until
+     * the analysis has ended, since the host runs one request at a time on a dump.
+     */
+    memory(): MemorySession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#memory ??= MemorySession.start(this.#client, this.#handle);
+        return this.#memory;
+    }
+
+    /**
+     * Compares the dump with other dumps of its process, which the comparison opens and closes. Null until the analysis
+     * has ended, as for memory.
+     */
+    compare(): CompareSession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle, this.#state.info?.dump ?? null);
+        return this.#compare;
+    }
+
+    /**
+     * The AI notes on the report. Null until the analysis has ended: the host explains the report its analysis
+     * returned.
+     */
+    notes(): AiNotes | null {
+        const ended = this.#state.phase === 'done';
+        if (this.#handle === null || !ended || this.#state.report === null || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#notes ??= new AiNotes(this.#client, this.#handle);
+        return this.#notes;
+    }
+
+    /** Stops what runs and closes the dump, and the dumps opened to compare it with, ending their engines. */
     async close(): Promise<void> {
         this.stop();
+        this.#memory?.stop();
+        this.#notes?.close();
+        this.#compare?.close();
         const handle = await this.#opened;
         if (handle !== null && this.#client.closed === null) {
             // The host may be gone already; then the dump is closed with it.
@@ -82,6 +135,7 @@ export class AnalysisSession {
             // Opening is not cancelled: the host finishes an open that others may share, so a stop waits for it.
             const opened = await this.#client.open(this.#state.path);
             handle = opened.handle;
+            this.#handle = handle;
             if (this.#stop.signal.aborted) {
                 this.#update({ phase: 'stopped', info: opened.info, stopping: false });
                 return handle;
@@ -106,6 +160,7 @@ export class AnalysisSession {
 
     #progress(progress: AnalysisProgress): void {
         if (progress.run !== null) {
+            noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
             this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });

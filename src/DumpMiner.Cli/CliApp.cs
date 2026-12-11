@@ -238,6 +238,7 @@ internal sealed partial class CliApp
         FormattedCommand retained = CreateRetained(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand whatIf = CreateWhatIf(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand threads = CreateThreads(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand locks = CreateLocks(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand types = CreateTypes(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand objects = CreateObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand heapObject = CreateObject(dumpArgument, dumpOptions, OpenOptions);
@@ -245,9 +246,9 @@ internal sealed partial class CliApp
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, types, objects, heapObject, roots];
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, roots];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
@@ -739,6 +740,16 @@ internal sealed partial class CliApp
         _output.WriteLine(string.Create(c, $"Dump:          {summary.Path}"));
         _output.WriteLine(string.Create(c, $"OS:            {summary.OS}"));
         _output.WriteLine(string.Create(c, $"Architecture:  {summary.Architecture}"));
+        if (summary.EntryAssembly is { } app)
+        {
+            _output.WriteLine(string.Create(c, $"App:           {app}"));
+        }
+
+        if (summary.CapturedAt is { } captured)
+        {
+            _output.WriteLine(string.Create(c, $"Written:       {captured.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC"));
+        }
+
         foreach (var (index, note) in summary.SymbolNotes.Index())
         {
             _output.WriteLine(string.Create(c, $"{(index == 0 ? "Symbol files:" : string.Empty),-15}{note}"));

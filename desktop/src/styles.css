@@ -69,7 +69,8 @@ h1:focus {
 
 .bar {
     display: flex;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.75rem;
     align-items: baseline;
     padding: 0.6rem 1.5rem;
     border-bottom: 1px solid var(--line);
@@ -79,11 +80,25 @@ h1:focus {
     font-weight: 600;
 }
 
+.bar > * {
+    white-space: nowrap;
+}
+
+.bar-actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-inline-start: auto;
+}
+
 .update {
     display: flex;
     gap: 0.75rem;
     align-items: baseline;
-    margin-left: auto;
+}
+
+/* An error can be long; it wraps rather than pushing the header's buttons off the window. */
+.update [role='status'] {
+    white-space: normal;
 }
 
 .screen {
@@ -506,4 +521,595 @@ ul.chips {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+}
+
+/* Views of one dump: the report and its memory. */
+.views {
+    display: flex;
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--line);
+    margin: 0.5rem 0 1rem;
+}
+
+.react-aria-Tab {
+    padding: 0.4rem 0.9rem;
+    border-bottom: 3px solid transparent;
+    color: var(--mute);
+    cursor: pointer;
+}
+
+.react-aria-Tab[data-selected] {
+    color: var(--ink);
+    border-bottom-color: var(--claim);
+    font-weight: 600;
+}
+
+.react-aria-Tab[data-focus-visible],
+.react-aria-TabPanel[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.memory-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.memory-status .status {
+    margin: 0;
+}
+
+/* A part of memory or an owner: its name, its size, and a bar of its share. */
+.part-row,
+.owner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 1rem;
+    align-items: baseline;
+}
+
+.part-row .meter,
+.owner .meter {
+    grid-column: 1 / -1;
+}
+
+.meter {
+    display: block;
+    block-size: 6px;
+    background: var(--panel2);
+    border-radius: 3px;
+    margin: 0.2rem 0 0.4rem;
+}
+
+.meter > span {
+    display: block;
+    block-size: 100%;
+    background: var(--claim);
+    border-radius: 3px;
+}
+
+.part.native-unclaimed > .part-row .meter > span,
+.part.native-unclaimed > details > summary .meter > span {
+    background: var(--warn);
+}
+
+ul.parts ul.parts {
+    padding-inline-start: 1.25rem;
+}
+
+.part details > summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.part details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.part .twisty {
+    color: var(--mute);
+}
+
+.part details[open] > summary .twisty {
+    display: inline-block;
+    transform: rotate(90deg);
+}
+
+.part-size {
+    text-align: end;
+    white-space: nowrap;
+}
+
+.owner-tree {
+    margin: 0.5rem 0;
+}
+
+/* Compare: the dumps in order, and what changed between them. */
+.dump-list {
+    margin: 0.75rem 0;
+    border-top: 1px solid var(--line);
+}
+
+.dump-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.dump-item .letter {
+    font-weight: 600;
+    inline-size: 1.5rem;
+    text-align: center;
+}
+
+.dump-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.diff-verdict {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+details.others > summary {
+    cursor: pointer;
+    color: var(--claim);
+    margin: 0.5rem 0;
+}
+
+.table-wrap {
+    overflow-x: auto;
+    margin: 0.5rem 0;
+}
+
+.table-wrap:focus-visible {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+table.changes {
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: 0.9rem;
+}
+
+table.changes th,
+table.changes td {
+    padding: 0.35rem 0.6rem;
+    border-bottom: 1px solid var(--line);
+    text-align: start;
+    vertical-align: top;
+}
+
+table.changes thead th {
+    color: var(--mute);
+    font-weight: 600;
+}
+
+table.changes tbody th {
+    font-weight: normal;
+    min-inline-size: 10rem;
+}
+
+table.changes .num {
+    text-align: end;
+    white-space: nowrap;
+}
+
+table.changes tr.growing > th {
+    border-inline-start: 3px solid var(--cause);
+}
+
+.tag {
+    display: inline-block;
+    margin-inline-start: 0.5rem;
+    padding: 0 0.4rem;
+    border-radius: 3px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--cause);
+    background: var(--causebg);
+}
+
+/* The expert view: the switch in the header, and what only it shows. */
+.expert-toggle {
+    font: inherit;
+    font-size: 0.87rem;
+    color: var(--claim);
+    background: transparent;
+    border: 1px solid var(--claim);
+    border-radius: 4px;
+    padding: 0.15rem 0.7rem;
+    cursor: pointer;
+}
+
+.expert-toggle[data-selected] {
+    color: var(--bg);
+    background: var(--claim);
+}
+
+.expert-toggle[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.sos {
+    margin: 0.75rem 0;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel);
+    border-radius: 4px;
+}
+
+.sos code {
+    display: block;
+}
+
+.title-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+kbd {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.75rem;
+    padding: 0 0.3rem;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+}
+
+/* The palette: Ctrl K, a few letters, Enter. */
+.palette-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 0.25);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+    z-index: 20;
+}
+
+.palette {
+    width: min(640px, calc(100% - 2rem));
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.75rem;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.2);
+}
+
+.palette .react-aria-Input {
+    inline-size: 100%;
+    font: inherit;
+    padding: 0.5rem 0.6rem;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
+.palette-items {
+    max-block-size: 50vh;
+    overflow-y: auto;
+    margin-top: 0.5rem;
+}
+
+.palette-items .react-aria-MenuItem {
+    padding: 0.4rem 0.6rem;
+    border-radius: 4px;
+    cursor: pointer;
+    outline: none;
+}
+
+.palette-items .react-aria-MenuItem[data-focused] {
+    background: var(--panel2);
+}
+
+/* AI notes: off until turned on. A note sits in the margin of what it explains; its citations are marker yellow. */
+:root {
+    --mark: light-dark(#fff0a0, #4d4100);
+}
+
+.header-button {
+    font-size: 0.87rem;
+    padding: 0.15rem 0.7rem;
+}
+
+.react-aria-Button.header-button {
+    color: var(--claim);
+    background: transparent;
+}
+
+.verdict > .react-aria-Button.ask {
+    margin-top: 0.5rem;
+}
+
+.note {
+    border-left: 3px solid var(--claim);
+    background: var(--panel);
+    margin: 0.75rem 0;
+    padding: 0.5rem 1rem 0.75rem;
+    border-radius: 0 6px 6px 0;
+    max-width: 72ch;
+    font-size: 0.95rem;
+}
+
+.note .meta {
+    margin: 0 0 0.25rem;
+    color: var(--mute);
+}
+
+.note .meta b {
+    color: var(--ink);
+}
+
+.note h3 {
+    margin: 0.75rem 0 0.25rem;
+}
+
+.note p {
+    margin: 0.25rem 0;
+}
+
+.note-wait,
+.note-actions,
+.preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    margin: 0.5rem 0;
+}
+
+.note .struck {
+    text-decoration: line-through;
+}
+
+.cite {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--ink);
+    background: var(--mark);
+    border: 0;
+    border-radius: 3px;
+    padding: 0 0.3rem;
+    margin: 0 0.15rem;
+    cursor: pointer;
+}
+
+span.cite {
+    cursor: default;
+}
+
+.cite[data-hovered] {
+    text-decoration: underline;
+}
+
+.cite[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.claim.cited {
+    color: var(--ink);
+    background: var(--mark);
+}
+
+.station.cited {
+    outline: 3px solid var(--mark);
+    outline-offset: 2px;
+}
+
+pre.sent {
+    max-height: 16rem;
+    overflow: auto;
+    margin: 0.25rem 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel2);
+    border-radius: 4px;
+    white-space: pre-wrap;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.8rem;
+}
+
+pre.sent:focus-visible {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.stale {
+    opacity: 0.6;
+}
+
+.field {
+    display: block;
+    margin: 0.75rem 0;
+}
+
+.field .react-aria-Label,
+.places > .react-aria-Label {
+    display: block;
+    font-size: 0.87rem;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.field .react-aria-Input,
+.field .react-aria-TextArea {
+    inline-size: 100%;
+}
+
+.react-aria-TextArea {
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--idle);
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+    resize: vertical;
+}
+
+.react-aria-TextArea[data-focused] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.field [slot='description'],
+.check [slot='description'],
+.place [slot='description'] {
+    display: block;
+}
+
+.check [slot='description'],
+.place [slot='description'] {
+    margin-inline-start: 1.6rem;
+}
+
+.field-error {
+    color: var(--cause);
+}
+
+.choices,
+.places {
+    margin: 0.75rem 0;
+}
+
+.check,
+.place {
+    margin: 0.5rem 0;
+}
+
+.react-aria-CheckboxButton,
+.react-aria-RadioButton,
+.react-aria-SwitchButton {
+    display: inline-flex;
+    gap: 0.6rem;
+    align-items: center;
+    cursor: pointer;
+}
+
+.react-aria-CheckboxButton[data-disabled],
+.react-aria-RadioButton[data-disabled],
+.react-aria-SwitchButton[data-disabled] {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.check .mark,
+.place .mark {
+    inline-size: 1rem;
+    block-size: 1rem;
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    border: 1.5px solid var(--mute);
+    border-radius: 3px;
+    background: var(--bg);
+}
+
+.place .mark {
+    border-radius: 50%;
+}
+
+.react-aria-CheckboxButton[data-selected] .mark {
+    background: var(--claim);
+    border-color: var(--claim);
+}
+
+.react-aria-CheckboxButton[data-selected] .mark::after {
+    content: '';
+    inline-size: 0.3rem;
+    block-size: 0.55rem;
+    border: solid var(--bg);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+}
+
+.react-aria-RadioButton[data-selected] .mark {
+    border-color: var(--claim);
+}
+
+.react-aria-RadioButton[data-selected] .mark::after {
+    content: '';
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--claim);
+}
+
+.react-aria-CheckboxButton[data-focus-visible] .mark,
+.react-aria-RadioButton[data-focus-visible] .mark,
+.react-aria-SwitchButton[data-focus-visible] .track {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.switch {
+    margin: 1rem 0;
+}
+
+.switch .track {
+    position: relative;
+    inline-size: 2.1rem;
+    block-size: 1.2rem;
+    flex: none;
+    border-radius: 1rem;
+    background: var(--idle);
+}
+
+.switch .track::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.15rem;
+    inset-inline-start: 0.15rem;
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+    border-radius: 50%;
+    background: var(--bg);
+    transition: transform 0.15s;
+}
+
+.react-aria-SwitchButton[data-selected] .track {
+    background: var(--claim);
+}
+
+.react-aria-SwitchButton[data-selected] .track::after {
+    transform: translateX(0.9rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .switch .track::after {
+        transition: none;
+    }
+}
+
+/* A rule's advice and its limits, from its documentation page. */
+.station details.help {
+    margin-top: 0.4rem;
+}
+
+.station details.help > summary {
+    cursor: pointer;
+    color: var(--claim);
+    font-weight: 600;
+    inline-size: fit-content;
+}
+
+.station details.help p,
+.station details.help ul {
+    margin: 0.3rem 0;
+    max-inline-size: 75ch;
+}
+
+.station details.help ul {
+    padding-inline-start: 1.25rem;
 }

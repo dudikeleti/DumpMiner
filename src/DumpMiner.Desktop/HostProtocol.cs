@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Engine;
 
 namespace DumpMiner.Desktop;
@@ -19,7 +20,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "1";
+    public const string Version = "3";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -37,6 +38,21 @@ public static class HostProtocol
     /// </summary>
     public const string Analyze = "analyze";
 
+    /// <summary>
+    /// Compares open dumps of one process, oldest first, to find which live objects grew and what keeps them alive:
+    /// <see cref="DiffParams"/> in, the <see cref="DiffReport"/> of <c>dumpminer diff --json</c> out. Each dump's engine
+    /// measures its heap after the dump's earlier requests; the engines of the dumps work at the same time.
+    /// </summary>
+    public const string Diff = "diff";
+
+    /// <summary>
+    /// Asks a language model to explain the report of the dump's last analysis, or prepares what would be sent without
+    /// sending it: <see cref="ExplainParams"/> in, the <see cref="Explanation"/> of <c>dumpminer explain --json</c> out.
+    /// The report is the one the last <see cref="Analyze"/> on the dump returned, so the statements cite what the page
+    /// shows. Needs no engine, so it does not wait for the dump's other requests.
+    /// </summary>
+    public const string Explain = "explain";
+
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";
 
@@ -48,10 +64,10 @@ public static class HostProtocol
     /// added, and the result is the engine's document (docs/engine.md).
     /// </summary>
     public static IReadOnlyList<string> EngineMethods { get; } =
-        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
+        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -119,6 +135,65 @@ public sealed record AnalyzeParams
     public double? TimeLimitSeconds { get; init; }
 }
 
+/// <summary>Parameters of <see cref="HostProtocol.Diff"/>, with the defaults of <c>dumpminer diff</c>.</summary>
+public sealed record DiffParams
+{
+    /// <summary>Handles of the open dumps to compare, oldest first: at least two, each once.</summary>
+    public required IReadOnlyList<string> Handles { get; init; }
+
+    /// <summary>Whether to compare what keeps the objects alive as well as their types, which takes a second pass over each heap.</summary>
+    public bool Owners { get; init; } = true;
+
+    /// <summary>A type or an owner grows when its bytes rise in every interval by their share of this many bytes.</summary>
+    public long MinBytes { get; init; } = DiffOptions.DefaultMinBytes;
+
+    /// <summary>A type or an owner grows when its count rises in every interval by its share of this many objects.</summary>
+    public long MinCount { get; init; } = DiffOptions.DefaultMinCount;
+
+    /// <summary>Most changed types, and as many owners, to list, growing ones first; 0 lists all.</summary>
+    public int Top { get; init; } = DiffOptions.DefaultTop;
+}
+
+/// <summary>
+/// Parameters of <see cref="HostProtocol.Explain"/>: what to ask, what to send, and which model to ask, with the
+/// command-line tool's options and defaults. API keys never come from the page: the host reads them from its environment.
+/// </summary>
+public sealed record ExplainParams
+{
+    /// <summary>The most characters of <see cref="Question"/>.</summary>
+    public const int MaxQuestionLength = 2000;
+
+    /// <summary>The handle <see cref="HostProtocol.Open"/> returned; the dump must have been analysed.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The user's question; null to explain the verdict and the findings.</summary>
+    public string? Question { get; init; }
+
+    /// <summary>Findings to explain, such as <c>F1</c>; null or empty for all of them.</summary>
+    public IReadOnlyList<string>? FindingIds { get; init; }
+
+    /// <summary>Whether to send exception messages, which are text from the process's memory.</summary>
+    public bool IncludeExceptionMessages { get; init; }
+
+    /// <summary>Whether to send file paths found in the report's text as they are.</summary>
+    public bool IncludePaths { get; init; }
+
+    /// <summary>Whether to ask the model; false prepares what would be sent and sends nothing.</summary>
+    public bool Send { get; init; }
+
+    /// <summary><c>ollama</c> or <c>openai</c>; null for the environment's choice, else Ollama.</summary>
+    public string? Provider { get; init; }
+
+    /// <summary>The model's name; null for the environment's choice, else the provider's default.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>
+    /// The API's base URL; null for the environment's choice, else the provider's own. The app sends only to a model on
+    /// this machine or to api.openai.com.
+    /// </summary>
+    public string? Endpoint { get; init; }
+}
+
 /// <summary>
 /// Parameters of <see cref="HostProtocol.AnalyzeProgressNotification"/>: a rule that completed, with its outcome and
 /// findings, or a stage of rules of one cost that completed, with the verdict so far.
@@ -158,6 +233,8 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(OpenResult))]
 [JsonSerializable(typeof(HandleParams))]
 [JsonSerializable(typeof(AnalyzeParams))]
+[JsonSerializable(typeof(DiffParams))]
+[JsonSerializable(typeof(ExplainParams))]
 [JsonSerializable(typeof(AnalysisProgress))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(Empty))]

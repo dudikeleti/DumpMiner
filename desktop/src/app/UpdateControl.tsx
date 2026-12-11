@@ -35,12 +35,12 @@ export function UpdateControl() {
         <span className="update small">
             <span role="status">{describe(state)}</span>
             {state.kind === 'available' ? (
-                <Button className="react-aria-Button quiet" onPress={() => install(state.update)}>
+                <Button className="react-aria-Button header-button" onPress={() => install(state.update)}>
                     Install and restart
                 </Button>
             ) : (
                 state.kind !== 'installing' && (
-                    <Button className="react-aria-Button quiet" isDisabled={state.kind === 'checking'} onPress={check}>
+                    <Button className="react-aria-Button header-button" isDisabled={state.kind === 'checking'} onPress={check}>
                         Check for updates
                     </Button>
                 )

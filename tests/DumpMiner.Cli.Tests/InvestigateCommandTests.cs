@@ -12,7 +12,7 @@ namespace DumpMiner.Tests.Cli;
 public sealed class InvestigateCommandTests : IDisposable
 {
     private const string Conclusion = """
-        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"DumpMiner.Corpus.Scenarios.Banking.Account"}],
+        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":{"types":["DumpMiner.Corpus.Scenarios.Banking.Account"]},
           "text":"Threads 4 and 5 are deadlocked on DumpMiner.Corpus.Scenarios.Banking.Account locks.","citations":["F1"]},
          "alternatives":[],"statements":[],"nextCapture":[]}
         """;
@@ -51,8 +51,10 @@ public sealed class InvestigateCommandTests : IDisposable
         Assert.Equal(CliApp.Success, exitCode);
         Investigation investigation = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.Investigation)!;
         Assert.Equal(InvestigationStatus.NotSent, investigation.Status);
-        Assert.Equal(["analyze_dump", "get_memory", "list_threads", "get_retained", "list_types"], investigation.Steps.Select(s => s.Tool));
+        Assert.Equal(["analyze_dump", "get_memory", "list_threads", "list_locks", "get_retained", "list_types"], investigation.Steps.Select(s => s.Tool));
         Assert.All(investigation.Steps, s => Assert.Null(s.Error));
+        // The opening shows who holds each lock and who waits for it.
+        Assert.Contains("O4 = list_locks {}\n{\"status\":\"complete\",\"waiting\":2,", investigation.Sent.Messages[^1].Text, StringComparison.Ordinal);
         Assert.Equal(VerdictKind.Diagnosed, investigation.RulesVerdict?.Kind);
         Assert.Equal("dump.dmp", investigation.Dump);
         string directory = Path.GetDirectoryName(dump)!;

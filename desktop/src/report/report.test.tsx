@@ -4,6 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
+import { when } from './format';
 import { Report } from './Report';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -63,6 +64,17 @@ describe('Report', () => {
         expect(textOf(sentence)).toBe(report.verdict.text);
     });
 
+    it('names the app and says when the dump was written, where the dump records them', () => {
+        const summary = (report: AnalysisReport): string =>
+            textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
+        expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
+
+        const at = '2026-12-11T05:12:30+00:00';
+        const windows = sample();
+        Object.assign(windows.dump, { capturedAt: at, entryAssembly: null });
+        expect(summary(windows).startsWith(`written ${when(at)} · linux X64 · `)).toBe(true);
+    });
+
     it('shows the first sentence of a verdict without a lead as the headline, and the rest below it', () => {
         const report = sample();
         Object.assign(report.verdict, {
@@ -92,10 +104,50 @@ describe('Report', () => {
         });
         const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
         expect(text).toContain('What happenedThe DAC for this runtime build is not on this machine.');
-        expect(text).toContain('What DumpMiner triedNo runtime build on this machine matches the dump.');
+        // The steps name build IDs and cache paths: folded, for whoever fetches the file by hand.
+        expect(text).toContain('What DumpMiner triedThe 1 step, with the names of the files it looked forNo runtime build on this machine matches the dump.');
+        expect(renderToStaticMarkup(<Report report={report} catalog={catalog} />)).toContain('<details><summary class="small">The 1 step');
         expect(text).toContain('None of the 8 checks ran.');
         expect(text).not.toContain('Not ruled out');
         expect(text).not.toContain('could not finish or decide');
+        expect(text).not.toContain('Analyse again');
+    });
+
+    it('offers to analyse a dump again when the DAC could not be downloaded, and only then', () => {
+        const report = sample();
+        Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
+        Object.assign(report, { findings: [], links: [] });
+        const runtime = report.dump.runtimes[0];
+        if (runtime === undefined) {
+            throw new Error('The golden report changed: it has no runtime.');
+        }
+
+        const again = (errorCode: string) => {
+            Object.assign(runtime, { error: 'The DAC could not be had.', errorCode, dacNotes: [] });
+            return textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />)).includes('Analyse again');
+        };
+        expect(again('dac-fetch-failed')).toBe(true);
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
+            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse again',
+        );
+        expect(again('dac-unavailable-offline')).toBe(true);
+        expect(again('dac-not-found')).toBe(false);
+        expect(again('cross-platform')).toBe(false);
+    });
+
+    it("gives each finding its rule's advice, the first one open, and its limits folded", () => {
+        const report = sample();
+        for (const finding of report.findings) {
+            Object.assign(finding, { ruleId: 'DM0006' });
+        }
+
+        const rule = catalog.rules.find((r) => r.id === 'DM0006');
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        const advice = [...markup.matchAll(/<details class="help what-to-do"( open="")?><summary>What to do<\/summary>([\s\S]*?)<\/details>/g)];
+        expect(advice.length).toBeGreaterThan(1);
+        expect(advice.map((m) => m[1] !== undefined)).toEqual([true, ...advice.slice(1).map(() => false)]);
+        expect(textOf(advice[0]?.[2] ?? '')).toBe((rule?.whatToDo ?? '').replace(/`/g, '').replace(/\n\n/g, ''));
+        expect(markup).toContain('<details class="help"><summary>When this can be wrong</summary><ul><li>');
     });
 
     it('makes the lead finding words that cite evidence into claims', () => {
@@ -123,7 +175,7 @@ describe('Report', () => {
     it.each(Object.entries(withMarkup(sample()).evidence))('shows evidence %s from the dump as text', (_id, evidence) => {
         const markup = renderToStaticMarkup(<EvidenceBody evidence={evidence} />);
         expect(markup).not.toContain('<img');
-        // A GC state holds numbers and generations only.
-        expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state');
+        // A GC state holds numbers and generations only; a counter shows its machine name only in the expert view.
+        expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state' && evidence.kind !== 'counter');
     });
 });

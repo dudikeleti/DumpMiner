@@ -1,11 +1,12 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Tests.Rules;
 
-public sealed class BuiltInRulesTests
+public sealed partial class BuiltInRulesTests
 {
     [Fact]
     public void Every_built_in_rule_has_a_documentation_page_listed_in_the_index()
@@ -20,10 +21,46 @@ public sealed class BuiltInRulesTests
     }
 
     [Fact]
+    public void The_rule_catalog_says_what_to_do_and_when_each_rule_can_be_wrong_in_the_markdown_it_promises()
+    {
+        var catalog = RuleCatalog.Create(AnalysisRunner.CreateDefault().Rules);
+
+        Assert.All(catalog.Rules, rule =>
+        {
+            AssertPromisedMarkdown(rule.Id, "What to do", rule.WhatToDo);
+            AssertPromisedMarkdown(rule.Id, "When it can be wrong", rule.WhenItCanBeWrong);
+        });
+        Assert.StartsWith("Open the exception's stack and look at the innermost frames of your own code. For a `NullReferenceException`,", catalog.Rules[0].WhatToDo, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_rule_catalog_gives_each_rules_heap_access()
     {
         var catalog = RuleCatalog.Create(AnalysisRunner.CreateDefault().Rules);
 
         Assert.Equal(HeapAccess.None, Assert.Single(catalog.Rules, r => r.Id == "DM0001").HeapAccess);
     }
+
+    // The catalog promises paragraphs, bulleted lists and inline code, one line per paragraph and item, so that a
+    // viewer renders the sections with a few lines of code: a page that needs more fails here.
+    private static void AssertPromisedMarkdown(string ruleId, string heading, string? section)
+    {
+        string where = $"docs/rules/{ruleId}.md, section \"{heading}\"";
+        Assert.False(string.IsNullOrWhiteSpace(section), $"{where} is missing or empty.");
+        foreach (string block in section.Split("\n\n"))
+        {
+            string[] lines = block.Split('\n');
+            Assert.True(lines.Length == 1 || lines.All(l => l.StartsWith("- ", StringComparison.Ordinal)), $"{where}: a block of several lines that is not a bulleted list: {block}");
+            Assert.All(lines, line =>
+            {
+                Assert.True(line.Trim() == line && line.Length > 0, $"{where}: a line with stray spaces: '{line}'");
+                Assert.DoesNotMatch(Unsupported(), line);
+                Assert.Equal(0, line.Count(c => c == '`') % 2);
+            });
+        }
+    }
+
+    // Headings, quotes, tables, numbered or starred lists, code fences, links, images and emphasis.
+    [GeneratedRegex(@"^(#|>|\||\d+\.\s|\*\s|```)|\]\(|\*\*|\*[^\s*]|(^|\s)_\S", RegexOptions.CultureInvariant)]
+    private static partial Regex Unsupported();
 }

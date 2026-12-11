@@ -28,7 +28,9 @@ that walk the heap, so a first verdict is available early.
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,
 DM01xx the managed heap, DM02xx the process's memory as a whole.
 
-`dumpminer rules --json` lists the rules of the installed version.
+`dumpminer rules --json` lists the rules of the installed version, with each
+page's "What to do" and "When it can be wrong" sections as `whatToDo` and
+`whenItCanBeWrong`.
 
 ## Writing a rule
 
@@ -52,3 +54,8 @@ When the dump lacks what the heap access needs, the runner turns the rule's
 dump that cannot show one. A rule whose findings rest on counts or sizes must
 also not report them from part of the heap: it returns
 `context.HeapShortfall(HeapAccess.Objects)` first when that is not null.
+
+Document the rule in `docs/rules/<ID>.md` with the sections of the other pages.
+Its "What to do" and "When it can be wrong" sections reach every viewer through
+the rule catalog, so they use only paragraphs, bulleted lists and inline code;
+the tests reject anything else.

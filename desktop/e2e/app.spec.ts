@@ -2,8 +2,10 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { crashAfterRule } from '../playwright.config';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, dirname, join } from 'node:path';
+import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
@@ -37,9 +39,11 @@ const test = base.extend<{ pageErrors: string[] }>({
 });
 
 interface CliReport {
+    dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
+    links: { from: string; to: string; relation: string }[];
 }
 
 async function expectAccessible(page: Page): Promise<void> {
@@ -48,8 +52,12 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
-function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
-    const run = spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
+function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}, options: string[] = []): CliReport {
+    const run = spawnSync(host, ['analyze', dump, '--json', '--offline', ...options], {
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        env: { ...process.env, ...env },
+    });
     expect(run.status, run.stderr).toBeLessThanOrEqual(1);
     return JSON.parse(run.stdout) as CliReport;
 }
@@ -69,13 +77,95 @@ function analyzeWithCliAsync(dump: string): Promise<CliReport> {
     });
 }
 
+interface CliMemory {
+    status: string;
+    categories: { category: string; bytes: number | null }[];
+}
+
+interface CliRetained {
+    status: string;
+    owners: { items: { parent: string | null; root: { name: string | null } }[] } | null;
+}
+
+/** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
+function cliJson<T>(command: 'memory' | 'retained' | 'diff', ...dumps: string[]): Promise<T> {
+    return new Promise((resolve, reject) => {
+        execFile(host, [command, ...dumps, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+            // A report the tool could only partly measure still comes as JSON; no JSON is an error.
+            if (error !== null && stdout.trim() === '') {
+                reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as T);
+        });
+    });
+}
+
+interface CliCatalog {
+    rules: { id: string; whatToDo: string | null; whenItCanBeWrong: string | null }[];
+}
+
+/** The rule catalog of the command-line tool, which the page shows the rules' advice from. */
+function catalogWithCli(): CliCatalog {
+    const run = spawnSync(host, ['rules', '--json'], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    return JSON.parse(run.stdout) as CliCatalog;
+}
+
+/** A section of a rule's documentation as the page shows it: the text of its paragraphs and items, run together. */
+const helpText = (markdown: string | null): string => (markdown ?? '').replace(/`/g, '').replace(/^- /gm, '').replace(/\s+/g, '');
+
+interface CliDiff {
+    dumps: { dump: { capturedAt: string | null } }[];
+    status: string;
+    verdict: { kind: string; text: string };
+    types: { items: { growing: boolean }[] };
+    owners: { items: { growing: boolean }[] } | null;
+}
+
+/**
+ * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it records each request and
+ * answers with `answer`, or never, while `hang` is set.
+ */
+async function startModelServer(
+    answer: () => object,
+): Promise<{ server: Server; url: string; requests: { messages: { content: string }[] }[]; hang: { on: boolean } }> {
+    const requests: { messages: { content: string }[] }[] = [];
+    const hang = { on: false };
+    const server = createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+        request.on('end', () => {
+            requests.push(JSON.parse(body) as { messages: { content: string }[] });
+            if (hang.on) {
+                return;
+            }
+
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    id: 'chatcmpl-1',
+                    object: 'chat.completion',
+                    created: 1,
+                    model: 'test-model',
+                    choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(answer()) }, finish_reason: 'stop' }],
+                    usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+                }),
+            );
+        });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { server, url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1`, requests, hang };
+}
+
 /** Opens a dump by its path and waits until its analysis ended. */
 async function analyze(page: Page, dump: string): Promise<void> {
     await page.goto('/');
     await page.getByLabel('Full path of a dump on this machine').fill(dump);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
-    await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
     await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
 }
 
@@ -89,11 +179,17 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    // The summary names the app and says when the dump was written where the dump records them, as the tool's report does.
+    const summary = (await page.locator('.summary').textContent()) ?? '';
+    expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
+    expect(summary.includes(' written ') || summary.startsWith('written ')).toBe(expected.dump.capturedAt !== null);
+    // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly.
+    const stations = page.locator('.chain > .station');
+    await expect(stations.locator('details.what-to-do')).toHaveCount(await stations.count());
+    await expect(stations.locator('details.what-to-do[open]')).toHaveCount(Math.min(1, await stations.count()));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
-    const shown = await Promise.all(
-        items.map(async (item) => `${(await item.locator('.mono').textContent()) ?? ''} ${(await item.getAttribute('class')) ?? ''}`),
-    );
+    const shown = await Promise.all(items.map(async (item) => `${(await item.getAttribute('data-rule')) ?? ''} ${(await item.getAttribute('class')) ?? ''}`));
     expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
 }
 
@@ -114,6 +210,12 @@ async function expectNoOverflow(page: Page, state: string): Promise<void> {
  * must give focus back when it closes.
  */
 async function expectEveryState(page: Page): Promise<void> {
+    // With every rule's advice and limits open, which are the longest texts of the report.
+    const folded = page.locator('details.help:not([open]) > summary');
+    while ((await folded.count()) > 0) {
+        await folded.first().click();
+    }
+
     for (const colorScheme of ['light', 'dark'] as const) {
         // Without motion, so that no color is measured halfway through its transition to the other scheme.
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -144,10 +246,52 @@ async function expectEveryState(page: Page): Promise<void> {
     }
 }
 
+/** Opens the memory view and waits until both its measurements ended, each with a report. */
+async function openMemory(page: Page): Promise<void> {
+    await page.getByRole('tab', { name: 'Memory' }).click();
+    await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.', { timeout: 150_000 });
+}
+
+/** Checks that the memory view shows the command-line tool's composition and the owner that keeps the most alive. */
+async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained): Promise<void> {
+    const parts = page.locator('section[aria-labelledby="composition"] > ul.parts > li.part');
+    expect(await parts.evaluateAll((items) => items.map((item) => item.classList[1]))).toEqual(
+        memory.categories
+            .filter((category) => category.bytes !== null && category.bytes > 0)
+            .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))
+            .map((category) => category.category),
+    );
+
+    const items = retained.owners?.items ?? [];
+    await expect(page.locator('.owner')).toHaveCount(items.length);
+    const top = items.find((owner) => owner.parent === null);
+    if (top === undefined) {
+        await expect(page.locator('.owner-root')).toHaveCount(0);
+    } else if (top.root.name !== null) {
+        await expect(page.locator('.owner-root')).toHaveAttribute('title', top.root.name);
+    }
+}
+
+/** Opens every part that has parts of its own, then checks the memory view in both color schemes at every width. */
+async function expectMemoryReadsWell(page: Page): Promise<void> {
+    for (const summary of await page.locator('.parts summary').all()) {
+        await summary.click();
+    }
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `memory, ${colorScheme}, ${String(width)} px`);
+        }
+    }
+}
+
 /** Tab alone must reach every control on the page. */
 async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const controls = await page
-        .locator('button, [role="button"], a[href], input, [tabindex="0"]')
+        .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
         .evaluateAll((elements) =>
             elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
         );
@@ -193,6 +337,28 @@ test('a dump that does not exist shows the host error, and the user can go back'
 test.describe('on the corpus', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
 
+    test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        await page.goto('/');
+        const path = page.getByLabel('Full path of a dump on this machine');
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+
+        // As a crash would: the relay kills the host the page started.
+        expect(await page.evaluate(async () => (await fetch('/__dumpminer/kill', { method: 'POST' })).status)).toBe(204);
+        await expect(page.getByRole('heading', { name: 'DumpMiner stopped working', level: 1 })).toBeFocused();
+        await expect(page.getByRole('alert')).toContainText('The DumpMiner host ended');
+        await expectAccessible(page);
+
+        await page.getByRole('button', { name: 'Start again' }).click();
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+        await expectReport(page, analyzeWithCli(dump));
+    });
+
     for (const id of ['deadlock.net11.0', 'event-handler-leak.net11.0']) {
         test(`${id}: the page shows every check and the command-line tool's verdict`, async ({ page }) => {
             const dump = join(corpus ?? '', id, 'dump.dmp');
@@ -214,9 +380,14 @@ test.describe('on the corpus', () => {
         await analyze(page, dump);
         await expectReport(page, expected);
 
-        const chain = page.getByRole('region', { name: 'How it happens' });
-        await expect(chain.locator('.station')).toHaveCount(2);
-        await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        // Whether the thread pool still had work queued when the dump was written, and so whether the report links the
+        // starvation it caused, depends on the machine that generated the corpus.
+        const linked = expected.links.length > 0;
+        const chain = page.getByRole('region', { name: linked ? 'How it happens' : 'The finding' });
+        if (linked) {
+            await expect(chain.locator('.station')).toHaveCount(2);
+            await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        }
 
         const claim = page.getByRole('region', { name: 'Verdict' }).getByRole('button').first();
         await claim.focus();
@@ -229,17 +400,195 @@ test.describe('on the corpus', () => {
         await expect(drawer).toBeHidden();
         await expect(claim).toBeFocused();
 
+        // The cause's advice is the rule's, from its documentation page; its limits open from the keyboard.
+        const rule = catalogWithCli().rules.find((r) => r.id === 'DM0006');
+        const cause = chain.locator('.station').first();
+        expect(helpText(await cause.locator('details.what-to-do').textContent())).toBe(`Whattodo${helpText(rule?.whatToDo ?? null)}`);
+        const limits = cause.locator('details.help', { hasText: 'When this can be wrong' });
+        await limits.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        await expect(limits).toHaveAttribute('open', '');
+        expect(helpText(await limits.textContent())).toBe(`Whenthiscanbewrong${helpText(rule?.whenItCanBeWrong ?? null)}`);
+        await expectAccessible(page);
+
         await expectKeyboardReachesEverything(page);
 
         const show = chain
             .locator('.station')
-            .nth(1)
+            .last()
             .getByRole('button', { name: /^Show the evidence/ });
         await show.click();
         await expect(drawer).toBeVisible();
         await drawer.getByRole('button', { name: 'Close' }).click();
         await expect(drawer).toBeHidden();
         await expect(show).toBeFocused();
+    });
+
+    test('deadlock.net11.0: the expert view adds rule IDs, addresses and SOS, and stays on after a restart', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        const toggle = page.getByRole('button', { name: 'Expert view' });
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.locator('.checks li .mono')).toHaveCount(0);
+
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('.checks li .mono')).toHaveCount(expected.rules.length);
+        const ids = (await page.locator('.checks li .mono').allTextContents()).map((id) => id.trim());
+        expect(ids.sort()).toEqual(expected.rules.map((rule) => rule.ruleId).sort());
+        await page
+            .getByRole('button', { name: /^Show the evidence/ })
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer).toContainText('The same in SOS');
+        await expectAccessible(page);
+        await page.keyboard.press('Escape');
+        await expectKeyboardReachesEverything(page);
+
+        await page.reload();
+        await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('deadlock.net11.0: Ctrl K goes to a view or a piece of evidence, and focus comes back', async ({ page }) => {
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+        const palette = page.getByRole('dialog', { name: 'Go to' });
+        const search = palette.getByRole('searchbox', { name: 'Go to a view, a finding or evidence' });
+
+        await page.keyboard.press('Control+k');
+        await expect(search).toBeFocused();
+        await expectAccessible(page);
+        await search.fill('memory');
+        await page.keyboard.press('Enter');
+        await expect(palette).toBeHidden();
+        await expect(page.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');
+
+        await page.getByRole('button', { name: /^Go to/ }).click();
+        await search.fill('locks in the cycle');
+        await expect(palette.getByRole('menuitem')).toHaveCount(1);
+        await page.keyboard.press('Enter');
+        const drawer = page.getByRole('dialog', { name: /^Locks in the cycle/ });
+        await expect(drawer).toBeVisible();
+        await expect(page.getByRole('tab', { name: 'Report' })).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+
+        await page.keyboard.press('Control+k');
+        await search.fill('nothing like this');
+        await expect(palette).toContainText('Nothing here matches.');
+        // As in any search field, Escape clears the text first; the next one closes.
+        await page.keyboard.press('Escape');
+        await expect(search).toHaveValue('');
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
+    });
+
+    test('deadlock.net11.0: an AI note explains the verdict, after a preview of exactly what will be sent', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const report = JSON.parse(spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout) as {
+            verdict: { findingIds: string[] };
+            findings: { id: string; evidenceIds: string[] }[];
+        };
+        const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
+        expect(lead).toBeDefined();
+        const model = await startModelServer(() => ({
+            statements: [
+                { kind: 'fact', citations: [lead?.id], text: 'Two threads wait for each other, so neither can go on. <b>bold</b>' },
+                { kind: 'inference', citations: ['F99'], text: 'A third thread is part of it.' },
+                { kind: 'suggestion', citations: [lead?.evidenceIds[0]], text: 'Take the locks in one order everywhere.' },
+            ],
+        }));
+        try {
+            await analyze(page, dump);
+            await expect(page.getByRole('button', { name: 'Explain this verdict' })).toHaveCount(0);
+
+            await page.getByRole('button', { name: 'AI notes: off' }).click();
+            const settings = page.getByRole('dialog', { name: 'AI notes' });
+            await settings.getByText('Explain with a language model').click();
+            await settings.getByText('Another server on this machine').click();
+            await settings.getByLabel('Model name').fill('test-model');
+            await settings.getByLabel('Server address').fill(model.url);
+            await expectAccessible(page);
+            await settings.getByRole('button', { name: 'Done' }).click();
+            await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
+
+            await page.getByRole('button', { name: 'Explain this verdict' }).click();
+            const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
+            await expect(preview).toContainText(`To test-model, a server on this machine (${new URL(model.url).host}).`);
+            await expect(preview).toContainText('Nothing leaves this machine.');
+            await preview.getByLabel('Your question (optional)').fill('Why is it stuck?');
+            await expect(preview.locator('pre.sent').last()).toContainText('Why is it stuck?');
+            await expect(preview.getByRole('button', { name: 'Send' })).toBeEnabled();
+            await expect(preview).not.toContainText(dirname(dump));
+            await expectAccessible(page);
+            const shown = await preview.locator('pre.sent').allTextContents();
+            expect(model.requests).toHaveLength(0);
+
+            await preview.getByRole('button', { name: 'Send' }).click();
+            const note = page.getByRole('note', { name: 'AI note on “Why is it stuck?”' });
+            await expect(note).toContainText('What the evidence shows');
+            expect(model.requests.map((r) => r.messages.map((m) => m.content))).toEqual([shown]);
+            await expect(note).toContainText('Two threads wait for each other, so neither can go on. <b>bold</b>');
+            await expect(note.locator('b', { hasText: 'bold' })).toHaveCount(0);
+            await expect(note.getByRole('listitem').filter({ hasText: 'A third thread is part of it.' })).toContainText('Rejected:');
+            await expectAccessible(page);
+
+            const cite = note.getByRole('button', { name: /^Cites/ }).last();
+            await cite.hover();
+            await expect(page.locator('.claim.cited').first()).toBeVisible();
+            await cite.click();
+            const drawer = page.getByRole('dialog');
+            await expect(drawer).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+            await expect(cite).toBeFocused();
+
+            await note.getByRole('button', { name: 'What was sent' }).click();
+            const sent = page.getByRole('dialog', { name: 'What was sent' });
+            expect(await sent.locator('pre.sent').allTextContents()).toEqual(shown);
+            await page.keyboard.press('Escape');
+
+            // Waiting for a slow model can be stopped; the host cancels the request.
+            model.hang.on = true;
+            await page.getByRole('button', { name: 'Explain this verdict' }).click();
+            await preview.getByRole('button', { name: 'Send' }).click();
+            const waiting = page.getByRole('note', { name: 'AI note on the verdict' });
+            await expect(waiting).toContainText('Asking test-model…');
+            await expect(page.getByRole('note', { name: 'AI note on “Why is it stuck?”' })).toHaveCount(0);
+            await waiting.getByRole('button', { name: 'Stop' }).click();
+            await expect(waiting).toContainText('Stopped.');
+            await waiting.getByRole('button', { name: 'Dismiss' }).click();
+            await expect(page.getByRole('note')).toHaveCount(0);
+        } finally {
+            model.server.closeAllConnections();
+            model.server.close();
+        }
+    });
+
+    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+        await page.getByRole('button', { name: 'AI notes: off' }).click();
+        const settings = page.getByRole('dialog', { name: 'AI notes' });
+        await settings.getByText('Explain with a language model').click();
+        await settings.getByText('OpenAI', { exact: true }).click();
+        await expect(settings.getByRole('alert')).toHaveText('Name the model.');
+        await settings.getByLabel('Model name').fill('gpt-test');
+        await expect(settings.getByRole('alert')).toHaveCount(0);
+        await settings.getByRole('button', { name: 'Done' }).click();
+
+        // Not sent: the machine that runs the tests may have a key.
+        await page.getByRole('button', { name: 'Explain this finding' }).first().click();
+        const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
+        await expect(preview).toContainText('To gpt-test, api.openai.com, a service on the internet.');
+        await expect(preview).toContainText('The text below leaves this machine.');
+        await expect(preview).toContainText('This text leaves this machine.');
+        await expectAccessible(page);
+        await preview.getByRole('button', { name: 'Cancel' }).click();
+        await expect(preview).toBeHidden();
+        await expect(page.getByRole('note')).toHaveCount(0);
     });
 
     test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
@@ -256,15 +605,130 @@ test.describe('on the corpus', () => {
         await expectAccessible(page);
     });
 
+    test('dictionary-cache.net11.0: the memory view shows where the memory goes and what keeps it, as the command-line tool does', async ({ page }) => {
+        const dump = join(corpus ?? '', 'dictionary-cache.net11.0', 'dump.dmp');
+        const [memory, retained] = await Promise.all([cliJson<CliMemory>('memory', dump), cliJson<CliRetained>('retained', dump), analyze(page, dump)]);
+        expect(memory.status).toBe('complete');
+        expect(retained.status).toBe('complete');
+
+        await openMemory(page);
+        await expectMemory(page, memory, retained);
+        await expect(page.locator('.owner-root')).toHaveText('The static field SessionCache.Sessions');
+        await expectMemoryReadsWell(page);
+        await expectKeyboardReachesEverything(page);
+
+        // The report is still there, and going back to the memory view does not measure again.
+        await page.getByRole('tab', { name: 'Report' }).click();
+        await expect(page.getByRole('region', { name: 'Verdict' })).toBeVisible();
+        await page.getByRole('tab', { name: 'Memory' }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.');
+    });
+
+    test('event-subscriber-growth.net11.0: comparing dumps of one process shows what grew, as the command-line tool does', async ({ page }) => {
+        const series = join(corpus ?? '', 'event-subscriber-growth.net11.0');
+        const [first, second, third] = ['step1.dmp', 'step2.dmp', 'step3.dmp'].map((file) => join(series, file));
+        test.skip(
+            first === undefined || second === undefined || third === undefined || !existsSync(first),
+            'The corpus has no event-subscriber-growth series.',
+        );
+        if (first === undefined || second === undefined || third === undefined) {
+            return;
+        }
+
+        const [cli] = await Promise.all([cliJson<CliDiff>('diff', first, second, third), analyze(page, first)]);
+        expect(cli.status).toBe('complete');
+        await page.getByRole('tab', { name: 'Compare' }).click();
+        const panel = page.getByRole('tabpanel', { name: 'Compare' });
+        const path = panel.getByLabel('Full path of another dump of this process');
+        const names = panel.locator('.dump-item .dump-name .mono');
+
+        // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
+        // the order the user gives them.
+        for (const dump of [third, second]) {
+            await path.fill(dump);
+            await panel.getByRole('button', { name: 'Add', exact: true }).click();
+            await expect(names.filter({ hasText: basename(dump) })).toHaveCount(1);
+            await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+        }
+
+        // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
+        const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
+        const [, step2At, step3At] = cli.dumps.map((dump) => dump.dump.capturedAt);
+        if (step2At != null && step3At != null) {
+            await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
+        } else {
+            await expect(panel).toContainText('only Windows dumps record when they were written');
+        }
+
+        if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {
+            await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+            await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
+            await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
+        } else {
+            await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
+            await expect(outOfOrder).toHaveCount(0);
+        }
+
+        await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+
+        await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+        await expect(outOfOrder).toHaveCount(0);
+        await expect(panel.locator('.banner', { hasText: 'Different apps' })).toHaveCount(0);
+
+        await path.fill(second);
+        await panel.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(panel.getByRole('alert')).toContainText('This dump is in the list already.');
+        await expect(names).toHaveCount(3);
+
+        await panel.getByRole('button', { name: 'Compare 3 dumps' }).click();
+        await expect(panel.getByRole('status')).toHaveText('Compared.', { timeout: 150_000 });
+        await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+        await expect(panel.getByRole('region', { name: 'Types that grew' }).locator('tbody tr')).toHaveCount(cli.types.items.filter((t) => t.growing).length);
+        await expect(panel.getByRole('region', { name: 'Owners that grew' }).locator('tbody tr')).toHaveCount(
+            (cli.owners?.items ?? []).filter((o) => o.growing).length,
+        );
+        await expect(panel.getByRole('region', { name: 'Types that grew' })).toContainText('TileWidget');
+
+        for (const summary of await panel.locator('details.others > summary').all()) {
+            await summary.click();
+        }
+
+        for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await expectAccessible(page);
+            for (const width of WIDTHS) {
+                await page.setViewportSize({ width, height: 900 });
+                await expectNoOverflow(page, `compare, ${colorScheme}, ${String(width)} px`);
+            }
+        }
+
+        await expectKeyboardReachesEverything(page);
+
+        // A changed list no longer matches the result, which stays until the dumps are compared again.
+        await panel.getByRole('button', { name: 'Remove step3.dmp' }).click();
+        await expect(names).toHaveText(['step1.dmp', 'step2.dmp']);
+        await expect(panel.getByRole('status')).toHaveText('The list changed since the comparison: compare again to update the result.');
+        await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+    });
+
     test.describe('every dump', () => {
         test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
 
         for (const id of corpusCases()) {
-            test(`${id}: the page shows the command-line tool's report, and every state of it reads well`, async ({ page }) => {
+            test(`${id}: the page shows the command-line tool's report and memory, and every state of them reads well`, async ({ page }) => {
                 const dump = join(corpus ?? '', id, 'dump.dmp');
-                const [expected] = await Promise.all([analyzeWithCliAsync(dump), analyze(page, dump)]);
+                const [expected, memory, retained] = await Promise.all([
+                    analyzeWithCliAsync(dump),
+                    cliJson<CliMemory>('memory', dump),
+                    cliJson<CliRetained>('retained', dump),
+                    analyze(page, dump),
+                ]);
                 await expectReport(page, expected);
                 await expectEveryState(page);
+
+                await openMemory(page);
+                await expectMemory(page, memory, retained);
+                await expectMemoryReadsWell(page);
             });
         }
     });
@@ -279,6 +743,25 @@ test.describe('on the corpus', () => {
             expect(expected.rules.filter((rule) => rule.outcome === 'failed').length).toBeGreaterThan(0);
 
             await analyze(page, dump);
+            await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+            await expectReport(page, expected);
+            await expectAccessible(page);
+        });
+    });
+
+    test.describe('with an engine that hangs', () => {
+        test.use({ baseURL: 'http://127.0.0.1:4175' });
+
+        test('the page shows the partial report within the time limit and the grace period to stop', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_HANG_ON: crashAfterRule }, ['--time-limit', String(hangTimeLimitSeconds)]);
+            expect(expected.status).toBe('partial');
+
+            const started = Date.now();
+            await analyze(page, dump);
+            // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
+            // opening the dump and a busy machine.
+            expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
             await expectAccessible(page);

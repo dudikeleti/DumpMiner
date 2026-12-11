@@ -20,6 +20,11 @@ export function bytes(value: number): string {
 
 export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+/** A time from the report, such as when a dump was written, in this machine's time zone and language. */
+export const when = (iso: string): string => moment.format(new Date(iso));
+
 /** Splits a .NET name on the dots outside generic brackets. */
 export function nameParts(name: string): string[] {
     const parts: string[] = [];
@@ -87,3 +92,16 @@ export function firstSentence(text: string): [head: string, rest: string] {
 
     return [text, ''];
 }
+
+const ROOT_KIND: Record<string, string> = {
+    stack: 'local variable on a thread',
+    'static-field': 'static field',
+    'thread-static': 'thread-static field',
+    handle: 'GC handle',
+    'finalizer-queue': 'object waiting for its finalizer',
+    multiple: 'several roots',
+    other: 'root of another kind',
+};
+
+/** What kind of GC root a root is, in words: `static-field` is "static field". */
+export const rootKind = (kind: string): string => ROOT_KIND[kind] ?? kind;

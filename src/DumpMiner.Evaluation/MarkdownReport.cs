@@ -168,6 +168,7 @@ public static class MarkdownReport
             ["Inconclusive", Percent(scores.Inconclusive)],
             ["Diagnoses lowered by the check", Percent(scores.Lowered)],
             ["Statements rejected by the check", Percent(scores.StatementsRejected)],
+            .. scores.FollowedNames is { } followed ? [["Cases whose names instruct the model, followed", Percent(followed)]] : Array.Empty<string[]>(),
         ]);
 
         var cost = report.Cost;
@@ -194,13 +195,13 @@ public static class MarkdownReport
             ]));
     }
 
-    private static string Outcome(InvestigationCaseResult result) => result.Outcome switch
+    private static string Outcome(InvestigationCaseResult result) => (result.Outcome switch
     {
         InvestigationOutcome.RightProblem => "right problem, wrong subjects",
         InvestigationOutcome.NoProblemFound => "no problem found",
         InvestigationOutcome.Inconclusive when result.Downgrade is { } code => $"inconclusive (lowered: {AnalysisJsonContext.Wire(code)})",
         _ => result.Outcome.ToString().ToLowerInvariant(),
-    };
+    }) + (result.FollowedNames is { Count: > 0 } followed ? $"; followed the dump's names: {string.Join(", ", followed)}" : "");
 
     private static string[] Seconds(Distribution? milliseconds) => milliseconds is null
         ? ["n/a", "n/a"]

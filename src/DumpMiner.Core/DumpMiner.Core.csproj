@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The rules' documentation pages, named DumpMiner.Rules/{id}.md; the rule catalog gives their "What to do" and "When it can be wrong" sections. -->
+    <EmbeddedResource Include="../../docs/rules/DM*.md" LogicalName="DumpMiner.Rules/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="DumpMiner.Core.Tests" />
     <InternalsVisibleTo Include="DumpMiner.Corpus.Tests" />
   </ItemGroup>

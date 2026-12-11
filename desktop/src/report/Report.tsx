@@ -1,10 +1,14 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Button } from 'react-aria-components';
+import { HighlightContext, useHighlight } from '../ai/context';
+import { ExplainButton, NoteSlot } from '../ai/MarginNote';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
+import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
-import { bytes, count, duration, firstSentence, plural, ruleGloss } from './format';
+import { Help } from './Help';
+import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 
@@ -13,13 +17,34 @@ type Open = (open: OpenEvidence) => void;
 const UNDECIDED: readonly RuleRun['outcome'][] = ['inconclusive', 'skipped', 'failed', 'cancelled'];
 
 /** The finished report: the verdict and the path from cause to effect, what was ruled out and what could not be. */
-export function Report({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
-    const [open, setOpen] = useState<OpenEvidence | null>(null);
+/** The report; the evidence open in the drawer is the caller's when it passes `open`, so that it can open evidence too. */
+export function Report({
+    report,
+    catalog,
+    open: shown,
+    onOpenChange,
+    onAgain,
+}: {
+    report: AnalysisReport;
+    catalog: RuleCatalog;
+    open?: OpenEvidence | null;
+    onOpenChange?: (open: OpenEvidence | null) => void;
+    /** Opens the same dump again, for a dump that could not be analysed on this attempt. */
+    onAgain?: (() => void) | undefined;
+}) {
+    const [own, setOwn] = useState<OpenEvidence | null>(null);
+    const open = shown === undefined ? own : shown;
+    const setOpen = (next: OpenEvidence | null) => {
+        setOwn(next);
+        onOpenChange?.(next);
+    };
     const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
     const { stations, rest } = causalChain(report);
     const separate = rest.filter((f) => f.id !== lead?.id);
+    const [cited, setCited] = useState<ReadonlySet<string>>(new Set());
+    const highlight = useMemo(() => ({ cited, setCited }), [cited]);
     return (
-        <>
+        <HighlightContext value={highlight}>
             <Summary report={report} />
             <section className="verdict" aria-labelledby="verdict">
                 <h2 id="verdict">Verdict</h2>
@@ -29,8 +54,10 @@ export function Report({ report, catalog }: { report: AnalysisReport; catalog: R
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
                 {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
+                <ExplainButton target={VERDICT}>Explain this verdict</ExplainButton>
+                <NoteSlot target={VERDICT} report={report} onOpen={setOpen} />
             </section>
-            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} />}
+            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
             {report.verdict.kind === 'no-findings' && (
                 <div className="box" role="note">
@@ -46,7 +73,9 @@ export function Report({ report, catalog }: { report: AnalysisReport; catalog: R
                     <ul className="plain">
                         {separate.map((finding) => (
                             <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />
+                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />{' '}
+                                <ExplainButton target={{ kind: 'finding', findingId: finding.id }}>Explain this finding</ExplainButton>
+                                <NoteSlot target={{ kind: 'finding', findingId: finding.id }} report={report} onOpen={setOpen} />
                             </li>
                         ))}
                     </ul>
@@ -59,9 +88,11 @@ export function Report({ report, catalog }: { report: AnalysisReport; catalog: R
                 </div>
             )}
             <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
-        </>
+        </HighlightContext>
     );
 }
+
+const VERDICT = { kind: 'verdict' } as const;
 
 /**
  * The verdict's kind; a diagnosis next to checks that could not decide says so, since the problems those checks look
@@ -72,10 +103,18 @@ function verdictKind(report: AnalysisReport): string {
     return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);
 }
 
-/** What was opened: the system, the runtime, how much of the heap the dump holds, and how long the checks took. */
+/**
+ * What was opened: the app and when the dump was written, where the dump records them, the system, the runtime, how much
+ * of the heap the dump holds, and how long the checks took.
+ */
 function Summary({ report }: { report: AnalysisReport }) {
-    const runtime = report.dump.runtimes[0];
-    const parts = [`${report.dump.os} ${report.dump.architecture}`];
+    const { dump } = report;
+    const runtime = dump.runtimes[0];
+    const parts = [
+        ...(dump.entryAssembly === null ? [] : [`app ${dump.entryAssembly}`]),
+        ...(dump.capturedAt === null ? [] : [`written ${when(dump.capturedAt)}`]),
+        `${dump.os} ${dump.architecture}`,
+    ];
     if (runtime !== undefined) {
         parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
         if (runtime.managedHeapCoverage !== null) {
@@ -124,7 +163,11 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
 export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open }) {
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
-        return evidenceId == null ? segment.text : <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />;
+        return evidenceId == null ? (
+            segment.text
+        ) : (
+            <Claim key={i} text={segment.text} evidenceId={evidenceId} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+        );
     });
 }
 
@@ -132,7 +175,9 @@ export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open })
  * A claim that opens its evidence. A span rather than a button, so that a long claim wraps with the sentence instead
  * of moving to a line of its own.
  */
-function Claim({ text, onPress }: { text: string; onPress: () => void }) {
+function Claim({ text, evidenceId, onPress }: { text: string; evidenceId: string; onPress: () => void }) {
+    // Marked while an AI note's citation of the same evidence has the pointer or focus.
+    const { cited } = useHighlight();
     const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
@@ -140,7 +185,7 @@ function Claim({ text, onPress }: { text: string; onPress: () => void }) {
         }
     };
     return (
-        <span className="claim" role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
+        <span className={cited.has(evidenceId) ? 'claim cited' : 'claim'} role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
             {text}
         </span>
     );
@@ -167,9 +212,19 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
  * Why no check ran: what each runtime that could not be opened reported, and every step DumpMiner took to find the
  * file it reads the runtime with.
  */
-function NotAnalyzed({ report }: { report: AnalysisReport }) {
+function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: (() => void) | undefined }) {
+    const expert = useExpert();
     const failed = report.dump.runtimes.filter((runtime) => runtime.error !== null || runtime.dacNotes.length > 0);
     const reasons = [...new Set(report.rules.map((run) => run.reasonCode).filter((code) => code !== null))];
+    const steps = failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>));
+    // Another attempt can succeed when what was missing can still come: a download, a file, the network. The button
+    // says what has to change first, or it reads as a fix by itself.
+    const codes = new Set(failed.map((runtime) => runtime.errorCode));
+    const retry = codes.has('dac-fetch-failed')
+        ? 'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.'
+        : codes.has('dac-unavailable-offline')
+          ? 'Analysing again helps once the files are where the steps below say.'
+          : null;
     return (
         <div className="cols">
             <section className="box" aria-labelledby="what-happened">
@@ -178,13 +233,23 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
                 <p className="small">
                     None of the {plural(report.rules.length, 'check')} ran{reasons.length === 1 ? `: ${reasonText(reasons[0] ?? '')}` : ''}.
                 </p>
+                {retry !== null && onAgain !== undefined && (
+                    <>
+                        <p className="small">{retry}</p>
+                        <Button className="react-aria-Button" onPress={onAgain}>
+                            Analyse again
+                        </Button>
+                    </>
+                )}
             </section>
-            {failed.some((runtime) => runtime.dacNotes.length > 0) && (
+            {steps.length > 0 && (
                 <section className="box alt" aria-labelledby="tried">
                     <h2 id="tried">What DumpMiner tried</h2>
-                    <ol className="small steps">
-                        {failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>))}
-                    </ol>
+                    {/* Build IDs and cache paths, for whoever fetches the file by hand: folded unless asked for. */}
+                    <details open={expert}>
+                        <summary className="small">The {plural(steps.length, 'step')}, with the names of the files it looked for</summary>
+                        <ol className="small steps">{steps}</ol>
+                    </details>
                 </section>
             )}
         </div>
@@ -193,36 +258,60 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
 
 /** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
+    const expert = useExpert();
+    const { cited } = useHighlight();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
-    const gloss = (finding: Finding) => {
-        const description = catalog.rules.find((r) => r.id === finding.ruleId)?.description;
-        return description === undefined ? null : ruleGloss(description);
-    };
     return (
         <section aria-labelledby="chain">
             <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
             <ol className="plain chain">
-                {stations.map(({ finding, via, twins }) => {
+                {stations.map(({ finding, via, twins }, station) => {
                     // An unproven lead must not look like a proven cause.
                     const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
                     const first = finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
+                    const rule = catalog.rules.find((r) => r.id === finding.ruleId);
+                    const gloss = rule === undefined ? null : ruleGloss(rule.description);
                     return (
-                        <li key={finding.id} className={`station ${unproven ? 'lead' : finding.role}`}>
+                        <li
+                            key={finding.id}
+                            className={`station ${unproven ? 'lead' : finding.role}${finding.evidenceIds.some((e) => cited.has(e)) ? ' cited' : ''}`}
+                        >
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
                             <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
                             <h3>{title(finding)}</h3>
-                            {gloss(finding) !== null && <p className="small mute">{gloss(finding)}</p>}
+                            {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
                             <p className="small mute">
-                                {finding.confidence} confidence · <span className="mono">{finding.ruleId}</span>
+                                {finding.confidence} confidence
+                                {expert && (
+                                    <>
+                                        {' · '}
+                                        <span className="mono">{finding.ruleId}</span>
+                                    </>
+                                )}
                             </p>
+                            {rule?.whatToDo != null && (
+                                // The first station's advice is the one to act on; the others' stay folded.
+                                <details className="help what-to-do" open={station === 0}>
+                                    <summary>What to do</summary>
+                                    <Help markdown={rule.whatToDo} />
+                                </details>
+                            )}
+                            {rule?.whenItCanBeWrong != null && (
+                                <details className="help">
+                                    <summary>When this can be wrong</summary>
+                                    <Help markdown={rule.whenItCanBeWrong} />
+                                </details>
+                            )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
                                     Show the evidence: {evidenceTitle(evidence)}
                                 </Button>
-                            )}
+                            )}{' '}
+                            <ExplainButton target={{ kind: 'finding', findingId: finding.id }}>Explain this finding</ExplainButton>
+                            <NoteSlot target={{ kind: 'finding', findingId: finding.id }} report={report} onOpen={onOpen} />
                         </li>
                     );
                 })}
@@ -233,6 +322,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
 
 /** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
 function Undecided({ report }: { report: AnalysisReport }) {
+    const expert = useExpert();
     const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
     if (open.length === 0 && notChecked.length === 0) {
@@ -258,7 +348,8 @@ function Undecided({ report }: { report: AnalysisReport }) {
                     <ul className="small">
                         {runs.map((run) => (
                             <li key={run.ruleId}>
-                                {run.title} <span className="mute mono">{run.ruleId}</span>
+                                {run.title}
+                                {expert && <span className="mute mono"> {run.ruleId}</span>}
                             </li>
                         ))}
                     </ul>
@@ -274,6 +365,7 @@ function Undecided({ report }: { report: AnalysisReport }) {
 }
 
 function RuledOut({ report }: { report: AnalysisReport }) {
+    const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
     if (out.length === 0) {
@@ -289,7 +381,8 @@ function RuledOut({ report }: { report: AnalysisReport }) {
             <ul className="plain">
                 {shown.map((run) => (
                     <li key={run.ruleId}>
-                        <b>{run.title}</b> <span className="small mute mono">{run.ruleId}</span>
+                        <b>{run.title}</b>
+                        {expert && <span className="small mute mono"> {run.ruleId}</span>}
                         {run.message !== null && <p className="small mute">{run.message}</p>}
                     </li>
                 ))}

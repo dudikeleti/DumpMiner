@@ -65,6 +65,7 @@ agent must not be able to choose one.
 | `get_evidence` | `handle`, `evidenceIds` (up to 50), `maxFrames` | Evidence items by ID ([schema](../schemas/0.2/mcp-evidence-list.schema.json)). |
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
+| `list_locks` | `handle`, `maxItems`, `cursor` | The locks that threads wait for, each with its object, kind, the thread that holds it and the threads blocked acquiring it, and the threads blocked on a lock their stack does not identify, as `dumpminer locks --json` ([schema](../schemas/0.2/mcp-lock-list.schema.json)). Monitors and `System.Threading.Lock` only; a dump without the heap, such as a minidump, gives a `failed` result with `heap-not-in-dump`. |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap, unless `list_objects`, `get_retained` or `diff_dumps` already did. |
 | `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `maxItems`, `cursor` | The live objects of one type, largest first, each with its address, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. They are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing a type other than the last one listed walks the whole heap again; the pages of one type reuse that walk. |
 | `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths, `list_objects` and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
@@ -79,11 +80,11 @@ agent must not be able to choose one.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_types`, `list_objects`, `get_retained`, `diff_dumps` and the elements of an array in
+`list_threads`, `list_locks`, `list_types`, `list_objects`, `get_retained`, `diff_dumps` and the elements of an array in
 `get_object` are paged, and so are the roots of `find_roots`: `maxItems`
 (default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
 only works with the same query; each page says its `total`, whether it was
-`truncated`, and the `nextCursor`. The engine reads a dump's threads, counts its
+`truncated`, and the `nextCursor`. The engine reads a dump's threads and locks, counts its
 types, builds its reference graph, measures what is retained and takes its
 census for `diff_dumps` once (a census without owners is taken again the first
 time owners are asked for), and walks the heap once for the type `list_objects`
@@ -122,7 +123,8 @@ except those of `close_dump` and `list_rules` also has:
   finding, `get_retained` when the managed heap costs the most of a complete
   `get_memory` result, and when native memory that nothing accounts for does,
   DM0200's finding, or `analyze_dump` with DM0200 when the dump has no analysis
-  yet, `list_objects` on the type with the most bytes of a `list_types` page,
+  yet, `get_object` on the lock the most threads of a `list_locks` page wait
+  for, `list_objects` on the type with the most bytes of a `list_types` page,
   `find_roots` on the largest object of a `list_objects` page, `list_types` by
   the short name when `list_objects` finds no object of a type, `what_if`
   on the largest owner (or static field or GC handle) of a
@@ -188,7 +190,7 @@ other calls return `engine-crashed`, or `time-limit` for a loop, and the server
 keeps serving the other dumps. When ClrMD fails on a damaged part of the dump
 instead, the call returns `dump-unreadable`, and other calls may still work.
 `close_dump` ends a dump's engine without waiting for the request it serves,
-which then fails with `unknown-handle`. CI calls the tools on 50 truncated and
+which then fails with `unknown-handle`. CI calls the tools on 53 truncated and
 corrupted copies of corpus dumps through one server (`get_object` and
 `find_roots` on the first object of a cited path, `list_objects` of the largest
 type, `what_if` on the largest owner,

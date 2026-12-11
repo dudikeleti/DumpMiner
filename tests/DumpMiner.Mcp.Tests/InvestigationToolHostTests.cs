@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
@@ -32,7 +33,7 @@ public sealed class InvestigationToolHostTests
     {
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
-        Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
+        Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
         Assert.All(host.Tools, t => Assert.DoesNotContain("handle", t.Arguments.GetRawText(), StringComparison.Ordinal));
         Assert.Equal("dump.dmp", host.DumpName);
 
@@ -87,6 +88,62 @@ public sealed class InvestigationToolHostTests
             analysis["verdict"]!["text"]!.GetValue<string>());
         Assert.True(full.ContainsKey("rules"));
         Assert.Contains("Ruled out 18 of 18 problems.", full["verdict"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Once_the_analysis_shows_no_findings_their_tools_are_not_offered()
+    {
+        await using InvestigationToolHost idle = await Open("idle.net11.0", []);
+        await using InvestigationToolHost deadlock = await Open("deadlock.net11.0");
+
+        await idle.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+        await deadlock.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(idle.Tools, t => t.Name is "get_finding" or "get_evidence");
+        Assert.Contains(deadlock.Tools, t => t.Name == "get_finding");
+        Assert.Contains(deadlock.Tools, t => t.Name == "get_evidence");
+    }
+
+    [Fact]
+    public async Task A_limit_past_its_range_is_the_range_s_end()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        ToolObservation all = await host.CallAsync("list_threads", new JsonObject { ["maxItems"] = 1_000_000_000_000_000, ["maxFrames"] = 0 }, TestContext.Current.CancellationToken);
+
+        Assert.Null(all.Error);
+        Assert.All(all.Document!["groups"]!.AsArray(), g => Assert.Single(g!["frames"]!.AsArray()));
+    }
+
+    [Theory]
+    [InlineData("\"0x...\"")]
+    [InlineData("null")]
+    [InlineData("\"0x0\"")]
+    [InlineData("\"0x00007FF6F8A00000\"")]
+    public async Task An_address_that_no_result_showed_is_refused_with_where_addresses_come_from(string address)
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        await host.CallAsync("list_threads", [], TestContext.Current.CancellationToken);
+
+        ToolObservation refused = await host.CallAsync("get_object", new JsonObject { ["address"] = JsonNode.Parse(address) }, TestContext.Current.CancellationToken);
+        ToolObservation roots = await host.CallAsync("find_roots", new JsonObject { ["address"] = JsonNode.Parse(address) }, TestContext.Current.CancellationToken);
+
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (refused.Error?.Code, roots.Error?.Code));
+        Assert.StartsWith("No result of this investigation shows an object at ", refused.Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("list_objects", refused.Error.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_address_a_result_showed_is_read_in_any_case_and_width()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        ToolObservation locks = await host.CallAsync("list_locks", [], TestContext.Current.CancellationToken);
+        string address = locks.Document!["locks"]![0]!["lockObject"]!["address"]!.GetValue<string>();
+
+        ToolObservation read = await host.CallAsync("get_object", new JsonObject { ["address"] = $"0x{ulong.Parse(address[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture):X16}" }, TestContext.Current.CancellationToken);
+
+        Assert.Null(read.Error);
+        Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());
     }
 
     private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };

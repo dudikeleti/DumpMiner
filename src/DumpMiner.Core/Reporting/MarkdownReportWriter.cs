@@ -24,6 +24,16 @@ public static class MarkdownReportWriter
         writer.WriteLine(Escape(report.Verdict.Text));
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
+        if (report.Dump.EntryAssembly is { } app)
+        {
+            writer.WriteLine($"- App: {Escape(app)}");
+        }
+
+        if (report.Dump.CapturedAt is { } captured)
+        {
+            writer.WriteLine(string.Create(Invariant, $"- Written: {captured.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC"));
+        }
+
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
             string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";
@@ -107,15 +117,7 @@ public static class MarkdownReportWriter
 
                 break;
             case LockTableEvidence table:
-                writer.WriteLine();
-                writer.WriteLine("| Lock | Kind | Owner | Waiters |");
-                writer.WriteLine("|---|---|---|---|");
-                foreach (LockEntry entry in table.Locks)
-                {
-                    string waiters = entry.Waiters.Count == 0 ? "none" : string.Join(", ", entry.Waiters.Select(Thread));
-                    writer.WriteLine($"| {Escape(entry.LockObject.Type)} at {entry.LockObject.Address} | {Words(entry.Kind)} | {(entry.Owner is { } owner ? Thread(owner) : "none")} | {waiters} |");
-                }
-
+                WriteLocks(table.Locks, writer);
                 break;
             case ObjectPathEvidence path:
                 writer.WriteLine();
@@ -144,6 +146,18 @@ public static class MarkdownReportWriter
                 }
 
                 break;
+        }
+    }
+
+    internal static void WriteLocks(IReadOnlyList<LockEntry> locks, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("| Lock | Kind | Owner | Waiters |");
+        writer.WriteLine("|---|---|---|---|");
+        foreach (LockEntry entry in locks)
+        {
+            string waiters = entry.Waiters.Count == 0 ? "none" : string.Join(", ", entry.Waiters.Select(Thread));
+            writer.WriteLine($"| {Escape(entry.LockObject.Type)} at {entry.LockObject.Address} | {Words(entry.Kind)} | {(entry.Owner is { } owner ? Thread(owner) : "none")} | {waiters} |");
         }
     }
 

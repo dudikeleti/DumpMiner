@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -19,7 +20,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
-    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -28,6 +29,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_finding"] = [("maxFrames", 12)],
         ["get_evidence"] = [("maxFrames", 12)],
         ["list_threads"] = [("maxItems", 10), ("maxFrames", 12)],
+        ["list_locks"] = [("maxItems", 10)],
         ["list_types"] = [("maxItems", 10)],
         ["list_objects"] = [("maxItems", 10)],
         ["get_object"] = [("maxItems", 10)],
@@ -36,9 +38,23 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["list_modules"] = [("maxItems", 10)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    // The most each limit takes. A model that wants everything asks for numbers such as 1000000000000000, which the
+    // tools refuse; the most they give is what it asked for.
+    private static readonly FrozenDictionary<string, int> MostOf = new Dictionary<string, int>
+    {
+        ["maxItems"] = Limits.MaxItems,
+        ["maxFrames"] = Limits.MaxFrames,
+        ["maxSteps"] = Limits.MaxSteps,
+        ["maxTextLength"] = Limits.MaxTextLength,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
     private readonly DumpMinerTools _tools;
     private readonly string _handle;
     private readonly string[]? _rules;
+    private readonly IReadOnlyList<InvestigationTool> _offered;
+    private readonly HashSet<ulong> _shownAddresses = [];
+    private bool _noFindings;
+    private bool _noEvidence;
 
     private InvestigationToolHost(DumpMinerTools tools, string handle, string dumpName, string[]? rules)
     {
@@ -46,14 +62,19 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         _handle = handle;
         _rules = rules;
         DumpName = dumpName;
-        Tools = [.. ModelTools.Select(name => tools.Definitions.Single(d => d.Name == name)).Select(d => new InvestigationTool(d.Name, d.Description, WithoutHandle(d.InputSchema)))];
+        _offered = [.. ModelTools.Select(name => tools.Definitions.Single(d => d.Name == name)).Select(d => new InvestigationTool(d.Name, d.Description, WithoutHandle(d.InputSchema)))];
     }
 
     /// <inheritdoc/>
     public string DumpName { get; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<InvestigationTool> Tools { get; }
+    /// <remarks>
+    /// Once <c>analyze_dump</c> has shown no findings, or no evidence, <c>get_finding</c> or <c>get_evidence</c> is
+    /// not offered: there is no ID it could be given, and a model asked to choose a call invents one.
+    /// </remarks>
+    public IReadOnlyList<InvestigationTool> Tools =>
+        [.. _offered.Where(t => !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> in an engine process.</summary>
     /// <param name="dumpPath">The dump's full path.</param>
@@ -115,8 +136,23 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         {
             if (value is not null && name != "handle")
             {
-                call[name] = value.DeepClone();
+                call[name] = MostOf.TryGetValue(name, out int most) && value.GetValueKind() == JsonValueKind.Number
+                    && double.TryParse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+                    ? (int)Math.Clamp(Math.Floor(number), 1, most)
+                    : value.DeepClone();
             }
+        }
+
+        // A model asked to choose an object writes "0x...", null, a module's base or a hash when no result showed it
+        // one; the tool would only say that no object starts there.
+        if (tool is "get_object" or "find_roots" && call["address"] is var address && !Shown(address))
+        {
+            return new ToolObservation(null, new ErrorDetail
+            {
+                Code = ErrorCode.InvalidArguments,
+                Message = $"No result of this investigation shows an object at {address?.ToJsonString() ?? "null"}.",
+                Hint = "Take the address of an object that a result shows: list_objects lists the objects of a type, list_locks the objects that threads wait on, and get_object the objects that an object's fields reference.",
+            });
         }
 
         call["handle"] = _handle;
@@ -137,6 +173,12 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         }
 
         JsonNode document = result.Document;
+        if (tool == "analyze_dump")
+        {
+            _noFindings = document["findings"] is not JsonArray { Count: > 0 };
+            _noEvidence = document["evidence"] is not JsonObject { Count: > 0 };
+        }
+
         if (tool == "analyze_dump" && _rules is not null && document is JsonObject analysis)
         {
             analysis.Remove("rules");
@@ -155,11 +197,50 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             }
         }
 
+        Collect(document);
         return new ToolObservation(document, null);
     }
 
     /// <inheritdoc/>
     public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    private bool Shown(JsonNode? address) =>
+        address is JsonValue value && value.TryGetValue(out string? text) && ObjectReport.TryParseAddress(text, out ulong parsed) && _shownAddresses.Contains(parsed);
+
+    // Every address a result shows, as a value or inside a text such as a title.
+    private void Collect(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (_, child) in obj)
+                {
+                    Collect(child);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (JsonNode? child in array)
+                {
+                    Collect(child);
+                }
+
+                break;
+            case JsonValue value when value.TryGetValue(out string? text):
+                foreach (Match match in Address().Matches(text))
+                {
+                    if (ObjectReport.TryParseAddress(match.Value, out ulong address))
+                    {
+                        _shownAddresses.Add(address);
+                    }
+                }
+
+                break;
+        }
+    }
+
+    [GeneratedRegex(@"\b0[xX][0-9a-fA-F]{1,16}\b")]
+    private static partial Regex Address();
 
     // The verdict's count of the rules that ran, which would tell how many were held out.
     [GeneratedRegex(@" ?Ruled out \d+ of \d+ problems(?:; \d+ not checked)?\.")]

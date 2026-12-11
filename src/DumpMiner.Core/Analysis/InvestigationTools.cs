@@ -14,14 +14,17 @@ public interface IInvestigationTools
 {
     /// <summary>
     /// The calls every investigation opens with, in order, each with the host's default arguments: the analysis, where
-    /// the memory goes, what the threads do, what holds the heap, and which types fill it.
+    /// the memory goes, what the threads do, which locks they wait for, what holds the heap, and which types fill it.
     /// </summary>
-    static IReadOnlyList<string> OpeningCalls { get; } = ["analyze_dump", "get_memory", "list_threads", "get_retained", "list_types"];
+    static IReadOnlyList<string> OpeningCalls { get; } = ["analyze_dump", "get_memory", "list_threads", "list_locks", "get_retained", "list_types"];
 
     /// <summary>The dump's file name, without its directory.</summary>
     string DumpName { get; }
 
-    /// <summary>The tools the model may ask for, in the order they are listed to it.</summary>
+    /// <summary>
+    /// The tools the model may ask for, in the order they are listed to it. Read after the opening calls, so that a host
+    /// can leave out a tool the opening showed has nothing to give.
+    /// </summary>
     IReadOnlyList<InvestigationTool> Tools { get; }
 
     /// <summary>

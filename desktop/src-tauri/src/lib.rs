@@ -82,6 +82,7 @@ pub fn run() {
         opened_paths,
         update_check,
         update_install,
+        smoke::launch_test_mark,
         smoke::launch_test_report
     ]);
 

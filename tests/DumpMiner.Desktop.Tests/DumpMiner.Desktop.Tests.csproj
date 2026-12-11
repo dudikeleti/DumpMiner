@@ -5,8 +5,20 @@
     The corpus tests need a generated corpus in DUMPMINER_CORPUS (see corpus/README.md); without it, they are skipped.
   -->
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/AI/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/DumpMiner.Cli/DumpMiner.Cli.csproj" />
     <ProjectReference Include="../../src/DumpMiner.Desktop/DumpMiner.Desktop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/DamagedDump.cs" LinkBase="Shared" />
   </ItemGroup>
 
 </Project>

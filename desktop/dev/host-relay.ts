@@ -16,7 +16,7 @@ const BASE = '/__dumpminer';
  * Serves `${BASE}/events` (server-sent events: `ready` with a token, a `message` per host line, `exit`) and
  * `${BASE}/send` (POST one line with the token). Each events stream starts its own host and ends the previous one, as
  * reloading the app's window does. DUMPMINER_HOST names the dumpminer executable; DUMPMINER_HOST_ARGS adds options
- * such as --offline.
+ * such as --offline. With DUMPMINER_RELAY_TEST_HOOKS=1, `${BASE}/kill` (POST) kills the host, for the page tests.
  */
 export function hostRelay(): Plugin {
     const relay = createRelay();
@@ -87,6 +87,18 @@ function createRelay(): Connect.NextHandleFunction {
                 }
             });
             request.on('close', () => end(host));
+            return;
+        }
+
+        // Tests only: ends the host as a crash would, so that a test can check what the page does when its host dies.
+        if (url === `${BASE}/kill` && request.method === 'POST' && process.env.DUMPMINER_RELAY_TEST_HOOKS === '1') {
+            if (current === null) {
+                reply(response, 409, 'No host is running.');
+                return;
+            }
+
+            current.process.kill('SIGKILL');
+            reply(response, 204);
             return;
         }
 

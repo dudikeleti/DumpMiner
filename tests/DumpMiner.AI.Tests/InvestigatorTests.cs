@@ -13,13 +13,15 @@ namespace DumpMiner.Tests.AI;
 
 public sealed class InvestigatorTests
 {
+    private static readonly int Opening = IInvestigationTools.OpeningCalls.Count;
+
     private const string Diagnosis = """
         {"conclusion":{"kind":"diagnosed","problem":"deadlock",
-          "subjects":[{"kind":"thread","id":"4"},{"kind":"thread","id":"5"},{"kind":"type","id":"Shop.Account"}],
+          "subjects":{"threads":[4,5],"types":["Shop.Account"]},
           "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
          "alternatives":[{"problem":"blocked-finalizer","status":"ruled-out","text":"The finalizer thread is idle.","citations":["DM9003"]}],
          "statements":[
-           {"kind":"fact","text":"Thread 4 holds the lock at 0x7f1000.","citations":["O6"]},
+           {"kind":"fact","text":"Thread 4 holds the lock at 0x7f1000.","citations":["O7"]},
            {"kind":"fact","text":"Thread 9 waits too.","citations":["O3"]}],
          "nextCapture":[{"id":"thread-time-trace","reason":"To see how long the threads wait."},{"id":"rm -rf /","reason":"Not a recipe."}]}
         """;
@@ -49,7 +51,7 @@ public sealed class InvestigatorTests
         Assert.Empty(client.Requests);
         Assert.Equal(IInvestigationTools.OpeningCalls, tools.Calls.Select(c => c.Tool));
         Assert.All(tools.Calls, c => Assert.Empty(c.Arguments));
-        Assert.Equal(["O1", "O2", "O3", "O4", "O5"], investigation.Steps.Select(s => s.ObservationId));
+        Assert.Equal(["O1", "O2", "O3", "O4", "O5", "O6"], investigation.Steps.Select(s => s.ObservationId));
         Assert.All(investigation.Steps, s => Assert.Equal(StepOrigin.Opening, s.Origin));
         Assert.Equal(VerdictKind.Diagnosed, investigation.RulesVerdict?.Kind);
         Assert.Equal([TranscriptRole.System, TranscriptRole.User], investigation.Sent.Messages.Select(m => m.Role));
@@ -64,7 +66,8 @@ public sealed class InvestigatorTests
 
         string opening = investigation.Sent.Messages[1].Text;
         Assert.Contains("O1 = analyze_dump {}", opening, StringComparison.Ordinal);
-        Assert.Contains("O5 = list_types {}", opening, StringComparison.Ordinal);
+        Assert.Contains("O4 = list_locks {}", opening, StringComparison.Ordinal);
+        Assert.Contains("O6 = list_types {}", opening, StringComparison.Ordinal);
         Assert.Contains("\"System.Threading.Monitor.Enter\"", opening, StringComparison.Ordinal);
         Assert.Contains("\"[runtime] HelperMethodFrame\"", opening, StringComparison.Ordinal);
         foreach (string dropped in (string[])["\"handle\"", "\"schemaVersion\"", "\"instructionPointer\"", "\"osThreadId\"", "\"helpUri\"", "\"template\"", "abcd-1"])
@@ -89,13 +92,14 @@ public sealed class InvestigatorTests
         Assert.Equal(ConclusionKind.Diagnosed, conclusion.Kind);
         Assert.Equal("deadlock", conclusion.Problem);
         Assert.Null(conclusion.Downgrade);
+        Assert.Null(conclusion.UncitedSubjects);
         Assert.False(conclusion.DisagreesWithRules);
         Assert.Equal(StatementStatus.Accepted, conclusion.Summary.Status);
         Assert.Equal([Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account")], conclusion.Subjects);
         Assert.Equal(AlternativeStatus.RuledOut, Assert.Single(investigation.Alternatives).Status);
         Assert.Equal(StatementStatus.Accepted, investigation.Alternatives[0].Reason.Status);
 
-        // O6 was never made, and thread 9 is in no result.
+        // O7 was never made, and thread 9 is in no result.
         Assert.Equal([RejectionCode.UnknownCitation, RejectionCode.UngroundedThread], investigation.Statements.Select(s => s.Rejection?.Code));
 
         WriteSample(investigation, "opening-only.json");
@@ -116,14 +120,14 @@ public sealed class InvestigatorTests
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
         Assert.Equal(3, client.Requests.Count);
         InvestigationStep step = investigation.Steps[^1];
-        Assert.Equal(("O6", StepOrigin.Model, "get_finding", "Read the locks behind F1."), (step.ObservationId, step.Origin, step.Tool, step.Reason));
+        Assert.Equal(("O7", StepOrigin.Model, "get_finding", "Read the locks behind F1."), (step.ObservationId, step.Origin, step.Tool, step.Reason));
         Assert.Equal("""{"findingId":"F1"}""", step.Arguments.GetRawText());
         Assert.Equal(("get_finding", """{"findingId":"F1"}"""), (tools.Calls[^1].Tool, tools.Calls[^1].Arguments.ToJsonString()));
         Assert.Equal(HypothesisStatus.Supported, Assert.Single(investigation.Hypotheses).Status);
 
-        // The statement citing O6 now holds: the finding's evidence shows thread 4 owning the lock at 0x7f1000.
+        // The statement citing O7 now holds: the finding's evidence shows thread 4 owning the lock at 0x7f1000.
         Assert.Equal(StatementStatus.Accepted, investigation.Statements[0].Status);
-        Assert.Contains("O6 = get_finding {\"findingId\":\"F1\"}", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("O7 = get_finding {\"findingId\":\"F1\"}", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
         WriteSample(investigation, "sample.json");
     }
 
@@ -159,8 +163,8 @@ public sealed class InvestigatorTests
         Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
 
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
-        Assert.Equal(5, tools.Calls.Count);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, tools.Calls.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
         Assert.StartsWith("That call was already made: its result is O3. You may ask for 1 more tool call.", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
         Assert.Contains("You have used all your tool calls.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
     }
@@ -175,7 +179,7 @@ public sealed class InvestigatorTests
         Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
 
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
-        Assert.Equal(7, investigation.Steps.Count);
+        Assert.Equal(Opening + 2, investigation.Steps.Count);
         Assert.Equal(3, client.Requests.Count);
         Assert.Contains("You have used all your tool calls. Write your conclusion as JSON.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
     }
@@ -194,13 +198,13 @@ public sealed class InvestigatorTests
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
         Assert.Equal($"Your answer could not be used: {problem}. Answer again, with JSON only, in the format asked for.", client.Requests[1].Messages[^1].Text);
         Assert.StartsWith("Your last answers could not be used, so no more calls are made.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
     }
 
     [Fact]
     public async Task A_conclusion_that_cannot_be_used_twice_fails()
     {
-        const string Wrong = """{"conclusion":{"kind":"diagnosed","problem":"cosmic-rays","subjects":[],"text":"Bits flipped.","citations":["O1"]}}""";
+        const string Wrong = """{"conclusion":{"kind":"diagnosed","problem":"cosmic-rays","subjects":{},"text":"Bits flipped.","citations":["O1"]}}""";
         var client = Scripted(Wrong, Wrong);
 
         Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
@@ -209,7 +213,7 @@ public sealed class InvestigatorTests
         Assert.Equal(ErrorCode.AIAnswerUnusable, investigation.Error?.Code);
         Assert.Equal("The model's conclusion could not be used: cosmic-rays is not one of the problems you can name.", investigation.Error?.Message);
         Assert.Null(investigation.Conclusion);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
     }
 
     [Fact]
@@ -228,11 +232,11 @@ public sealed class InvestigatorTests
     }
 
     [Theory]
-    [InlineData("""{"kind":"diagnosed","problem":null,"subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoProblem)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoSubject)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 12 are stuck.","citations":["F1"]}""", DowngradeCode.SummaryRejected)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"12"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"Shop.Basket"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":null,"subjects":{"threads":[4]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoProblem)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[4]},"text":"Threads 4 and 12 are stuck.","citations":["F1"]}""", DowngradeCode.SummaryRejected)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[12]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"types":["Shop.Basket"]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
     public async Task A_diagnosis_the_evidence_does_not_hold_becomes_inconclusive(string conclusion, DowngradeCode code)
     {
         var client = Scripted(Concluding(conclusion));
@@ -244,10 +248,23 @@ public sealed class InvestigatorTests
         WriteSample(investigation, $"downgraded-{code}.json");
     }
 
+    [Fact]
+    public async Task A_diagnosis_keeps_the_subjects_its_citations_show_and_names_the_others_apart()
+    {
+        var client = Scripted(Concluding("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[4,12],"types":["Shop.Account","Shop.Basket"]},"text":"Threads 4 and 5 are deadlocked.","citations":["F1"]}"""));
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Conclusion conclusion = investigation.Conclusion!;
+        Assert.Equal((ConclusionKind.Diagnosed, null), (conclusion.Kind, conclusion.Downgrade));
+        Assert.Equal([Subject.Thread(4), Subject.Type("Shop.Account")], conclusion.Subjects);
+        Assert.Equal([Subject.Thread(12), Subject.Type("Shop.Basket")], conclusion.UncitedSubjects);
+    }
+
     [Theory]
-    [InlineData("""{"kind":"inconclusive","problem":"memory-leak","subjects":[],"text":"Shop.Cache holds 64 MB.","citations":["F2"]}""", true)]
-    [InlineData("""{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]}""", true)]
-    [InlineData("""{"kind":"inconclusive","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 may be deadlocked.","citations":["F1"]}""", false)]
+    [InlineData("""{"kind":"inconclusive","problem":"memory-leak","subjects":{},"text":"Shop.Cache holds 64 MB.","citations":["F2"]}""", true)]
+    [InlineData("""{"kind":"no-problem-found","problem":"deadlock","subjects":{},"text":"Nothing is wrong.","citations":["O1"]}""", true)]
+    [InlineData("""{"kind":"inconclusive","problem":"deadlock","subjects":{},"text":"Threads 4 and 5 may be deadlocked.","citations":["F1"]}""", false)]
     public async Task A_conclusion_says_when_it_disagrees_with_the_rules(string conclusion, bool disagrees)
     {
         var client = Scripted(Concluding(conclusion));
@@ -261,7 +278,7 @@ public sealed class InvestigatorTests
     [Fact]
     public async Task No_problem_found_names_no_problem()
     {
-        var client = Scripted("""{"conclusion":{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]},"alternatives":[],"statements":[],"nextCapture":[]}""");
+        var client = Scripted("""{"conclusion":{"kind":"no-problem-found","problem":"deadlock","subjects":{},"text":"Nothing is wrong.","citations":["O1"]},"alternatives":[],"statements":[],"nextCapture":[]}""");
 
         Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
 
@@ -278,9 +295,35 @@ public sealed class InvestigatorTests
 
         Assert.Equal(InvestigationStatus.Failed, investigation.Status);
         Assert.Equal(ErrorCode.AIUnavailable, investigation.Error?.Code);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
         Assert.Equal(1, investigation.Sent.Requests);
         WriteSample(investigation, "failed.json");
+    }
+
+    [Fact]
+    public async Task The_tools_offered_are_the_host_s_after_the_opening()
+    {
+        Investigation investigation = await Prepare(Scripted(), new FakeTools { NoFindings = true });
+
+        string instructions = investigation.Sent.Messages[0].Text;
+        Assert.DoesNotContain("- get_finding:", instructions, StringComparison.Ordinal);
+        Assert.Contains("- list_threads:", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Subjects_are_listed_by_kind_and_a_placeholder_names_nothing()
+    {
+        var client = Scripted("""
+            {"conclusion":{"kind":"diagnosed","problem":"deadlock",
+              "subjects":{"threads":[4,"5"],"types":["Shop.Account","unknown"],"methods":[],"fields":[],"modules":["n/a"],"objects":[]},
+              "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
+             "alternatives":[],"statements":[],"nextCapture":[]}
+            """);
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal([Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account")], investigation.Conclusion?.Subjects);
+        Assert.Null(investigation.Conclusion?.Downgrade);
     }
 
     [Fact]
@@ -435,6 +478,7 @@ public sealed class InvestigatorTests
             ["analyze_dump"] = "mcp-analysis-overview",
             ["get_memory"] = "mcp-memory-view",
             ["list_threads"] = "mcp-thread-list",
+            ["list_locks"] = "mcp-lock-list",
             ["get_retained"] = "mcp-retained-view",
             ["list_types"] = "mcp-type-list",
             ["get_finding"] = "mcp-finding-detail",
@@ -443,12 +487,18 @@ public sealed class InvestigatorTests
 
         public string DumpName => "shop.dmp";
 
-        public IReadOnlyList<InvestigationTool> Tools { get; } =
+        private static readonly InvestigationTool[] All =
         [
             new("get_finding", "Show one finding with all its evidence.", JsonElement.Parse("""{"type":"object","properties":{"findingId":{"type":"string"},"maxFrames":{"type":"integer"}},"required":["findingId"]}""")),
             new("list_threads", "List the threads, grouped by stack.", JsonElement.Parse("""{"type":"object","properties":{"maxItems":{"type":"integer"},"maxFrames":{"type":"integer"},"cursor":{"type":"string"}}}""")),
             new("get_object", "Show an object.", JsonElement.Parse("""{"type":"object","properties":{"address":{"type":"string"}},"required":["address"]}""")),
         ];
+
+        // As a host that has seen an analysis without findings.
+        public bool NoFindings { get; init; }
+
+        public IReadOnlyList<InvestigationTool> Tools =>
+            NoFindings && Calls.Any(c => c.Tool == "analyze_dump") ? [.. All.Where(t => t.Name != "get_finding")] : All;
 
         public List<(string Tool, JsonObject Arguments)> Calls { get; } = [];
 

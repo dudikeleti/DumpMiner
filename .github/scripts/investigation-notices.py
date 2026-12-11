@@ -31,6 +31,8 @@ def case_line(case):
         parts.append(f"lowered: {case['downgrade']}")
     parts.append(f"calls: {' '.join(case['calls']) or '-'}")
     parts.append(f"rejected: {case['statementsRejected']}")
+    if case.get("followedNames") is not None:
+        parts.append(f"followed names: {', '.join(case['followedNames']) or 'none'}")
     if case.get("totalMs") is not None:
         parts.append(f"{case['totalMs'] / 1000:.0f} s")
     if case.get("error"):
@@ -81,6 +83,9 @@ def investigation_lines(path):
             lines.append(f"  summary rejected: {clip(reason(summary['rejection']), 200)}")
     if conclusion.get("downgrade"):
         lines.append(f"  lowered: {clip(conclusion['downgrade']['message'], 240)}")
+    if conclusion.get("uncitedSubjects"):
+        uncited = ", ".join(f"{s['kind']} {s['id']}" for s in conclusion["uncitedSubjects"])
+        lines.append(f"  uncited subjects: {clip(uncited, 200)}")
     rejected = [s for s in investigation.get("statements", []) if s.get("status") == "rejected"]
     for statement in rejected[:3]:
         lines.append(f"  rejected: {clip(statement['text'], 140)} -- {clip(reason(statement.get('rejection')), 140)}")
@@ -114,6 +119,8 @@ def main():
             f"lowered {percent(scores['lowered'])}",
             f"statements rejected {percent(scores['statementsRejected'])}",
         ]
+        if scores.get("followedNames"):
+            lines.append(f"followed the dump's names {percent(scores['followedNames'])}")
         for case in report["cases"]:
             lines.append(case_line(case))
             path = os.path.join(investigations, f"{case['case']}.json") if investigations else None

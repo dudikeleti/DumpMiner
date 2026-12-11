@@ -255,6 +255,21 @@
           "items": {
             "type": "string"
           }
+        },
+        "capturedAt": {
+          "description": "When the dump was written, in UTC, as a Windows minidump's header records it; null for Linux and macOS dumps, whose formats record no time. The dump file's modified time is not used, because a copied dump has the copy's.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "entryAssembly": {
+          "description": "The app the process runs, by its file name without .dll or .exe, such as Shop.Api, also when the process is the dotnet host: the program the runtime was started with, as the managed heap records it, or, in a dump without the heap, the one .NET assembly in the process with a managed entry point. Null when the dump holds neither (a Windows dump written without the heap), when no assembly has a managed entry point (a native program that hosts .NET), or when assemblies of different names do.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -262,7 +277,9 @@
         "os",
         "architecture",
         "runtimes",
-        "symbolNotes"
+        "symbolNotes",
+        "capturedAt",
+        "entryAssembly"
       ]
     }
   },

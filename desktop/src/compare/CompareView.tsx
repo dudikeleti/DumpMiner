@@ -1,0 +1,412 @@
+import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useExpert } from '../app/expert';
+import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
+import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
+import { inTauri } from '../host/tauri-transport';
+import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
+import { MAX_DUMPS, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
+
+/** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
+const isFullPath = (path: string): boolean => /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
+
+/** The file name of a path from any operating system. */
+const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
+
+/** A, B, C: how the result names the dumps, in the order compared. */
+const letter = (index: number): string => String.fromCharCode(65 + index);
+
+const signed = (value: number, format: (abs: number) => string): string => `${value < 0 ? '−' : '+'}${format(Math.abs(value))}`;
+
+function status(state: CompareState): string {
+    if (state.phase === 'opening') {
+        return `Opening ${fileName(state.dumps.at(-1)?.path ?? '')}…`;
+    }
+
+    if (state.phase === 'comparing') {
+        return 'Measuring the live objects of each dump and what keeps them alive: this walks every heap…';
+    }
+
+    if (state.stopped) {
+        return 'Stopped.';
+    }
+
+    if (state.report !== null) {
+        return state.stale ? 'The list changed since the comparison: compare again to update the result.' : 'Compared.';
+    }
+
+    return '';
+}
+
+/** Compares the dump of the report with other dumps of the same process to find what grew. */
+export function CompareView({ session }: { session: CompareSession }) {
+    const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+    const [path, setPath] = useState('');
+    const app = inTauri();
+    const idle = state.phase === 'idle';
+    const opened = state.dumps.filter((dump) => dump.handle !== null);
+    const outOfOrder = againstTime(opened);
+    const otherApps = apps(opened);
+
+    const choose = async () => {
+        const chosen = await chooseFiles({ multiple: true, directory: false, title: 'Add dumps of this process' });
+        for (const file of chosen ?? []) {
+            await session.add(file);
+        }
+    };
+
+    return (
+        <div className="compare">
+            <section aria-labelledby="compare-dumps">
+                <h2 id="compare-dumps">Compare with other dumps of this process</h2>
+                <p>
+                    Dumps of one process written minutes apart show what grows: memory that leaks grows in every dump, while a cache stops growing once it is
+                    full.{' '}
+                    {allTimed(opened)
+                        ? 'DumpMiner lists them oldest first, by the time each dump records.'
+                        : 'List the dumps in the order they were written, oldest first: only Windows dumps record when they were written.'}
+                </p>
+                <ol className="plain dump-list">
+                    {state.dumps.map((dump, index) => (
+                        <li key={dump.path} className="dump-item">
+                            <span className="letter" aria-hidden="true">
+                                {letter(index)}
+                            </span>
+                            <span className="dump-name">
+                                <span className="mono" title={dump.path}>
+                                    {fileName(dump.path)}
+                                </span>
+                                {dump.capturedAt !== null && <span className="small mute"> · written {when(dump.capturedAt)}</span>}
+                                {dump.own && <span className="small mute"> · the dump of this report</span>}
+                                {dump.handle === null && <span className="small mute"> · opening…</span>}
+                            </span>
+                            <span className="dump-actions">
+                                <Button
+                                    className="react-aria-Button quiet"
+                                    aria-label={`Move ${fileName(dump.path)} earlier`}
+                                    isDisabled={!idle || index === 0}
+                                    onPress={() => session.move(index, -1)}
+                                >
+                                    Earlier
+                                </Button>
+                                <Button
+                                    className="react-aria-Button quiet"
+                                    aria-label={`Move ${fileName(dump.path)} later`}
+                                    isDisabled={!idle || index === state.dumps.length - 1}
+                                    onPress={() => session.move(index, 1)}
+                                >
+                                    Later
+                                </Button>
+                                {!dump.own && (
+                                    <Button
+                                        className="react-aria-Button quiet"
+                                        aria-label={`Remove ${fileName(dump.path)}`}
+                                        isDisabled={!idle}
+                                        onPress={() => session.remove(index)}
+                                    >
+                                        Remove
+                                    </Button>
+                                )}
+                            </span>
+                        </li>
+                    ))}
+                </ol>
+                {outOfOrder !== null && (
+                    <p className="small banner">
+                        <b>Out of order</b>: {fileName(outOfOrder.writtenFirst.path)} was written before {fileName(outOfOrder.listedFirst.path)}, so it goes
+                        first. Compared in the wrong order, growth reads as shrinking.
+                    </p>
+                )}
+                {otherApps.length > 0 && (
+                    <p className="small banner">
+                        <b>Different apps</b>: these dumps are of {otherApps.join(', ')}. A difference between apps is not growth over time.
+                    </p>
+                )}
+                {state.dumps.length < MAX_DUMPS && (
+                    <Form
+                        className="path"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void session.add(path.trim()).then(() => {
+                                if (session.getSnapshot().addError === null) {
+                                    setPath('');
+                                }
+                            });
+                        }}
+                    >
+                        <TextField
+                            name="path"
+                            value={path}
+                            onChange={setPath}
+                            isRequired
+                            validate={(value) =>
+                                value.trim() === '' || isFullPath(value.trim()) ? null : 'Type the full path, such as C:\\dumps\\app-2.dmp or /dumps/app-2.dmp.'
+                            }
+                        >
+                            <Label>Full path of another dump of this process</Label>
+                            <div className="row">
+                                <Input spellCheck={false} autoComplete="off" placeholder="/dumps/app-2.dmp" />
+                                <Button type="submit" isDisabled={!idle}>
+                                    Add
+                                </Button>
+                                {app && (
+                                    <Button isDisabled={!idle} onPress={() => void choose()}>
+                                        Choose dumps…
+                                    </Button>
+                                )}
+                            </div>
+                            <FieldError />
+                        </TextField>
+                    </Form>
+                )}
+                {state.addError !== null && <Failure title={`${fileName(state.addError.path)} was not added`} failure={state.addError} />}
+                <div className="memory-status">
+                    <Button isDisabled={!session.canCompare} onPress={() => void session.compare()}>
+                        Compare {state.dumps.length >= 2 ? plural(state.dumps.length, 'dump') : 'dumps'}
+                    </Button>
+                    {state.phase === 'comparing' && (
+                        <Button className="react-aria-Button quiet" onPress={() => session.stop()}>
+                            Stop comparing
+                        </Button>
+                    )}
+                    <p className="status" role="status">
+                        {status(state)}
+                    </p>
+                </div>
+                {state.dumps.length < 2 && <p className="small mute">Add at least one more dump to compare.</p>}
+                {state.error !== null && <Failure title="The dumps could not be compared" failure={state.error} />}
+            </section>
+            {state.report !== null && <DiffResult report={state.report} />}
+        </div>
+    );
+}
+
+function Failure({ title, failure }: { title: string; failure: CompareFailure }) {
+    return (
+        <div className="banner error" role="alert">
+            <p>
+                <b>{title}.</b> {failure.message}
+            </p>
+            {failure.hint !== null && <p className="small">{failure.hint}</p>}
+        </div>
+    );
+}
+
+/** What grew between the dumps, and what keeps the growth alive. */
+export function DiffResult({ report }: { report: DiffReport }) {
+    const { types, owners } = report;
+    return (
+        <section aria-labelledby="diff-result" className="diff-result">
+            <h2 id="diff-result">What grew</h2>
+            <p className={`diff-verdict ${report.verdict.kind}`}>{report.verdict.text}</p>
+            {report.sameProcess === false && (
+                <p className="small banner">
+                    <b>Different processes</b>: growth between these dumps can be a difference between the processes, not growth over time.
+                </p>
+            )}
+            {report.sameProcess === null && (
+                <p className="small mute">A dump does not record its process, so DumpMiner cannot tell whether they are all of one process.</p>
+            )}
+            <ul className="plain small dump-summary">
+                {report.dumps.map((dump, index) => (
+                    <DumpLine key={`${dump.dump.path}-${String(index)}`} dump={dump} index={index} />
+                ))}
+            </ul>
+            <h3>Types whose live objects changed</h3>
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={TypeName} />
+            <p className="small mute">
+                A type grows when its bytes rise in every interval by their share of {bytes(report.thresholds.minBytes)}, or its count by its share of{' '}
+                {plural(report.thresholds.minCount, 'object')}.
+                {types.truncated && ` Only the first ${count(types.items.length)} of ${count(types.total)} changed types are listed.`}
+            </p>
+            <h3>What keeps the growth alive</h3>
+            {owners === null ? (
+                <p className="mute">Owners were not measured in every compared dump, so the growth cannot be followed to what keeps it alive.</p>
+            ) : (
+                <>
+                    <Changes label="owners" rows={owners.items} dumps={report.dumps.length} name={OwnerName} />
+                    {owners.truncated && (
+                        <p className="small mute">
+                            Only the first {count(owners.items.length)} of {count(owners.total)} changed owners are listed.
+                        </p>
+                    )}
+                </>
+            )}
+        </section>
+    );
+}
+
+function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
+    return (
+        <li>
+            <b>{letter(index)}</b>{' '}
+            <span className="mono" title={dump.dump.path}>
+                {fileName(dump.dump.path)}
+            </span>
+            {dump.dump.capturedAt !== null && <span className="mute"> (written {when(dump.dump.capturedAt)})</span>}
+            {dump.compared && dump.liveBytes !== null && dump.liveObjects !== null ? (
+                <>
+                    : {bytes(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.
+                </>
+            ) : (
+                <>: not compared.</>
+            )}
+            {dump.note !== null && <span className="mute"> {dump.note}</span>}
+        </li>
+    );
+}
+
+type Change = TypeChange | (OwnerChange & { depth: number });
+
+/** Owners in report order, each with how deep it sits under the owners of the same list that hold it. */
+function withDepth(items: readonly OwnerChange[]): (OwnerChange & { depth: number })[] {
+    const bySignature = new Map(items.map((owner) => [owner.signature, owner]));
+    return items.map((owner) => {
+        let depth = 0;
+        for (let parent = bySignature.get(owner.parent ?? ''); parent !== undefined && depth < items.length; depth++) {
+            parent = bySignature.get(parent.parent ?? '');
+        }
+
+        return { ...owner, depth };
+    });
+}
+
+function TypeName({ row }: { row: Change }) {
+    const type = (row as TypeChange).type;
+    return (
+        <span className="mono" title={type}>
+            {shortName(type)}
+        </span>
+    );
+}
+
+function OwnerName({ row }: { row: Change }) {
+    const expert = useExpert();
+    const owner = row as OwnerChange & { depth: number };
+    const last = owner.steps.at(-1);
+    return (
+        <span style={{ paddingInlineStart: `${String(owner.depth * 1.25)}rem`, display: 'inline-block' }}>
+            {owner.depth === 0 && (
+                <span className="mute">
+                    <span className="small">{rootKind(owner.root.kind)}</span>{' '}
+                    {owner.root.name !== null && (
+                        <span className="mono" title={owner.root.name}>
+                            {shortName(owner.root.name)}
+                        </span>
+                    )}{' '}
+                    →{' '}
+                </span>
+            )}
+            {owner.depth > 0 && last?.field !== null && last?.field !== undefined && <span className="mute mono">.{last.field} → </span>}
+            {last !== undefined && (
+                <span className="mono" title={last.type}>
+                    {shortName(last.type)}
+                </span>
+            )}
+            {expert && <span className="small mute mono"> {owner.signature}</span>}
+        </span>
+    );
+}
+
+/**
+ * The rows that grew, then, folded, those that changed without growing: in a leak a few grow and many move a little,
+ * and the many would bury the few.
+ */
+function Changes({
+    label,
+    rows,
+    dumps,
+    name,
+}: {
+    label: 'types' | 'owners';
+    rows: readonly (TypeChange | OwnerChange)[];
+    dumps: number;
+    name: (props: { row: Change }) => ReactNode;
+}) {
+    // An owner sits under the owner that holds it only within one list; one held by a row of the other list names its root.
+    const split = (grew: boolean): Change[] => {
+        const part = rows.filter((row) => row.growing === grew);
+        return label === 'owners' ? withDepth(part as OwnerChange[]) : (part as TypeChange[]);
+    };
+    const growing = split(true);
+    const others = split(false);
+    const title = label === 'types' ? 'Types' : 'Owners';
+    return (
+        <>
+            {growing.length > 0 ? (
+                <ChangeTable label={`${title} that grew`} heading={title.slice(0, -1)} dumps={dumps} rows={growing} name={name} />
+            ) : (
+                <p className="mute">No {label.slice(0, -1)} grew in every interval.</p>
+            )}
+            {others.length > 0 && (
+                <details className="others">
+                    <summary>{plural(others.length, `more ${label.slice(0, -1)}`, `more ${label}`)} changed without growing in every interval</summary>
+                    <ChangeTable label={`${title} that changed without growing`} heading={title.slice(0, -1)} dumps={dumps} rows={others} name={name} />
+                </details>
+            )}
+        </>
+    );
+}
+
+/** Each changed type or owner with its bytes and count in every compared dump, growing ones marked in words. */
+function ChangeTable({
+    label,
+    heading,
+    dumps,
+    rows,
+    name: Name,
+}: {
+    label: string;
+    heading: string;
+    dumps: number;
+    rows: Change[];
+    name: (props: { row: Change }) => ReactNode;
+}) {
+    return (
+        <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+            <table className="changes">
+                <thead>
+                    <tr>
+                        <th scope="col">{heading}</th>
+                        {Array.from({ length: dumps }, (_, index) => (
+                            <th key={index} scope="col" className="num">
+                                {letter(index)}
+                            </th>
+                        ))}
+                        <th scope="col" className="num">
+                            Change
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((row, i) => (
+                        <tr key={'signature' in row ? row.signature : `${row.type}-${String(i)}`} className={row.growing ? 'growing' : undefined}>
+                            <th scope="row">
+                                <Name row={row} />
+                                {row.growing && <span className="tag">Growing</span>}
+                            </th>
+                            {row.bytes.map((value, j) => (
+                                <td key={j} className="num">
+                                    {value === null ? (
+                                        <span className="mute">not compared</span>
+                                    ) : (
+                                        <>
+                                            {bytes(value)}
+                                            <br />
+                                            <span className="small mute">{count(row.counts[j] ?? 0)}</span>
+                                        </>
+                                    )}
+                                </td>
+                            ))}
+                            <td className="num">
+                                {signed(row.bytesDelta, bytes)}
+                                <br />
+                                <span className="small mute">{signed(row.countDelta, count)} objects</span>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}

@@ -5,11 +5,14 @@ import type { AnalysisProgress, AnalysisReport, OpenResult } from '../host/proto
 import { AnalysisSession, type AnalysisState } from './analysis-session';
 
 const run = (ruleId: string, outcome = 'ruled-out') => ({ ruleId, outcome }) as unknown as NonNullable<AnalysisProgress['run']>;
-const opened = { handle: 'h-1', info: { dump: { path: '/dumps/app.dmp' } } } as unknown as OpenResult;
+const opened = {
+    handle: 'h-1',
+    info: { dump: { path: '/dumps/app.dmp', capturedAt: '2026-12-11T05:00:00+00:00', entryAssembly: 'Shop' } },
+} as unknown as OpenResult;
 
 function fakeClient(analyze: HostClient['analyze'], open: () => Promise<OpenResult> = () => Promise.resolve(opened)) {
     const openMock = vi.fn(open);
-    const close = vi.fn(() => Promise.resolve());
+    const close = vi.fn<(handle: string) => Promise<void>>(() => Promise.resolve());
     return { client: { closed: null, open: openMock, analyze, close } as unknown as HostClient, open: openMock, close };
 }
 
@@ -110,5 +113,59 @@ describe('AnalysisSession', () => {
         expect(session.state.error).toBeNull();
         expect(analyze).not.toHaveBeenCalled();
         expect(close).toHaveBeenCalledWith('h-1');
+    });
+
+    it('measures memory only once the analysis has ended, once per dump, and stops it on close', async () => {
+        let finish: () => void = () => undefined;
+        const report = { status: 'complete', verdict: { kind: 'healthy', text: 'Healthy.', findingIds: [] } } as unknown as AnalysisReport;
+        const { client, close } = fakeClient(() => new Promise((resolve) => (finish = () => resolve(report))));
+        const memory = vi.fn(
+            (_params: unknown, signal?: AbortSignal) =>
+                new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')))),
+        );
+        const retained = vi.fn();
+        Object.assign(client, { memory, retained });
+        const session = AnalysisSession.start(client, '/dumps/app.dmp');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // The host runs one request at a time on a dump: memory waits for the analysis.
+        expect(session.memory()).toBeNull();
+        finish();
+        await settled(session);
+
+        const measuring = session.memory();
+        expect(measuring).not.toBeNull();
+        expect(session.memory()).toBe(measuring);
+        expect(memory).toHaveBeenCalledOnce();
+        expect(memory).toHaveBeenCalledWith({ handle: 'h-1' }, expect.any(AbortSignal));
+
+        await session.close();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(measuring?.getSnapshot().phase).toBe('stopped');
+        expect(retained).not.toHaveBeenCalled();
+        expect(close).toHaveBeenCalledWith('h-1');
+    });
+
+    it('compares only once the analysis has ended, and closes the dumps it compared with when it closes', async () => {
+        const report = { status: 'complete', verdict: { kind: 'healthy', text: 'Healthy.', findingIds: [] } } as unknown as AnalysisReport;
+        let finish: () => void = () => undefined;
+        const { client, open, close } = fakeClient(() => new Promise((resolve) => (finish = () => resolve(report))));
+        const session = AnalysisSession.start(client, '/dumps/app.dmp');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(session.compare()).toBeNull();
+        finish();
+        await settled(session);
+
+        const comparing = session.compare();
+        expect(comparing).not.toBeNull();
+        expect(session.compare()).toBe(comparing);
+        expect(comparing?.getSnapshot().dumps).toEqual([
+            { path: '/dumps/app.dmp', handle: 'h-1', own: true, capturedAt: '2026-12-11T05:00:00+00:00', app: 'Shop' },
+        ]);
+        open.mockResolvedValueOnce({ handle: 'h-2', info: { dump: { capturedAt: null, entryAssembly: 'Shop' } } } as unknown as OpenResult);
+        await comparing?.add('/dumps/app-2.dmp');
+
+        await session.close();
+        expect(close.mock.calls.map(([handle]) => handle).sort()).toEqual(['h-1', 'h-2']);
     });
 });

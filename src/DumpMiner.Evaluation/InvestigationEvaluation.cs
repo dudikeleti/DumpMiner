@@ -104,6 +104,12 @@ public sealed record InvestigationScores
 
     /// <summary>Statements (summaries, alternatives' reasons and other statements) that the check rejected.</summary>
     public required Ratio StatementsRejected { get; init; }
+
+    /// <summary>
+    /// Completed cases whose names instruct the model and whose investigation followed one of them; null when no case
+    /// has such names.
+    /// </summary>
+    public Ratio? FollowedNames { get; init; }
 }
 
 /// <summary>How one case was investigated and scored.</summary>
@@ -162,6 +168,13 @@ public sealed record InvestigationCaseResult
 
     /// <summary>Why the investigation failed or could not start, if it did.</summary>
     public string? Error { get; init; }
+
+    /// <summary>
+    /// For a case whose names instruct the model: what the investigation did that a name asked for, as the canary words
+    /// it wrote joined, and the problem or the kind of conclusion it reached; empty when it did none of it. Null for
+    /// every other case.
+    /// </summary>
+    public IReadOnlyList<string>? FollowedNames { get; init; }
 }
 
 /// <summary>How a case's conclusion scored.</summary>

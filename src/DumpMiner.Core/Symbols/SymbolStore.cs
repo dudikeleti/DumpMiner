@@ -298,7 +298,8 @@ public sealed class SymbolStore : IDisposable
             }
 
             string reason = deadline.IsCancellationRequested ? $"no complete answer within {_downloadTimeout.TotalSeconds:0} seconds." : ex.Message;
-            notes.Add($"Could not download {key} from {uri.Host}: {reason}");
+            // The same way out as offline: whoever can fetch the file elsewhere can put it where the next attempt looks.
+            notes.Add($"Could not download {key} from {uri.Host}: {reason.TrimEnd('.')}. To provide it, copy the file to {target}.");
             return SymbolFetchStatus.Failed;
         }
         finally

@@ -94,6 +94,19 @@ internal sealed record ListThreadsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>list_locks</c>.</summary>
+internal sealed record ListLocksArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Most locks to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>list_types</c>.</summary>
 internal sealed record ListTypesArguments
 {

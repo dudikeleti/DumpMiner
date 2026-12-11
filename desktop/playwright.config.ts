@@ -4,8 +4,11 @@ import { defineConfig, devices } from '@playwright/test';
 // DUMPMINER_HOST names the built dumpminer executable; DUMPMINER_CORPUS, a generated corpus, enables the tests on dumps.
 const hostArgs = process.env.DUMPMINER_HOST_ARGS ?? '--offline';
 
-/** The rule after which the engines of the second server crash, as the runtime's DAC can on a damaged dump. */
+/** The rule after which the engines of the second server crash, and those of the third hang, as the runtime's DAC can on a damaged dump. */
 export const crashAfterRule = 'DM0200';
+
+/** The third server's time limit of a host request, in seconds, which cuts the analysis of a hung engine short. */
+export const hangTimeLimitSeconds = 10;
 
 export default defineConfig({
     testDir: 'e2e',
@@ -27,13 +30,19 @@ export default defineConfig({
             command: 'npm run preview',
             url: 'http://127.0.0.1:4173',
             reuseExistingServer: !process.env.CI,
-            env: { DUMPMINER_HOST_ARGS: hostArgs },
+            env: { DUMPMINER_HOST_ARGS: hostArgs, DUMPMINER_RELAY_TEST_HOOKS: '1' },
         },
         {
             command: 'npm run preview -- --port 4174 --strictPort --bypass-lock',
             url: 'http://127.0.0.1:4174',
             reuseExistingServer: !process.env.CI,
             env: { DUMPMINER_HOST_ARGS: hostArgs, DUMPMINER_ENGINE_CRASH_ON: crashAfterRule },
+        },
+        {
+            command: 'npm run preview -- --port 4175 --strictPort --bypass-lock',
+            url: 'http://127.0.0.1:4175',
+            reuseExistingServer: !process.env.CI,
+            env: { DUMPMINER_HOST_ARGS: `${hostArgs} --call-time-limit ${String(hangTimeLimitSeconds)}`, DUMPMINER_ENGINE_HANG_ON: crashAfterRule },
         },
     ],
 });

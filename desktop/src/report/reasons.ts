@@ -15,7 +15,8 @@ const REASONS: Record<string, Reason> = {
         advice: 'macOS dumps leave these pages out; taking the dump again does not help.',
     },
     'cost-limit': { text: 'it costs more than the limit you set', advice: 'Run all checks.' },
-    'no-runtime': { text: 'no .NET runtime in the dump could be opened', advice: null },
+    // Neutral on purpose: the usual cause is a missing DAC on this machine, not a damaged dump.
+    'no-runtime': { text: 'DumpMiner could not read the .NET runtime in the dump', advice: null },
     'synchronization-context-not-found': { text: "the thread's synchronization context was not found", advice: null },
     'waiter-not-on-stack': { text: 'the stack does not show what the thread waits for yet', advice: 'A dump taken a moment later can decide.' },
     'unsupported-synchronization-context': { text: 'DumpMiner does not read this kind of synchronization context', advice: null },

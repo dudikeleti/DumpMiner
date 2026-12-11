@@ -14,13 +14,13 @@ public sealed class EvalInvestigateCommandTests : IDisposable
 {
     // The model sees the corpus's names neutralised: Shop.Banking.Account is DumpMiner.Corpus.Scenarios.Banking.Account.
     private const string Diagnosis = """
-        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"Shop.Banking.Account"}],
+        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":{"types":["Shop.Banking.Account"]},
           "text":"Threads 4 and 5 are deadlocked on Shop.Banking.Account locks.","citations":["F1"]},
          "alternatives":[],"statements":[],"nextCapture":[]}
         """;
 
     private const string NoProblem = """
-        {"conclusion":{"kind":"no-problem-found","problem":null,"subjects":[],"text":"Nothing is wrong.","citations":["O1"]},
+        {"conclusion":{"kind":"no-problem-found","problem":null,"subjects":{},"text":"Nothing is wrong.","citations":["O1"]},
          "alternatives":[],"statements":[],"nextCapture":[]}
         """;
 

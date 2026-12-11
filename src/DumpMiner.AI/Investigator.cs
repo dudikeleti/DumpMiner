@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -98,12 +99,15 @@ public sealed class Investigator
         return Math.Clamp((tokens + 4095) / 4096 * 4096, 8192, MostContextTokens);
     }
 
+    private static readonly FrozenSet<string> Placeholders = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "unknown", "none", "n/a", "null", "?", "-");
+
     private sealed class Session(Investigator owner, IInvestigationTools tools, InvestigationRequest request)
     {
         private const string Exhausted = "You have used all your tool calls.";
 
         private readonly long _start = owner._time.GetTimestamp();
-        private readonly InvestigationPrompt _prompt = InvestigationPrompt.Create(tools.Tools, owner._catalog);
+        // Made after the opening calls, from the tools the host offers once it has seen the dump.
+        private InvestigationPrompt _prompt = null!;
         private readonly ObservationGrounding _grounding = new();
         private readonly List<InvestigationStep> _steps = [];
         private readonly List<ChatMessage> _messages = [];
@@ -137,6 +141,7 @@ public sealed class Investigator
                 opening.Add(text);
             }
 
+            _prompt = InvestigationPrompt.Create(tools.Tools, owner._catalog);
             int callsLeft = request.MaxToolCalls;
             bool concluding = callsLeft == 0;
             string pending = InvestigationPrompt.Opening(
@@ -465,11 +470,14 @@ public sealed class Investigator
             }
 
             List<Subject> subjects = [];
-            foreach (JsonObject item in (conclusion["subjects"] as JsonArray ?? []).OfType<JsonObject>())
+            foreach ((string list, string subjectKind) in InvestigationPrompt.SubjectLists)
             {
-                if (Text(item["id"]) is { Length: > 0 } id && SubjectOf(Text(item["kind"]), id.Trim()) is { } subject && !subjects.Contains(subject))
+                foreach (JsonNode? item in (conclusion["subjects"] as JsonObject)?[list] as JsonArray ?? [])
                 {
-                    subjects.Add(subject);
+                    if (SubjectId(item) is { } id && SubjectOf(subjectKind, id) is { } subject && !subjects.Contains(subject))
+                    {
+                        subjects.Add(subject);
+                    }
                 }
             }
 
@@ -481,12 +489,16 @@ public sealed class Investigator
             Statement summary = StatementCheck.Check(StatementKind.Inference, final.Text, final.Citations, _grounding);
             ConclusionKind kind = final.Kind;
             string? problem = kind == ConclusionKind.NoProblemFound ? null : final.Problem;
-            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, summary) : null;
+            // A diagnosis keeps the subjects its summary's citations show; the others are named apart, not claimed.
+            List<Subject> uncited = kind == ConclusionKind.Diagnosed && summary.Rejection is null ? Uncited(final.Subjects, summary) : [];
+            List<Subject> subjects = [.. final.Subjects.Except(uncited)];
+            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, subjects, summary) : null;
             var conclusion = new Conclusion
             {
                 Kind = downgrade is null ? kind : ConclusionKind.Inconclusive,
                 Problem = problem,
-                Subjects = final.Subjects,
+                Subjects = downgrade is null ? subjects : final.Subjects,
+                UncitedSubjects = downgrade is null && uncited.Count > 0 ? uncited : null,
                 Summary = summary,
                 Downgrade = downgrade,
                 DisagreesWithRules = _rulesProblem is not null && problem != _rulesProblem,
@@ -540,7 +552,7 @@ public sealed class Investigator
         }
 
         // A diagnosis stands only when it names a problem and what it is about, and the evidence it cites holds both.
-        private ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, Statement summary)
+        private static ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, List<Subject> cited, Statement summary)
         {
             if (problem is null)
             {
@@ -557,14 +569,19 @@ public sealed class Investigator
                 return new ConclusionDowngrade { Code = DowngradeCode.SummaryRejected, Message = $"The evidence check rejected the summary: {rejection.Message}" };
             }
 
-            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
-            return subjects.FirstOrDefault(s => !Grounded(s, facts)) is { } ungrounded
+            return cited.Count == 0
                 ? new ConclusionDowngrade
                 {
                     Code = DowngradeCode.UngroundedSubject,
-                    Message = $"The {AnalysisJsonContext.Wire(ungrounded.Kind)} {ungrounded.Id} is not in what the summary cites.",
+                    Message = $"No subject is in what the summary cites: {string.Join(", ", subjects.Select(s => $"{AnalysisJsonContext.Wire(s.Kind)} {s.Id}"))}.",
                 }
                 : null;
+        }
+
+        private List<Subject> Uncited(IReadOnlyList<Subject> subjects, Statement summary)
+        {
+            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
+            return [.. subjects.Where(s => !Grounded(s, facts))];
         }
 
         private static bool Grounded(Subject subject, GroundingFacts facts) => subject.Kind switch
@@ -572,6 +589,14 @@ public sealed class Investigator
             SubjectKind.Thread => long.TryParse(subject.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long id) && facts.HasThread(id),
             SubjectKind.HeapObject => Mentions.Addresses(subject.Id).FirstOrDefault() is { } address && facts.HasAddress(address),
             _ => facts.HasName(subject.Id),
+        };
+
+        // A thread is a number; a name or an address is text. A placeholder such as "unknown" names nothing.
+        private static string? SubjectId(JsonNode? item) => item switch
+        {
+            JsonValue value when value.TryGetValue(out long number) => number.ToString(CultureInfo.InvariantCulture),
+            JsonValue value when value.TryGetValue(out string? text) && text.Trim() is { Length: > 0 } id && !Placeholders.Contains(id) => id,
+            _ => null,
         };
 
         private static Subject? SubjectOf(string? kind, string id) => kind switch

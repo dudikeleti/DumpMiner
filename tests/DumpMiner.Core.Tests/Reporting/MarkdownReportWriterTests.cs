@@ -25,6 +25,20 @@ public sealed class MarkdownReportWriterTests
     }
 
     [Fact]
+    public void Names_the_app_and_when_the_dump_was_written_when_the_dump_records_them()
+    {
+        var report = SampleReport.Create();
+        string linux = Write(report);
+        string windows = Write(report with { Dump = report.Dump with { CapturedAt = new DateTimeOffset(2026, 12, 11, 7, 12, 30, TimeSpan.FromHours(2)) } });
+        string neither = Write(report with { Dump = report.Dump with { EntryAssembly = null } });
+
+        Assert.Contains("- App: Shop\n", linux.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("- Written:", linux, StringComparison.Ordinal);
+        Assert.Contains("- Written: 2026-12-11 05:12:30 UTC", windows, StringComparison.Ordinal);
+        Assert.DoesNotContain("- App:", neither, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Renders_every_evidence_kind()
     {
         string markdown = Write(SampleReport.Create());
