@@ -127,18 +127,32 @@ DumpMiner rejects a statement when:
 | `ungrounded-thread` | names a thread that is not in what it cites. |
 | `ungrounded-link` | contains a web or file link that is not in what it cites. |
 | `ungrounded-name` | names a type, method or module (a dotted name such as `Shop.Orders.Apply`) that is not in what it cites. Not checked for suggestions, which may name code to change. |
+| `ungrounded-number` | states a count, size or percentage that is not in what it cites. Not checked for suggestions, which may name a limit to set. |
 
 A finding's citations include its evidence, and a rule's include its findings
 and their evidence. Rejected statements are kept and shown as rejected, with
 the reason, so a reader sees what the model got wrong instead of a silently
 shortened answer.
 
-The check proves where the names, threads and addresses in a statement come
-from. It cannot prove that the reasoning is right: a statement can cite the
-right evidence and still draw a wrong conclusion, and single words, numbers
-other than thread IDs and addresses, and claims about cause are not checked.
-The verdict and the findings are the rules' own and do not depend on the model.
-Read inferences as a reviewer's opinion, not as findings.
+Numbers are read as written: "128,000 objects", "about 25 MiB", "over 1,000
+frames", "42%". A number holds when one in what the statement cites is within
+the precision it is written with (`25 MiB` is 24 to 26 MiB, read as MiB or as
+MB, and `128,000` is 127,000 to 129,000), within a tenth when it is approximate
+("about", "~"), or past its bound ("over", "up to"). The numbers it can hold are
+the values in the cited items, the numbers in their texts, a fraction as a
+percentage, how many items a list holds, and the share of one of them in a
+total they hold, such as the live heap or private memory. Any other number the
+model computes, such as a sum, is rejected: with enough numbers to choose from,
+almost any sum would match. A number below 10 without a unit is not checked,
+because prose is full of them ("2 locks"), and neither is a number inside a
+name, an ID, a version, a date or an address.
+
+The check proves where the names, threads, addresses and numbers in a statement
+come from. It cannot prove that the reasoning is right: a statement can cite the
+right evidence and still draw a wrong conclusion, and single words and claims
+about cause are not checked. The verdict and the findings are the rules' own and
+do not depend on the model. Read inferences as a reviewer's opinion, not as
+findings.
 
 Type and thread names come from the dump, and a crafted dump can use them to
 plant instructions. The model is told that report text is data, statements that

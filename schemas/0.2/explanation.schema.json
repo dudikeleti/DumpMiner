@@ -213,7 +213,7 @@
             "oneOf": [
               {
                 "const": "accepted",
-                "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name, appears in what it cites."
+                "description": "Every citation exists, and every address, thread and link in it, and in facts and inferences every code name and every count, size and percentage, appears in what it cites."
               },
               {
                 "const": "rejected",
@@ -254,6 +254,10 @@
                   {
                     "const": "ungrounded-link",
                     "description": "The statement contains a web or file link that is not in the items it cites."
+                  },
+                  {
+                    "const": "ungrounded-number",
+                    "description": "The statement states a count, size or percentage that is not in the items it cites."
                   }
                 ],
                 "x-dumpminer-open": true

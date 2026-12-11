@@ -21,12 +21,16 @@ public sealed class StatementCheckTests
     [InlineData("F1 shows a deadlock between two Shop.Account locks.", "F1")]
     [InlineData("The finalizer thread was checked and is idle.", "DM9003")]
     [InlineData("This is likely a lock-ordering bug, as in many ASP.NET apps, e.g. two transfers in opposite directions.", "F1")]
-    [InlineData("Thread 4 and 512 MB of cache are involved.", "E2")]
+    [InlineData("Thread 4 and 64 MB of cache are involved.", "E2", "E4")]
     [InlineData("Thread 4 and 3 other threads are blocked.", "E1")]
-    [InlineData("Thread 4, 12 frames deep, waits in Monitor.Enter.", "E1")]
-    public void Grounded_fact_is_accepted(string text, string citation)
+    [InlineData("Thread 4, 4096 frames deep, waits in Monitor.Enter.", "E1")]
+    [InlineData("Shop.Cache holds 64 MB.", "F2")]
+    [InlineData("Shop.Cache retains 67,108,864 bytes, about 64 MiB or 67.1 MB.", "E4")]
+    [InlineData("The stack of thread 4 is more than 1,000 frames deep.", "E1")]
+    [InlineData("Gen 0 holds 1 KB on .NET 11, in a 64-bit process, as of 2026-12-11 10:30.", "E5")]
+    public void Grounded_fact_is_accepted(string text, params string[] citations)
     {
-        Statement statement = StatementCheck.Check(StatementKind.Fact, text, [citation], Context);
+        Statement statement = StatementCheck.Check(StatementKind.Fact, text, citations, Context);
 
         Assert.Equal(StatementStatus.Accepted, statement.Status);
         Assert.Null(statement.Rejection);
@@ -46,6 +50,10 @@ public sealed class StatementCheckTests
     [InlineData("Thread 4 waits, as https://evil.example/x explains.", new[] { "E1" }, RejectionCode.UngroundedLink)]
     [InlineData("Thread 4 is stuck in Shop.Ledger.Refund.", new[] { "E1" }, RejectionCode.UngroundedName)]
     [InlineData("Shop.Cache keeps the arrays alive.", new[] { "E1" }, RejectionCode.UngroundedName)]
+    [InlineData("Shop.Cache holds 512 MB.", new[] { "F2" }, RejectionCode.UngroundedNumber)]
+    [InlineData("Shop.Cache holds 80% of the heap.", new[] { "F2" }, RejectionCode.UngroundedNumber)]
+    [InlineData("The stack of thread 4 is 300 frames deep.", new[] { "E1" }, RejectionCode.UngroundedNumber)]
+    [InlineData("Thread 99999999999999999999 waits.", new[] { "E1" }, RejectionCode.UngroundedNumber)]
     public void Unsupported_fact_is_rejected(string text, string[] citations, RejectionCode expected)
     {
         Statement statement = StatementCheck.Check(StatementKind.Fact, text, citations, Context);
@@ -74,9 +82,37 @@ public sealed class StatementCheckTests
 
     [Theory]
     [InlineData("Thread \uFF14 waits.")]
-    [InlineData("Thread 99999999999999999999 waits.")]
+    [InlineData("Thread \uFF14\uFF10\uFF10 holds \uFF15\uFF10\uFF10 MB.")]
     public void Unusual_numbers_do_not_break_the_check(string text) =>
         Assert.Equal(StatementStatus.Accepted, StatementCheck.Check(StatementKind.Fact, text, ["E1"], Context).Status);
+
+    [Fact]
+    public void A_suggestion_may_state_numbers_the_evidence_does_not_hold() =>
+        Assert.Equal(StatementStatus.Accepted, StatementCheck.Check(StatementKind.Suggestion, "Cap Shop.Cache at 100 MB, or 10% of the heap.", ["F2"], Context).Status);
+
+    [Fact]
+    public void Quantities_are_the_counts_sizes_and_percentages_that_stand_on_their_own() =>
+        Assert.Equal(
+            ["128,000", "25 MiB", "42%", "1.5 million", "12"],
+            Mentions.Quantities("Thread 4 holds 128,000 objects (about 25 MiB, 42%) and 1.5 million strings in 12 arrays, on net11.0 and .NET 11 since 2026-12-11 10:30; O5, DM0003, Int32, x64, 0x7f10, a 64-bit heap and 3 locks show it.").Select(q => q.Text));
+
+    [Theory]
+    [InlineData("It holds 128,000 objects.", true)]
+    [InlineData("It holds 127,500 objects.", false)]
+    [InlineData("It holds about 120,000 objects.", true)]
+    [InlineData("It holds over 100,000 objects.", true)]
+    [InlineData("It holds 128k objects in 26.2 MB, 25 MiB or 25.0 MiB.", true)]
+    [InlineData("It holds 28 MB.", false)]
+    [InlineData("It holds 12 arrays, 31% of the heap.", true)]
+    [InlineData("Its entries are 23% of the live heap.", true)]
+    [InlineData("Its entries are 57% of the live heap.", false)]
+    public void A_stated_number_holds_within_the_precision_it_is_written_with(string text, bool holds)
+    {
+        var facts = new GroundingFacts();
+        facts.Collect(JsonNode.Parse("""{"count":128000,"liveBytes":26214400,"entryBytes":6144000,"share":0.31,"arrays":["a","b","c","d","e","f","g","h","i","j","k","l"]}"""));
+
+        Assert.Equal(holds, Mentions.Quantities(text).All(facts.HasQuantity));
+    }
 
     [Theory]
     [InlineData("Shop.Fulfillment.LabelPrinter.PrintAsync", true)]

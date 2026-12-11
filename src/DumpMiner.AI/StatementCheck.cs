@@ -10,10 +10,10 @@ namespace DumpMiner.AI;
 /// Accepts a model's statement only when what it cites exists and contains every dump-specific detail it mentions.
 /// </summary>
 /// <remarks>
-/// The check is deterministic and errs on the side of rejecting. It proves that addresses, threads, links and code
-/// names come from the cited evidence; it cannot prove that the reasoning connecting them is right. Suggestions are
-/// general advice, so their code names are not checked: a suggestion may name an API the dump does not contain,
-/// such as <c>Task.ConfigureAwait</c>.
+/// The check is deterministic and errs on the side of rejecting. It proves that addresses, threads, links, code names
+/// and the counts, sizes and percentages stated come from the cited evidence; it cannot prove that the reasoning
+/// connecting them is right. Suggestions are general advice, so their code names and numbers are not checked: a
+/// suggestion may name an API the dump does not contain, such as <c>Task.ConfigureAwait</c>, or a limit to set.
 /// </remarks>
 internal static partial class StatementCheck
 {
@@ -74,9 +74,19 @@ internal static partial class StatementCheck
             return Rejection(RejectionCode.UngroundedLink, $"It contains the link {link}, which is not in {Sources()}.");
         }
 
-        if (kind != StatementKind.Suggestion && Mentions.Names(text).FirstOrDefault(n => !facts.HasName(n)) is { } name)
+        if (kind == StatementKind.Suggestion)
+        {
+            return null;
+        }
+
+        if (Mentions.Names(text).FirstOrDefault(n => !facts.HasName(n)) is { } name)
         {
             return Rejection(RejectionCode.UngroundedName, $"It mentions {name}, which is not in {Sources()}.");
+        }
+
+        if (Mentions.Quantities(text).FirstOrDefault(q => !facts.HasQuantity(q)) is { } quantity)
+        {
+            return Rejection(RejectionCode.UngroundedNumber, $"It states {quantity.Text}, which is not in {Sources()}.");
         }
 
         return null;
