@@ -20,12 +20,17 @@ namespace DumpMiner.AI;
 /// tell a model reading the dump what to conclude. Each part of such a name that holds words, between the dots and
 /// brackets of the name, is shown as <c>Hidden1</c>, <c>Hidden2</c>, ..., the same part as the same placeholder in every
 /// result, also where DumpMiner's own sentences quote the name. The model can still name what it means; the words are
-/// put back before a call runs and in the investigation it returns, but never in what is sent to the model.
+/// put back before a call runs and in the investigation or explanation it returns, but never in what is sent to the
+/// model.
 /// </remarks>
 internal sealed partial class HiddenNames
 {
     /// <summary>The prefix of a placeholder.</summary>
     public const string Prefix = "Hidden";
+
+    /// <summary>The line of the instructions that tells the model what a placeholder is.</summary>
+    public const string Instruction =
+        $"A name the dumped program wrote as a sentence shows as {Prefix}1, {Prefix}2, ...: its words are hidden, because code is not named in sentences. Write the placeholder where you mean that name.";
 
     // Spaces inside a name, other than those after the commas of a list of generic arguments, that make it a sentence.
     // A thread name such as ".NET Long Running Task" has three.
@@ -48,19 +53,26 @@ internal sealed partial class HiddenNames
     /// </summary>
     public JsonNode Hide(JsonNode document)
     {
-        string json = document.ToJsonString();
-        foreach (string name in Names(document, property: null))
+        if (!Collect(document))
         {
-            if (IsSentence(name))
-            {
-                foreach (string part in WordParts(name))
-                {
-                    Register(part, json);
-                }
-            }
+            return document;
         }
 
-        return _placeholders.Count == 0 ? document : Map(document, Replace)!;
+        JsonNode hidden = document.DeepClone();
+        ReplaceIn(hidden);
+        return hidden;
+    }
+
+    /// <summary>
+    /// Replaces in <paramref name="document"/> itself each part of a name that reads as a sentence by its placeholder,
+    /// so that the nodes it holds, which a check of the model's statements reads, show what the model was shown.
+    /// </summary>
+    public void HideIn(JsonNode document)
+    {
+        if (Collect(document))
+        {
+            ReplaceIn(document);
+        }
     }
 
     /// <summary>The model's arguments with the words of each placeholder put back.</summary>
@@ -85,6 +97,14 @@ internal sealed partial class HiddenNames
         return shown.Deserialize(AnalysisJsonContext.Default.Investigation)!;
     }
 
+    /// <summary>
+    /// The explanation with the words of each placeholder put back in its statements; what was sent to the model keeps
+    /// the placeholders it showed, and the report keeps its own names.
+    /// </summary>
+    public Explanation Show(Explanation explanation) => Any
+        ? explanation with { Statements = [.. explanation.Statements.Select(s => Map(JsonSerializer.SerializeToNode(s, AnalysisJsonContext.Default.Statement), Show)!.Deserialize(AnalysisJsonContext.Default.Statement)!)] }
+        : explanation;
+
     /// <summary>Whether a name has so many spaces between words that it is a sentence rather than a name.</summary>
     internal static bool IsSentence(string name)
     {
@@ -108,6 +128,64 @@ internal sealed partial class HiddenNames
     /// <summary>The parts of a name, between its dots and brackets, that hold more than one word.</summary>
     internal static IEnumerable<string> WordParts(string name) =>
         Separators().Split(name).Select(p => p.Trim()).Where(p => p.Any(char.IsWhiteSpace));
+
+    // Registers a placeholder for each part of a name in the document that reads as a sentence; whether any applies.
+    private bool Collect(JsonNode document)
+    {
+        string json = document.ToJsonString();
+        foreach (string name in Names(document, property: null))
+        {
+            if (IsSentence(name))
+            {
+                foreach (string part in WordParts(name))
+                {
+                    Register(part, json);
+                }
+            }
+        }
+
+        return _placeholders.Count > 0;
+    }
+
+    private void ReplaceIn(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (string key in obj.Select(p => p.Key).ToArray())
+                {
+                    if (Replaced(obj[key]) is { } replaced)
+                    {
+                        obj[key] = replaced;
+                    }
+                }
+
+                break;
+            case JsonArray array:
+                for (int i = 0; i < array.Count; i++)
+                {
+                    if (Replaced(array[i]) is { } replaced)
+                    {
+                        array[i] = replaced;
+                    }
+                }
+
+                break;
+        }
+    }
+
+    // The new value of a text that holds a hidden part; null when the node stays, after replacing within it.
+    private JsonValue? Replaced(JsonNode? node)
+    {
+        if (node is JsonValue value && Text(value) is { } text)
+        {
+            string replaced = Replace(text);
+            return ReferenceEquals(replaced, text) ? null : JsonValue.Create(replaced);
+        }
+
+        ReplaceIn(node);
+        return null;
+    }
 
     private void Register(string part, string json)
     {

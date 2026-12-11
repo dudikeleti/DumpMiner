@@ -90,12 +90,12 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         }
 
         Statement[] checkedStatements = [.. statements.Select(s => StatementCheck.Check(KindOf(s.Kind), s.Text, s.Citations, prepared.Context))];
-        return result with
+        return prepared.Context.Hidden.Show(result with
         {
             Status = ExplanationStatus.Complete,
             Statements = checkedStatements,
             Timing = Timing(start, asked),
-        };
+        });
     }
 
     private static Request Build(AnalysisReport report, ExplanationRequest request)
@@ -103,7 +103,7 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         var context = GroundingContext.Build(report, request);
         ChatMessage[] messages =
         [
-            new(ChatRole.System, Prompt.Instructions),
+            new(ChatRole.System, context.Hidden.Any ? $"{Prompt.Instructions}\n- {HiddenNames.Instruction}" : Prompt.Instructions),
             new(ChatRole.User, Prompt.Request(request, context)),
         ];
         return new Request(context, messages, messages.Sum(m => m.Text.Length));
