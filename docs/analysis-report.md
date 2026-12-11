@@ -294,6 +294,10 @@ Other documents share the report's `schemaVersion` and conventions:
   ([`thread-report.schema.json`](../schemas/0.2/thread-report.schema.json), described in
   [the command-line tool](cli.md#threads-dump)), whose groups are `thread-group`
   evidence;
+- the lock report, written by `dumpminer locks --json`
+  ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json), described in
+  [the command-line tool](cli.md#locks-dump)), whose locks are the entries of
+  `lock-table` evidence;
 - the type report, written by `dumpminer types --json`
   ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json), described in
   [the command-line tool](cli.md#types-dump));

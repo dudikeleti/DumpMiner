@@ -110,7 +110,7 @@ public sealed class CliAppTests
         var (exitCode, output, _) = Run("--help");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.All(["analyze", "eval", "info", "modules", "rules", "schema", "threads", "types"], command => Assert.Contains(command, output, StringComparison.Ordinal));
+        Assert.All(["analyze", "eval", "info", "modules", "rules", "schema", "threads", "locks", "types"], command => Assert.Contains(command, output, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -120,6 +120,7 @@ public sealed class CliAppTests
     [InlineData(ErrorCode.DumpNotFound, "modules", "missing.dmp", "--json")]
     [InlineData(ErrorCode.DumpNotFound, "threads", "missing.dmp", "--format", "json")]
     [InlineData(ErrorCode.InvalidArguments, "threads", "missing.dmp", "--json", "--bogus")]
+    [InlineData(ErrorCode.DumpNotFound, "locks", "missing.dmp", "--json")]
     [InlineData(ErrorCode.DumpNotFound, "types", "missing.dmp", "--json")]
     [InlineData(ErrorCode.UnknownRule, "analyze", "--rule", "DM0001", "--rule", "dm0999", "missing.dmp", "--json")]
     [InlineData(ErrorCode.InvalidArguments, "analyze", "missing.dmp", "--json", "--bogus")]

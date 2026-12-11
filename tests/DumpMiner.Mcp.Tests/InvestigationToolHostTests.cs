@@ -32,7 +32,7 @@ public sealed class InvestigationToolHostTests
     {
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
-        Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
+        Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
         Assert.All(host.Tools, t => Assert.DoesNotContain("handle", t.Arguments.GetRawText(), StringComparison.Ordinal));
         Assert.Equal("dump.dmp", host.DumpName);
 

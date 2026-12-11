@@ -28,6 +28,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(RetainedReport))]
 [JsonSerializable(typeof(WhatIfReport))]
 [JsonSerializable(typeof(ThreadReport))]
+[JsonSerializable(typeof(LockReport))]
 [JsonSerializable(typeof(TypeReport))]
 [JsonSerializable(typeof(ObjectListReport))]
 [JsonSerializable(typeof(ObjectReport))]
