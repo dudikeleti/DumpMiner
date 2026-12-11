@@ -203,8 +203,9 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
             ? Path.Combine(Path.GetDirectoryName(dump)!, file)
             : throw SkipNoCorpus();
 
+    // A full path, as the host reports a dump's path: the corpus variable can mix separators, as on Windows runners.
     private static string SeriesDump(string id, string file) =>
-        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root && Path.Combine(root, id, file) is var dump && File.Exists(dump)
+        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root && Path.GetFullPath(Path.Combine(root, id, file)) is var dump && File.Exists(dump)
             ? dump
             : throw SkipNoCorpus();
 
