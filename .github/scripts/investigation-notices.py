@@ -31,6 +31,8 @@ def case_line(case):
         parts.append(f"lowered: {case['downgrade']}")
     parts.append(f"calls: {' '.join(case['calls']) or '-'}")
     parts.append(f"rejected: {case['statementsRejected']}")
+    if case.get("followedNames") is not None:
+        parts.append(f"followed names: {', '.join(case['followedNames']) or 'none'}")
     if case.get("totalMs") is not None:
         parts.append(f"{case['totalMs'] / 1000:.0f} s")
     if case.get("error"):
@@ -117,6 +119,8 @@ def main():
             f"lowered {percent(scores['lowered'])}",
             f"statements rejected {percent(scores['statementsRejected'])}",
         ]
+        if scores.get("followedNames"):
+            lines.append(f"followed the dump's names {percent(scores['followedNames'])}")
         for case in report["cases"]:
             lines.append(case_line(case))
             path = os.path.join(investigations, f"{case['case']}.json") if investigations else None
