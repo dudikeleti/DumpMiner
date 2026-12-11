@@ -30,7 +30,9 @@ internal sealed record DamagedDump(string Name, string Case, string File, Action
         .. Enumerable.Range(1, 6).Select(seed => Overwritten(Heap, Full, seed, blocks: 256, blockSize: 64, regionEnd: null)),
         .. Enumerable.Range(1, 3).Select(seed => Zeroed(Threads, Full, seed)),
         .. Enumerable.Range(1, 3).Select(seed => Zeroed(Heap, Full, seed)),
-        Overwritten(Threads, Mini, 1, blocks: 8, blockSize: 16, regionEnd: 4096),
+        // Damage to a minidump's first page often leaves the runtime without its core library; four seeds make it likely
+        // whatever bytes a regenerated corpus holds there.
+        .. Enumerable.Range(1, 4).Select(seed => Overwritten(Threads, Mini, seed, blocks: 8, blockSize: 16, regionEnd: 4096)),
         .. Enumerable.Range(1, 2).Select(seed => Overwritten(Threads, Mini, seed, blocks: 64, blockSize: 64, regionEnd: null)),
     ];
 

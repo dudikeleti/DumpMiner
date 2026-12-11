@@ -59,7 +59,18 @@ internal static class DumpOrigin
     /// </summary>
     internal static string? StartedProgram(ClrRuntime runtime)
     {
-        if (runtime.BaseClassLibrary.GetTypeByName("System.Environment")?.GetStaticFieldByName(CommandLineArgsField) is not { } field)
+        ClrStaticField? field;
+        try
+        {
+            // A dump damaged in its headers can leave the runtime without a core library, which ClrMD then gives as null.
+            field = runtime.BaseClassLibrary?.GetTypeByName("System.Environment")?.GetStaticFieldByName(CommandLineArgsField);
+        }
+        catch (Exception ex) when (IsDamage(ex))
+        {
+            return null;
+        }
+
+        if (field is null)
         {
             return null;
         }
@@ -76,7 +87,7 @@ internal static class DumpOrigin
                     return AssemblyFileStem(path);
                 }
             }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or OverflowException)
+            catch (Exception ex) when (IsDamage(ex))
             {
                 // A damaged heap: the app's name is extra, so it never stops a dump from opening.
             }
@@ -134,11 +145,19 @@ internal static class DumpOrigin
         {
             return PeImageRebuilder.ReadCorHeader(target.DataReader.Read, imageBase);
         }
-        catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OutOfMemoryException { InnerException: IOException })
+        catch (Exception ex) when (IsDamage(ex))
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// Whether reading a damaged or cut-short dump threw <paramref name="ex"/>: ClrMD reports a read past the end of a
+    /// cut-short file as running out of memory.
+    /// </summary>
+    private static bool IsDamage(Exception ex) =>
+        ex is BadImageFormatException or InvalidOperationException or IOException or ArgumentException or OverflowException
+            or OutOfMemoryException { InnerException: IOException };
 
     /// <summary>Whether the entry point is a managed method of the assembly itself, not native code or another module's.</summary>
     internal static bool HasManagedEntryPoint(CorHeader cor) =>
