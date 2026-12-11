@@ -1,6 +1,8 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Button } from 'react-aria-components';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, Tab, TabList, TabPanel, Tabs, type Key } from 'react-aria-components';
 import type { RuleCatalog, Verdict } from '../host/protocol';
+import { MemoryView } from '../memory/MemoryView';
+import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
 import { reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
@@ -10,6 +12,16 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
     const running = state.phase === 'opening' || state.phase === 'analyzing';
+    const [view, setView] = useState<Key>('report');
+    // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
+    const [memory, setMemory] = useState<MemorySession | null>(null);
+    const show = (key: Key) => {
+        if (key === 'memory') {
+            setMemory(session.memory());
+        }
+
+        setView(key);
+    };
 
     useEffect(() => {
         heading.current?.focus();
@@ -53,17 +65,35 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                 </div>
             )}
             {state.report !== null ? (
-                <Report report={state.report} catalog={catalog} />
+                <Tabs selectedKey={view} onSelectionChange={show}>
+                    <TabList aria-label="Views of this dump" className="views">
+                        <Tab id="report">Report</Tab>
+                        <Tab id="memory">Memory</Tab>
+                    </TabList>
+                    <TabPanel id="report">
+                        <Report report={state.report} catalog={catalog} />
+                        <Checks state={state} catalog={catalog} />
+                    </TabPanel>
+                    <TabPanel id="memory">
+                        {memory === null ? (
+                            <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
+                        ) : (
+                            <MemoryView session={memory} />
+                        )}
+                    </TabPanel>
+                </Tabs>
             ) : (
-                state.firstVerdict !== null && (
-                    <section className="verdict provisional" aria-labelledby="first-verdict">
-                        <h2 id="first-verdict">First verdict</h2>
-                        <VerdictText verdict={state.firstVerdict} />
-                        {running && !state.stopping && <p className="small mute">The heap checks are still running, so this can change.</p>}
-                    </section>
-                )
+                <>
+                    {state.firstVerdict !== null && (
+                        <section className="verdict provisional" aria-labelledby="first-verdict">
+                            <h2 id="first-verdict">First verdict</h2>
+                            <VerdictText verdict={state.firstVerdict} />
+                            {running && !state.stopping && <p className="small mute">The heap checks are still running, so this can change.</p>}
+                        </section>
+                    )}
+                    <Checks state={state} catalog={catalog} />
+                </>
             )}
-            <Checks state={state} catalog={catalog} />
         </main>
     );
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
-import { bytes, count, duration, isUserFrame, plural, shortName } from './format';
+import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -232,17 +232,6 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             return <p className="mute">This version of DumpMiner has no view for this kind of evidence; its title is above.</p>;
     }
 }
-
-const ROOT_KIND: Record<string, string> = {
-    stack: 'local variable on a thread',
-    'static-field': 'static field',
-    'thread-static': 'thread-static field',
-    handle: 'GC handle',
-    'finalizer-queue': 'object waiting for its finalizer',
-    multiple: 'several roots',
-    other: 'root of another kind',
-};
-const rootKind = (kind: string): string => ROOT_KIND[kind] ?? kind;
 
 function counterValue(evidence: Of<'counter'>): string {
     switch (evidence.unit) {
