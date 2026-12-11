@@ -18,6 +18,7 @@
     "test": "npm run generate && vitest run",
     "e2e": "playwright test",
     "tauri": "tauri",
+    "package": "node scripts/package.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

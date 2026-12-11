@@ -1,14 +1,27 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Button } from 'react-aria-components';
-import type { Finding, RuleCatalog, Verdict } from '../host/protocol';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, Tab, TabList, TabPanel, Tabs, type Key } from 'react-aria-components';
+import type { RuleCatalog, Verdict } from '../host/protocol';
+import { MemoryView } from '../memory/MemoryView';
+import type { MemorySession } from '../memory/memory-session';
+import { Report } from '../report/Report';
 import { reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { fileName, kindLabel, outcomeLabel, roleLabel } from './labels';
+import { fileName, kindLabel, outcomeLabel } from './labels';
 
 export function AnalysisScreen({ session, catalog, onDone }: { session: AnalysisSession; catalog: RuleCatalog; onDone: () => void }) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
     const running = state.phase === 'opening' || state.phase === 'analyzing';
+    const [view, setView] = useState<Key>('report');
+    // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
+    const [memory, setMemory] = useState<MemorySession | null>(null);
+    const show = (key: Key) => {
+        if (key === 'memory') {
+            setMemory(session.memory());
+        }
+
+        setView(key);
+    };
 
     useEffect(() => {
         heading.current?.focus();
@@ -52,17 +65,35 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                 </div>
             )}
             {state.report !== null ? (
-                <Report state={state} />
+                <Tabs selectedKey={view} onSelectionChange={show}>
+                    <TabList aria-label="Views of this dump" className="views">
+                        <Tab id="report">Report</Tab>
+                        <Tab id="memory">Memory</Tab>
+                    </TabList>
+                    <TabPanel id="report">
+                        <Report report={state.report} catalog={catalog} />
+                        <Checks state={state} catalog={catalog} />
+                    </TabPanel>
+                    <TabPanel id="memory">
+                        {memory === null ? (
+                            <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
+                        ) : (
+                            <MemoryView session={memory} />
+                        )}
+                    </TabPanel>
+                </Tabs>
             ) : (
-                state.firstVerdict !== null && (
-                    <section className="verdict provisional" aria-labelledby="first-verdict">
-                        <h2 id="first-verdict">First verdict</h2>
-                        <VerdictText verdict={state.firstVerdict} />
-                        {running && !state.stopping && <p className="small mute">The heap checks are still running, so this can change.</p>}
-                    </section>
-                )
+                <>
+                    {state.firstVerdict !== null && (
+                        <section className="verdict provisional" aria-labelledby="first-verdict">
+                            <h2 id="first-verdict">First verdict</h2>
+                            <VerdictText verdict={state.firstVerdict} />
+                            {running && !state.stopping && <p className="small mute">The heap checks are still running, so this can change.</p>}
+                        </section>
+                    )}
+                    <Checks state={state} catalog={catalog} />
+                </>
             )}
-            <Checks state={state} catalog={catalog} />
         </main>
     );
 }
@@ -96,43 +127,6 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
     );
 }
 
-function Report({ state }: { state: AnalysisState }) {
-    const report = state.report;
-    if (report === null) {
-        return null;
-    }
-
-    const lead = report.verdict.findingIds.map((id) => report.findings.find((f) => f.id === id)).filter((f): f is Finding => f !== undefined);
-    const rest = report.findings.filter((f) => !report.verdict.findingIds.includes(f.id));
-    return (
-        <>
-            <section className="verdict" aria-labelledby="verdict">
-                <h2 id="verdict">Verdict</h2>
-                <VerdictText verdict={report.verdict} />
-                {report.status !== 'complete' && (
-                    <p className="banner">
-                        <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>: some checks did not finish or could not decide. What was found is real;
-                        what was not found is not ruled out.
-                    </p>
-                )}
-            </section>
-            {report.findings.length > 0 && (
-                <section aria-labelledby="findings">
-                    <h2 id="findings">Findings</h2>
-                    <ul className="plain findings">
-                        {[...lead, ...rest].map((finding) => (
-                            <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span>
-                                <span>{finding.message.text}</span>
-                            </li>
-                        ))}
-                    </ul>
-                </section>
-            )}
-        </>
-    );
-}
-
 function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
@@ -151,6 +145,7 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                             .filter((rule) => rule.cost === cost)
                             .map((rule) => {
                                 const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
+                                const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
                                 return (
                                     <li key={rule.id} className={run === undefined ? 'pending' : run.outcome}>
                                         <span className="out">
@@ -158,6 +153,11 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                         </span>
                                         <span>
                                             {rule.title} <span className="mute small mono">{rule.id}</span>
+                                            {findings.map((finding) => (
+                                                <span key={finding.id} className="small mute found-text">
+                                                    {finding.message.text}
+                                                </span>
+                                            ))}
                                         </span>
                                     </li>
                                 );

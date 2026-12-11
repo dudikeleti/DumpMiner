@@ -16,6 +16,8 @@ const documents = {
     'dump-info': 'DumpInfo',
     'rule-catalog': 'RuleCatalog',
     'error-report': 'ErrorReport',
+    'memory-report': 'MemoryReport',
+    'retained-report': 'RetainedReport',
 };
 
 await mkdir(output, { recursive: true });
