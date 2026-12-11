@@ -26,6 +26,12 @@ public sealed record HostSettings
     /// <summary>Whether to use only this machine and the symbol cache.</summary>
     public bool Offline { get; init; }
 
+    /// <summary>
+    /// Reads the host's environment: the AI settings and API keys of <c>dumpminer explain</c>, which the page never
+    /// sees.
+    /// </summary>
+    public Func<string, string?> Environment { get; init; } = System.Environment.GetEnvironmentVariable;
+
     /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
     public const int DefaultMaxOpenDumps = 8;
 
