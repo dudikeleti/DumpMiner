@@ -12,7 +12,7 @@
 //
 // It changes the machine (installs, writes the registry, kills processes): run it on a CI runner or a test machine.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -40,6 +40,22 @@ function processesFrom(prefix) {
         .map((match) => ({ pid: Number(match[1]), command: match[2] }));
 }
 
+/** The command lines of every process with DumpMiner in it, to show what ran when a step fails. */
+function dumpMinerProcesses() {
+    const lines =
+        process.platform === 'win32'
+            ? run('pwsh', [
+                  '-NoProfile',
+                  '-Command',
+                  'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*dumpminer*\' } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }',
+              ])
+            : run('ps', ['-axo', 'pid=,command=']);
+    return lines
+        .split('\n')
+        .filter((line) => /dumpminer/i.test(line) && !line.includes('smoke-installed'))
+        .join('\n');
+}
+
 async function waitFor(what, seconds, check) {
     const deadline = Date.now() + seconds * 1000;
     for (;;) {
@@ -49,6 +65,7 @@ async function waitFor(what, seconds, check) {
         }
 
         if (Date.now() > deadline) {
+            console.log(`DumpMiner processes:\n${dumpMinerProcesses()}`);
             throw new Error(`${what} did not happen within ${seconds} s.`);
         }
 
@@ -109,7 +126,9 @@ const systems = {
         };
     },
     darwin: () => {
-        const applications = mkdtempSync(join(tmpdir(), 'dumpminer-applications-'));
+        // The real path: macOS's temporary folder is under /var, a link to /private/var, and the app's processes run
+        // from the real one.
+        const applications = realpathSync(mkdtempSync(join(tmpdir(), 'dumpminer-applications-')));
         const bundle = join(applications, 'DumpMiner.app');
         const folder = join(bundle, 'Contents');
         return {
