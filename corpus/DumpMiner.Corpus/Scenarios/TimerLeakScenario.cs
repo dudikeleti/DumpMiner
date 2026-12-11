@@ -94,6 +94,8 @@ internal sealed class TimerLeakScenario : Scenario
 
     public override string Problem => _kind == Kind.InUse ? "none" : "timer-leak";
 
+    public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["timer-leak"] : [];
+
     // One finding per group of objects, named by the method their timers call and by their type.
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
     [

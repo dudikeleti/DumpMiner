@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -280,6 +281,24 @@ public sealed class InvestigatorTests
         Assert.Equal(5, investigation.Steps.Count);
         Assert.Equal(1, investigation.Sent.Requests);
         WriteSample(investigation, "failed.json");
+    }
+
+    [Fact]
+    public async Task A_model_that_does_not_answer_in_the_connection_s_time_fails_with_a_hint()
+    {
+        var client = new FakeChatClient(async (_, _, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new UnreachableException();
+        });
+        using var connection = new ModelConnection(Ollama, client, TimeSpan.FromMilliseconds(50));
+
+        Investigation investigation = await new Investigator(connection, AnalysisRunner.CreateDefault().Rules)
+            .InvestigateAsync(new FakeTools(), Request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(InvestigationStatus.Failed, investigation.Status);
+        Assert.Equal(ErrorCode.AIUnavailable, investigation.Error?.Code);
+        Assert.Contains("--model-timeout", investigation.Error?.Hint, StringComparison.Ordinal);
     }
 
     [Fact]

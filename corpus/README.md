@@ -185,7 +185,7 @@ artifacts/corpus/
 | Field | Meaning |
 |---|---|
 | `case` | `<scenario>.<target framework>` |
-| `scenario` | `name`, `title`, `description`, and `problem` (`none` for control and trap cases) |
+| `scenario` | `name`, `title`, `description`, `problem` (`none` for control and trap cases), and `trapFor`: for a trap, the problems it is built to be mistaken for, whose rules it tests |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
 | `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`), and for live dumps `processMemory`: the operating system's memory counters for the process right `before` and `after` the dump, in bytes (Linux: `/proc/<pid>/status` values and the sizes of accessible and reserved mappings; Windows: private bytes, working set, virtual and paged bytes, and the committed, committed private and reserved bytes of its regions; macOS: working set, virtual size, resident size, physical footprint, and the writable regions private to the process and those it maps twice itself; the sums over regions are left out of a reading whose walk of the regions did not complete), or `null` |

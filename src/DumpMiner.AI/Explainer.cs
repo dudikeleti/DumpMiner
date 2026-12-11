@@ -22,7 +22,7 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     /// <summary>How long to wait for the model's answer.</summary>
-    internal TimeSpan Timeout { get; init; } = ModelConnection.Timeout;
+    internal TimeSpan Timeout { get; init; } = connection.AnswerTimeout;
 
     /// <summary>Prepares what would be sent, without sending it.</summary>
     /// <exception cref="ArgumentException">The request names a finding that is not in the report.</exception>
@@ -57,7 +57,7 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Failed(result, start, asked, ErrorCode.AIUnavailable, $"The model did not answer within {Timeout.TotalMinutes:0.#} minutes.", null);
+            return Failed(result, start, asked, ErrorCode.AIUnavailable, $"The model did not answer within {Timeout.TotalMinutes:0.#} minutes.", TimeoutHint);
         }
         catch (Exception ex) when (Classify(ex) is var (code, hint))
         {
@@ -140,6 +140,9 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         ModelMs = _time.GetElapsedTime(asked).TotalMilliseconds,
         TotalMs = _time.GetElapsedTime(start).TotalMilliseconds,
     };
+
+    /// <summary>The hint for a model that did not answer in time.</summary>
+    internal const string TimeoutHint = $"Allow more time with --model-timeout or {ModelSettings.TimeoutVariable}, or use a smaller model.";
 
     /// <summary>The error code and hint for a failed request to a model; null for an exception that is not one.</summary>
     internal static (ErrorCode Code, string? Hint)? Classify(Exception ex) => ex switch

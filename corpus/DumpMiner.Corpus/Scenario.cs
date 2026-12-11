@@ -33,6 +33,12 @@ internal abstract class Scenario
     /// </summary>
     public abstract string Problem { get; }
 
+    /// <summary>
+    /// For a trap: the problems it is built to be mistaken for, whose rules it tests. Empty for control cases and for
+    /// scenarios that have a problem.
+    /// </summary>
+    public virtual IReadOnlyList<string> TrapFor => [];
+
     public virtual DumpTrigger Trigger => DumpTrigger.Live;
 
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>

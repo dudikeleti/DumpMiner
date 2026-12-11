@@ -132,6 +132,8 @@ internal sealed class HttpClientScenario : Scenario
 
     public override string Problem => _mode == Mode.Shared ? "none" : "http-client-misuse";
 
+    public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["http-client-misuse"] : [];
+
     // No garbage collection may free the dropped handlers before the dump, other than the scenario's own.
     public override IReadOnlyDictionary<string, string> ProcessEnvironment { get; } = new Dictionary<string, string>
     {

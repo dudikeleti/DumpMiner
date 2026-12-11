@@ -23,6 +23,8 @@ internal sealed class SlowFinalizerScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["blocked-finalizer"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>

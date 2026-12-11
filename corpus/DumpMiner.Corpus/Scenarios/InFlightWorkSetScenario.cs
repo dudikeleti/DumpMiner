@@ -25,6 +25,8 @@ internal sealed class InFlightWorkSetScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["native-memory"];
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         using var parsed = new ManualResetEventSlim();
