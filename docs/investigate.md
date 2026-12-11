@@ -32,15 +32,19 @@ a few billion parameters on a CPU takes minutes for each answer.
    best tells them apart, or none to conclude. It may call `get_finding`,
    `get_evidence`, `list_threads`, `list_types`, `list_objects`, `get_object`,
    `find_roots`, `get_retained`, `what_if` and `list_modules`, with smaller pages
-   than an MCP client gets by default. Each result is the next `O` number. A
+   than an MCP client gets by default; `get_finding` and `get_evidence` are not
+   offered when the analysis has no findings or no evidence, and a page size or
+   frame count past a tool's range is taken as the range's end. Each result is
+   the next `O` number. A
    call the model already made is not made again, and still counts against
    `--max-tool-calls` (default 8, at most 24). A result longer than 12,000
    characters, or than the room left in the model's context, is shortened by
    cutting its longest lists, and the step says so.
 3. **Conclusion.** The model concludes with a kind (`diagnosed`, `inconclusive`
-   or `no-problem-found`), the problem, its subjects (threads, types, methods,
-   fields, modules or objects), a summary, the other problems it weighed, more
-   statements, and what to capture next time.
+   or `no-problem-found`), the problem, its subjects in one list per kind
+   (threads as numbers; types, methods, fields, modules and objects as text,
+   where a placeholder such as `unknown` names nothing), a summary, the other
+   problems it weighed, more statements, and what to capture next time.
 4. **Check.** Every summary, alternative and statement must cite the results,
    findings, evidence or rules it rests on (`O1`, `F1`, `E1`, `DM0001`), and is
    checked as [an explanation's statements are](ai.md#how-statements-are-checked):
