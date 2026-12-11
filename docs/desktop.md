@@ -19,6 +19,16 @@ The host, the shell and a first page are in place: open a dump, follow its
 checks, read the verdict. Where this page says what the page does beyond that,
 it states what it must do.
 
+The report reads from the verdict down. The verdict sentence is the report's own
+text; the words in it that cite evidence open that evidence in a side panel, and
+Escape returns to the word. Below it, the findings follow the report's links from
+cause to effect, each with the first sentence of its rule's description and the
+way into its evidence. A lead the checks could not prove is marked as one, never
+as a cause. Then come the checks that could not decide, grouped by reason, since
+their problems are not ruled out, and the checks that ruled their problem out,
+each with its reason. All text from the dump is shown as text: the page never
+turns it into markup.
+
 ## The host protocol
 
 The page and the host speak [JSON-RPC 2.0](https://www.jsonrpc.org/specification),
@@ -114,8 +124,8 @@ content security policy, so check anything the policy affects with a build:
 | Command, in `desktop/` | What it checks |
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
-| `npm test` | Unit tests of the page's host client and state, with a host played by the test. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm test` | Unit tests of the page's host client and state, with a host played by the test, and of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, and a lead that is not shown as a cause. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, and every piece of evidence the report cites, opened in its panel and closed again. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the
