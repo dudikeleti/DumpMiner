@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, type Key } from 'react-aria-components';
 import type { RuleCatalog, Verdict } from '../host/protocol';
+import { CompareView } from '../compare/CompareView';
+import type { CompareSession } from '../compare/compare-session';
 import { MemoryView } from '../memory/MemoryView';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
@@ -15,9 +17,12 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
     const [view, setView] = useState<Key>('report');
     // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
     const [memory, setMemory] = useState<MemorySession | null>(null);
+    const [compare, setCompare] = useState<CompareSession | null>(null);
     const show = (key: Key) => {
         if (key === 'memory') {
             setMemory(session.memory());
+        } else if (key === 'compare') {
+            setCompare(session.compare());
         }
 
         setView(key);
@@ -69,6 +74,7 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                     <TabList aria-label="Views of this dump" className="views">
                         <Tab id="report">Report</Tab>
                         <Tab id="memory">Memory</Tab>
+                        <Tab id="compare">Compare</Tab>
                     </TabList>
                     <TabPanel id="report">
                         <Report report={state.report} catalog={catalog} />
@@ -79,6 +85,13 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                             <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
                         ) : (
                             <MemoryView session={memory} />
+                        )}
+                    </TabPanel>
+                    <TabPanel id="compare">
+                        {compare === null ? (
+                            <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
+                        ) : (
+                            <CompareView session={compare} />
                         )}
                     </TabPanel>
                 </Tabs>

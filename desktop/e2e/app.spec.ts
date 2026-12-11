@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { crashAfterRule } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
@@ -81,9 +81,9 @@ interface CliRetained {
 }
 
 /** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
-function cliJson<T>(command: 'memory' | 'retained', dump: string): Promise<T> {
+function cliJson<T>(command: 'memory' | 'retained' | 'diff', ...dumps: string[]): Promise<T> {
     return new Promise((resolve, reject) => {
-        execFile(host, [command, dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+        execFile(host, [command, ...dumps, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
             // A report the tool could only partly measure still comes as JSON; no JSON is an error.
             if (error !== null && stdout.trim() === '') {
                 reject(new Error(`${error.message}\n${stderr}`));
@@ -95,13 +95,20 @@ function cliJson<T>(command: 'memory' | 'retained', dump: string): Promise<T> {
     });
 }
 
+interface CliDiff {
+    status: string;
+    verdict: { kind: string; text: string };
+    types: { items: { growing: boolean }[] };
+    owners: { items: { growing: boolean }[] } | null;
+}
+
 /** Opens a dump by its path and waits until its analysis ended. */
 async function analyze(page: Page, dump: string): Promise<void> {
     await page.goto('/');
     await page.getByLabel('Full path of a dump on this machine').fill(dump);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
-    await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
     await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
 }
 
@@ -215,7 +222,7 @@ async function expectMemoryReadsWell(page: Page): Promise<void> {
 /** Tab alone must reach every control on the page. */
 async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const controls = await page
-        .locator('button, [role="button"], a[href], input, summary, [tabindex="0"]')
+        .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
         .evaluateAll((elements) =>
             elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
         );
@@ -346,6 +353,71 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('region', { name: 'Verdict' })).toBeVisible();
         await page.getByRole('tab', { name: 'Memory' }).click();
         await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.');
+    });
+
+    test('event-subscriber-growth.net11.0: comparing dumps of one process shows what grew, as the command-line tool does', async ({ page }) => {
+        const series = join(corpus ?? '', 'event-subscriber-growth.net11.0');
+        const [first, second, third] = ['step1.dmp', 'step2.dmp', 'step3.dmp'].map((file) => join(series, file));
+        test.skip(
+            first === undefined || second === undefined || third === undefined || !existsSync(first),
+            'The corpus has no event-subscriber-growth series.',
+        );
+        if (first === undefined || second === undefined || third === undefined) {
+            return;
+        }
+
+        const [cli] = await Promise.all([cliJson<CliDiff>('diff', first, second, third), analyze(page, first)]);
+        expect(cli.status).toBe('complete');
+        await page.getByRole('tab', { name: 'Compare' }).click();
+        const panel = page.getByRole('tabpanel', { name: 'Compare' });
+        const path = panel.getByLabel('Full path of another dump of this process');
+        const names = panel.locator('.dump-item .dump-name .mono');
+
+        // Added out of order, then put in the order they were written.
+        for (const dump of [third, second]) {
+            await path.fill(dump);
+            await panel.getByRole('button', { name: 'Add', exact: true }).click();
+            await expect(names.last()).toHaveText(basename(dump));
+            await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+        }
+
+        await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+        await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+
+        await path.fill(second);
+        await panel.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(panel.getByRole('alert')).toContainText('This dump is in the list already.');
+        await expect(names).toHaveCount(3);
+
+        await panel.getByRole('button', { name: 'Compare 3 dumps' }).click();
+        await expect(panel.getByRole('status')).toHaveText('Compared.', { timeout: 150_000 });
+        await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+        await expect(panel.getByRole('region', { name: 'Types that grew' }).locator('tbody tr')).toHaveCount(cli.types.items.filter((t) => t.growing).length);
+        await expect(panel.getByRole('region', { name: 'Owners that grew' }).locator('tbody tr')).toHaveCount(
+            (cli.owners?.items ?? []).filter((o) => o.growing).length,
+        );
+        await expect(panel.getByRole('region', { name: 'Types that grew' })).toContainText('TileWidget');
+
+        for (const summary of await panel.locator('details.others > summary').all()) {
+            await summary.click();
+        }
+
+        for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await expectAccessible(page);
+            for (const width of WIDTHS) {
+                await page.setViewportSize({ width, height: 900 });
+                await expectNoOverflow(page, `compare, ${colorScheme}, ${String(width)} px`);
+            }
+        }
+
+        await expectKeyboardReachesEverything(page);
+
+        // A changed list no longer matches the result, which stays until the dumps are compared again.
+        await panel.getByRole('button', { name: 'Remove step3.dmp' }).click();
+        await expect(names).toHaveText(['step1.dmp', 'step2.dmp']);
+        await expect(panel.getByRole('status')).toHaveText('The list changed since the comparison: compare again to update the result.');
+        await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
     });
 
     test.describe('every dump', () => {

@@ -603,3 +603,95 @@ ul.parts ul.parts {
 .owner-tree {
     margin: 0.5rem 0;
 }
+
+/* Compare: the dumps in order, and what changed between them. */
+.dump-list {
+    margin: 0.75rem 0;
+    border-top: 1px solid var(--line);
+}
+
+.dump-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding: 0.4rem 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.dump-item .letter {
+    font-weight: 600;
+    inline-size: 1.5rem;
+    text-align: center;
+}
+
+.dump-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.diff-verdict {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+details.others > summary {
+    cursor: pointer;
+    color: var(--claim);
+    margin: 0.5rem 0;
+}
+
+.table-wrap {
+    overflow-x: auto;
+    margin: 0.5rem 0;
+}
+
+.table-wrap:focus-visible {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+table.changes {
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: 0.9rem;
+}
+
+table.changes th,
+table.changes td {
+    padding: 0.35rem 0.6rem;
+    border-bottom: 1px solid var(--line);
+    text-align: start;
+    vertical-align: top;
+}
+
+table.changes thead th {
+    color: var(--mute);
+    font-weight: 600;
+}
+
+table.changes tbody th {
+    font-weight: normal;
+    min-inline-size: 10rem;
+}
+
+table.changes .num {
+    text-align: end;
+    white-space: nowrap;
+}
+
+table.changes tr.growing > th {
+    border-inline-start: 3px solid var(--cause);
+}
+
+.tag {
+    display: inline-block;
+    margin-inline-start: 0.5rem;
+    padding: 0 0.4rem;
+    border-radius: 3px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--cause);
+    background: var(--causebg);
+}

@@ -1,5 +1,6 @@
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
+import { CompareSession } from '../compare/compare-session';
 import { MemorySession } from '../memory/memory-session';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
@@ -36,6 +37,7 @@ export class AnalysisSession {
     readonly #opened: Promise<string | null>;
     #handle: string | null = null;
     #memory: MemorySession | null = null;
+    #compare: CompareSession | null = null;
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
@@ -82,10 +84,25 @@ export class AnalysisSession {
         return this.#memory;
     }
 
-    /** Stops what runs and closes the dump, ending its engine. */
+    /**
+     * Compares the dump with other dumps of its process, which the comparison opens and closes. Null until the analysis
+     * has ended, as for memory.
+     */
+    compare(): CompareSession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle);
+        return this.#compare;
+    }
+
+    /** Stops what runs and closes the dump, and the dumps opened to compare it with, ending their engines. */
     async close(): Promise<void> {
         this.stop();
         this.#memory?.stop();
+        this.#compare?.close();
         const handle = await this.#opened;
         if (handle !== null && this.#client.closed === null) {
             // The host may be gone already; then the dump is closed with it.

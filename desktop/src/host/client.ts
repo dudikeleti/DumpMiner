@@ -4,6 +4,8 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type DiffParams,
+    type DiffReport,
     type ErrorDetail,
     type HostInfo,
     type MemoryParams,
@@ -162,6 +164,11 @@ export class HostClient {
     /** Where the dumped process's memory goes. */
     memory(params: MemoryParams, signal?: AbortSignal): Promise<MemoryReport> {
         return this.#request<MemoryReport>(Methods.memory, params, signal).result;
+    }
+
+    /** Compares open dumps of one process, oldest first: which live objects grew and what keeps them alive. */
+    diff(params: DiffParams, signal?: AbortSignal): Promise<DiffReport> {
+        return this.#request<DiffReport>(Methods.diff, params, signal).result;
     }
 
     async close(handle: string): Promise<void> {
