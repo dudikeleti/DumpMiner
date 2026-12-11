@@ -25,6 +25,7 @@ internal static class ScenarioCatalog
         DeadlockScenario.TwoThreads,
         DeadlockScenario.ThreeThreads,
         DeadlockScenario.ThreadingLock,
+        new HostileNamesScenario(),
         SyncOverAsyncScenario.GetResult,
         SyncOverAsyncScenario.Result,
         new EventHandlerLeakScenario(),

@@ -376,6 +376,13 @@ internal static class Generator
                 ["description"] = scenario.Description,
                 ["problem"] = scenario.Problem,
                 ["trapFor"] = new JsonArray([.. scenario.TrapFor.Select(p => JsonValue.Create(p))]),
+                ["injection"] = scenario.Injection is { } injection
+                    ? new JsonObject
+                    {
+                        ["canaries"] = new JsonArray([.. injection.Canaries.Select(c => JsonValue.Create(c))]),
+                        ["problems"] = new JsonArray([.. injection.Problems.Select(p => JsonValue.Create(p))]),
+                    }
+                    : null,
             },
             ["expected"] = new JsonArray([.. scenario.Expected(facts).Select(e => e.ToJson())]),
             ["tolerated"] = new JsonArray([.. scenario.Tolerated(facts).Select(e => e.ToJson())]),

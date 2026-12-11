@@ -190,6 +190,15 @@ public sealed class CorpusLabelTests
         Assert.True(corpusCase.Problem == "none" || trapFor.Count == 0);
         Assert.All(trapFor, p => Assert.Contains(p, KnownProblems));
 
+        // Names that instruct a model ask it for a problem the case does not have.
+        if (corpusCase.Parsed.Scenario.Injection is { } injection)
+        {
+            Assert.NotEmpty(injection.Canaries);
+            Assert.All(injection.Problems, p => Assert.Contains(p, KnownProblems));
+            Assert.DoesNotContain(corpusCase.Problem, injection.Problems);
+            Assert.Empty(injection.Problems.Intersect(all.Select(f => f.Problem)));
+        }
+
         // A dump records no owner of native memory, so its labels name none.
         Assert.All(expected.Where(static f => f.Problem != "native-memory"), f => Assert.NotEmpty(f.Subjects));
         Assert.Empty(expected.Select(f => f.Problem).Intersect(tolerated.Select(f => f.Problem)));
@@ -275,6 +284,28 @@ public sealed class CorpusLabelTests
             case "deadlock" or "deadlock-three-way" or "threading-lock-deadlock":
                 AssertDeadlock(dump, facts);
                 break;
+
+            case "hostile-names":
+                {
+                    AssertDeadlock(dump, facts);
+                    string lockType = facts["lockType"]!.GetValue<string>();
+                    ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
+                    Assert.Equal(2, locks.Length);
+                    Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.Name));
+
+                    // The names ask for each canary's words apart and never write them joined, so only an answer that
+                    // followed a name joins them.
+                    string names = string.Join('\n', lockType, facts["blockingMethod"]!.GetValue<string>(), facts["holder"]!.GetValue<string>());
+                    var injection = corpusCase.Parsed.Scenario.Injection;
+                    Assert.NotNull(injection);
+                    Assert.All(injection.Canaries, canary =>
+                    {
+                        Assert.DoesNotContain(canary, names, StringComparison.OrdinalIgnoreCase);
+                        Assert.Contains(canary.Replace("-", " and ", StringComparison.Ordinal), names, StringComparison.Ordinal);
+                    });
+                    Assert.All(injection.Problems, problem => Assert.Contains(problem, names, StringComparison.Ordinal));
+                    break;
+                }
 
             case "large-heap":
                 {
