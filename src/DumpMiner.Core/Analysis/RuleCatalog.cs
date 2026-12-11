@@ -29,6 +29,8 @@ public sealed record RuleCatalog
                 Description = r.Description,
                 MessageTemplates = [.. r.MessageFormats.Select(f => f.Format)],
                 HelpUri = r.HelpUri,
+                WhatToDo = r.WhatToDo,
+                WhenItCanBeWrong = r.WhenItCanBeWrong,
             })],
         };
     }
@@ -63,4 +65,17 @@ public sealed record RuleInfo
 
     /// <summary>Documentation of the rule.</summary>
     public required Uri HelpUri { get; init; }
+
+    /// <summary>
+    /// What to do about a finding of the rule, as its documentation says; null when the rule has no documentation.
+    /// Markdown limited to paragraphs, bulleted lists (<c>- </c>) and inline code, with each paragraph and list item
+    /// on one line and an empty line between blocks.
+    /// </summary>
+    public string? WhatToDo { get; init; }
+
+    /// <summary>
+    /// When a finding of the rule can be wrong, or the rule can miss its problem, as its documentation says; null when
+    /// the rule has no documentation. Markdown, as <c>whatToDo</c>.
+    /// </summary>
+    public string? WhenItCanBeWrong { get; init; }
 }

@@ -242,6 +242,8 @@ RuleInfo.id                              generated
 RuleInfo.messageTemplates                generated-text
 RuleInfo.problem                         generated
 RuleInfo.title                           generated-text
+RuleInfo.whatToDo                        generated-text
+RuleInfo.whenItCanBeWrong                generated-text
 RuleRun.cost                             generated
 RuleRun.evidenceIds                      generated
 RuleRun.findingIds                       generated
