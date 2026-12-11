@@ -193,8 +193,14 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
     const failed = report.dump.runtimes.filter((runtime) => runtime.error !== null || runtime.dacNotes.length > 0);
     const reasons = [...new Set(report.rules.map((run) => run.reasonCode).filter((code) => code !== null))];
     const steps = failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>));
-    // Another attempt can succeed when what was missing can still come: a download, a file, the network.
-    const retry = failed.some((runtime) => runtime.errorCode !== null && AGAIN.has(runtime.errorCode));
+    // Another attempt can succeed when what was missing can still come: a download, a file, the network. The button
+    // says what has to change first, or it reads as a fix by itself.
+    const codes = new Set(failed.map((runtime) => runtime.errorCode));
+    const retry = codes.has('dac-fetch-failed')
+        ? 'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.'
+        : codes.has('dac-unavailable-offline')
+          ? 'Analysing again helps once the files are where the steps below say.'
+          : null;
     return (
         <div className="cols">
             <section className="box" aria-labelledby="what-happened">
@@ -203,10 +209,13 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
                 <p className="small">
                     None of the {plural(report.rules.length, 'check')} ran{reasons.length === 1 ? `: ${reasonText(reasons[0] ?? '')}` : ''}.
                 </p>
-                {retry && onAgain !== undefined && (
-                    <Button className="react-aria-Button" onPress={onAgain}>
-                        Analyse again
-                    </Button>
+                {retry !== null && onAgain !== undefined && (
+                    <>
+                        <p className="small">{retry}</p>
+                        <Button className="react-aria-Button" onPress={onAgain}>
+                            Analyse again
+                        </Button>
+                    </>
                 )}
             </section>
             {steps.length > 0 && (
@@ -222,8 +231,6 @@ function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: ((
         </div>
     );
 }
-
-const AGAIN = new Set(['dac-fetch-failed', 'dac-unavailable-offline']);
 
 /** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {

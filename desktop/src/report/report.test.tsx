@@ -115,6 +115,9 @@ describe('Report', () => {
             return textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />)).includes('Analyse again');
         };
         expect(again('dac-fetch-failed')).toBe(true);
+        expect(textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />))).toContain(
+            'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.Analyse again',
+        );
         expect(again('dac-unavailable-offline')).toBe(true);
         expect(again('dac-not-found')).toBe(false);
         expect(again('cross-platform')).toBe(false);
