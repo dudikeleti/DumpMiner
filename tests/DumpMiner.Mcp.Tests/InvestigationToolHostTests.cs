@@ -89,6 +89,31 @@ public sealed class InvestigationToolHostTests
         Assert.Contains("Ruled out 18 of 18 problems.", full["verdict"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Once_the_analysis_shows_no_findings_their_tools_are_not_offered()
+    {
+        await using InvestigationToolHost idle = await Open("idle.net11.0", []);
+        await using InvestigationToolHost deadlock = await Open("deadlock.net11.0");
+
+        await idle.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+        await deadlock.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(idle.Tools, t => t.Name is "get_finding" or "get_evidence");
+        Assert.Contains(deadlock.Tools, t => t.Name == "get_finding");
+        Assert.Contains(deadlock.Tools, t => t.Name == "get_evidence");
+    }
+
+    [Fact]
+    public async Task A_limit_past_its_range_is_the_range_s_end()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        ToolObservation all = await host.CallAsync("list_threads", new JsonObject { ["maxItems"] = 1_000_000_000_000_000, ["maxFrames"] = 0 }, TestContext.Current.CancellationToken);
+
+        Assert.Null(all.Error);
+        Assert.All(all.Document!["groups"]!.AsArray(), g => Assert.Single(g!["frames"]!.AsArray()));
+    }
+
     private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };
 
     private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null)
