@@ -23,14 +23,18 @@ const cli = join(repository, 'src', 'DumpMiner.Cli');
 const host = join(desktop, 'src-tauri', 'host');
 const bundles = join(desktop, 'src-tauri', 'target', 'release', 'bundle');
 
-// What each system ships, and the most each installer may weigh: the self-contained .NET runtime is most of it.
+// What each system ships, and the most each installer may weigh: the self-contained .NET runtime is most of it. The
+// updater installs the installers marked `updates`; on macOS it installs an archive of the app instead of the .dmg.
 const MiB = 1024 * 1024;
 const systems = {
-    'win32-x64': { runtime: 'win-x64', bundles: { nsis: { extension: '.exe', budget: 45 * MiB } } },
-    'darwin-arm64': { runtime: 'osx-arm64', bundles: { dmg: { extension: '.dmg', budget: 50 * MiB } } },
+    'win32-x64': { runtime: 'win-x64', bundles: { nsis: { extension: '.exe', budget: 45 * MiB, updates: true } } },
+    'darwin-arm64': { runtime: 'osx-arm64', bundles: { dmg: { extension: '.dmg', budget: 50 * MiB, updates: false } } },
     'linux-x64': {
         runtime: 'linux-x64',
-        bundles: { deb: { extension: '.deb', budget: 50 * MiB }, rpm: { extension: '.rpm', budget: 50 * MiB } },
+        bundles: {
+            deb: { extension: '.deb', budget: 50 * MiB, updates: true },
+            rpm: { extension: '.rpm', budget: 50 * MiB, updates: true },
+        },
     },
 };
 
@@ -101,14 +105,14 @@ run(
 );
 
 let overBudget = false;
-for (const [bundle, { extension, budget }] of Object.entries(system.bundles)) {
+for (const [bundle, { extension, budget, updates }] of Object.entries(system.bundles)) {
     const folder = join(bundles, bundle);
     const files = readdirSync(folder).filter((file) => file.endsWith(extension));
     if (files.length !== 1) {
         throw new Error(`Expected one ${extension} file in ${folder}, found ${files.length}.`);
     }
 
-    if (signing && !existsSync(join(folder, `${files[0]}.sig`))) {
+    if (signing && updates && !existsSync(join(folder, `${files[0]}.sig`))) {
         throw new Error(`${files[0]} has no updater signature.`);
     }
 
