@@ -11,6 +11,8 @@ import { inTauri, tauriTransport } from '../host/tauri-transport';
 import { AnalysisSession } from './analysis-session';
 import { AnalysisScreen } from './AnalysisScreen';
 import { OpenScreen } from './OpenScreen';
+import { UpdateControl } from './UpdateControl';
+import { canUpdate } from '../host/updates';
 
 type Host = { kind: 'connecting' } | { kind: 'ready'; client: HostClient; catalog: RuleCatalog } | { kind: 'unavailable'; message: string };
 
@@ -118,6 +120,7 @@ export function App() {
                 <span className="brand">DumpMiner</span>
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
                 <span className="bar-actions">
+                    {canUpdate() && <UpdateControl />}
                     <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
                         AI notes: {ai.on ? 'on' : 'off'}
                     </Button>
