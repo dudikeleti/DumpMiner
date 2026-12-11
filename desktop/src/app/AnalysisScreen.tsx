@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, type Key } from 'react-aria-components';
+import { AiContext } from '../ai/context';
+import { PrivacyPreview } from '../ai/PrivacyPreview';
+import { modelChoice, settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
 import type { RuleCatalog, Verdict } from '../host/protocol';
 import { CompareView } from '../compare/CompareView';
 import type { CompareSession } from '../compare/compare-session';
@@ -73,6 +76,10 @@ export function AnalysisScreen({
     }, []);
 
     const report = state.report;
+    const ai = useAiSettings();
+    // Once the analysis has ended; the host explains the report it returned.
+    const notes = useMemo(() => (report === null ? null : session.notes()), [session, report]);
+    const aiContext = useMemo(() => (notes === null ? null : { notes, settings: ai }), [notes, ai]);
     const items: PaletteItem[] = [
         ...(report === null
             ? []
@@ -97,7 +104,25 @@ export function AnalysisScreen({
                       };
                   }),
               ]),
+        ...(notes !== null && ai.on
+            ? [
+                  {
+                      id: 'explain-verdict',
+                      label: 'Explain the verdict with AI',
+                      group: 'AI note',
+                      run: () => {
+                          show('report');
+                          if (settingsProblem(ai) === null) {
+                              notes.ask({ kind: 'verdict' }, modelChoice(ai));
+                          } else {
+                              showAiSettings(true);
+                          }
+                      },
+                  },
+              ]
+            : []),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
+        { id: 'ai-settings', label: `AI notes settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 
@@ -154,7 +179,9 @@ export function AnalysisScreen({
                         <Tab id="compare">Compare</Tab>
                     </TabList>
                     <TabPanel id="report">
-                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                        <AiContext value={aiContext}>
+                            <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                        </AiContext>
                         <Checks state={state} catalog={catalog} />
                     </TabPanel>
                     <TabPanel id="memory">
@@ -185,6 +212,7 @@ export function AnalysisScreen({
                 </>
             )}
             <Palette isOpen={palette} onOpenChange={setPalette} items={items} />
+            {notes !== null && <PrivacyPreview notes={notes} />}
         </main>
     );
 }

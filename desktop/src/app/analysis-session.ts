@@ -1,5 +1,6 @@
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
+import { AiNotes } from '../ai/notes';
 import { CompareSession } from '../compare/compare-session';
 import { MemorySession } from '../memory/memory-session';
 import { noteProgressReceived } from '../host/launch-test';
@@ -39,6 +40,7 @@ export class AnalysisSession {
     #handle: string | null = null;
     #memory: MemorySession | null = null;
     #compare: CompareSession | null = null;
+    #notes: AiNotes | null = null;
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
@@ -99,10 +101,25 @@ export class AnalysisSession {
         return this.#compare;
     }
 
+    /**
+     * The AI notes on the report. Null until the analysis has ended: the host explains the report its analysis
+     * returned.
+     */
+    notes(): AiNotes | null {
+        const ended = this.#state.phase === 'done';
+        if (this.#handle === null || !ended || this.#state.report === null || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#notes ??= new AiNotes(this.#client, this.#handle);
+        return this.#notes;
+    }
+
     /** Stops what runs and closes the dump, and the dumps opened to compare it with, ending their engines. */
     async close(): Promise<void> {
         this.stop();
         this.#memory?.stop();
+        this.#notes?.close();
         this.#compare?.close();
         const handle = await this.#opened;
         if (handle !== null && this.#client.closed === null) {
