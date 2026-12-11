@@ -1,0 +1,104 @@
+// Builds the desktop app's installers for this machine's system: publishes a self-contained `dumpminer` (the host, its
+// engines and the command-line tool) into src-tauri/host, builds the app with tauri.release.conf.json, which ships that
+// folder, and checks each installer against its size budget.
+//
+//   node scripts/package.mjs [--version <semver>]
+//
+// The version defaults to the one the .NET build uses (Directory.Build.props). Set TAURI_SIGNING_PRIVATE_KEY to sign
+// updates. The installers are written to src-tauri/target/release/bundle/.
+import { execFileSync, execSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
+const repository = dirname(desktop);
+const cli = join(repository, 'src', 'DumpMiner.Cli');
+const host = join(desktop, 'src-tauri', 'host');
+const bundles = join(desktop, 'src-tauri', 'target', 'release', 'bundle');
+
+// What each system ships, and the most each installer may weigh: the self-contained .NET runtime is most of it.
+const MiB = 1024 * 1024;
+const systems = {
+    'win32-x64': { runtime: 'win-x64', bundles: { nsis: { extension: '.exe', budget: 45 * MiB } } },
+    'darwin-arm64': { runtime: 'osx-arm64', bundles: { dmg: { extension: '.dmg', budget: 50 * MiB } } },
+    'linux-x64': {
+        runtime: 'linux-x64',
+        bundles: { deb: { extension: '.deb', budget: 50 * MiB }, rpm: { extension: '.rpm', budget: 50 * MiB } },
+    },
+};
+
+const system = systems[`${process.platform}-${process.arch}`];
+if (system === undefined) {
+    throw new Error(`The app is not packaged for ${process.platform}-${process.arch}.`);
+}
+
+const { values } = parseArgs({ options: { version: { type: 'string' } } });
+const run = (file, args, options = {}) => execFileSync(file, args, { stdio: 'inherit', ...options });
+const version = values.version ?? execFileSync('dotnet', ['msbuild', cli, '-getProperty:Version'], { encoding: 'utf8' }).trim();
+if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
+    throw new Error(`"${version}" is not a version the installers accept (major.minor.patch, optionally -prerelease).`);
+}
+
+console.log(`Packaging DumpMiner ${version} for ${system.runtime}.`);
+rmSync(host, { recursive: true, force: true });
+// Only English resources: the app and its messages are in English.
+run('dotnet', [
+    'publish',
+    cli,
+    '--configuration',
+    'Release',
+    '--runtime',
+    system.runtime,
+    '--self-contained',
+    '--output',
+    host,
+    `-p:Version=${version}`,
+    '-p:SatelliteResourceLanguages=en',
+]);
+
+// The installers carry the notices of everything they ship, so the page is built here, before the app.
+execSync('npm run build', { cwd: desktop, stdio: 'inherit' });
+run(process.execPath, [join(desktop, 'scripts', 'notices.mjs'), host, join(desktop, 'src-tauri', 'notices', 'THIRD-PARTY-NOTICES.txt')]);
+
+rmSync(bundles, { recursive: true, force: true });
+const versionConfig = join(mkdtempSync(join(tmpdir(), 'dumpminer-package-')), 'version.json');
+writeFileSync(versionConfig, JSON.stringify({ version }));
+const tauri = join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+run(
+    process.execPath,
+    [
+        tauri,
+        'build',
+        '--ci',
+        '--bundles',
+        Object.keys(system.bundles).join(','),
+        '--config',
+        join('src-tauri', 'tauri.release.conf.json'),
+        '--config',
+        versionConfig,
+        '--',
+        '--locked',
+    ],
+    { cwd: desktop },
+);
+
+let overBudget = false;
+for (const [bundle, { extension, budget }] of Object.entries(system.bundles)) {
+    const folder = join(bundles, bundle);
+    const files = readdirSync(folder).filter((file) => file.endsWith(extension));
+    if (files.length !== 1) {
+        throw new Error(`Expected one ${extension} file in ${folder}, found ${files.length}.`);
+    }
+
+    const size = statSync(join(folder, files[0])).size;
+    const within = size <= budget;
+    overBudget ||= !within;
+    console.log(`${files[0]}: ${(size / MiB).toFixed(1)} MiB of a ${budget / MiB} MiB budget${within ? '' : ': OVER BUDGET'}`);
+}
+
+if (overBudget) {
+    process.exit(1);
+}
