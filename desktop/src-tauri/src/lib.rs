@@ -6,12 +6,14 @@ mod navigation;
 mod opened;
 #[cfg(feature = "smoke-test")]
 mod smoke;
+mod update;
 
 use host::{Host, HostEvent};
 use opened::Opened;
 use tauri::ipc::Channel;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindowBuilder};
+use update::{Available, Pending, Progress};
 
 /// Starts a host for the page; the host's lines, and then its exit, arrive on `events`. A page that loads again gets
 /// a new host, and the previous one stops.
@@ -40,6 +42,18 @@ async fn opened_paths(opened: State<'_, Opened>) -> Result<Vec<String>, String> 
     Ok(opened.take())
 }
 
+/// Asks whether a release newer than the app exists. Only the page's request does: the app never checks by itself.
+#[tauri::command]
+async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<Available>, String> {
+    pending.check(&app).await
+}
+
+/// Installs the release the last check found and starts the app again.
+#[tauri::command]
+async fn update_install(app: AppHandle, pending: State<'_, Pending>, progress: Channel<Progress>) -> Result<(), String> {
+    pending.install(&app, &progress).await
+}
+
 /// Runs the app until its window closes.
 ///
 /// # Panics
@@ -49,15 +63,25 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Host::default())
+        .manage(Pending::default())
         .manage(Opened::from_args(std::env::args_os()));
     #[cfg(not(feature = "smoke-test"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![host_start, host_send, host_stop, opened_paths]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        host_start,
+        host_send,
+        host_stop,
+        opened_paths,
+        update_check,
+        update_install
+    ]);
     #[cfg(feature = "smoke-test")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         host_start,
         host_send,
         host_stop,
         opened_paths,
+        update_check,
+        update_install,
         smoke::launch_test_report
     ]);
 
@@ -72,6 +96,12 @@ pub fn run() {
             #[cfg(feature = "smoke-test")]
             let window = window.initialization_script(smoke::initialization_script());
             window.build()?;
+
+            // Only installers update themselves: the release build's configuration names where releases come from
+            // and the key that signs them (tauri.release.conf.json).
+            if update::configured(app.handle()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
 
             #[cfg(feature = "smoke-test")]
             smoke::start(app.handle())?;

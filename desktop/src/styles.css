@@ -79,6 +79,13 @@ h1:focus {
     font-weight: 600;
 }
 
+.update {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    margin-left: auto;
+}
+
 .screen {
     max-width: 980px;
     margin: 0 auto;

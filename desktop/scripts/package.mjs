@@ -4,10 +4,14 @@
 //
 //   node scripts/package.mjs [--version <semver>]
 //
-// The version defaults to the one the .NET build uses (Directory.Build.props). Set TAURI_SIGNING_PRIVATE_KEY to sign
-// updates. The installers are written to src-tauri/target/release/bundle/.
+// The version defaults to the one the .NET build uses (Directory.Build.props). The installers are written to
+// src-tauri/target/release/bundle/.
+//
+// With TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) set, each installer also gets the signature
+// the app's updater checks, and macOS the .app.tar.gz the updater installs. Its public key is the one in
+// tauri.release.conf.json, unless DUMPMINER_UPDATER_PUBKEY replaces it, as for a throwaway key that tests signing.
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,8 +68,18 @@ execSync('npm run build', { cwd: desktop, stdio: 'inherit' });
 run(process.execPath, [join(desktop, 'scripts', 'notices.mjs'), host, join(desktop, 'src-tauri', 'notices', 'THIRD-PARTY-NOTICES.txt')]);
 
 rmSync(bundles, { recursive: true, force: true });
-const versionConfig = join(mkdtempSync(join(tmpdir(), 'dumpminer-package-')), 'version.json');
-writeFileSync(versionConfig, JSON.stringify({ version }));
+const signing = (process.env.TAURI_SIGNING_PRIVATE_KEY ?? '') !== '';
+const overrides = { version };
+if (signing) {
+    overrides.bundle = { createUpdaterArtifacts: true };
+    const pubkey = process.env.DUMPMINER_UPDATER_PUBKEY ?? '';
+    if (pubkey !== '') {
+        overrides.plugins = { updater: { pubkey } };
+    }
+}
+
+const overridesConfig = join(mkdtempSync(join(tmpdir(), 'dumpminer-package-')), 'overrides.json');
+writeFileSync(overridesConfig, JSON.stringify(overrides));
 const tauri = join(desktop, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
 run(
     process.execPath,
@@ -74,11 +88,12 @@ run(
         'build',
         '--ci',
         '--bundles',
-        Object.keys(system.bundles).join(','),
+        // The updater replaces a macOS app with an archive of the .app bundle, which the bundler only makes when asked.
+        [...(signing && process.platform === 'darwin' ? ['app'] : []), ...Object.keys(system.bundles)].join(','),
         '--config',
         join('src-tauri', 'tauri.release.conf.json'),
         '--config',
-        versionConfig,
+        overridesConfig,
         '--',
         '--locked',
     ],
@@ -93,10 +108,21 @@ for (const [bundle, { extension, budget }] of Object.entries(system.bundles)) {
         throw new Error(`Expected one ${extension} file in ${folder}, found ${files.length}.`);
     }
 
+    if (signing && !existsSync(join(folder, `${files[0]}.sig`))) {
+        throw new Error(`${files[0]} has no updater signature.`);
+    }
+
     const size = statSync(join(folder, files[0])).size;
     const within = size <= budget;
     overBudget ||= !within;
     console.log(`${files[0]}: ${(size / MiB).toFixed(1)} MiB of a ${budget / MiB} MiB budget${within ? '' : ': OVER BUDGET'}`);
+}
+
+if (signing && process.platform === 'darwin') {
+    const archives = readdirSync(join(bundles, 'macos')).filter((file) => file.endsWith('.app.tar.gz'));
+    if (archives.length !== 1 || !existsSync(join(bundles, 'macos', `${archives[0]}.sig`))) {
+        throw new Error('Expected one signed .app.tar.gz for the updater.');
+    }
 }
 
 if (overBudget) {

@@ -8,6 +8,8 @@ import { inTauri, tauriTransport } from '../host/tauri-transport';
 import { AnalysisSession } from './analysis-session';
 import { AnalysisScreen } from './AnalysisScreen';
 import { OpenScreen } from './OpenScreen';
+import { UpdateControl } from './UpdateControl';
+import { canUpdate } from '../host/updates';
 
 type Host = { kind: 'connecting' } | { kind: 'ready'; client: HostClient; catalog: RuleCatalog } | { kind: 'unavailable'; message: string };
 
@@ -112,6 +114,7 @@ export function App() {
             <header className="bar">
                 <span className="brand">DumpMiner</span>
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
+                {canUpdate() && <UpdateControl />}
             </header>
             {host.kind === 'connecting' && (
                 <main className="screen">
