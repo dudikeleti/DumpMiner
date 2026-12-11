@@ -90,6 +90,8 @@ internal sealed class AsyncHangScenario : Scenario
 
     public override string Problem => _hung ? "async-hang" : "none";
 
+    public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["async-hang"] : [];
+
     // One finding per method that awaits a task nothing can complete.
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
     [

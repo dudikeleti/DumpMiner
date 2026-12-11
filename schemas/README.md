@@ -29,6 +29,6 @@ sha256sum <version>/*.schema.json >> SHA256SUMS
 
 `tests/golden/<version>/` keeps documents of each version, each named after its
 schema: one for every document that shares the version, which is every schema
-here but the evaluation report. Every document of the current major version
+here but the two evaluation reports, of the rules and of investigations. Every document of the current major version
 must stay readable, and CI validates each one against the schema of its own
 version.

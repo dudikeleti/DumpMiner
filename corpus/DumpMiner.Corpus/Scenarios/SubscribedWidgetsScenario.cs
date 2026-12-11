@@ -21,6 +21,8 @@ internal sealed class SubscribedWidgetsScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["memory-leak"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override JsonObject Arrange(ScenarioContext context)

@@ -69,6 +69,24 @@ public sealed class InvestigationToolHostTests
         Assert.False(document.ContainsKey("rules"));
         Assert.DoesNotContain(document["findings"]!.AsArray(), f => f!["ruleId"]!.GetValue<string>() == "DM0003");
         Assert.DoesNotContain("DM0003", document.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Ruled out", document["verdict"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Holding_out_no_rule_looks_like_holding_out_one()
+    {
+        await using InvestigationToolHost none = await Open("idle.net11.0", []);
+        await using InvestigationToolHost shown = await Open("idle.net11.0");
+
+        JsonObject analysis = (await none.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken)).Document!.AsObject();
+        JsonObject full = (await shown.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken)).Document!.AsObject();
+
+        Assert.False(analysis.ContainsKey("rules"));
+        Assert.Equal(
+            "No known problem was found. Only the problems the rules look for were checked, so this does not show that the process is healthy.",
+            analysis["verdict"]!["text"]!.GetValue<string>());
+        Assert.True(full.ContainsKey("rules"));
+        Assert.Contains("Ruled out 18 of 18 problems.", full["verdict"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
     private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };

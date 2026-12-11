@@ -1,9 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from 'react-aria-components';
-import type { Finding, RuleCatalog, Verdict } from '../host/protocol';
+import type { RuleCatalog, Verdict } from '../host/protocol';
+import { Report } from '../report/Report';
 import { reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { fileName, kindLabel, outcomeLabel, roleLabel } from './labels';
+import { fileName, kindLabel, outcomeLabel } from './labels';
 
 export function AnalysisScreen({ session, catalog, onDone }: { session: AnalysisSession; catalog: RuleCatalog; onDone: () => void }) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -52,7 +53,7 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                 </div>
             )}
             {state.report !== null ? (
-                <Report state={state} />
+                <Report report={state.report} catalog={catalog} />
             ) : (
                 state.firstVerdict !== null && (
                     <section className="verdict provisional" aria-labelledby="first-verdict">
@@ -96,43 +97,6 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
     );
 }
 
-function Report({ state }: { state: AnalysisState }) {
-    const report = state.report;
-    if (report === null) {
-        return null;
-    }
-
-    const lead = report.verdict.findingIds.map((id) => report.findings.find((f) => f.id === id)).filter((f): f is Finding => f !== undefined);
-    const rest = report.findings.filter((f) => !report.verdict.findingIds.includes(f.id));
-    return (
-        <>
-            <section className="verdict" aria-labelledby="verdict">
-                <h2 id="verdict">Verdict</h2>
-                <VerdictText verdict={report.verdict} />
-                {report.status !== 'complete' && (
-                    <p className="banner">
-                        <b>{report.status === 'partial' ? 'Partial' : 'Failed'}</b>: some checks did not finish or could not decide. What was found is real;
-                        what was not found is not ruled out.
-                    </p>
-                )}
-            </section>
-            {report.findings.length > 0 && (
-                <section aria-labelledby="findings">
-                    <h2 id="findings">Findings</h2>
-                    <ul className="plain findings">
-                        {[...lead, ...rest].map((finding) => (
-                            <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span>
-                                <span>{finding.message.text}</span>
-                            </li>
-                        ))}
-                    </ul>
-                </section>
-            )}
-        </>
-    );
-}
-
 function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
@@ -151,6 +115,7 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                             .filter((rule) => rule.cost === cost)
                             .map((rule) => {
                                 const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
+                                const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
                                 return (
                                     <li key={rule.id} className={run === undefined ? 'pending' : run.outcome}>
                                         <span className="out">
@@ -158,6 +123,11 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                         </span>
                                         <span>
                                             {rule.title} <span className="mute small mono">{rule.id}</span>
+                                            {findings.map((finding) => (
+                                                <span key={finding.id} className="small mute found-text">
+                                                    {finding.message.text}
+                                                </span>
+                                            ))}
                                         </span>
                                     </li>
                                 );

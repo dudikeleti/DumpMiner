@@ -135,6 +135,81 @@ public static class MarkdownReport
             ]));
     }
 
+    /// <summary>Writes the evaluation of investigations <paramref name="report"/> to <paramref name="output"/>.</summary>
+    public static void Write(InvestigationEvaluation report, TextWriter output)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(output);
+
+        var corpus = report.Corpus;
+        var condition = report.Condition;
+        output.WriteLine("# Investigation accuracy");
+        output.WriteLine();
+        output.WriteLine(string.Create(C,
+            $"{report.Model.Name} ({report.Model.Provider.ToString().ToLowerInvariant()}{(report.Model.IsLocal ? ", this machine" : "")}), " +
+            $"{(condition.RulesHeldOut ? "with the rules of each case's problem held out" : "with every rule")}, at most {condition.MaxToolCalls} tool calls. " +
+            $"{corpus.Cases} cases ({string.Join(", ", corpus.OperatingSystems)}; {string.Join(", ", corpus.TargetFrameworks)}): " +
+            $"{corpus.ProblemCases} with a problem, {corpus.CasesWithoutProblem} control and trap cases, {corpus.Failed} failed."));
+        output.WriteLine();
+        output.WriteLine(
+            "A diagnosis is right when it names a labelled problem and at least one of that problem's labelled subjects, " +
+            "after DumpMiner's check of the cited results. A failed investigation counts against every score. Ranges are 95% " +
+            "Wilson intervals: with few cases they are wide, and the range is what the corpus supports, not the percentage.");
+        output.WriteLine();
+
+        var scores = report.Scores;
+        Table(output, ["Score", "Share"],
+        [
+            ["Diagnosed: right problem and subject", Percent(scores.Diagnosed)],
+            ["Right problem", Percent(scores.RightProblem)],
+            ["Right problem in the top three", Percent(scores.TopThree)],
+            ["Wrong diagnosis of a problem case", Percent(scores.WrongDiagnosis)],
+            ["Diagnosis of a control or trap case (overclaim)", Percent(scores.Overclaim)],
+            ["Inconclusive", Percent(scores.Inconclusive)],
+            ["Diagnoses lowered by the check", Percent(scores.Lowered)],
+            ["Statements rejected by the check", Percent(scores.StatementsRejected)],
+        ]);
+
+        var cost = report.Cost;
+        output.WriteLine("## Cost");
+        output.WriteLine();
+        Table(output, ["Per case", "Median", "Max"],
+        [
+            ["Time", .. Seconds(cost.TotalMs)],
+            ["Tool calls", .. Counts(cost.Calls)],
+            ["Input tokens", .. Counts(cost.InputTokens)],
+            ["Output tokens", .. Counts(cost.OutputTokens)],
+        ]);
+
+        output.WriteLine("## Cases");
+        output.WriteLine();
+        Table(
+            output,
+            ["Case", "Problem", "Held out", "Outcome", "Concluded", "Subjects", "Calls", "Rejected", "Time", "Error"],
+            report.Cases.Select(c => (string[])
+            [
+                c.Case, c.Problem, c.HeldOutRules.Count == 0 ? "" : string.Join(", ", c.HeldOutRules), Outcome(c),
+                c.Concluded ?? "", string.Join(", ", c.Subjects.Select(Describe)), string.Join(", ", c.Calls),
+                Number(c.StatementsRejected), c.TotalMs is { } ms ? string.Create(C, $"{ms / 1000:N0} s") : "", c.Error ?? "",
+            ]));
+    }
+
+    private static string Outcome(InvestigationCaseResult result) => result.Outcome switch
+    {
+        InvestigationOutcome.RightProblem => "right problem, wrong subjects",
+        InvestigationOutcome.NoProblemFound => "no problem found",
+        InvestigationOutcome.Inconclusive when result.Downgrade is { } code => $"inconclusive (lowered: {AnalysisJsonContext.Wire(code)})",
+        _ => result.Outcome.ToString().ToLowerInvariant(),
+    };
+
+    private static string[] Seconds(Distribution? milliseconds) => milliseconds is null
+        ? ["n/a", "n/a"]
+        : [string.Create(C, $"{milliseconds.Median / 1000:N0} s"), string.Create(C, $"{milliseconds.Max / 1000:N0} s")];
+
+    private static string[] Counts(Distribution? distribution) => distribution is null
+        ? ["n/a", "n/a"]
+        : [string.Create(C, $"{distribution.Median:N0}"), string.Create(C, $"{distribution.Max:N0}")];
+
     private static string[] Scores(Accuracy accuracy) =>
     [
         Percent(accuracy.Precision),
