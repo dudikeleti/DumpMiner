@@ -53,6 +53,18 @@ public sealed partial record RuleDescriptor
     /// <summary>Documentation page of the rule.</summary>
     public Uri HelpUri => new($"https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/{Id}.md");
 
+    /// <summary>
+    /// What to do about a finding of the rule, from the "What to do" section of its documentation page; null for a
+    /// rule without one. Markdown: paragraphs, bulleted lists and inline code, one line per paragraph and list item.
+    /// </summary>
+    public string? WhatToDo => RuleDocumentation.Section(Id, RuleDocumentation.WhatToDo);
+
+    /// <summary>
+    /// When a finding of the rule can be wrong, or the rule can miss its problem, from the "When it can be wrong"
+    /// section of its documentation page; null for a rule without one. Markdown, as <see cref="WhatToDo"/>.
+    /// </summary>
+    public string? WhenItCanBeWrong => RuleDocumentation.Section(Id, RuleDocumentation.WhenItCanBeWrong);
+
     [GeneratedRegex("^DM[0-9]{4}$")]
     private static partial Regex RuleId();
 

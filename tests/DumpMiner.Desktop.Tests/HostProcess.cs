@@ -131,6 +131,22 @@ internal sealed class HostProcess : IAsyncDisposable
         return error;
     }
 
+    /// <summary>Waits until the host or one of its engines has written a line to standard error that starts with <paramref name="prefix"/>.</summary>
+    public async Task<string> ErrorLineAsync(string prefix, TimeSpan wait)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (true)
+        {
+            if (_errors.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal)) is { } line)
+            {
+                return line;
+            }
+
+            Assert.True(timeout.Elapsed < wait, $"No line starting with {prefix} on standard error within {wait}: {string.Join(Environment.NewLine, _errors)}");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+
     /// <summary>Closes the host's input, as the shell does when it exits, and waits for the host to end.</summary>
     public async Task<int> CloseInputAsync(TimeSpan wait)
     {

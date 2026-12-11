@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-opened-paths"
+description = "Enables the opened_paths command without any pre-configured scope."
+commands.allow = ["opened_paths"]
+
+[[permission]]
+identifier = "deny-opened-paths"
+description = "Denies the opened_paths command without any pre-configured scope."
+commands.deny = ["opened_paths"]

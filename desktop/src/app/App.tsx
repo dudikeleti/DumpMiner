@@ -3,6 +3,7 @@ import { Button, ToggleButton } from 'react-aria-components';
 import { setExpert, useExpert } from './expert';
 import { HostClient } from '../host/client';
 import type { RuleCatalog } from '../host/protocol';
+import { watchOpenedPaths } from '../host/opened';
 import { relayTransport } from '../host/relay-transport';
 import { inTauri, tauriTransport } from '../host/tauri-transport';
 import { AnalysisSession } from './analysis-session';
@@ -21,6 +22,8 @@ export function App() {
     const expert = useExpert();
     const [session, setSession] = useState<AnalysisSession | null>(null);
     const [attempt, setAttempt] = useState(0);
+    // The session on screen, also for callbacks that outlive a render, such as a dump the system asks to open.
+    const shown = useRef<AnalysisSession | null>(null);
 
     useEffect(() => {
         let current = true;
@@ -35,6 +38,7 @@ export function App() {
                 // A host that ends later takes every open dump with it: the page says so instead of failing each request.
                 stopListening = client.onClose((error) => {
                     connecting = undefined;
+                    shown.current = null;
                     setSession(null);
                     setHost({ kind: 'unavailable', message: error.message });
                 });
@@ -52,19 +56,58 @@ export function App() {
         };
     }, [attempt]);
 
+    const show = useCallback((next: AnalysisSession | null) => {
+        shown.current = next;
+        setSession(next);
+    }, []);
+
     const open = useCallback(
         (path: string) => {
-            if (host.kind === 'ready') {
-                setSession(AnalysisSession.start(host.client, path));
+            if (host.kind !== 'ready') {
+                return;
             }
+
+            // The page shows one dump. The previous one is closed first: opening the same dump again returns the same
+            // handle, which a later close would take from the new session.
+            const previous = shown.current;
+            show(null);
+            void (previous?.close() ?? Promise.resolve()).then(() => show(AnalysisSession.start(host.client, path)));
         },
-        [host],
+        [host, show],
     );
 
     const done = useCallback(() => {
-        void session?.close();
-        setSession(null);
-    }, [session]);
+        void shown.current?.close();
+        show(null);
+    }, [show]);
+
+    // A dump opened with the app, as from "Open with", replaces the one on screen.
+    useEffect(() => {
+        if (host.kind !== 'ready') {
+            return;
+        }
+
+        let current = true;
+        let stopWatching: () => void = () => undefined;
+        watchOpenedPaths(([first]) => {
+            if (first !== undefined) {
+                open(first);
+            }
+        }).then(
+            (stop) => {
+                if (current) {
+                    stopWatching = stop;
+                } else {
+                    stop();
+                }
+            },
+            () => undefined,
+        );
+        return () => {
+            current = false;
+            stopWatching();
+        };
+    }, [host, open]);
 
     return (
         <div className="app">
