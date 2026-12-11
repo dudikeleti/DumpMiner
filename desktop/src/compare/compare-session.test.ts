@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from 'vitest';
+import { HostError, type HostClient } from '../host/client';
+import type { DiffReport, OpenResult } from '../host/protocol';
+import { CompareSession, MAX_DUMPS, TOP } from './compare-session';
+
+const report = { status: 'complete', verdict: { kind: 'growth', text: 'Grew.' } } as unknown as DiffReport;
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function fake(open: (path: string) => Promise<OpenResult> = (path) => Promise.resolve({ handle: `h-${path}` } as OpenResult)) {
+    const client = {
+        open: vi.fn(open),
+        close: vi.fn<(handle: string) => Promise<void>>(() => Promise.resolve()),
+        diff: vi.fn<(params: unknown, signal?: AbortSignal) => Promise<DiffReport>>(() => Promise.resolve(report)),
+    };
+    const session = new CompareSession(client as unknown as HostClient, '/d/a.dmp', 'h-own');
+    return { client, session };
+}
+
+const handles = (session: CompareSession) => session.getSnapshot().dumps.map((d) => d.handle);
+
+describe('CompareSession', () => {
+    it('opens each dump it adds, latest last, and compares them in the order listed', async () => {
+        const { client, session } = fake();
+        expect(session.canCompare).toBe(false);
+        await session.add('/d/b.dmp');
+        await session.add('/d/c.dmp');
+        expect(handles(session)).toEqual(['h-own', 'h-/d/b.dmp', 'h-/d/c.dmp']);
+
+        session.move(2, -1);
+        session.move(0, -1);
+        expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp']);
+
+        await session.compare();
+        expect(client.diff).toHaveBeenCalledWith({ handles: ['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp'], top: TOP }, expect.any(AbortSignal));
+        expect(session.getSnapshot()).toMatchObject({ phase: 'idle', report, stale: false, error: null });
+    });
+
+    it('marks the result stale when the list changes, and removes and closes only the dumps it added', async () => {
+        const { client, session } = fake();
+        await session.add('/d/b.dmp');
+        await session.add('/d/c.dmp');
+        await session.compare();
+
+        session.remove(0);
+        expect(handles(session)).toHaveLength(3);
+        session.remove(1);
+        expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp']);
+        expect(client.close).toHaveBeenCalledExactlyOnceWith('h-/d/b.dmp');
+        expect(session.getSnapshot()).toMatchObject({ report, stale: true });
+    });
+
+    it('refuses a dump twice, by path or by the handle the host gives an open dump, and past the limit', async () => {
+        const { client, session } = fake((path) => Promise.resolve({ handle: path === '/d/A.dmp' ? 'h-own' : `h-${path}` } as OpenResult));
+        await session.add('/d/a.dmp');
+        expect(session.getSnapshot().addError?.message).toBe('This dump is in the list already.');
+        expect(client.open).not.toHaveBeenCalled();
+
+        await session.add('/d/A.dmp');
+        expect(session.getSnapshot().addError).toMatchObject({ path: '/d/A.dmp', message: 'This dump is in the list already.' });
+        expect(handles(session)).toEqual(['h-own']);
+        expect(client.close).not.toHaveBeenCalled();
+
+        for (let i = 2; i <= MAX_DUMPS; i++) {
+            await session.add(`/d/${String(i)}.dmp`);
+        }
+
+        expect(handles(session)).toHaveLength(MAX_DUMPS);
+        await session.add('/d/more.dmp');
+        expect(session.getSnapshot().addError?.message).toBe(`At most ${String(MAX_DUMPS)} dumps can be compared at once.`);
+    });
+
+    it('shows why a dump could not be opened, with the host hint, and leaves it out', async () => {
+        const { session } = fake(() =>
+            Promise.reject(new HostError('open', -32000, 'Dump not found: /d/x.dmp', { code: 'dump-not-found', message: 'x', hint: 'Check the path.' })),
+        );
+        await session.add('/d/x.dmp');
+        expect(session.getSnapshot()).toMatchObject({
+            phase: 'idle',
+            addError: { path: '/d/x.dmp', message: 'Dump not found: /d/x.dmp', hint: 'Check the path.' },
+        });
+        expect(handles(session)).toEqual(['h-own']);
+    });
+
+    it('keeps the last result when a comparison fails or is stopped', async () => {
+        const { client, session } = fake();
+        await session.add('/d/b.dmp');
+        await session.compare();
+
+        client.diff.mockRejectedValueOnce(
+            new HostError('diff', -32000, 'The dumps cannot be compared.', { code: 'dump-unreadable', message: 'x', hint: null }),
+        );
+        await session.compare();
+        expect(session.getSnapshot()).toMatchObject({ report, error: { message: 'The dumps cannot be compared.', hint: null } });
+
+        client.diff.mockImplementationOnce(
+            (_params: unknown, signal?: AbortSignal) =>
+                new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new HostError('diff', -32000, 'cancelled', null)))),
+        );
+        const comparing = session.compare();
+        expect(session.getSnapshot().phase).toBe('comparing');
+        session.stop();
+        await comparing;
+        expect(session.getSnapshot()).toMatchObject({ phase: 'idle', report, stopped: true, error: null });
+    });
+
+    it('closes the dumps it added when it closes, also one still opening, and never the dump of the report', async () => {
+        let finish: (result: OpenResult) => void = () => undefined;
+        const { client, session } = fake();
+        await session.add('/d/b.dmp');
+        client.open.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+        const adding = session.add('/d/c.dmp');
+
+        session.close();
+        finish({ handle: 'h-late' } as OpenResult);
+        await adding;
+        await tick();
+        expect(client.close.mock.calls.map(([handle]) => handle).sort()).toEqual(['h-/d/b.dmp', 'h-late']);
+    });
+});

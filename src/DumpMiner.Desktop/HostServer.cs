@@ -3,11 +3,13 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 
@@ -202,6 +204,8 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await OpenAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.OpenParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.OpenResult);
                 case HostProtocol.Analyze:
                     return Result(id, await AnalyzeAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.AnalyzeParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport);
+                case HostProtocol.Diff:
+                    return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
                 case HostProtocol.Close:
                     await _dumps.CloseAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
@@ -264,6 +268,55 @@ public sealed class HostServer : IAsyncDisposable
         };
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         return new OpenResult { Handle = dump.Handle, Info = dump.Info };
+    }
+
+    private async Task<DiffReport> DiffAsync(DiffParams parameters, CancellationToken cancellationToken)
+    {
+        if (parameters.Handles.Count < 2)
+        {
+            throw new JsonRpcParamsException("handles must name at least two dumps.");
+        }
+
+        if (parameters.Handles.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new JsonRpcParamsException("handles has an empty handle.");
+        }
+
+        if (parameters.Handles.Distinct(StringComparer.Ordinal).Count() != parameters.Handles.Count)
+        {
+            throw new JsonRpcParamsException("handles names a dump more than once.");
+        }
+
+        // More dumps than the host keeps open cannot all be open: opening the last closed the first.
+        if (parameters.Handles.Count > _settings.MaxOpenDumps)
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"handles names {parameters.Handles.Count} dumps, but this host keeps at most {_settings.MaxOpenDumps} open."));
+        }
+
+        if (parameters.MinBytes < 0 || parameters.MinCount < 0 || parameters.Top < 0)
+        {
+            throw new JsonRpcParamsException("minBytes, minCount and top must not be negative.");
+        }
+
+        // Each dump's engine takes its census, at once: they are separate processes. The diff of the censuses is cheap.
+        long start = Stopwatch.GetTimestamp();
+        var request = new CensusRequest { Owners = parameters.Owners };
+        HeapCensus[] censuses = await Task.WhenAll(parameters.Handles.Select(handle => _dumps.UseAsync(
+            handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Census, request, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, budget.Token),
+            cancellationToken))).ConfigureAwait(false);
+        try
+        {
+            return DumpDiff.Compare(censuses, new DiffOptions { MinBytes = parameters.MinBytes, MinCount = parameters.MinCount, Top = parameters.Top, Owners = parameters.Owners }, start);
+        }
+        catch (ArgumentException ex) when (ex.ParamName == "censuses")
+        {
+            // The censuses come from one build, so only a dump can make them unfit: owners that do not form a tree.
+            throw new EngineException(Detail(
+                ErrorCode.DumpUnreadable,
+                "The dumps cannot be compared: the owners measured in one of them do not form a tree.",
+                "A dump is probably damaged. Compare the types of the dumps alone."));
+        }
     }
 
     private Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeParams parameters, CancellationToken cancellationToken)

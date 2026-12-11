@@ -2,14 +2,18 @@
 // published schemas; the protocol's own messages, which have no schema because the page and the host ship together,
 // are typed here.
 import type { AnalysisReport } from '../generated/analysis-report';
+import type { DiffReport } from '../generated/diff-report';
 import type { DumpInfo } from '../generated/dump-info';
 import type { MemoryReport } from '../generated/memory-report';
 import type { RetainedReport } from '../generated/retained-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '1';
+export const PROTOCOL_VERSION = '2';
 
-export type { AnalysisReport, DumpInfo, MemoryReport, RetainedReport };
+export type { AnalysisReport, DiffReport, DumpInfo, MemoryReport, RetainedReport };
+export type TypeChange = DiffReport['types']['items'][number];
+export type OwnerChange = NonNullable<DiffReport['owners']>['items'][number];
+export type DiffDump = DiffReport['dumps'][number];
 export type MemoryCategory = MemoryReport['categories'][number];
 export type Owner = NonNullable<RetainedReport['owners']>['items'][number];
 export type { RuleCatalog } from '../generated/rule-catalog';
@@ -56,6 +60,18 @@ export interface MemoryParams {
     measureFreeSpace?: boolean;
 }
 
+/** Parameters of the host's `diff` method; left out, each has the default of `dumpminer diff`. */
+export interface DiffParams {
+    /** Open dumps of one process, oldest first, each once. */
+    handles: string[];
+    /** Whether to compare what keeps the objects alive as well as their types. */
+    owners?: boolean;
+    minBytes?: number;
+    minCount?: number;
+    /** How many changed types, and as many owners, to list; 0 for all. */
+    top?: number;
+}
+
 /** Parameters of the `analyze/progress` notification: a rule that completed, or a stage that completed. */
 export interface AnalysisProgress {
     requestId: number | string;
@@ -78,6 +94,7 @@ export const Methods = {
     rules: 'rules',
     open: 'open',
     analyze: 'analyze',
+    diff: 'diff',
     close: 'close',
     retained: 'retained',
     memory: 'memory',

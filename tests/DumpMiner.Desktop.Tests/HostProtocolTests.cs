@@ -139,6 +139,35 @@ public sealed class HostProtocolTests
         Assert.Equal("invalid-arguments", Code(error));
     }
 
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"handles":["x-1"]}""")]
+    [InlineData("""{"handles":["x-1","x-1"]}""")]
+    [InlineData("""{"handles":["x-1",""]}""")]
+    [InlineData("""{"handles":["x-1",null]}""")]
+    [InlineData("""{"handles":["x-1","x-2","x-3","x-4","x-5","x-6","x-7","x-8","x-9"]}""")]
+    [InlineData("""{"handles":["x-1","x-2"],"minBytes":-1}""")]
+    [InlineData("""{"handles":["x-1","x-2"],"minCount":-1}""")]
+    [InlineData("""{"handles":["x-1","x-2"],"top":-1}""")]
+    [InlineData("""{"handles":["x-1","x-2"],"dac":"/tmp/libmscordaccore.so"}""")]
+    public async Task Diff_refuses_parameters_that_are_not_valid_before_it_looks_for_the_dumps(string parameters)
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        JsonElement error = await host.ErrorAsync("diff", JsonElement.Parse(parameters));
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", Code(error));
+    }
+
+    [Fact]
+    public async Task Diff_needs_the_handles_of_open_dumps()
+    {
+        await using HostProcess host = HostProcess.Start();
+
+        Assert.Equal("unknown-handle", Code(await host.ErrorAsync("diff", new { handles = (string[])["x-1", "x-2"] })));
+    }
+
     [Fact]
     public async Task An_id_can_be_used_again_as_soon_as_its_answer_arrives()
     {

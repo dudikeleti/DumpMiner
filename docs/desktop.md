@@ -43,6 +43,19 @@ of the live heap, then lists each owner under the owner that holds it, with the
 limits the list was cut at. Either part can fail without the other, and a stop
 keeps what was measured.
 
+A Compare tab compares the dump with other dumps of the same process, written
+minutes apart, to find what grows (the `diff` method). The user adds dumps by
+path, or with the file dialog in the app, and puts them in the order they were
+written, oldest first, since a dump does not record when it was written. Each
+added dump opens in an engine of its own when it is added, so a path that is no
+dump is refused at once; it closes when it is removed or the report is left. The
+result leads with the diff's verdict, gives each dump its letter and live heap,
+then lists the types and the owners that grew in every interval, with their bytes
+and counts in each dump, and folds those that changed without growing, since in a
+leak a few grow and many move a little. A dump that was not compared, and dumps
+of different processes, are named as such. A change to the list after a
+comparison marks its result as no longer matching.
+
 ## The host protocol
 
 The page and the host speak [JSON-RPC 2.0](https://www.jsonrpc.org/specification),
@@ -60,10 +73,11 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`1`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`2`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/0.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
+| `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/0.2/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `close` | `handle` | `{}`. Ends the dump's engine. |
 | `modules`, `threads`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
 
@@ -138,8 +152,8 @@ content security policy, so check anything the policy affects with a build:
 | Command, in `desktop/` | What it checks |
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
-| `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, a lead that is not shown as a cause, and a memory view that names the owner the command-line tool names. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops; and of the comparison on the golden diff report (what grew first, what only changed folded, dumps not compared, different processes) and of the list of dumps (order, duplicates, limit, removal, stops, closing). |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, and a comparison of three dumps of a growing process, added out of order and put in order, that shows the command-line tool's `diff` verdict and growing types and owners. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the

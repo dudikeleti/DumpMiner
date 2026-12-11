@@ -85,6 +85,34 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task A_diff_of_open_dumps_is_the_command_line_tools()
+    {
+        string[] dumps = [.. Enumerable.Range(1, 3).Select(step => SeriesDump("event-subscriber-growth.net11.0", $"step{step}.dmp"))];
+        HostProcess host = fixture.Host;
+        string[] handles = [.. await Task.WhenAll(dumps.Select(async dump => (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!))];
+
+        JsonElement report = await host.ResultAsync("diff", new { handles });
+        JsonElement typesOnly = await host.ResultAsync("diff", new { handles, owners = false, top = 5 });
+        JsonElement cli = await RunCliAsync(["diff", .. dumps, "--json", "--offline"]);
+
+        Assert.Equal("complete", report.GetProperty("status").GetString());
+        Assert.Equal(cli.GetProperty("verdict").GetProperty("text").GetString(), report.GetProperty("verdict").GetProperty("text").GetString());
+        Assert.Equal(cli.GetProperty("sameProcess").GetRawText(), report.GetProperty("sameProcess").GetRawText());
+        Assert.Equal(dumps, report.GetProperty("dumps").EnumerateArray().Select(d => d.GetProperty("dump").GetProperty("path").GetString()));
+        Assert.Equal(Changes(cli, "types", "type"), Changes(report, "types", "type"));
+        Assert.Equal(Changes(cli, "owners", "signature"), Changes(report, "owners", "signature"));
+        Assert.Contains(Changes(report, "types", "type"), change => change.StartsWith("DumpMiner.Corpus.Scenarios.Dashboards.TileWidget growing", StringComparison.Ordinal));
+
+        Assert.Equal(JsonValueKind.Null, typesOnly.GetProperty("owners").ValueKind);
+        Assert.InRange(typesOnly.GetProperty("types").GetProperty("items").GetArrayLength(), 1, 5);
+        Assert.Equal(Changes(report, "types", "type").Take(5), Changes(typesOnly, "types", "type"));
+        foreach (string handle in handles)
+        {
+            await host.ResultAsync("close", new { handle });
+        }
+    }
+
+    [Fact]
     public async Task An_unknown_rule_is_refused()
     {
         HostProcess host = fixture.Host;
@@ -175,13 +203,25 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
             ? Path.Combine(Path.GetDirectoryName(dump)!, file)
             : throw SkipNoCorpus();
 
+    private static string SeriesDump(string id, string file) =>
+        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root && Path.Combine(root, id, file) is var dump && File.Exists(dump)
+            ? dump
+            : throw SkipNoCorpus();
+
+    // Each changed type or owner with whether it grew and its bytes in every dump.
+    private static IEnumerable<string> Changes(JsonElement report, string list, string name) =>
+        report.GetProperty(list).GetProperty("items").EnumerateArray().Select(item =>
+            $"{item.GetProperty(name).GetString()} {(item.GetProperty("growing").GetBoolean() ? "growing" : "not growing")} {string.Join(',', item.GetProperty("bytes").EnumerateArray().Select(b => b.GetRawText()))}");
+
     private static IEnumerable<string> Outcomes(JsonElement report) =>
         report.GetProperty("rules").EnumerateArray().Select(r => $"{r.GetProperty("ruleId").GetString()} {r.GetProperty("outcome").GetString()}");
 
-    private static async Task<JsonElement> AnalyzeWithCliAsync(string dump)
+    private static Task<JsonElement> AnalyzeWithCliAsync(string dump) => RunCliAsync(["analyze", dump, "--json", "--offline"]);
+
+    private static async Task<JsonElement> RunCliAsync(string[] arguments)
     {
         var start = new ProcessStartInfo(HostProcess.Executable) { RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (string argument in (string[])["analyze", dump, "--json", "--offline"])
+        foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
@@ -197,7 +237,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
             JsonElement report = JsonElement.Parse(output);
 
             // 0 for a complete report and 1 for a partial one; 2 and 3 mean the command could not run.
-            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"analyze exited with {process.ExitCode}: {await error}");
+            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"{arguments[0]} exited with {process.ExitCode}: {await error}");
             return report;
         }
         finally

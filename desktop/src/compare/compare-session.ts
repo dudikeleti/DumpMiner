@@ -1,0 +1,200 @@
+import { HostError, type HostClient } from '../host/client';
+import type { DiffReport } from '../host/protocol';
+
+/** Most dumps one comparison takes: as many as the host keeps open by default, the dump of the report included. */
+export const MAX_DUMPS = 8;
+
+/** Most changed types, and as many owners, a comparison lists, as `dumpminer diff` does. */
+export const TOP = 50;
+
+/** One dump in the list to compare. */
+export interface CompareDump {
+    readonly path: string;
+    /** Null while it opens. */
+    readonly handle: string | null;
+    /** The dump of the report, which this view did not open and so never closes. */
+    readonly own: boolean;
+}
+
+export interface CompareFailure {
+    readonly message: string;
+    readonly hint: string | null;
+}
+
+/** `opening`: a dump being added is opening; `comparing`: the host measures each heap. */
+export type ComparePhase = 'idle' | 'opening' | 'comparing';
+
+/** What the compare view shows; a new object on every change. */
+export interface CompareState {
+    readonly phase: ComparePhase;
+    /** Oldest first, as the user ordered them. */
+    readonly dumps: readonly CompareDump[];
+    /** A dump that could not be added, and why. */
+    readonly addError: (CompareFailure & { readonly path: string }) | null;
+    readonly report: DiffReport | null;
+    /** Whether the list changed since the report, so the report no longer compares it. */
+    readonly stale: boolean;
+    /** Whether the last comparison was stopped before it ended. */
+    readonly stopped: boolean;
+    readonly error: CompareFailure | null;
+}
+
+const failure = (error: unknown): CompareFailure =>
+    error instanceof HostError
+        ? { message: error.message, hint: error.detail?.hint ?? null }
+        : { message: error instanceof Error ? error.message : String(error), hint: null };
+
+/**
+ * Compares the dump of a report with other dumps of the same process. The dumps it adds stay open in the host until
+ * they are removed or the view closes; the host measures each heap only when asked to compare.
+ */
+export class CompareSession {
+    readonly #client: HostClient;
+    readonly #listeners = new Set<() => void>();
+    #stop: AbortController | null = null;
+    #closed = false;
+    #state: CompareState;
+
+    constructor(client: HostClient, path: string, handle: string) {
+        this.#client = client;
+        this.#state = {
+            phase: 'idle',
+            dumps: [{ path, handle, own: true }],
+            addError: null,
+            report: null,
+            stale: false,
+            stopped: false,
+            error: null,
+        };
+    }
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.#listeners.add(listener);
+        return () => {
+            this.#listeners.delete(listener);
+        };
+    };
+
+    readonly getSnapshot = (): CompareState => this.#state;
+
+    /** Why a dump cannot be added now; null when it can. */
+    refusal(path: string): string | null {
+        const { phase, dumps } = this.#state;
+        if (phase !== 'idle') {
+            return 'Wait until the dumps are open and compared.';
+        }
+
+        if (dumps.some((dump) => dump.path === path)) {
+            return 'This dump is in the list already.';
+        }
+
+        return dumps.length >= MAX_DUMPS ? `At most ${String(MAX_DUMPS)} dumps can be compared at once.` : null;
+    }
+
+    /** Opens a dump and adds it at the end of the list, as the latest. */
+    async add(path: string): Promise<void> {
+        const refused = this.refusal(path);
+        if (refused !== null) {
+            this.#update({ addError: { path, message: refused, hint: null } });
+            return;
+        }
+
+        this.#update({ phase: 'opening', addError: null, dumps: [...this.#state.dumps, { path, handle: null, own: false }] });
+        try {
+            const { handle } = await this.#client.open(path);
+            if (this.#closed) {
+                await this.#client.close(handle).catch(() => undefined);
+                return;
+            }
+
+            // The same dump by another path: the host gives an open dump's handle again, so it must stay open.
+            if (this.#state.dumps.some((d) => d.handle === handle)) {
+                this.#update({
+                    phase: 'idle',
+                    addError: { path, message: 'This dump is in the list already.', hint: null },
+                    dumps: this.#state.dumps.filter((d) => d.path !== path),
+                });
+                return;
+            }
+
+            this.#update({ phase: 'idle', stale: this.#state.report !== null, dumps: this.#state.dumps.map((d) => (d.path === path ? { ...d, handle } : d)) });
+        } catch (error) {
+            this.#update({ phase: 'idle', addError: { path, ...failure(error) }, dumps: this.#state.dumps.filter((d) => d.path !== path) });
+        }
+    }
+
+    /** Moves a dump one place earlier (-1) or later (1). */
+    move(index: number, by: -1 | 1): void {
+        const dumps = [...this.#state.dumps];
+        const to = index + by;
+        const moved = dumps[index];
+        if (this.#state.phase !== 'idle' || moved === undefined || to < 0 || to >= dumps.length) {
+            return;
+        }
+
+        dumps.splice(index, 1);
+        dumps.splice(to, 0, moved);
+        this.#update({ dumps, stale: this.#state.report !== null });
+    }
+
+    /** Removes a dump this view added, and closes it. */
+    remove(index: number): void {
+        const removed = this.#state.dumps[index];
+        if (this.#state.phase !== 'idle' || removed === undefined || removed.own) {
+            return;
+        }
+
+        this.#update({ dumps: this.#state.dumps.filter((_, i) => i !== index), stale: this.#state.report !== null, addError: null });
+        if (removed.handle !== null) {
+            void this.#client.close(removed.handle).catch(() => undefined);
+        }
+    }
+
+    get canCompare(): boolean {
+        return this.#state.phase === 'idle' && this.#state.dumps.length >= 2;
+    }
+
+    /** Compares the dumps in their order; a stop keeps the last report. */
+    async compare(): Promise<void> {
+        const handles = this.#state.dumps.map((d) => d.handle);
+        if (!this.canCompare || handles.some((h) => h === null)) {
+            return;
+        }
+
+        const stop = new AbortController();
+        this.#stop = stop;
+        this.#update({ phase: 'comparing', error: null, stopped: false });
+        try {
+            const report = await this.#client.diff({ handles: handles as string[], top: TOP }, stop.signal);
+            this.#update(stop.signal.aborted ? { stopped: true } : { report, stale: false });
+        } catch (error) {
+            // A stop cancels the request; that is not a failure to show.
+            this.#update(stop.signal.aborted ? { stopped: true } : { error: failure(error) });
+        } finally {
+            this.#stop = null;
+            this.#update({ phase: 'idle' });
+        }
+    }
+
+    stop(): void {
+        this.#stop?.abort();
+    }
+
+    /** Stops what runs and closes the dumps this view opened. */
+    close(): void {
+        this.#closed = true;
+        this.stop();
+        for (const dump of this.#state.dumps) {
+            if (!dump.own && dump.handle !== null) {
+                void this.#client.close(dump.handle).catch(() => undefined);
+            }
+        }
+    }
+
+    #update(change: Partial<CompareState>): void {
+        this.#state = { ...this.#state, ...change };
+        for (const listener of this.#listeners) {
+            listener();
+        }
+    }
+}
