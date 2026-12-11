@@ -62,6 +62,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_threads", "List threads",
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
+            Define("list_locks", "List the locks threads wait for",
+                "List the locks that threads of an open dump wait for: each lock's object and kind, the thread that holds it, and the threads blocked acquiring it; and the threads blocked on a lock their stack does not identify. Covers monitors (the C# lock statement) and System.Threading.Lock; events, semaphores, tasks and reader-writer locks record no owner and are not listed. A thread's ID here is its managed thread ID, as list_threads gives it. Paged.",
+                McpArgumentsContext.Default.ListLocksArguments, McpSchemas.LockList, openWorld: online, ListLocksAsync),
             Define("list_types", "List types",
                 "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. Unless get_retained, list_objects or diff_dumps already walked the heap, the first call walks it, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
@@ -316,6 +319,38 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 : [],
         };
         return Success(document, McpJsonContext.Default.ThreadList, redactor);
+    }
+
+    private async Task<ToolResult> ListLocksAsync(ListLocksArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_locks\n{arguments.Handle}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        LockReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Locks, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.LockReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        LockEntry[] page = [.. report.Locks.Skip(offset).Take(maxItems)];
+        Page position = Paging.PageOf(report.Locks.Count, offset, page.Length, query);
+        var redactor = Redactor();
+        var document = new LockList
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Waiting = report.Waiting,
+            Page = position,
+            Locks = page,
+            UnknownWaiters = report.UnknownWaiters,
+            Redactions = redactor.Redactions,
+            Next = position.NextCursor is { } cursor
+                ? [Next("list_locks", arguments.Handle, "More locks follow.", ("cursor", cursor), ("maxItems", maxItems))]
+                : page.MaxBy(l => l.Waiters.Count) is { } busiest
+                    ? [Next("get_object", arguments.Handle, "See the object whose lock the most threads on this page wait for.", ("address", busiest.LockObject.Address))]
+                    : [],
+        };
+        return Success(document, McpJsonContext.Default.LockList, redactor);
     }
 
     private async Task<ToolResult> ListTypesAsync(ListTypesArguments arguments, ToolCall call, CancellationToken cancellationToken)

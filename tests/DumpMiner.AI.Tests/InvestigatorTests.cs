@@ -13,13 +13,15 @@ namespace DumpMiner.Tests.AI;
 
 public sealed class InvestigatorTests
 {
+    private static readonly int Opening = IInvestigationTools.OpeningCalls.Count;
+
     private const string Diagnosis = """
         {"conclusion":{"kind":"diagnosed","problem":"deadlock",
           "subjects":{"threads":[4,5],"types":["Shop.Account"]},
           "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
          "alternatives":[{"problem":"blocked-finalizer","status":"ruled-out","text":"The finalizer thread is idle.","citations":["DM9003"]}],
          "statements":[
-           {"kind":"fact","text":"Thread 4 holds the lock at 0x7f1000.","citations":["O6"]},
+           {"kind":"fact","text":"Thread 4 holds the lock at 0x7f1000.","citations":["O7"]},
            {"kind":"fact","text":"Thread 9 waits too.","citations":["O3"]}],
          "nextCapture":[{"id":"thread-time-trace","reason":"To see how long the threads wait."},{"id":"rm -rf /","reason":"Not a recipe."}]}
         """;
@@ -49,7 +51,7 @@ public sealed class InvestigatorTests
         Assert.Empty(client.Requests);
         Assert.Equal(IInvestigationTools.OpeningCalls, tools.Calls.Select(c => c.Tool));
         Assert.All(tools.Calls, c => Assert.Empty(c.Arguments));
-        Assert.Equal(["O1", "O2", "O3", "O4", "O5"], investigation.Steps.Select(s => s.ObservationId));
+        Assert.Equal(["O1", "O2", "O3", "O4", "O5", "O6"], investigation.Steps.Select(s => s.ObservationId));
         Assert.All(investigation.Steps, s => Assert.Equal(StepOrigin.Opening, s.Origin));
         Assert.Equal(VerdictKind.Diagnosed, investigation.RulesVerdict?.Kind);
         Assert.Equal([TranscriptRole.System, TranscriptRole.User], investigation.Sent.Messages.Select(m => m.Role));
@@ -64,7 +66,8 @@ public sealed class InvestigatorTests
 
         string opening = investigation.Sent.Messages[1].Text;
         Assert.Contains("O1 = analyze_dump {}", opening, StringComparison.Ordinal);
-        Assert.Contains("O5 = list_types {}", opening, StringComparison.Ordinal);
+        Assert.Contains("O4 = list_locks {}", opening, StringComparison.Ordinal);
+        Assert.Contains("O6 = list_types {}", opening, StringComparison.Ordinal);
         Assert.Contains("\"System.Threading.Monitor.Enter\"", opening, StringComparison.Ordinal);
         Assert.Contains("\"[runtime] HelperMethodFrame\"", opening, StringComparison.Ordinal);
         foreach (string dropped in (string[])["\"handle\"", "\"schemaVersion\"", "\"instructionPointer\"", "\"osThreadId\"", "\"helpUri\"", "\"template\"", "abcd-1"])
@@ -95,7 +98,7 @@ public sealed class InvestigatorTests
         Assert.Equal(AlternativeStatus.RuledOut, Assert.Single(investigation.Alternatives).Status);
         Assert.Equal(StatementStatus.Accepted, investigation.Alternatives[0].Reason.Status);
 
-        // O6 was never made, and thread 9 is in no result.
+        // O7 was never made, and thread 9 is in no result.
         Assert.Equal([RejectionCode.UnknownCitation, RejectionCode.UngroundedThread], investigation.Statements.Select(s => s.Rejection?.Code));
 
         WriteSample(investigation, "opening-only.json");
@@ -116,14 +119,14 @@ public sealed class InvestigatorTests
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
         Assert.Equal(3, client.Requests.Count);
         InvestigationStep step = investigation.Steps[^1];
-        Assert.Equal(("O6", StepOrigin.Model, "get_finding", "Read the locks behind F1."), (step.ObservationId, step.Origin, step.Tool, step.Reason));
+        Assert.Equal(("O7", StepOrigin.Model, "get_finding", "Read the locks behind F1."), (step.ObservationId, step.Origin, step.Tool, step.Reason));
         Assert.Equal("""{"findingId":"F1"}""", step.Arguments.GetRawText());
         Assert.Equal(("get_finding", """{"findingId":"F1"}"""), (tools.Calls[^1].Tool, tools.Calls[^1].Arguments.ToJsonString()));
         Assert.Equal(HypothesisStatus.Supported, Assert.Single(investigation.Hypotheses).Status);
 
-        // The statement citing O6 now holds: the finding's evidence shows thread 4 owning the lock at 0x7f1000.
+        // The statement citing O7 now holds: the finding's evidence shows thread 4 owning the lock at 0x7f1000.
         Assert.Equal(StatementStatus.Accepted, investigation.Statements[0].Status);
-        Assert.Contains("O6 = get_finding {\"findingId\":\"F1\"}", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("O7 = get_finding {\"findingId\":\"F1\"}", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
         WriteSample(investigation, "sample.json");
     }
 
@@ -159,8 +162,8 @@ public sealed class InvestigatorTests
         Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
 
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
-        Assert.Equal(5, tools.Calls.Count);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, tools.Calls.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
         Assert.StartsWith("That call was already made: its result is O3. You may ask for 1 more tool call.", client.Requests[1].Messages[^1].Text, StringComparison.Ordinal);
         Assert.Contains("You have used all your tool calls.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
     }
@@ -175,7 +178,7 @@ public sealed class InvestigatorTests
         Investigation investigation = await Investigate(client, tools, Request with { MaxToolCalls = 2 });
 
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
-        Assert.Equal(7, investigation.Steps.Count);
+        Assert.Equal(Opening + 2, investigation.Steps.Count);
         Assert.Equal(3, client.Requests.Count);
         Assert.Contains("You have used all your tool calls. Write your conclusion as JSON.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
     }
@@ -194,7 +197,7 @@ public sealed class InvestigatorTests
         Assert.Equal(InvestigationStatus.Complete, investigation.Status);
         Assert.Equal($"Your answer could not be used: {problem}. Answer again, with JSON only, in the format asked for.", client.Requests[1].Messages[^1].Text);
         Assert.StartsWith("Your last answers could not be used, so no more calls are made.", client.Requests[2].Messages[^1].Text, StringComparison.Ordinal);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
     }
 
     [Fact]
@@ -209,7 +212,7 @@ public sealed class InvestigatorTests
         Assert.Equal(ErrorCode.AIAnswerUnusable, investigation.Error?.Code);
         Assert.Equal("The model's conclusion could not be used: cosmic-rays is not one of the problems you can name.", investigation.Error?.Message);
         Assert.Null(investigation.Conclusion);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
     }
 
     [Fact]
@@ -278,7 +281,7 @@ public sealed class InvestigatorTests
 
         Assert.Equal(InvestigationStatus.Failed, investigation.Status);
         Assert.Equal(ErrorCode.AIUnavailable, investigation.Error?.Code);
-        Assert.Equal(5, investigation.Steps.Count);
+        Assert.Equal(Opening, investigation.Steps.Count);
         Assert.Equal(1, investigation.Sent.Requests);
         WriteSample(investigation, "failed.json");
     }
@@ -461,6 +464,7 @@ public sealed class InvestigatorTests
             ["analyze_dump"] = "mcp-analysis-overview",
             ["get_memory"] = "mcp-memory-view",
             ["list_threads"] = "mcp-thread-list",
+            ["list_locks"] = "mcp-lock-list",
             ["get_retained"] = "mcp-retained-view",
             ["list_types"] = "mcp-type-list",
             ["get_finding"] = "mcp-finding-detail",

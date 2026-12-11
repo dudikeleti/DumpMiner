@@ -41,7 +41,7 @@ whose `protocolVersion` is not the one the page was built for.
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
 | `close` | `handle` | `{}`. Ends the dump's engine. |
-| `modules`, `threads`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
+| `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
 
 While `analyze` runs, the host sends `analyze/progress` notifications with the
 request's `requestId` and the dump's `handle`, and either a rule that completed,
@@ -133,7 +133,7 @@ system's web view.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"1","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","close","modules","threads","types","objects","object","roots","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"1","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","close","modules","threads","locks","types","objects","object","roots","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```
