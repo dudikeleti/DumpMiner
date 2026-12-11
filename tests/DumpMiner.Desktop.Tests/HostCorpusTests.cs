@@ -198,7 +198,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
             ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
             : [];
 
-    private static string Dump(string id, string file = "dump.dmp") =>
+    internal static string Dump(string id, string file = "dump.dmp") =>
         CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) is { } dump
             ? Path.Combine(Path.GetDirectoryName(dump)!, file)
             : throw SkipNoCorpus();

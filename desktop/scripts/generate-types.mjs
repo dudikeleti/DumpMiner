@@ -19,6 +19,7 @@ const documents = {
     'memory-report': 'MemoryReport',
     'diff-report': 'DiffReport',
     'retained-report': 'RetainedReport',
+    explanation: 'Explanation',
 };
 
 await mkdir(output, { recursive: true });

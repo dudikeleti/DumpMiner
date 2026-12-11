@@ -69,7 +69,8 @@ h1:focus {
 
 .bar {
     display: flex;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.75rem;
     align-items: baseline;
     padding: 0.6rem 1.5rem;
     border-bottom: 1px solid var(--line);
@@ -77,6 +78,16 @@ h1:focus {
 
 .brand {
     font-weight: 600;
+}
+
+.bar > * {
+    white-space: nowrap;
+}
+
+.bar-actions {
+    display: flex;
+    gap: 0.75rem;
+    margin-inline-start: auto;
 }
 
 .screen {
@@ -698,7 +709,6 @@ table.changes tr.growing > th {
 
 /* The expert view: the switch in the header, and what only it shows. */
 .expert-toggle {
-    margin-inline-start: auto;
     font: inherit;
     font-size: 0.87rem;
     color: var(--claim);
@@ -791,6 +801,284 @@ kbd {
 
 .palette-items .react-aria-MenuItem[data-focused] {
     background: var(--panel2);
+}
+
+/* AI notes: off until turned on. A note sits in the margin of what it explains; its citations are marker yellow. */
+:root {
+    --mark: light-dark(#fff0a0, #4d4100);
+}
+
+.header-button {
+    font-size: 0.87rem;
+    padding: 0.15rem 0.7rem;
+}
+
+.react-aria-Button.header-button {
+    color: var(--claim);
+    background: transparent;
+}
+
+.verdict > .react-aria-Button.ask {
+    margin-top: 0.5rem;
+}
+
+.note {
+    border-left: 3px solid var(--claim);
+    background: var(--panel);
+    margin: 0.75rem 0;
+    padding: 0.5rem 1rem 0.75rem;
+    border-radius: 0 6px 6px 0;
+    max-width: 72ch;
+    font-size: 0.95rem;
+}
+
+.note .meta {
+    margin: 0 0 0.25rem;
+    color: var(--mute);
+}
+
+.note .meta b {
+    color: var(--ink);
+}
+
+.note h3 {
+    margin: 0.75rem 0 0.25rem;
+}
+
+.note p {
+    margin: 0.25rem 0;
+}
+
+.note-wait,
+.note-actions,
+.preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    margin: 0.5rem 0;
+}
+
+.note .struck {
+    text-decoration: line-through;
+}
+
+.cite {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--ink);
+    background: var(--mark);
+    border: 0;
+    border-radius: 3px;
+    padding: 0 0.3rem;
+    margin: 0 0.15rem;
+    cursor: pointer;
+}
+
+span.cite {
+    cursor: default;
+}
+
+.cite[data-hovered] {
+    text-decoration: underline;
+}
+
+.cite[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.claim.cited {
+    color: var(--ink);
+    background: var(--mark);
+}
+
+.station.cited {
+    outline: 3px solid var(--mark);
+    outline-offset: 2px;
+}
+
+pre.sent {
+    max-height: 16rem;
+    overflow: auto;
+    margin: 0.25rem 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel2);
+    border-radius: 4px;
+    white-space: pre-wrap;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.8rem;
+}
+
+pre.sent:focus-visible {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.stale {
+    opacity: 0.6;
+}
+
+.field {
+    display: block;
+    margin: 0.75rem 0;
+}
+
+.field .react-aria-Label,
+.places > .react-aria-Label {
+    display: block;
+    font-size: 0.87rem;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.field .react-aria-Input,
+.field .react-aria-TextArea {
+    inline-size: 100%;
+}
+
+.react-aria-TextArea {
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--idle);
+    border-radius: 4px;
+    padding: 0.35rem 0.5rem;
+    resize: vertical;
+}
+
+.react-aria-TextArea[data-focused] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.field [slot='description'],
+.check [slot='description'],
+.place [slot='description'] {
+    display: block;
+}
+
+.check [slot='description'],
+.place [slot='description'] {
+    margin-inline-start: 1.6rem;
+}
+
+.field-error {
+    color: var(--cause);
+}
+
+.choices,
+.places {
+    margin: 0.75rem 0;
+}
+
+.check,
+.place {
+    margin: 0.5rem 0;
+}
+
+.react-aria-CheckboxButton,
+.react-aria-RadioButton,
+.react-aria-SwitchButton {
+    display: inline-flex;
+    gap: 0.6rem;
+    align-items: center;
+    cursor: pointer;
+}
+
+.react-aria-CheckboxButton[data-disabled],
+.react-aria-RadioButton[data-disabled],
+.react-aria-SwitchButton[data-disabled] {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.check .mark,
+.place .mark {
+    inline-size: 1rem;
+    block-size: 1rem;
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    border: 1.5px solid var(--mute);
+    border-radius: 3px;
+    background: var(--bg);
+}
+
+.place .mark {
+    border-radius: 50%;
+}
+
+.react-aria-CheckboxButton[data-selected] .mark {
+    background: var(--claim);
+    border-color: var(--claim);
+}
+
+.react-aria-CheckboxButton[data-selected] .mark::after {
+    content: '';
+    inline-size: 0.3rem;
+    block-size: 0.55rem;
+    border: solid var(--bg);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+}
+
+.react-aria-RadioButton[data-selected] .mark {
+    border-color: var(--claim);
+}
+
+.react-aria-RadioButton[data-selected] .mark::after {
+    content: '';
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: var(--claim);
+}
+
+.react-aria-CheckboxButton[data-focus-visible] .mark,
+.react-aria-RadioButton[data-focus-visible] .mark,
+.react-aria-SwitchButton[data-focus-visible] .track {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.switch {
+    margin: 1rem 0;
+}
+
+.switch .track {
+    position: relative;
+    inline-size: 2.1rem;
+    block-size: 1.2rem;
+    flex: none;
+    border-radius: 1rem;
+    background: var(--idle);
+}
+
+.switch .track::after {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.15rem;
+    inset-inline-start: 0.15rem;
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+    border-radius: 50%;
+    background: var(--bg);
+    transition: transform 0.15s;
+}
+
+.react-aria-SwitchButton[data-selected] .track {
+    background: var(--claim);
+}
+
+.react-aria-SwitchButton[data-selected] .track::after {
+    transform: translateX(0.9rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .switch .track::after {
+        transition: none;
+    }
 }
 
 /* A rule's advice and its limits, from its documentation page. */
