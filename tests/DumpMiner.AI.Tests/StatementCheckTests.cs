@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Nodes;
 using DumpMiner.AI;
 using DumpMiner.Analysis;
 using DumpMiner.Tests.Analysis;
@@ -76,6 +77,20 @@ public sealed class StatementCheckTests
     [InlineData("Thread 99999999999999999999 waits.")]
     public void Unusual_numbers_do_not_break_the_check(string text) =>
         Assert.Equal(StatementStatus.Accepted, StatementCheck.Check(StatementKind.Fact, text, ["E1"], Context).Status);
+
+    [Theory]
+    [InlineData("Shop.Fulfillment.LabelPrinter.PrintAsync", true)]
+    [InlineData("LabelPrinter.PrintAsync", true)]
+    [InlineData("LabelPrinter.Print", false)]
+    [InlineData("LabelPrinter.Close", false)]
+    [InlineData("Printer.PrintAsync", false)]
+    public void A_method_matches_the_state_machine_the_compiler_made_for_it(string name, bool found)
+    {
+        var facts = new GroundingFacts();
+        facts.Collect(JsonNode.Parse("""{"types":[{"name":"Shop.Fulfillment.LabelPrinter+<PrintAsync>d__0","count":3}]}"""));
+
+        Assert.Equal(found, facts.HasName(name));
+    }
 
     [Fact]
     public void Inference_is_checked_like_a_fact()

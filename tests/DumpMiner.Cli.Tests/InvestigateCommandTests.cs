@@ -12,7 +12,7 @@ namespace DumpMiner.Tests.Cli;
 public sealed class InvestigateCommandTests : IDisposable
 {
     private const string Conclusion = """
-        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"DumpMiner.Corpus.Scenarios.Banking.Account"}],
+        {"conclusion":{"kind":"diagnosed","problem":"deadlock","subjects":{"types":["DumpMiner.Corpus.Scenarios.Banking.Account"]},
           "text":"Threads 4 and 5 are deadlocked on DumpMiner.Corpus.Scenarios.Banking.Account locks.","citations":["F1"]},
          "alternatives":[],"statements":[],"nextCapture":[]}
         """;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -36,9 +37,22 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["list_modules"] = [("maxItems", 10)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    // The most each limit takes. A model that wants everything asks for numbers such as 1000000000000000, which the
+    // tools refuse; the most they give is what it asked for.
+    private static readonly FrozenDictionary<string, int> MostOf = new Dictionary<string, int>
+    {
+        ["maxItems"] = Limits.MaxItems,
+        ["maxFrames"] = Limits.MaxFrames,
+        ["maxSteps"] = Limits.MaxSteps,
+        ["maxTextLength"] = Limits.MaxTextLength,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
     private readonly DumpMinerTools _tools;
     private readonly string _handle;
     private readonly string[]? _rules;
+    private readonly IReadOnlyList<InvestigationTool> _offered;
+    private bool _noFindings;
+    private bool _noEvidence;
 
     private InvestigationToolHost(DumpMinerTools tools, string handle, string dumpName, string[]? rules)
     {
@@ -46,14 +60,19 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         _handle = handle;
         _rules = rules;
         DumpName = dumpName;
-        Tools = [.. ModelTools.Select(name => tools.Definitions.Single(d => d.Name == name)).Select(d => new InvestigationTool(d.Name, d.Description, WithoutHandle(d.InputSchema)))];
+        _offered = [.. ModelTools.Select(name => tools.Definitions.Single(d => d.Name == name)).Select(d => new InvestigationTool(d.Name, d.Description, WithoutHandle(d.InputSchema)))];
     }
 
     /// <inheritdoc/>
     public string DumpName { get; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<InvestigationTool> Tools { get; }
+    /// <remarks>
+    /// Once <c>analyze_dump</c> has shown no findings, or no evidence, <c>get_finding</c> or <c>get_evidence</c> is
+    /// not offered: there is no ID it could be given, and a model asked to choose a call invents one.
+    /// </remarks>
+    public IReadOnlyList<InvestigationTool> Tools =>
+        [.. _offered.Where(t => !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> in an engine process.</summary>
     /// <param name="dumpPath">The dump's full path.</param>
@@ -115,7 +134,10 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         {
             if (value is not null && name != "handle")
             {
-                call[name] = value.DeepClone();
+                call[name] = MostOf.TryGetValue(name, out int most) && value.GetValueKind() == JsonValueKind.Number
+                    && double.TryParse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+                    ? (int)Math.Clamp(Math.Floor(number), 1, most)
+                    : value.DeepClone();
             }
         }
 
@@ -137,6 +159,12 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         }
 
         JsonNode document = result.Document;
+        if (tool == "analyze_dump")
+        {
+            _noFindings = document["findings"] is not JsonArray { Count: > 0 };
+            _noEvidence = document["evidence"] is not JsonObject { Count: > 0 };
+        }
+
         if (tool == "analyze_dump" && _rules is not null && document is JsonObject analysis)
         {
             analysis.Remove("rules");
