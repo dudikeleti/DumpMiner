@@ -34,8 +34,11 @@ a few billion parameters on a CPU takes minutes for each answer.
    `get_evidence`, `list_threads`, `list_locks`, `list_types`, `list_objects`, `get_object`,
    `find_roots`, `get_retained`, `what_if` and `list_modules`, with smaller pages
    than an MCP client gets by default; `get_finding` and `get_evidence` are not
-   offered when the analysis has no findings or no evidence, and a page size or
-   frame count past a tool's range is taken as the range's end. Each result is
+   offered when the analysis has no findings or no evidence, a page size or
+   frame count past a tool's range is taken as the range's end, and `get_object`
+   and `find_roots` take only an address that an earlier result showed: another,
+   such as `0x...` or a module's base, is refused with where addresses come from.
+   Each result is
    the next `O` number. A
    call the model already made is not made again, and still counts against
    `--max-tool-calls` (default 8, at most 24). A result longer than 12,000
