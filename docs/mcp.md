@@ -190,7 +190,7 @@ other calls return `engine-crashed`, or `time-limit` for a loop, and the server
 keeps serving the other dumps. When ClrMD fails on a damaged part of the dump
 instead, the call returns `dump-unreadable`, and other calls may still work.
 `close_dump` ends a dump's engine without waiting for the request it serves,
-which then fails with `unknown-handle`. CI calls the tools on 50 truncated and
+which then fails with `unknown-handle`. CI calls the tools on 53 truncated and
 corrupted copies of corpus dumps through one server (`get_object` and
 `find_roots` on the first object of a cited path, `list_objects` of the largest
 type, `what_if` on the largest owner,
