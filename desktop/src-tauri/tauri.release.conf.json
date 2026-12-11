@@ -34,7 +34,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZCMjc2NjU4MDNGQkE3NUUKUldSZXAvc0RXR1luK3orYTIzNVFrMTNpREI1ektMVTU5U0xQYnBJK0tQbEhacmtNYzgvcDQ3MnYK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2QjhCOTREMTEwODg2MUUKUldRZWhnZ1JUYm00aHRJYTV6S0paTU50YVFjWDNBZUdVWVlJN00wMzEzZTFFdHpvOE5jODU3Y3IK",
       "endpoints": ["https://github.com/dudikeleti/DumpMiner/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
