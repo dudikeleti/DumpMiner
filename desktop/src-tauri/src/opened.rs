@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn the_program_and_options_are_not_paths() {
         let opened = Opened::from_args(args(&["dumpminer-desktop", "--some-flag", "-psn_0_1"]));
-        assert!(opened.take().is_empty());
+        assert_eq!(opened.take(), Vec::<String>::new());
     }
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
                 current.join("b.dmp").to_str().unwrap().to_owned()
             ]
         );
-        assert!(opened.take().is_empty(), "taking the paths forgets them");
+        assert_eq!(opened.take(), Vec::<String>::new(), "taking the paths forgets them");
     }
 
     #[test]
@@ -105,6 +105,6 @@ mod tests {
             OsString::from("dumpminer-desktop"),
             OsString::from_vec(vec![b'/', 0xff, b'x']),
         ]);
-        assert!(opened.take().is_empty());
+        assert_eq!(opened.take(), Vec::<String>::new());
     }
 }
