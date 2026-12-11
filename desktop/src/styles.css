@@ -695,3 +695,37 @@ table.changes tr.growing > th {
     color: var(--cause);
     background: var(--causebg);
 }
+
+/* The expert view: the switch in the header, and what only it shows. */
+.expert-toggle {
+    margin-inline-start: auto;
+    font: inherit;
+    font-size: 0.87rem;
+    color: var(--claim);
+    background: transparent;
+    border: 1px solid var(--claim);
+    border-radius: 4px;
+    padding: 0.15rem 0.7rem;
+    cursor: pointer;
+}
+
+.expert-toggle[data-selected] {
+    color: var(--bg);
+    background: var(--claim);
+}
+
+.expert-toggle[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.sos {
+    margin: 0.75rem 0;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel);
+    border-radius: 4px;
+}
+
+.sos code {
+    display: block;
+}

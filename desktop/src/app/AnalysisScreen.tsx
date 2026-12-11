@@ -8,6 +8,7 @@ import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
 import { reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
+import { useExpert } from './expert';
 import { fileName, kindLabel, outcomeLabel } from './labels';
 
 export function AnalysisScreen({ session, catalog, onDone }: { session: AnalysisSession; catalog: RuleCatalog; onDone: () => void }) {
@@ -141,6 +142,7 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
 }
 
 function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+    const expert = useExpert();
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
@@ -160,12 +162,13 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                 const run = state.report?.rules.find((r) => r.ruleId === rule.id) ?? state.runs.get(rule.id);
                                 const findings = (state.report?.findings ?? state.findings).filter((f) => run?.findingIds.includes(f.id) === true);
                                 return (
-                                    <li key={rule.id} className={run === undefined ? 'pending' : run.outcome}>
+                                    <li key={rule.id} className={run === undefined ? 'pending' : run.outcome} data-rule={rule.id}>
                                         <span className="out">
                                             {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : outcomeLabel(run.outcome)}
                                         </span>
                                         <span>
-                                            {rule.title} <span className="mute small mono">{rule.id}</span>
+                                            {rule.title}
+                                            {expert && <span className="mute small mono"> {rule.id}</span>}
                                             {findings.map((finding) => (
                                                 <span key={finding.id} className="small mute found-text">
                                                     {finding.message.text}

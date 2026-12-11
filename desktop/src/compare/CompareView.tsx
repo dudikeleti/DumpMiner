@@ -1,5 +1,6 @@
 import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { inTauri } from '../host/tauri-transport';
@@ -261,6 +262,7 @@ function TypeName({ row }: { row: Change }) {
 }
 
 function OwnerName({ row }: { row: Change }) {
+    const expert = useExpert();
     const owner = row as OwnerChange & { depth: number };
     const last = owner.steps.at(-1);
     return (
@@ -282,6 +284,7 @@ function OwnerName({ row }: { row: Change }) {
                     {shortName(last.type)}
                 </span>
             )}
+            {expert && <span className="small mute mono"> {owner.signature}</span>}
         </span>
     );
 }

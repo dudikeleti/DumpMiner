@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import { Button } from 'react-aria-components';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
+import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
@@ -193,6 +194,7 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
 
 /** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
+    const expert = useExpert();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
     const gloss = (finding: Finding) => {
@@ -216,7 +218,13 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             {gloss(finding) !== null && <p className="small mute">{gloss(finding)}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
                             <p className="small mute">
-                                {finding.confidence} confidence · <span className="mono">{finding.ruleId}</span>
+                                {finding.confidence} confidence
+                                {expert && (
+                                    <>
+                                        {' · '}
+                                        <span className="mono">{finding.ruleId}</span>
+                                    </>
+                                )}
                             </p>
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
@@ -233,6 +241,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
 
 /** Checks that could not decide, by reason, and problems a finding did not check: none of these is ruled out. */
 function Undecided({ report }: { report: AnalysisReport }) {
+    const expert = useExpert();
     const open = report.rules.filter((r) => UNDECIDED.includes(r.outcome));
     const notChecked = report.findings.flatMap((finding) => finding.notChecked.map((n) => ({ finding, n })));
     if (open.length === 0 && notChecked.length === 0) {
@@ -258,7 +267,8 @@ function Undecided({ report }: { report: AnalysisReport }) {
                     <ul className="small">
                         {runs.map((run) => (
                             <li key={run.ruleId}>
-                                {run.title} <span className="mute mono">{run.ruleId}</span>
+                                {run.title}
+                                {expert && <span className="mute mono"> {run.ruleId}</span>}
                             </li>
                         ))}
                     </ul>
@@ -274,6 +284,7 @@ function Undecided({ report }: { report: AnalysisReport }) {
 }
 
 function RuledOut({ report }: { report: AnalysisReport }) {
+    const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
     if (out.length === 0) {
@@ -289,7 +300,8 @@ function RuledOut({ report }: { report: AnalysisReport }) {
             <ul className="plain">
                 {shown.map((run) => (
                     <li key={run.ruleId}>
-                        <b>{run.title}</b> <span className="small mute mono">{run.ruleId}</span>
+                        <b>{run.title}</b>
+                        {expert && <span className="small mute mono"> {run.ruleId}</span>}
                         {run.message !== null && <p className="small mute">{run.message}</p>}
                     </li>
                 ))}

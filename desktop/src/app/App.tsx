@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from 'react-aria-components';
+import { Button, ToggleButton } from 'react-aria-components';
+import { setExpert, useExpert } from './expert';
 import { HostClient } from '../host/client';
 import type { RuleCatalog } from '../host/protocol';
 import { relayTransport } from '../host/relay-transport';
@@ -17,6 +18,7 @@ const connect = () =>
 
 export function App() {
     const [host, setHost] = useState<Host>({ kind: 'connecting' });
+    const expert = useExpert();
     const [session, setSession] = useState<AnalysisSession | null>(null);
     const [attempt, setAttempt] = useState(0);
 
@@ -69,6 +71,9 @@ export function App() {
             <header className="bar">
                 <span className="brand">DumpMiner</span>
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
+                <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
+                    Expert view
+                </ToggleButton>
             </header>
             {host.kind === 'connecting' && (
                 <main className="screen">

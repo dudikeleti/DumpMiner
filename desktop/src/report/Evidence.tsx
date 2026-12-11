@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
+import { useExpert } from '../app/expert';
 import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -117,9 +118,24 @@ function MoreEvidence({
     );
 }
 
-const thread = (t: ThreadRef): string => `${String(t.managedThreadId)} (OS 0x${t.osThreadId.toString(16)})`;
+// The OS thread ID is what a debugger names a thread by; the managed ID is what the program's logs do.
+const thread = (t: ThreadRef, expert: boolean): string =>
+    expert ? `${String(t.managedThreadId)} (OS 0x${t.osThreadId.toString(16)})` : String(t.managedThreadId);
+
+/** The same view in SOS, for those who know dotnet-dump or WinDbg. */
+function Sos({ commands }: { commands: readonly string[] }) {
+    return (
+        <div className="sos small">
+            <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !):</p>
+            {commands.map((command) => (
+                <code key={command}>{command}</code>
+            ))}
+        </div>
+    );
+}
 
 export function EvidenceBody({ evidence }: { evidence: Evidence }) {
+    const expert = useExpert();
     switch (evidence.kind) {
         case 'thread-group':
             return (
@@ -133,18 +149,44 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
                     <p className="small mute">The top of the stack: {evidence.title.replace(/^\d+ threads? in /, '')}.</p>
+                    {expert && (
+                        <p className="small mute">
+                            OS thread IDs:{' '}
+                            {evidence.threads
+                                .slice(0, 40)
+                                .map((t) => `0x${t.osThreadId.toString(16)}`)
+                                .join(', ')}
+                            {evidence.threads.length > 40 && ', …'}. Stack signature <code>{evidence.stackSignature}</code>, the same for this stack in another
+                            dump of the same code.
+                        </p>
+                    )}
                     <Frames frames={evidence.frames} total={evidence.frameCount} lowerBound={evidence.frameCountIsLowerBound} />
+                    {expert && <Sos commands={['clrstack -all']} />}
                 </>
             );
         case 'exception':
             return (
                 <>
-                    {evidence.thread !== null && <p>Thrown on thread {thread(evidence.thread)}.</p>}
+                    {evidence.thread !== null && <p>Thrown on thread {thread(evidence.thread, expert)}.</p>}
                     <ExceptionChain exception={evidence.exception} />
+                    {expert && <Sos commands={[`pe ${evidence.exception.address}`]} />}
                 </>
             );
         case 'lock-table':
-            return <Locks evidence={evidence} />;
+            return (
+                <>
+                    <Locks evidence={evidence} />
+                    {expert && (
+                        <Sos
+                            commands={
+                                evidence.locks.some((lock) => lock.kind === 'sync-block')
+                                    ? ['syncblk']
+                                    : evidence.locks.map((lock) => `dumpobj ${lock.lockObject.address}`)
+                            }
+                        />
+                    )}
+                </>
+            );
         case 'object-path':
             return (
                 <>
@@ -158,11 +200,19 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                                 {step.field !== null && <span className="mute">.{step.field} → </span>}
                                 <span className="mono" title={step.type}>
                                     {shortName(step.type)}
-                                </span>{' '}
-                                <span className="small mute mono">{step.address}</span>
+                                </span>
+                                {expert && <span className="small mute mono"> {step.address}</span>}
                             </li>
                         ))}
                     </ol>
+                    {expert && (
+                        <>
+                            <p className="small mute">
+                                Path signature <code>{evidence.signature}</code>, the same for this path in another dump of the same code.
+                            </p>
+                            {evidence.steps.at(-1) !== undefined && <Sos commands={[`gcroot ${evidence.steps.at(-1)?.address ?? ''}`]} />}
+                        </>
+                    )}
                 </>
             );
         case 'counter':
@@ -187,6 +237,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                             ))}
                         </tbody>
                     </table>
+                    {expert && <Sos commands={['eeheap -gc']} />}
                 </>
             );
         case 'crash':
@@ -225,7 +276,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </>
                     )}
                     <dt>Thread</dt>
-                    <dd>{thread(evidence.thread)}</dd>
+                    <dd>{thread(evidence.thread, true)}</dd>
                 </dl>
             );
         default:
@@ -247,6 +298,7 @@ function counterValue(evidence: Of<'counter'>): string {
 }
 
 function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
+    const expert = useExpert();
     const owners = new Set(evidence.locks.map((lock) => lock.owner?.managedThreadId));
     const cycle = evidence.locks.length > 1 && evidence.locks.every((lock) => lock.waiters.some((w) => owners.has(w.managedThreadId)));
     return (
@@ -259,12 +311,12 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
                             Lock on{' '}
                             <span className="mono" title={lock.lockObject.type}>
                                 {shortName(lock.lockObject.type)}
-                            </span>{' '}
-                            <span className="small mute mono">{lock.lockObject.address}</span>
+                            </span>
+                            {expert && <span className="small mute mono"> {lock.lockObject.address}</span>}
                         </p>
                         <p className="small">
-                            Held by {lock.owner === null ? 'no live thread' : `thread ${thread(lock.owner)}`}; wanted by{' '}
-                            {lock.waiters.length === 0 ? 'no thread' : lock.waiters.map((w) => `thread ${thread(w)}`).join(', ')}.
+                            Held by {lock.owner === null ? 'no live thread' : `thread ${thread(lock.owner, expert)}`}; wanted by{' '}
+                            {lock.waiters.length === 0 ? 'no thread' : lock.waiters.map((w) => `thread ${thread(w, expert)}`).join(', ')}.
                         </p>
                     </li>
                 ))}
@@ -276,6 +328,7 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
 type ExceptionInfo = Of<'exception'>['exception'];
 
 function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
+    const expert = useExpert();
     const chain: Omit<ExceptionInfo, 'innerException'>[] = [];
     let current: ExceptionInfo['innerException'] | ExceptionInfo = exception;
     while (current !== null && chain.length < 8) {
@@ -293,7 +346,12 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
             <p className="small mute">
-                HRESULT 0x{(ex.hResult >>> 0).toString(16)}, object <span className="mono">{ex.address}</span>
+                HRESULT 0x{(ex.hResult >>> 0).toString(16)}
+                {expert && (
+                    <>
+                        , object <span className="mono">{ex.address}</span>
+                    </>
+                )}
             </p>
             <Frames frames={ex.frames} total={ex.frameCount} lowerBound={ex.frameCountIsLowerBound} />
         </div>
@@ -302,7 +360,8 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
 
 /** A stack, top first, with the program's own frames marked and the runs of other frames, .NET's or native, folded. */
 function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total: number; lowerBound: boolean }) {
-    const [expanded, setExpanded] = useState(false);
+    const expert = useExpert();
+    const [expanded, setExpanded] = useState(expert);
     if (frames.length === 0) {
         return <p className="small mute">The stack has no frames.</p>;
     }

@@ -124,9 +124,7 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
-    const shown = await Promise.all(
-        items.map(async (item) => `${(await item.locator('.mono').textContent()) ?? ''} ${(await item.getAttribute('class')) ?? ''}`),
-    );
+    const shown = await Promise.all(items.map(async (item) => `${(await item.getAttribute('data-rule')) ?? ''} ${(await item.getAttribute('class')) ?? ''}`));
     expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
 }
 
@@ -320,6 +318,34 @@ test.describe('on the corpus', () => {
         await drawer.getByRole('button', { name: 'Close' }).click();
         await expect(drawer).toBeHidden();
         await expect(show).toBeFocused();
+    });
+
+    test('deadlock.net11.0: the expert view adds rule IDs, addresses and SOS, and stays on after a restart', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        const toggle = page.getByRole('button', { name: 'Expert view' });
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.locator('.checks li .mono')).toHaveCount(0);
+
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('.checks li .mono')).toHaveCount(expected.rules.length);
+        const ids = (await page.locator('.checks li .mono').allTextContents()).map((id) => id.trim());
+        expect(ids.sort()).toEqual(expected.rules.map((rule) => rule.ruleId).sort());
+        await page
+            .getByRole('button', { name: /^Show the evidence/ })
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer).toContainText('The same in SOS');
+        await expectAccessible(page);
+        await page.keyboard.press('Escape');
+        await expectKeyboardReachesEverything(page);
+
+        await page.reload();
+        await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
     });
 
     test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {

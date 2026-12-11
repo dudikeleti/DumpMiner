@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
 import { bytes, count, plural, rootKind, shortName } from '../report/format';
@@ -232,11 +233,13 @@ export function Owners({ report }: { report: RetainedReport }) {
 }
 
 function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
+    const expert = useExpert();
     const bySignature = new Map(items.map((owner) => [owner.signature, owner]));
+    // Only owners in the list count: one whose holder was left out starts again from its root.
     const depth = (owner: Owner): number => {
         let level = 0;
-        for (let parent = owner.parent; parent !== null && level < items.length; level++) {
-            parent = bySignature.get(parent)?.parent ?? null;
+        for (let parent = bySignature.get(owner.parent ?? ''); parent !== undefined && level < items.length; level++) {
+            parent = bySignature.get(parent.parent ?? '');
         }
 
         return level;
@@ -265,6 +268,7 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                             <span className="mono" title={last?.type}>
                                 {last === undefined ? '' : shortName(last.type)}
                             </span>
+                            {expert && <span className="small mute mono"> {owner.signature}</span>}
                         </span>
                         <span className="part-size">
                             {bytes(owner.retainedBytes)} <span className="small mute">{plural(owner.objectCount, 'object')}</span>
