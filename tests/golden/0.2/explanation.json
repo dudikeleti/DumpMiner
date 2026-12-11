@@ -113,7 +113,9 @@
           "errorCode": null
         }
       ],
-      "symbolNotes": []
+      "symbolNotes": [],
+      "capturedAt": null,
+      "entryAssembly": null
     },
     "status": "partial",
     "verdict": {

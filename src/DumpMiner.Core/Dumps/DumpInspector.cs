@@ -40,6 +40,20 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
     /// cache and on symbol servers while the dump is opened.
     /// </summary>
     public IReadOnlyList<string> SymbolNotes { get; init; } = [];
+
+    /// <summary>
+    /// When the dump was written, in UTC, as a Windows minidump's header records it; null for Linux and macOS dumps,
+    /// whose formats record no time. The dump file's modified time is not used, because a copied dump has the copy's.
+    /// </summary>
+    public DateTimeOffset? CapturedAt { get; init; }
+
+    /// <summary>
+    /// The app the process runs: the file name, without .dll or .exe, of the one .NET assembly in it with a managed
+    /// entry point, such as Shop.Api, also when the process is a host such as dotnet or w3wp. Null when no assembly has
+    /// one (a native program that hosts .NET), when assemblies of different names do (such as a test host running an
+    /// app), or when the dump lacks their headers.
+    /// </summary>
+    public string? EntryAssembly { get; init; }
 }
 
 /// <summary>Summary of one CLR instance in a dump.</summary>

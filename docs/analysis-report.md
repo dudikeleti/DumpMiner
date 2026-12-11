@@ -338,6 +338,10 @@ installed version. In .NET, `PublishedSchema` opens them.
   wrong, as the rule's documentation page says, in Markdown limited to
   paragraphs, bulleted lists and inline code, one line per paragraph and list
   item. They are `null` for a rule that has no page.
+- `dump` gives `capturedAt`, when the dump was written, which only a Windows
+  minidump's header records, and `entryAssembly`, the app the process runs: the
+  file name of the one assembly in it with a managed entry point, which names
+  the app also when the process is `dotnet` or `w3wp`.
 - Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
   `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from
   (`source`) and how it was checked (`verification`). See

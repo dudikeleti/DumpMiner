@@ -144,6 +144,12 @@ opened, `errorCode` says why; the codes are listed in
 `dump` property of the analysis report
 ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json)).
 
+`entryAssembly` names the app: the file name, without `.dll` or `.exe`, of the
+one assembly in the process with a managed entry point, so a process started as
+`dotnet Shop.Api.dll` shows `Shop.Api`. `capturedAt` is when the dump was
+written, which only Windows minidumps record; DumpMiner does not use the file's
+modified time instead, because a copied dump has the time of the copy.
+
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
 type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
