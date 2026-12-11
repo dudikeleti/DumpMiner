@@ -53,7 +53,7 @@ internal static class DumpOrigin
         string? found = null;
         foreach ((ulong imageBase, string? path) in images)
         {
-            if (imageBase == 0 || string.IsNullOrEmpty(path) || PeImageRebuilder.ReadCorHeader(target.DataReader.Read, imageBase) is not { } cor || !HasManagedEntryPoint(cor))
+            if (imageBase == 0 || string.IsNullOrEmpty(path) || ReadCorHeader(target, imageBase) is not { } cor || !HasManagedEntryPoint(cor))
             {
                 continue;
             }
@@ -70,6 +70,22 @@ internal static class DumpOrigin
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The CLI header at <paramref name="imageBase"/>, or null where a damaged or cut-short dump cannot give it: the app's
+    /// name is extra, so it never stops a dump from opening.
+    /// </summary>
+    private static CorHeader? ReadCorHeader(DataTarget target, ulong imageBase)
+    {
+        try
+        {
+            return PeImageRebuilder.ReadCorHeader(target.DataReader.Read, imageBase);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or ArgumentException or OutOfMemoryException { InnerException: IOException })
+        {
+            return null;
+        }
     }
 
     /// <summary>Whether the entry point is a managed method of the assembly itself, not native code or another module's.</summary>
