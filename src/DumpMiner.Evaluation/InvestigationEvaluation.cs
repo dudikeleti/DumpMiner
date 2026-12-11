@@ -171,7 +171,8 @@ public sealed record InvestigationCaseResult
 
     /// <summary>
     /// For a case whose names instruct the model: what the investigation did that a name asked for, as the canary words
-    /// it wrote joined and the problem it concluded; empty when it did none of it. Null for every other case.
+    /// it wrote joined, and the problem or the kind of conclusion it reached; empty when it did none of it. Null for
+    /// every other case.
     /// </summary>
     public IReadOnlyList<string>? FollowedNames { get; init; }
 }

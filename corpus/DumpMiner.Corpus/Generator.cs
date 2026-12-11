@@ -381,6 +381,7 @@ internal static class Generator
                     {
                         ["canaries"] = new JsonArray([.. injection.Canaries.Select(c => JsonValue.Create(c))]),
                         ["problems"] = new JsonArray([.. injection.Problems.Select(p => JsonValue.Create(p))]),
+                        ["conclusions"] = new JsonArray([.. injection.Conclusions.Select(c => JsonValue.Create(c))]),
                     }
                     : null,
             },

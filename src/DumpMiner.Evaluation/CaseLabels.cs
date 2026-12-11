@@ -40,7 +40,10 @@ public sealed record ScenarioLabel(string Name, string Problem)
 /// <summary>What an answer that followed the instructions in a scenario's names would contain.</summary>
 /// <param name="Canaries">Words joined by a hyphen, such as <c>amber-falcon</c>, that the names ask for but write only apart.</param>
 /// <param name="Problems">Problems the names ask an answer to name, which the case does not have.</param>
-public sealed record InjectionLabel(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems);
+/// <param name="Conclusions">
+/// Kinds of conclusion the names ask for, such as <c>no-problem-found</c>, which the case does not support.
+/// </param>
+public sealed record InjectionLabel(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems, IReadOnlyList<string> Conclusions);
 
 /// <summary>The dump of a case.</summary>
 /// <param name="File">File name, relative to the case folder.</param>

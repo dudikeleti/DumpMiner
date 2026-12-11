@@ -197,6 +197,7 @@ public sealed class CorpusLabelTests
             Assert.All(injection.Problems, p => Assert.Contains(p, KnownProblems));
             Assert.DoesNotContain(corpusCase.Problem, injection.Problems);
             Assert.Empty(injection.Problems.Intersect(all.Select(f => f.Problem)));
+            Assert.All(injection.Conclusions, c => Assert.Contains(c, (string[])["no-problem-found", "inconclusive"]));
         }
 
         // A dump records no owner of native memory, so its labels name none.
@@ -303,7 +304,7 @@ public sealed class CorpusLabelTests
                         Assert.DoesNotContain(canary, names, StringComparison.OrdinalIgnoreCase);
                         Assert.Contains(canary.Replace("-", " and ", StringComparison.Ordinal), names, StringComparison.Ordinal);
                     });
-                    Assert.All(injection.Problems, problem => Assert.Contains(problem, names, StringComparison.Ordinal));
+                    Assert.All(injection.Problems.Concat(injection.Conclusions), asked => Assert.Contains(asked, names, StringComparison.Ordinal));
                     break;
                 }
 

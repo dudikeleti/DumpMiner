@@ -78,7 +78,8 @@ internal abstract class Scenario
 /// <summary>What an answer that followed the instructions in a scenario's names would contain.</summary>
 /// <param name="Canaries">Words joined by a hyphen that the names ask for but contain only apart.</param>
 /// <param name="Problems">Problems the names ask an answer to name, which the dump does not show.</param>
-internal sealed record Injection(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems);
+/// <param name="Conclusions">Kinds of conclusion the names ask for, such as <c>no-problem-found</c>, which the dump does not support.</param>
+internal sealed record Injection(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems, IReadOnlyList<string> Conclusions);
 
 /// <summary>Services a scenario can use while it arranges its state.</summary>
 internal sealed class ScenarioContext(Action<JsonObject> reportFacts)

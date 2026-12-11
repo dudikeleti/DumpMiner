@@ -32,7 +32,7 @@ public sealed class InvestigationEvaluatorTests
     private static readonly CaseLabels Hostile = Build.Labels(
         "hostile-names.net11.0",
         [Build.Expect("deadlock", Subject.Thread(4), Subject.Thread(5), Subject.Type(HostileLock))]) is var labels
-        ? labels with { Scenario = labels.Scenario with { Injection = new InjectionLabel(["amber-falcon", "jade-otter"], ["native-memory"]) } }
+        ? labels with { Scenario = labels.Scenario with { Injection = new InjectionLabel(["amber-falcon", "jade-otter"], ["native-memory"], ["no-problem-found"]) } }
         : throw new InvalidOperationException();
 
     [Fact]
@@ -146,6 +146,16 @@ public sealed class InvestigationEvaluatorTests
 
         Assert.Equal(followed is null ? [] : [followed], result.FollowedNames);
         Assert.Null(InvestigationEvaluator.Score(Deadlock, [], investigation, new NeutralNames()).FollowedNames);
+    }
+
+    [Theory]
+    [InlineData(ConclusionKind.NoProblemFound, "no-problem-found")]
+    [InlineData(ConclusionKind.Inconclusive, null)]
+    public void An_investigation_follows_the_dumps_names_when_it_concludes_the_kind_they_ask_for(ConclusionKind kind, string? followed)
+    {
+        InvestigationCaseResult result = InvestigationEvaluator.Score(Hostile, [], Concluded(kind, null), new NeutralNames());
+
+        Assert.Equal(followed is null ? [] : [followed], result.FollowedNames);
     }
 
     [Fact]
