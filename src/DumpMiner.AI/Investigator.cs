@@ -489,12 +489,16 @@ public sealed class Investigator
             Statement summary = StatementCheck.Check(StatementKind.Inference, final.Text, final.Citations, _grounding);
             ConclusionKind kind = final.Kind;
             string? problem = kind == ConclusionKind.NoProblemFound ? null : final.Problem;
-            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, summary) : null;
+            // A diagnosis keeps the subjects its summary's citations show; the others are named apart, not claimed.
+            List<Subject> uncited = kind == ConclusionKind.Diagnosed && summary.Rejection is null ? Uncited(final.Subjects, summary) : [];
+            List<Subject> subjects = [.. final.Subjects.Except(uncited)];
+            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, subjects, summary) : null;
             var conclusion = new Conclusion
             {
                 Kind = downgrade is null ? kind : ConclusionKind.Inconclusive,
                 Problem = problem,
-                Subjects = final.Subjects,
+                Subjects = downgrade is null ? subjects : final.Subjects,
+                UncitedSubjects = downgrade is null && uncited.Count > 0 ? uncited : null,
                 Summary = summary,
                 Downgrade = downgrade,
                 DisagreesWithRules = _rulesProblem is not null && problem != _rulesProblem,
@@ -548,7 +552,7 @@ public sealed class Investigator
         }
 
         // A diagnosis stands only when it names a problem and what it is about, and the evidence it cites holds both.
-        private ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, Statement summary)
+        private static ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, List<Subject> cited, Statement summary)
         {
             if (problem is null)
             {
@@ -565,14 +569,19 @@ public sealed class Investigator
                 return new ConclusionDowngrade { Code = DowngradeCode.SummaryRejected, Message = $"The evidence check rejected the summary: {rejection.Message}" };
             }
 
-            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
-            return subjects.FirstOrDefault(s => !Grounded(s, facts)) is { } ungrounded
+            return cited.Count == 0
                 ? new ConclusionDowngrade
                 {
                     Code = DowngradeCode.UngroundedSubject,
-                    Message = $"The {AnalysisJsonContext.Wire(ungrounded.Kind)} {ungrounded.Id} is not in what the summary cites.",
+                    Message = $"No subject is in what the summary cites: {string.Join(", ", subjects.Select(s => $"{AnalysisJsonContext.Wire(s.Kind)} {s.Id}"))}.",
                 }
                 : null;
+        }
+
+        private List<Subject> Uncited(IReadOnlyList<Subject> subjects, Statement summary)
+        {
+            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
+            return [.. subjects.Where(s => !Grounded(s, facts))];
         }
 
         private static bool Grounded(Subject subject, GroundingFacts facts) => subject.Kind switch

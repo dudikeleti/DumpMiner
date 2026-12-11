@@ -92,6 +92,7 @@ public sealed class InvestigatorTests
         Assert.Equal(ConclusionKind.Diagnosed, conclusion.Kind);
         Assert.Equal("deadlock", conclusion.Problem);
         Assert.Null(conclusion.Downgrade);
+        Assert.Null(conclusion.UncitedSubjects);
         Assert.False(conclusion.DisagreesWithRules);
         Assert.Equal(StatementStatus.Accepted, conclusion.Summary.Status);
         Assert.Equal([Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account")], conclusion.Subjects);
@@ -245,6 +246,19 @@ public sealed class InvestigatorTests
         Assert.Equal(ConclusionKind.Inconclusive, investigation.Conclusion?.Kind);
         Assert.Equal(code, investigation.Conclusion?.Downgrade?.Code);
         WriteSample(investigation, $"downgraded-{code}.json");
+    }
+
+    [Fact]
+    public async Task A_diagnosis_keeps_the_subjects_its_citations_show_and_names_the_others_apart()
+    {
+        var client = Scripted(Concluding("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[4,12],"types":["Shop.Account","Shop.Basket"]},"text":"Threads 4 and 5 are deadlocked.","citations":["F1"]}"""));
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Conclusion conclusion = investigation.Conclusion!;
+        Assert.Equal((ConclusionKind.Diagnosed, null), (conclusion.Kind, conclusion.Downgrade));
+        Assert.Equal([Subject.Thread(4), Subject.Type("Shop.Account")], conclusion.Subjects);
+        Assert.Equal([Subject.Thread(12), Subject.Type("Shop.Basket")], conclusion.UncitedSubjects);
     }
 
     [Theory]

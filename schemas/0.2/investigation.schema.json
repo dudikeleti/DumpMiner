@@ -394,7 +394,7 @@
           "oneOf": [
             {
               "const": "diagnosed",
-              "description": "The model names a problem and its subjects, and the evidence check accepts the summary and every subject."
+              "description": "The model names a problem and its subjects, and the evidence check accepts the summary and at least one subject."
             },
             {
               "const": "inconclusive",
@@ -414,7 +414,7 @@
           ]
         },
         "subjects": {
-          "description": "The threads, types, methods, fields or modules the conclusion is about, named as findings name them.",
+          "description": "The threads, types, methods, fields or modules the conclusion is about, named as findings name them. In a diagnosis, only those that the summary's citations show.",
           "type": "array",
           "items": {
             "description": "A machine-readable reference to something a finding is about.",
@@ -463,6 +463,17 @@
               "kind",
               "id"
             ]
+          }
+        },
+        "uncitedSubjects": {
+          "description": "Subjects the model named in a diagnosis that the summary's citations do not show, left out of Subjects; null when there are none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A machine-readable reference to something a finding is about.",
+            "$ref": "#/properties/conclusion/properties/subjects/items"
           }
         },
         "summary": {
@@ -590,7 +601,7 @@
                 },
                 {
                   "const": "ungrounded-subject",
-                  "description": "A subject is not in what the summary cites."
+                  "description": "No subject is in what the summary cites."
                 }
               ],
               "x-dumpminer-open": true
@@ -614,6 +625,7 @@
         "kind",
         "problem",
         "subjects",
+        "uncitedSubjects",
         "summary",
         "downgrade",
         "disagreesWithRules"

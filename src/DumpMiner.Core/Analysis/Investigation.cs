@@ -205,8 +205,17 @@ public sealed record Conclusion
     /// </summary>
     public string? Problem { get; init; }
 
-    /// <summary>The threads, types, methods, fields or modules the conclusion is about, named as findings name them.</summary>
+    /// <summary>
+    /// The threads, types, methods, fields or modules the conclusion is about, named as findings name them. In a
+    /// diagnosis, only those that the summary's citations show.
+    /// </summary>
     public required IReadOnlyList<Subject> Subjects { get; init; }
+
+    /// <summary>
+    /// Subjects the model named in a diagnosis that the summary's citations do not show, left out of
+    /// <see cref="Subjects"/>; null when there are none.
+    /// </summary>
+    public IReadOnlyList<Subject>? UncitedSubjects { get; init; }
 
     /// <summary>The conclusion in the model's words, with the IDs it rests on, checked like every statement.</summary>
     public required Statement Summary { get; init; }
@@ -228,7 +237,9 @@ public sealed record Conclusion
 [JsonConverter(typeof(KebabCaseEnumConverter<ConclusionKind>))]
 public enum ConclusionKind
 {
-    /// <summary>The model names a problem and its subjects, and the evidence check accepts the summary and every subject.</summary>
+    /// <summary>
+    /// The model names a problem and its subjects, and the evidence check accepts the summary and at least one subject.
+    /// </summary>
     Diagnosed,
 
     /// <summary>The model names a likely problem without enough evidence, or the evidence check did not accept its diagnosis.</summary>
@@ -264,7 +275,7 @@ public enum DowngradeCode
     /// <summary>The summary was rejected by the evidence check.</summary>
     SummaryRejected,
 
-    /// <summary>A subject is not in what the summary cites.</summary>
+    /// <summary>No subject is in what the summary cites.</summary>
     UngroundedSubject,
 }
 

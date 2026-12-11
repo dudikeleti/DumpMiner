@@ -69,7 +69,12 @@ The model's `diagnosed` becomes `inconclusive`, with the reason in
 | `no-problem` | names no problem. |
 | `no-subject` | names no thread, type, method, field, module or object. |
 | `summary-rejected` | has a summary that the check rejected. |
-| `ungrounded-subject` | names a subject that is not in what the summary cites. |
+| `ungrounded-subject` | names no subject that is in what the summary cites. |
+
+A diagnosis that names several subjects keeps those that the summary's citations
+show. The others are left out of `conclusion.subjects` and listed in
+`conclusion.uncitedSubjects`: named by the model, not shown by the evidence it
+cites, and not part of the diagnosis.
 
 The check is never raised: an `inconclusive` the model chose stays one.
 `conclusion.disagreesWithRules` is `true` when the rules diagnosed a cause with
