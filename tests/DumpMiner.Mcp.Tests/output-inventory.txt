@@ -129,6 +129,11 @@ LiveType.bytes                           generated
 LiveType.count                           generated
 LiveType.type                            dump-name
 LockEntry.kind                           generated
+LockList.handle                          generated
+LockList.reasonCode                      generated
+LockList.schemaVersion                   generated
+LockList.status                          generated
+LockList.waiting                         generated
 MemoryCategoryNode.bytes                 generated
 MemoryCategoryNode.category              generated
 MemoryCategoryNode.count                 generated

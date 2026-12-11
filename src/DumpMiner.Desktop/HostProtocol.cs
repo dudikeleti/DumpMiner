@@ -64,7 +64,7 @@ public static class HostProtocol
     /// added, and the result is the engine's document (docs/engine.md).
     /// </summary>
     public static IReadOnlyList<string> EngineMethods { get; } =
-        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
+        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
 
     /// <summary>The request methods a host of this version serves.</summary>
     public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Close, .. EngineMethods];

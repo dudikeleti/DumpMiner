@@ -23,18 +23,22 @@ a few billion parameters on a CPU takes minutes for each answer.
 
 ## How an investigation runs
 
-1. **Opening.** Every investigation makes the same five calls, so that a model
+1. **Opening.** Every investigation makes the same six calls, so that a model
    of any size starts from the same picture: `analyze_dump`, `get_memory`,
-   `list_threads` (10 groups of at most 12 frames), `get_retained` (5 owners) and
-   `list_types` (10 types). Their results are `O1` to `O5`.
+   `list_threads` (10 groups of at most 12 frames), `list_locks` (10 locks, with
+   who holds each and who waits for it), `get_retained` (5 owners) and
+   `list_types` (10 types). Their results are `O1` to `O6`.
 2. **Calls.** Each turn the model answers with up to five hypotheses, each about
    a problem of the [rule catalog](rules/README.md) or `other`, and the one call that
    best tells them apart, or none to conclude. It may call `get_finding`,
-   `get_evidence`, `list_threads`, `list_types`, `list_objects`, `get_object`,
+   `get_evidence`, `list_threads`, `list_locks`, `list_types`, `list_objects`, `get_object`,
    `find_roots`, `get_retained`, `what_if` and `list_modules`, with smaller pages
    than an MCP client gets by default; `get_finding` and `get_evidence` are not
-   offered when the analysis has no findings or no evidence, and a page size or
-   frame count past a tool's range is taken as the range's end. Each result is
+   offered when the analysis has no findings or no evidence, a page size or
+   frame count past a tool's range is taken as the range's end, and `get_object`
+   and `find_roots` take only an address that an earlier result showed: another,
+   such as `0x...` or a module's base, is refused with where addresses come from.
+   Each result is
    the next `O` number. A
    call the model already made is not made again, and still counts against
    `--max-tool-calls` (default 8, at most 24). A result longer than 12,000
@@ -65,7 +69,12 @@ The model's `diagnosed` becomes `inconclusive`, with the reason in
 | `no-problem` | names no problem. |
 | `no-subject` | names no thread, type, method, field, module or object. |
 | `summary-rejected` | has a summary that the check rejected. |
-| `ungrounded-subject` | names a subject that is not in what the summary cites. |
+| `ungrounded-subject` | names no subject that is in what the summary cites. |
+
+A diagnosis that names several subjects keeps those that the summary's citations
+show. The others are left out of `conclusion.subjects` and listed in
+`conclusion.uncitedSubjects`: named by the model, not shown by the evidence it
+cites, and not part of the diagnosis.
 
 The check is never raised: an `inconclusive` the model chose stays one.
 `conclusion.disagreesWithRules` is `true` when the rules diagnosed a cause with

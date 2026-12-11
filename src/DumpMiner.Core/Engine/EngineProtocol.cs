@@ -34,6 +34,12 @@ public static class EngineProtocol
     public const string Threads = "threads";
 
     /// <summary>
+    /// Reads the locks that the open dump's threads wait for, who holds each and who waits for it: no parameters,
+    /// <see cref="LockReport"/> out.
+    /// </summary>
+    public const string Locks = "locks";
+
+    /// <summary>
     /// Counts the open dump's live objects by type: <see cref="TypeOptions"/> in, <see cref="TypeReport"/> out. The heap
     /// is walked once per open dump; later requests list the same census with their own options.
     /// </summary>
@@ -114,7 +120,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>

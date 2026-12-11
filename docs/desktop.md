@@ -110,7 +110,7 @@ whose `protocolVersion` is not the one the page was built for.
 | `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/0.2/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `explain` | `handle`; optionally `question` (at most 2,000 characters), `findingIds`, `includeExceptionMessages`, `includePaths`, `provider`, `model`, `endpoint`, with the defaults of `dumpminer explain`, and `send` (default `false`) | The [explanation](../schemas/0.2/explanation.schema.json) of `dumpminer explain --json` of the report that the dump's last `analyze` returned, a stopped or partial one too. Without `send` it is what `--dry-run` writes: what would be sent, with nothing sent. The host sends only to a model on this machine or to https://api.openai.com, and reads API keys and its AI defaults from its own environment, as the command-line tool does; no request carries a key. It needs no engine, so it does not wait for the dump's other requests. A model that cannot answer gives an explanation with the status `failed` and the reason in `error`, not a JSON-RPC error. |
 | `close` | `handle` | `{}`. Ends the dump's engine and forgets its report. |
-| `modules`, `threads`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
+| `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
 
 While `analyze` runs, the host sends `analyze/progress` notifications with the
 request's `requestId` and the dump's `handle`, and either a rule that completed,
@@ -223,7 +223,7 @@ reported, not enforced.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","close","modules","threads","types","objects","object","roots","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","close","modules","threads","locks","types","objects","object","roots","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```

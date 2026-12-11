@@ -33,6 +33,7 @@ public sealed class EngineServer : IDisposable
     private readonly HashSet<string> _cancelledBeforeStart = [];
     private DumpSession? _session;
     private ThreadReport? _threads;
+    private LockReport? _locks;
     private HeapMeasurements? _heap;
     private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
@@ -246,6 +247,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Threads:
                     await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Locks:
+                    await _rpc.WriteResultAsync(id, ReadLocks(cancellationToken), AnalysisJsonContext.Default.LockReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Types:
                     await _rpc.WriteResultAsync(id, CountTypes(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
                     break;
@@ -368,12 +372,16 @@ public sealed class EngineServer : IDisposable
         _session?.Dispose();
         _session = null;
         _threads = null;
+        _locks = null;
         _heap = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
     private ThreadReport ReadThreads(CancellationToken cancellationToken) =>
         _threads ??= ThreadReport.Read(SessionOrFail(), cancellationToken);
+
+    private LockReport ReadLocks(CancellationToken cancellationToken) =>
+        _locks ??= LockReport.Read(SessionOrFail(), cancellationToken);
 
     // As with the threads, one walk of the heap serves every page and filter.
     private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
