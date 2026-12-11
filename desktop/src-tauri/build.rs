@@ -7,6 +7,8 @@ fn main() {
         "host_send",
         "host_stop",
         "opened_paths",
+        "update_check",
+        "update_install",
         "launch_test_mark",
         "launch_test_report",
     ];

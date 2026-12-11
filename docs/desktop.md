@@ -147,9 +147,10 @@ make the machine sign in to another host with the user's credentials, and takes
 no DAC or other file from the page. The app's content security policy allows
 scripts, styles and fonts only from the app itself and connections only to the
 shell, and the page's permissions are only to start and talk to its host, show
-the file dialog, learn of dropped files and take the paths of dumps the system
-asked the app to open
+the file dialog, learn of dropped files, take the paths of dumps the system
+asked the app to open, and check for and install an update
 ([`capabilities/default.json`](../desktop/src-tauri/capabilities/default.json)).
+The page cannot say where an update comes from or skip its signature check.
 
 The same goes for AI notes. A script in the page must not be able to send the
 report, or a key, to a server of its choosing, so the host sends only to a model
@@ -302,3 +303,40 @@ installers with that version, writes `SHA256SUMS`, attests where each file was
 built ([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
 and creates a draft release for a maintainer to review and publish. Check a
 download with `gh attestation verify <file> --repo dudikeleti/DumpMiner`.
+
+### Updates
+
+The app updates itself only when the person asks: "Check for updates" in its
+title bar asks the latest published release for its `latest.json`, and
+"Install and restart" downloads the installer for the system, checks its
+signature against the public key built into the app, installs it and starts the
+app again ([`update.rs`](../desktop/src-tauri/src/update.rs), with
+[Tauri's updater](https://v2.tauri.app/plugin/updater/)). The app never checks by
+itself, in line with [ADR 0003](adr/0003-local-first.md). On Windows the
+installer runs with a progress window; on Linux, installing the `.deb` or `.rpm`
+asks for the administrator password; on macOS, the new app replaces the old one
+in place. Builds that do not come from the release workflow, such as
+`npm run tauri dev`, do not update.
+
+| Updater target | File |
+|---|---|
+| `windows-x86_64-nsis` | the NSIS `.exe` |
+| `darwin-aarch64-app` | `DumpMiner.app.tar.gz`, the app bundle |
+| `linux-x86_64-deb`, `linux-x86_64-rpm` | the `.deb` and the `.rpm` |
+
+A release signs each of these with the key whose public half is in
+[`tauri.release.conf.json`](../desktop/src-tauri/tauri.release.conf.json), kept
+in the repository's `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, and fails without them.
+[`scripts/latest-json.mjs`](../desktop/scripts/latest-json.mjs) then checks every
+signature against that public key before it writes `latest.json` into the
+release, so a release signed with another key fails rather than reaching apps
+that would refuse it. Pull requests sign with a throwaway key, which checks the
+same steps. On Linux, the workflow then updates an installed app as a person
+would ([`scripts/smoke-update.mjs`](../desktop/scripts/smoke-update.mjs)): it
+installs a first version, serves a second one and its `latest.json` from the
+runner, presses "Check for updates" and "Install and restart" in the app through
+WebDriver, and checks that the second version is installed and running with its
+host. The updater reads `releases/latest`, which is the latest release
+that is published and not a prerelease: publishing the draft is what offers the
+update.
