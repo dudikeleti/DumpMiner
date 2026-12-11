@@ -124,6 +124,7 @@
         "id": "Shop.Account"
       }
     ],
+    "uncitedSubjects": null,
     "summary": {
       "kind": "inference",
       "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
