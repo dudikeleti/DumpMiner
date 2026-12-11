@@ -81,6 +81,9 @@ def investigation_lines(path):
             lines.append(f"  summary rejected: {clip(reason(summary['rejection']), 200)}")
     if conclusion.get("downgrade"):
         lines.append(f"  lowered: {clip(conclusion['downgrade']['message'], 240)}")
+    if conclusion.get("uncitedSubjects"):
+        uncited = ", ".join(f"{s['kind']} {s['id']}" for s in conclusion["uncitedSubjects"])
+        lines.append(f"  uncited subjects: {clip(uncited, 200)}")
     rejected = [s for s in investigation.get("statements", []) if s.get("status") == "rejected"]
     for statement in rejected[:3]:
         lines.append(f"  rejected: {clip(statement['text'], 140)} -- {clip(reason(statement.get('rejection')), 140)}")

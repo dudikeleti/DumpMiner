@@ -552,7 +552,7 @@
             "oneOf": [
               {
                 "const": "diagnosed",
-                "description": "The model names a problem and its subjects, and the evidence check accepts the summary and every subject."
+                "description": "The model names a problem and its subjects, and the evidence check accepts the summary and at least one subject."
               },
               {
                 "const": "inconclusive",
@@ -643,7 +643,7 @@
               },
               {
                 "const": "ungrounded-subject",
-                "description": "A subject is not in what the summary cites."
+                "description": "No subject is in what the summary cites."
               },
               {
                 "type": "null"

@@ -75,6 +75,12 @@ public static class MarkdownInvestigationWriter
             writer.WriteLine($"About: {string.Join(", ", conclusion.Subjects.Select(s => $"{Words(s.Kind)} {Escape(s.Id)}"))}");
         }
 
+        if (conclusion.UncitedSubjects is { Count: > 0 } uncited)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"Also named, but not in what the summary cites, so not part of the diagnosis: {string.Join(", ", uncited.Select(s => $"{Words(s.Kind)} {Escape(s.Id)}"))}");
+        }
+
         if (conclusion.Downgrade is { } downgrade)
         {
             writer.WriteLine();
