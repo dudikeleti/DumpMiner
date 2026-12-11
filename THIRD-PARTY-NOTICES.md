@@ -7,7 +7,7 @@ distributed and are not listed.
 | Component | Version | License | Copyright | Source |
 |---|---|---|---|---|
 | Microsoft.Diagnostics.Runtime (ClrMD) | 4.2.751201 | MIT | .NET Foundation and Contributors | https://github.com/microsoft/clrmd |
-| Microsoft.Diagnostics.NETCore.Client | 0.2.661903 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
+| Microsoft.Diagnostics.NETCore.Client | 0.2.750501 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
 | System.CommandLine | 3.0.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
 | Microsoft.Bcl.AsyncInterfaces | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
 | System.Memory.Data | 10.0.10 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
@@ -37,9 +37,12 @@ Microsoft.Extensions.AI.
 ### The desktop app
 
 The desktop app ([docs/desktop.md](docs/desktop.md)) adds the components below,
-which its page and its shell are built from. The app is not released yet; its
-first release will list every package it ships, from `desktop/package-lock.json`
-and `desktop/src-tauri/Cargo.lock`, with the license texts they require.
+which its page and its shell are built from. Its installers carry
+`THIRD-PARTY-NOTICES.txt`, written by
+[`desktop/scripts/notices.mjs`](desktop/scripts/notices.mjs) from what each
+build ships: the NuGet packages and the .NET runtime of the self-contained
+`dumpminer`, the Rust crates linked into the shell for that system, and the
+npm packages and fonts bundled into the page, each with its license text.
 
 | Component | Version | License | Copyright | Source |
 |---|---|---|---|---|
