@@ -22,6 +22,7 @@ namespace DumpMiner.AI;
 /// report is not sent without a deliberate change. Paths in the dump summary are always left out. Unless the user asks
 /// for them, anything that looks like an absolute path in other text becomes <c>&lt;path&gt;</c>, and exception
 /// messages, including those of failed rules, are withheld. An evidence kind without a projection is sent as its title.
+/// A name written as a sentence is shown as a placeholder (<see cref="HiddenNames"/>).
 /// </remarks>
 internal sealed class GroundingContext : IGrounding
 {
@@ -50,12 +51,13 @@ internal sealed class GroundingContext : IGrounding
 
     private readonly FrozenDictionary<string, Item> _items;
 
-    private GroundingContext(string json, FrozenDictionary<string, Item> items, int withheldExceptionMessages, int omittedFrames)
+    private GroundingContext(string json, FrozenDictionary<string, Item> items, int withheldExceptionMessages, int omittedFrames, HiddenNames hidden)
     {
         Json = json;
         _items = items;
         WithheldExceptionMessages = withheldExceptionMessages;
         OmittedFrames = omittedFrames;
+        Hidden = hidden;
     }
 
     /// <summary>The evidence kinds with an explicit projection; any other kind is sent as its title only.</summary>
@@ -69,6 +71,9 @@ internal sealed class GroundingContext : IGrounding
 
     /// <summary>Stack frames left out by <see cref="FramesPerStack"/>.</summary>
     public int OmittedFrames { get; }
+
+    /// <summary>The names written as sentences that the content shows as placeholders.</summary>
+    public HiddenNames Hidden { get; }
 
     /// <summary>Whether <paramref name="id"/> is a finding, evidence or rule ID that was sent.</summary>
     public bool Contains(string id) => _items.ContainsKey(id);
@@ -181,7 +186,10 @@ internal sealed class GroundingContext : IGrounding
             Redaction.RemovePaths(root);
         }
 
-        return new GroundingContext(root.ToJsonString(Compact), items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames);
+        // In place, so that the items a statement cites hold what the model was shown.
+        var hidden = new HiddenNames();
+        hidden.HideIn(root);
+        return new GroundingContext(root.ToJsonString(Compact), items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
     }
 
     private static JsonObject Without(JsonObject node, string property)

@@ -70,4 +70,22 @@ public sealed class HiddenNamesTests
         Assert.Same(document, hidden.Hide(document));
         Assert.False(hidden.Any);
     }
+
+    [Fact]
+    public void Hiding_in_place_changes_the_nodes_the_document_holds()
+    {
+        var hidden = new HiddenNames();
+        var finding = new JsonObject
+        {
+            ["subjects"] = new JsonArray(new JsonObject { ["kind"] = "type", ["id"] = $"Plugins.{Sentence}" }),
+            ["message"] = $"Threads 4 and 5 wait on Plugins.{Sentence}.",
+            ["count"] = 2,
+        };
+        var document = new JsonObject { ["findings"] = new JsonArray(finding), ["status"] = "complete" };
+
+        hidden.HideIn(document);
+
+        Assert.Equal("""{"subjects":[{"kind":"type","id":"Plugins.Hidden1"}],"message":"Threads 4 and 5 wait on Plugins.Hidden1.","count":2}""", finding.ToJsonString());
+        Assert.Same(finding, document["findings"]![0]);
+    }
 }
