@@ -7,7 +7,7 @@ import { MemoryView } from '../memory/MemoryView';
 import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
-import { reportToLaunchTest } from '../host/launch-test';
+import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert } from './expert';
 import { Palette, type PaletteItem } from './Palette';
@@ -89,6 +89,9 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
+
+    // CI's launch test times each rule's progress from its arrival to the screen.
+    useEffect(noteProgressCommitted, [state.runs]);
 
     useEffect(() => {
         if (!running) {

@@ -2,6 +2,7 @@ import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
 import { CompareSession } from '../compare/compare-session';
 import { MemorySession } from '../memory/memory-session';
+import { noteProgressReceived } from '../host/launch-test';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
 export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
@@ -142,6 +143,7 @@ export class AnalysisSession {
 
     #progress(progress: AnalysisProgress): void {
         if (progress.run !== null) {
+            noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
             this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });
