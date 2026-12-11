@@ -1,7 +1,10 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Desktop;
 using DumpMiner.Engine;
@@ -9,7 +12,7 @@ using DumpMiner.Engine;
 namespace DumpMiner.Tests.Desktop;
 
 /// <summary>The host's protocol and its errors, without dumps.</summary>
-public sealed class HostProtocolTests
+public sealed partial class HostProtocolTests
 {
     [Fact]
     public async Task Initialize_names_the_build_the_protocol_and_the_methods()
@@ -270,6 +273,30 @@ public sealed class HostProtocolTests
 
         Assert.Equal(0, await host.CloseInputAsync(TimeSpan.FromSeconds(30)));
     }
+
+    [Fact]
+    public async Task An_engine_ends_when_its_host_is_killed()
+    {
+        // The engine hangs in open, as it can in the DAC, so it never reads that its input ended.
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = EngineProtocol.Open });
+        _ = await host.SendAsync("open", new { path = typeof(HostProtocolTests).Assembly.Location });
+        string hang = await host.ErrorLineAsync(EngineProtocol.HangOnVariable, TimeSpan.FromMinutes(1));
+        using Process engine = Process.GetProcessById(int.Parse(EngineProcessId().Match(hang).Groups[1].Value, CultureInfo.InvariantCulture));
+
+        host.Process.Kill(entireProcessTree: false);
+
+        // The engine checks for its parent twice a second on Linux and macOS; on Windows the job object ends it at once.
+        bool ended = engine.WaitForExit(TimeSpan.FromSeconds(10));
+        if (!ended)
+        {
+            engine.Kill();
+        }
+
+        Assert.True(ended, "The engine still ran 10 seconds after its host was killed.");
+    }
+
+    [GeneratedRegex(@"\(process (\d+)\)")]
+    private static partial Regex EngineProcessId();
 
     private static string? Code(JsonElement error) => error.GetProperty("data").GetProperty("code").GetString();
 }

@@ -11,9 +11,9 @@ decided:
 | Host | `dumpminer host`, a hidden command of the command-line tool. It serves the page over the protocol below and holds all of the app's logic outside the page: opening dumps, analyses with partial reports when an engine fails, comparisons and AI explanations. |
 | Engine | `dumpminer engine`, one per open dump, as in the [engine protocol](engine.md). A dump that crashes or hangs the runtime's DAC ends only its own engine. |
 
-Once packaging is built, the app will ship one self-contained `dumpminer`,
-which is the host, the engine and the command-line tool, so one .NET runtime is
-on disk.
+The installers ship one self-contained `dumpminer`, which is the host, the
+engine and the command-line tool, so one .NET runtime is on disk
+([Installers and releases](#installers-and-releases)).
 
 The host, the shell and a first page are in place: open a dump, follow its
 checks, read the verdict. Where this page says what the page does beyond that,
@@ -143,7 +143,8 @@ make the machine sign in to another host with the user's credentials, and takes
 no DAC or other file from the page. The app's content security policy allows
 scripts, styles and fonts only from the app itself and connections only to the
 shell, and the page's permissions are only to start and talk to its host, show
-the file dialog and learn of dropped files
+the file dialog, learn of dropped files and take the paths of dumps the system
+asked the app to open
 ([`capabilities/default.json`](../desktop/src-tauri/capabilities/default.json)).
 
 The same goes for AI notes. A script in the page must not be able to send the
@@ -220,3 +221,69 @@ opens, and:
 |---|---|
 | `--max-open-dumps <n>` | How many dumps may be open at once, from 1 to 64; 8 by default. Opening one more closes the dump used least recently that is not busy, and a later request on it fails with `unknown-handle`. |
 | `--call-time-limit <seconds>` | How long a request on a dump may work, from 1 to 86400 seconds; 1800 (30 minutes) by default. |
+
+## Opening dumps from the system
+
+The app opens a dump the system hands it as it opens one the person chose: a
+path on its command line, as "Open with" passes it on Windows and Linux, or a
+file that macOS sends to the app, also while it runs. The shell keeps such paths
+until the page takes them (`opened_paths`), and the page opens the first one in
+place of the dump it shows. Each window shows one dump, so on Windows and Linux
+opening another dump starts another window.
+
+The installers make DumpMiner one of the programs that open dumps, without
+taking dumps over from the program that opens them now, such as Visual Studio
+or WinDbg:
+
+| System | Files | How |
+|---|---|---|
+| Windows | `.dmp` | `OpenWithProgids` of the current user ([`installer-hooks.nsh`](../desktop/src-tauri/packaging/installer-hooks.nsh)); the uninstaller removes it. |
+| macOS | `.dmp` | A document type with the rank `Alternate`. |
+| Linux | ELF core dumps (`application/x-core`) | The desktop entry's `MimeType`. `.dmp` files are packet captures to the shared MIME database, so Linux associates core dumps, the format `createdump` and `dotnet-dump` write there. |
+
+## Installers and releases
+
+`npm run package`, in `desktop/`, builds the installers for the system it runs
+on ([`scripts/package.mjs`](../desktop/scripts/package.mjs)): it publishes a
+self-contained `dumpminer` into `src-tauri/host/`, builds the app with
+[`tauri.release.conf.json`](../desktop/src-tauri/tauri.release.conf.json),
+which ships that folder as the app's `host` resource, and fails when an
+installer is larger than its budget. Next to the host, the app ships DumpMiner's
+`LICENSE.txt` and `NOTICE.txt`, and `THIRD-PARTY-NOTICES.txt`, which
+[`scripts/notices.mjs`](../desktop/scripts/notices.mjs) writes from what that
+build ships: the host's NuGet packages and .NET runtime, the Rust crates linked
+into the shell, and the npm packages and fonts bundled into the page, each with
+its license text.
+
+| System | Installer | Budget | Signing |
+|---|---|---|---|
+| Windows x64 | NSIS `.exe`, for the current user, without administrator rights | 45 MiB | None yet: SmartScreen asks the person to confirm. |
+| macOS on Apple silicon | `.dmg` | 50 MiB | Ad hoc, not notarized: on first open, the person allows the app in System Settings > Privacy & Security. |
+| Linux x64 | `.deb` and `.rpm` | 50 MiB each | None; the release's checksums and provenance identify the files. |
+
+The host is not trimmed and not compiled ahead of time. On Linux, trimming made
+it 40 instead of 99 MiB (10 instead of 29 MiB compressed), but the trimmer warns
+about code that DumpMiner and its libraries reach by reflection, and the trimmed
+host answered its first request later (385 against 150 ms), because trimmed
+framework assemblies lose their precompiled code. Compiling DumpMiner's own
+assemblies ahead of time saved 45 ms of that start for 7 MiB more per
+installer.
+
+The [release workflow](../.github/workflows/release.yml) builds the installers
+on each system for every pull request that changes the app or its build, then
+installs each one as a person would and checks the installed app
+([`scripts/smoke-installed.mjs`](../desktop/scripts/smoke-installed.mjs)): its
+`dumpminer` analyses a corpus dump from the app's folder; the app, given that
+dump as "Open with" gives it (on macOS through Launch Services), starts its host
+and an engine for it; once the app is killed, its host and engines end; the file
+association is in place; the license files are there; and uninstalling removes
+the app and the association.
+The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
+the same dump.
+
+A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the `VersionPrefix` in
+[`Directory.Build.props`](../Directory.Build.props), builds the same
+installers with that version, writes `SHA256SUMS`, attests where each file was
+built ([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
+and creates a draft release for a maintainer to review and publish. Check a
+download with `gh attestation verify <file> --repo dudikeleti/DumpMiner`.

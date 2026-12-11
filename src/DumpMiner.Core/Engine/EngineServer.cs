@@ -217,7 +217,7 @@ public sealed class EngineServer : IDisposable
         if (_environment(EngineProtocol.HangOnVariable) == point)
         {
             // The line tells a test that the hang has started, so its cancel cannot arrive while the request is queued.
-            _log.WriteLine($"{EngineProtocol.HangOnVariable} made the engine hang on {point}.");
+            _log.WriteLine($"{EngineProtocol.HangOnVariable} made the engine hang on {point} (process {Environment.ProcessId}).");
             _log.Flush();
             Thread.Sleep(Timeout.Infinite);
         }

@@ -109,7 +109,7 @@ public static class EngineProtocol
     /// Environment variable that names a method on which the engine stops responding and ignores cancellation, so that
     /// hosts can test how they handle an engine that hangs, as native code can on a damaged dump. A rule ID instead makes
     /// the engine hang right after it reports that rule's outcome. The engine first writes a line that starts with the
-    /// variable's name to standard error.
+    /// variable's name, and names the engine's process ID as <c>(process 1234)</c>, to standard error.
     /// </summary>
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 

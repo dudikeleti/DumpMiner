@@ -19,6 +19,8 @@ export default defineConfig({
     build: {
         target: ['es2022', 'chrome120', 'safari16'],
         sourcemap: false,
+        // The installers' third-party notices list what the page bundles (scripts/notices.mjs).
+        license: { fileName: '.vite/licenses.json' },
     },
     test: {
         include: ['src/**/*.test.{ts,tsx}'],

@@ -3,10 +3,12 @@
 
 mod host;
 mod navigation;
+mod opened;
 #[cfg(feature = "smoke-test")]
 mod smoke;
 
 use host::{Host, HostEvent};
+use opened::Opened;
 use tauri::ipc::Channel;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindowBuilder};
@@ -32,6 +34,12 @@ async fn host_stop(host: State<'_, Host>) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns the dumps the operating system asked the app to open since the page last asked, and forgets them.
+#[tauri::command]
+async fn opened_paths(opened: State<'_, Opened>) -> Result<Vec<String>, String> {
+    Ok(opened.take())
+}
+
 /// Runs the app until its window closes.
 ///
 /// # Panics
@@ -40,14 +48,16 @@ async fn host_stop(host: State<'_, Host>) -> Result<(), String> {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Host::default());
+        .manage(Host::default())
+        .manage(Opened::from_args(std::env::args_os()));
     #[cfg(not(feature = "smoke-test"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![host_start, host_send, host_stop]);
+    let builder = builder.invoke_handler(tauri::generate_handler![host_start, host_send, host_stop, opened_paths]);
     #[cfg(feature = "smoke-test")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         host_start,
         host_send,
         host_stop,
+        opened_paths,
         smoke::launch_test_report
     ]);
 
@@ -69,9 +79,16 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("DumpMiner could not open its window")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<Host>().shutdown();
+        .run(|app, event| match event {
+            RunEvent::Exit => app.state::<Host>().shutdown(),
+            // Files opened from Finder, also while the app runs, come as events rather than arguments.
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                let paths = urls.into_iter().filter_map(|url| url.to_file_path().ok());
+                if app.state::<Opened>().add(paths) {
+                    let _ = tauri::Emitter::emit_to(app, "main", opened::EVENT, ());
+                }
             }
+            _ => {}
         });
 }

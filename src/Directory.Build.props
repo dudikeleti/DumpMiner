@@ -1,0 +1,11 @@
+<Project>
+
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup Label="Platforms the desktop app ships for">
+    <!-- The app ships a self-contained dumpminer for each (docs/desktop.md). Listed here so that the lock files cover
+         them and a release restores in locked mode like every other build. -->
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+</Project>
