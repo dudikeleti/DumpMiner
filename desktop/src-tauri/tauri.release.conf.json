@@ -1,0 +1,35 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "active": true,
+    "publisher": "DumpMiner",
+    "homepage": "https://github.com/dudikeleti/DumpMiner",
+    "license": "Apache-2.0",
+    "longDescription": "Open a .NET memory or crash dump and see what went wrong: deadlocks, blocked threads, leaks and crashes, each claim with the evidence from the dump behind it.",
+    "resources": {
+      "host/": "host/",
+      "notices/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "../../LICENSE": "LICENSE.txt",
+      "../../NOTICE": "NOTICE.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "packaging/installer-hooks.nsh"
+      }
+    },
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libssl3 | libssl3t64"],
+        "compression": { "type": "xz", "level": 9 }
+      },
+      "rpm": {
+        "depends": ["openssl-libs"],
+        "compression": { "type": "xz", "level": 9 }
+      }
+    }
+  }
+}
