@@ -18,6 +18,12 @@ internal static class DumpOrigin
     /// <summary>The MethodDef table, the table of a managed entry point's token.</summary>
     private const int MethodDefTable = 0x06;
 
+    /// <summary>The static field of <c>System.Environment</c> that holds the command line the runtime started the app with.</summary>
+    private const string CommandLineArgsField = "s_commandLineArgs";
+
+    /// <summary>The longest path read from the heap, the longest a Windows path can be.</summary>
+    private const int MaxPathLength = 32_767;
+
     /// <summary>
     /// When the dump was written, from a minidump's header; null for the other formats, which record no time, and for a
     /// header without one.
@@ -36,6 +42,50 @@ internal static class DumpOrigin
     }
 
     /// <summary>
+    /// The app the process runs, by its file name without <c>.dll</c> or <c>.exe</c>: the program the runtime was
+    /// started with, as the managed heap records it, or, without the heap, the one .NET assembly in the process with a
+    /// managed entry point. Null when the dump holds neither, when no assembly has a managed entry point, or when
+    /// assemblies of different names do.
+    /// </summary>
+    /// <param name="target">The dump.</param>
+    /// <param name="runtime">The opened runtime, if any.</param>
+    public static string? EntryAssembly(DataTarget target, ClrRuntime? runtime) =>
+        (runtime is null ? null : StartedProgram(runtime)) ?? AssemblyWithEntryPoint(target, runtime);
+
+    /// <summary>
+    /// The file name, without <c>.dll</c> or <c>.exe</c>, of the first command-line argument the runtime set when it
+    /// started the app, which is the path of the assembly it runs (or of the executable, for a single-file app); null
+    /// when the dump lacks the managed heap or the runtime set none, as .NET Framework does not.
+    /// </summary>
+    internal static string? StartedProgram(ClrRuntime runtime)
+    {
+        if (runtime.BaseClassLibrary.GetTypeByName("System.Environment")?.GetStaticFieldByName(CommandLineArgsField) is not { } field)
+        {
+            return null;
+        }
+
+        foreach (ClrAppDomain domain in runtime.AppDomains)
+        {
+            try
+            {
+                ClrObject args = field.ReadObject(domain);
+                if (args.IsValid && args.IsArray && args.AsArray() is { Length: > 0 } array
+                    && array.GetObjectValue(0) is { IsValid: true, Type.IsString: true } first
+                    && first.AsString(MaxPathLength) is { Length: > 0 } path)
+                {
+                    return AssemblyFileStem(path);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or OverflowException)
+            {
+                // A damaged heap: the app's name is extra, so it never stops a dump from opening.
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// The file name, without <c>.dll</c> or <c>.exe</c>, of the one .NET assembly in the process with a managed entry
     /// point; null when none has one, when assemblies of different names do, or when the dump lacks their headers.
     /// </summary>
@@ -43,9 +93,10 @@ internal static class DumpOrigin
     /// <param name="runtime">
     /// The opened runtime, whose module list holds every assembly it loaded; without it, the dump's module list, which
     /// holds them on Linux, where a core lists every mapped file, but not on macOS, whose dumps list only Mach-O images,
-    /// and not always on Windows, whose dumps list only what the system loader loaded.
+    /// and not always on Windows, whose dumps list only what the system loader loaded. A Windows dump written with the
+    /// heap but not all memory holds no assembly's headers.
     /// </param>
-    public static string? EntryAssembly(DataTarget target, ClrRuntime? runtime)
+    internal static string? AssemblyWithEntryPoint(DataTarget target, ClrRuntime? runtime)
     {
         IEnumerable<(ulong ImageBase, string? Path)> images = runtime is not null
             ? runtime.EnumerateModules().Where(static m => !m.IsDynamic).Select(static m => (m.ImageBase, m.Name))

@@ -71,6 +71,19 @@ public sealed class CorpusLabelTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_heap_names_the_program_the_runtime_was_started_with(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var dump = corpusCase.Open();
+
+        string? program = DumpOrigin.StartedProgram(dump.Runtime);
+
+        // .NET Framework keeps no command line on the heap; its dumps name the app by the assemblies' headers.
+        Assert.True(program == CorpusProgram || (corpusCase.IsNetFramework && program is null), $"Program: {program}.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Without_the_runtime_a_Linux_dump_still_names_the_app_and_no_file_is_fetched(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -124,7 +137,7 @@ public sealed class CorpusLabelTests
         Assert.Null(runtime.Error);
         Assert.True(runtime.Threads > 0);
 
-        // A Windows minidump can lack the pages of the assemblies' headers.
+        // The variant has no heap, so only the assemblies' headers can name the app, and a Windows minidump lacks them.
         Assert.True(summary.EntryAssembly == CorpusProgram || (OperatingSystem.IsWindows() && summary.EntryAssembly is null), $"App: {summary.EntryAssembly}.");
         DateTimeOffset? fullCaptured = DumpOrigin.CapturedAt(corpusCase.DumpPath);
         if (OperatingSystem.IsWindows())

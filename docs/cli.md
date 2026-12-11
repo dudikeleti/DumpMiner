@@ -145,8 +145,11 @@ opened, `errorCode` says why; the codes are listed in
 ([`dump-info.schema.json`](../schemas/0.2/dump-info.schema.json)).
 
 `entryAssembly` names the app: the file name, without `.dll` or `.exe`, of the
-one assembly in the process with a managed entry point, so a process started as
-`dotnet Shop.Api.dll` shows `Shop.Api`. `capturedAt` is when the dump was
+program the runtime was started with, so a process started as
+`dotnet Shop.Api.dll` shows `Shop.Api`. The runtime records it on the managed
+heap; in a dump without the heap, DumpMiner reads the assemblies' headers
+instead and names the one with a managed entry point. A Windows dump written
+without the heap holds neither, so it names no app. `capturedAt` is when the dump was
 written, which only Windows minidumps record; DumpMiner does not use the file's
 modified time instead, because a copied dump has the time of the copy.
 

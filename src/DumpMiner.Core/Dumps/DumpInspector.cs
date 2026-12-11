@@ -48,10 +48,11 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
     public DateTimeOffset? CapturedAt { get; init; }
 
     /// <summary>
-    /// The app the process runs: the file name, without .dll or .exe, of the one .NET assembly in it with a managed
-    /// entry point, such as Shop.Api, also when the process is a host such as dotnet or w3wp. Null when no assembly has
-    /// one (a native program that hosts .NET), when assemblies of different names do (such as a test host running an
-    /// app), or when the dump lacks their headers.
+    /// The app the process runs, by its file name without .dll or .exe, such as Shop.Api, also when the process is the
+    /// dotnet host: the program the runtime was started with, as the managed heap records it, or, in a dump without the
+    /// heap, the one .NET assembly in the process with a managed entry point. Null when the dump holds neither (a
+    /// Windows dump written without the heap), when no assembly has a managed entry point (a native program that hosts
+    /// .NET), or when assemblies of different names do.
     /// </summary>
     public string? EntryAssembly { get; init; }
 }
