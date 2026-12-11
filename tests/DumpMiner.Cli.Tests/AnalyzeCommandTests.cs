@@ -96,6 +96,17 @@ public sealed class AnalyzeCommandTests
         DumpInfo info = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.DumpInfo)!;
         Assert.Equal(AnalysisReport.CurrentSchemaVersion, info.SchemaVersion);
         Assert.Single(info.Dump.Runtimes);
+        Assert.Equal("DumpMiner.Corpus", info.Dump.EntryAssembly);
+    }
+
+    [Fact]
+    public void Info_names_the_app()
+    {
+        var (exitCode, output, _) = Run("info", CorpusDump());
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains("App:           DumpMiner.Corpus", output, StringComparison.Ordinal);
+        Assert.Equal(OperatingSystem.IsWindows(), output.Contains("Written:", StringComparison.Ordinal));
     }
 
     // The crash case has a finding, so these tests also cover the Markdown and JSON of a found problem.

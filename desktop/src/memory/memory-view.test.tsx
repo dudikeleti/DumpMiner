@@ -65,6 +65,22 @@ describe('Composition', () => {
         expect(textOf(markup)).toContain('Not measured: Thread stacks.');
         expect(markup).not.toContain('<img');
     });
+
+    it('says nothing was measured, once, when no part could be', () => {
+        const report = memory();
+        const note = "The dump leaves out the process's private memory, such as the managed heap, so nothing can be measured.";
+        Object.assign(report, { status: 'partial', reasonCode: 'memory-not-in-dump', note });
+        for (const category of report.categories) {
+            Object.assign(category, { bytes: null });
+        }
+
+        Object.assign(report.totals, { committedBytes: null });
+        const text = textOf(renderToStaticMarkup(<Composition report={report} />));
+        expect(text).toContain('No part of the memory could be measured.');
+        expect(text).not.toContain('add up to');
+        // The note starts with what the reason code says, so the reason is not repeated before it.
+        expect(text).toContain(`Not measured: ${note}`);
+    });
 });
 
 describe('Owners', () => {
@@ -86,11 +102,16 @@ describe('Owners', () => {
         );
     });
 
+    it('says that the bottom of a chain is what the memory is made of, not why it stays', () => {
+        const text = textOf(renderToStaticMarkup(<Owners report={retained()} />));
+        expect(text).toContain('Each row keeps the rows under it alive.');
+    });
+
     it('says why nothing was measured when the heap could not be read', () => {
         const report = retained();
         Object.assign(report, { status: 'failed', reasonCode: 'no-runtime', heap: null, roots: null, owners: null });
         const text = textOf(renderToStaticMarkup(<Owners report={report} />));
-        expect(text).toContain('Not measured: no .NET runtime in the dump could be opened.');
+        expect(text).toContain('Not measured: DumpMiner could not read the .NET runtime in the dump.');
         expect(text).not.toContain('alive:');
     });
 
@@ -133,5 +154,18 @@ describe('MemoryView', () => {
         expect(text).toContain('Write a full dump.');
         expect(text).toContain('alive: 99.3%');
         expect(markup).not.toContain('<img');
+    });
+
+    it('does not call a run measured when it measured nothing', () => {
+        const composition = memory();
+        for (const category of composition.categories) {
+            Object.assign(category, { bytes: null });
+        }
+
+        const owners = retained();
+        Object.assign(owners, { status: 'failed', reasonCode: 'no-runtime', heap: null, roots: null, owners: null });
+        const text = textOf(view({ composition, retained: owners }));
+        expect(text).toContain('Done: none of it could be measured.');
+        expect(text).not.toContain('Measured.');
     });
 });

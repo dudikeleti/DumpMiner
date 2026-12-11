@@ -10,7 +10,7 @@ import { MemoryView } from '../memory/MemoryView';
 import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
-import { reportToLaunchTest } from '../host/launch-test';
+import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert } from './expert';
 import { Palette, type PaletteItem } from './Palette';
@@ -18,7 +18,18 @@ import { fileName, kindLabel, outcomeLabel } from './labels';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
-export function AnalysisScreen({ session, catalog, onDone }: { session: AnalysisSession; catalog: RuleCatalog; onDone: () => void }) {
+export function AnalysisScreen({
+    session,
+    catalog,
+    onDone,
+    onAgain,
+}: {
+    session: AnalysisSession;
+    catalog: RuleCatalog;
+    onDone: () => void;
+    /** Opens the same dump again. */
+    onAgain?: () => void;
+}) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
     const running = state.phase === 'opening' || state.phase === 'analyzing';
@@ -115,6 +126,9 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 
+    // CI's launch test times each rule's progress from its arrival to the screen.
+    useEffect(noteProgressCommitted, [state.runs]);
+
     useEffect(() => {
         if (!running) {
             // What the window shows, read after it rendered, so CI's launch test checks the page in each system's web view.
@@ -166,7 +180,7 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                     </TabList>
                     <TabPanel id="report">
                         <AiContext value={aiContext}>
-                            <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} />
+                            <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
                         </AiContext>
                         <Checks state={state} catalog={catalog} />
                     </TabPanel>

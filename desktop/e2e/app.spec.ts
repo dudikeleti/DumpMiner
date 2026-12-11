@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
-import { crashAfterRule } from '../playwright.config';
+import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
@@ -39,6 +39,7 @@ const test = base.extend<{ pageErrors: string[] }>({
 });
 
 interface CliReport {
+    dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
@@ -51,8 +52,12 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
-function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
-    const run = spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
+function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}, options: string[] = []): CliReport {
+    const run = spawnSync(host, ['analyze', dump, '--json', '--offline', ...options], {
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        env: { ...process.env, ...env },
+    });
     expect(run.status, run.stderr).toBeLessThanOrEqual(1);
     return JSON.parse(run.stdout) as CliReport;
 }
@@ -97,7 +102,22 @@ function cliJson<T>(command: 'memory' | 'retained' | 'diff', ...dumps: string[])
     });
 }
 
+interface CliCatalog {
+    rules: { id: string; whatToDo: string | null; whenItCanBeWrong: string | null }[];
+}
+
+/** The rule catalog of the command-line tool, which the page shows the rules' advice from. */
+function catalogWithCli(): CliCatalog {
+    const run = spawnSync(host, ['rules', '--json'], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    return JSON.parse(run.stdout) as CliCatalog;
+}
+
+/** A section of a rule's documentation as the page shows it: the text of its paragraphs and items, run together. */
+const helpText = (markdown: string | null): string => (markdown ?? '').replace(/`/g, '').replace(/^- /gm, '').replace(/\s+/g, '');
+
 interface CliDiff {
+    dumps: { dump: { capturedAt: string | null } }[];
     status: string;
     verdict: { kind: string; text: string };
     types: { items: { growing: boolean }[] };
@@ -159,6 +179,14 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    // The summary names the app and says when the dump was written where the dump records them, as the tool's report does.
+    const summary = (await page.locator('.summary').textContent()) ?? '';
+    expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
+    expect(summary.includes(' written ') || summary.startsWith('written ')).toBe(expected.dump.capturedAt !== null);
+    // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly.
+    const stations = page.locator('.chain > .station');
+    await expect(stations.locator('details.what-to-do')).toHaveCount(await stations.count());
+    await expect(stations.locator('details.what-to-do[open]')).toHaveCount(Math.min(1, await stations.count()));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
     const shown = await Promise.all(items.map(async (item) => `${(await item.getAttribute('data-rule')) ?? ''} ${(await item.getAttribute('class')) ?? ''}`));
@@ -182,6 +210,12 @@ async function expectNoOverflow(page: Page, state: string): Promise<void> {
  * must give focus back when it closes.
  */
 async function expectEveryState(page: Page): Promise<void> {
+    // With every rule's advice and limits open, which are the longest texts of the report.
+    const folded = page.locator('details.help:not([open]) > summary');
+    while ((await folded.count()) > 0) {
+        await folded.first().click();
+    }
+
     for (const colorScheme of ['light', 'dark'] as const) {
         // Without motion, so that no color is measured halfway through its transition to the other scheme.
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -303,6 +337,28 @@ test('a dump that does not exist shows the host error, and the user can go back'
 test.describe('on the corpus', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
 
+    test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        await page.goto('/');
+        const path = page.getByLabel('Full path of a dump on this machine');
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+
+        // As a crash would: the relay kills the host the page started.
+        expect(await page.evaluate(async () => (await fetch('/__dumpminer/kill', { method: 'POST' })).status)).toBe(204);
+        await expect(page.getByRole('heading', { name: 'DumpMiner stopped working', level: 1 })).toBeFocused();
+        await expect(page.getByRole('alert')).toContainText('The DumpMiner host ended');
+        await expectAccessible(page);
+
+        await page.getByRole('button', { name: 'Start again' }).click();
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+        await expectReport(page, analyzeWithCli(dump));
+    });
+
     for (const id of ['deadlock.net11.0', 'event-handler-leak.net11.0']) {
         test(`${id}: the page shows every check and the command-line tool's verdict`, async ({ page }) => {
             const dump = join(corpus ?? '', id, 'dump.dmp');
@@ -343,6 +399,17 @@ test.describe('on the corpus', () => {
         await page.keyboard.press('Escape');
         await expect(drawer).toBeHidden();
         await expect(claim).toBeFocused();
+
+        // The cause's advice is the rule's, from its documentation page; its limits open from the keyboard.
+        const rule = catalogWithCli().rules.find((r) => r.id === 'DM0006');
+        const cause = chain.locator('.station').first();
+        expect(helpText(await cause.locator('details.what-to-do').textContent())).toBe(`Whattodo${helpText(rule?.whatToDo ?? null)}`);
+        const limits = cause.locator('details.help', { hasText: 'When this can be wrong' });
+        await limits.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        await expect(limits).toHaveAttribute('open', '');
+        expect(helpText(await limits.textContent())).toBe(`Whenthiscanbewrong${helpText(rule?.whenItCanBeWrong ?? null)}`);
+        await expectAccessible(page);
 
         await expectKeyboardReachesEverything(page);
 
@@ -575,16 +642,38 @@ test.describe('on the corpus', () => {
         const path = panel.getByLabel('Full path of another dump of this process');
         const names = panel.locator('.dump-item .dump-name .mono');
 
-        // Added out of order, then put in the order they were written.
+        // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
+        // the order the user gives them.
         for (const dump of [third, second]) {
             await path.fill(dump);
             await panel.getByRole('button', { name: 'Add', exact: true }).click();
-            await expect(names.last()).toHaveText(basename(dump));
+            await expect(names.filter({ hasText: basename(dump) })).toHaveCount(1);
             await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
         }
 
+        // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
+        const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
+        const [, step2At, step3At] = cli.dumps.map((dump) => dump.dump.capturedAt);
+        if (step2At != null && step3At != null) {
+            await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
+        } else {
+            await expect(panel).toContainText('only Windows dumps record when they were written');
+        }
+
+        if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {
+            await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+            await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
+            await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
+        } else {
+            await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
+            await expect(outOfOrder).toHaveCount(0);
+        }
+
         await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+        await expect(outOfOrder).toHaveCount(0);
+        await expect(panel.locator('.banner', { hasText: 'Different apps' })).toHaveCount(0);
 
         await path.fill(second);
         await panel.getByRole('button', { name: 'Add', exact: true }).click();
@@ -654,6 +743,25 @@ test.describe('on the corpus', () => {
             expect(expected.rules.filter((rule) => rule.outcome === 'failed').length).toBeGreaterThan(0);
 
             await analyze(page, dump);
+            await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+            await expectReport(page, expected);
+            await expectAccessible(page);
+        });
+    });
+
+    test.describe('with an engine that hangs', () => {
+        test.use({ baseURL: 'http://127.0.0.1:4175' });
+
+        test('the page shows the partial report within the time limit and the grace period to stop', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_HANG_ON: crashAfterRule }, ['--time-limit', String(hangTimeLimitSeconds)]);
+            expect(expected.status).toBe('partial');
+
+            const started = Date.now();
+            await analyze(page, dump);
+            // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
+            // opening the dump and a busy machine.
+            expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
             await expectAccessible(page);

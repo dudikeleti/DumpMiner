@@ -46,6 +46,25 @@ public sealed class SeriesTests
 
     [Theory]
     [MemberData(nameof(Ids))]
+    public void A_series_is_in_the_order_its_dumps_were_written_where_the_dumps_record_it(string id)
+    {
+        var series = SeriesCorpusCase.Load(id);
+
+        DateTimeOffset?[] captured = [.. series.StepPaths.Select(DumpOrigin.CapturedAt)];
+
+        if (series.IsWindows)
+        {
+            Assert.All(captured, time => Assert.NotNull(time));
+            Assert.Equal(captured.Order(), captured);
+        }
+        else
+        {
+            Assert.All(captured, time => Assert.Null(time));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Ids))]
     public void Each_dump_holds_what_its_facts_say(string id)
     {
         var series = SeriesCorpusCase.Load(id);

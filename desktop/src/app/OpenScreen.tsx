@@ -2,7 +2,7 @@ import { open as chooseFile } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useRef, useState } from 'react';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
-import { launchTestDump, reportToLaunchTest } from '../host/launch-test';
+import { launchTestDump, markOpenScreenShown, reportToLaunchTest } from '../host/launch-test';
 import { inTauri } from '../host/tauri-transport';
 
 /** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
@@ -43,11 +43,17 @@ export function OpenScreen({ onOpen }: { onOpen: (path: string) => void }) {
                 } else {
                     stop = unlisten;
                     const dump = launchTestDump();
-                    if (dump === null) {
-                        reportToLaunchTest(() => ({ screen: 'open' }));
-                    } else {
-                        onOpen(dump);
-                    }
+                    void markOpenScreenShown().then(() => {
+                        if (ended) {
+                            return;
+                        }
+
+                        if (dump === null) {
+                            reportToLaunchTest(() => ({ screen: 'open' }));
+                        } else {
+                            onOpen(dump);
+                        }
+                    });
                 }
             });
         return () => {

@@ -3,6 +3,7 @@ import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verd
 import { AiNotes } from '../ai/notes';
 import { CompareSession } from '../compare/compare-session';
 import { MemorySession } from '../memory/memory-session';
+import { noteProgressReceived } from '../host/launch-test';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
 export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
@@ -96,7 +97,7 @@ export class AnalysisSession {
             return null;
         }
 
-        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle);
+        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle, this.#state.info?.dump ?? null);
         return this.#compare;
     }
 
@@ -159,6 +160,7 @@ export class AnalysisSession {
 
     #progress(progress: AnalysisProgress): void {
         if (progress.run !== null) {
+            noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
             this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });

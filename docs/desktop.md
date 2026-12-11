@@ -22,7 +22,9 @@ it states what it must do.
 The report reads from the verdict down. The verdict sentence is the report's own
 text; the words in it that cite evidence open that evidence in a side panel, and
 Escape returns to the word. Below it, the findings follow the report's links from
-cause to effect, each with the first sentence of its rule's description and the
+cause to effect, each with the first sentence of its rule's description, what
+to do about it and when it can be wrong, from the rule catalog's `whatToDo` and
+`whenItCanBeWrong` (the first finding's advice open, the rest folded), and the
 way into its evidence. A lead the checks could not prove is marked as one, never
 as a cause. Then come the checks that could not decide, grouped by reason, since
 their problems are not ruled out, and the checks that ruled their problem out,
@@ -45,8 +47,10 @@ keeps what was measured.
 
 A Compare tab compares the dump with other dumps of the same process, written
 minutes apart, to find what grows (the `diff` method). The user adds dumps by
-path, or with the file dialog in the app, and puts them in the order they were
-written, oldest first, since a dump does not record when it was written. Each
+path, or with the file dialog in the app. When every dump records when it was
+written, as Windows minidumps do, the list keeps them in that order, oldest first,
+and says so when the user moves one out of it; otherwise the user puts them in
+that order. The list also says when the dumps are of different apps. Each
 added dump opens in an engine of its own when it is added, so a path that is no
 dump is refused at once; it closes when it is removed or the report is left. The
 result leads with the diff's verdict, gives each dump its letter and live heap,
@@ -189,8 +193,9 @@ content security policy, so check anything the policy affects with a build:
 | Command, in `desktop/` | What it checks |
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
-| `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops; and of the comparison on the golden diff report (what grew first, what only changed folded, dumps not compared, different processes) of the list of dumps (order, duplicates, limit, removal, stops, closing); and of the expert view, off at first, then with rule IDs, addresses, OS thread IDs, signatures, SOS commands and every frame; and of AI notes: the settings kept and checked, a preview before every send, only the latest preview kept, a note per target, stops, and a note's statements grouped by kind with its citations resolved and the model's text shown as text. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, as the command-line tool reports them; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, a comparison of three dumps of a growing process, added out of order and put in order, that shows the command-line tool's `diff` verdict and growing types and owners, and an AI note from a model played by the test: turned on in the settings, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, axe in light and dark, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, each finding's advice and limits rendered from the catalog's Markdown, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops; and of the comparison on the golden diff report (what grew first, what only changed folded, dumps not compared, different processes) of the list of dumps (order by the time each dump records, or the user's, dumps listed against that time, different apps, duplicates, limit, removal, stops, closing); and of the expert view, off at first, then with rule IDs, addresses, OS thread IDs, signatures, SOS commands and every frame; and of AI notes: the settings kept and checked, a preview before every send, only the latest preview kept, a note per target, stops, and a note's statements grouped by kind with its citations resolved and the model's text shown as text. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, and within the time limit and the grace period from one that hangs, as the command-line tool reports them; a host that ends mid-analysis, which the page reports before it starts another; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, and a comparison of three dumps of a growing process, added out of order and put in order by the times they record or by the user, that shows the command-line tool's `diff` verdict and growing types and owners; and an AI note from a model played by the test: turned on in the settings, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, with its app and the time the dump was written, axe in light and dark with every rule's advice and limits open, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `dotnet test tests/DumpMiner.Desktop.Tests`, from the repository root | The host through a real `dumpminer host` process: the protocol, and with `DUMPMINER_CORPUS` the command-line tool's analyses, comparisons and explanation previews, a model on this machine played by the test, and stops while it answers, engines that crash or hang, and 50 truncated or corrupted copies of corpus dumps, on which every request the page sends answers with a result or a structured error and the host outlives them all. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
 CI also launches the app on Linux, Windows and macOS, built with the
@@ -202,6 +207,16 @@ analysed that dump, and its verdict and number of checks must match the
 command-line tool's report. This shows that the window, the content security
 policy, the shell's commands, the host and its engine work together in each
 system's web view.
+
+Then [`scripts/measure-launch.py`](../desktop/scripts/measure-launch.py)
+launches the same build a few more times and reports, in the job's summary, how
+long the page takes to paint after the launch, how much memory the app's
+processes hold once idle after an analysis (USS, or the footprint on macOS),
+and how long each rule's progress takes from the host to the screen. The page
+prints these measurements on the way, and stays idle after the analysis for
+`DUMPMINER_LAUNCH_TEST_IDLE_MS` so the script can sample its memory. The
+numbers come from a debug build of the shell on a shared runner, so they are
+reported, not enforced.
 
 ## Trying the host
 

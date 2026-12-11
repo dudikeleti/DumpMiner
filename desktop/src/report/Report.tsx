@@ -7,7 +7,8 @@ import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
-import { bytes, count, duration, firstSentence, plural, ruleGloss } from './format';
+import { Help } from './Help';
+import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 
@@ -22,11 +23,14 @@ export function Report({
     catalog,
     open: shown,
     onOpenChange,
+    onAgain,
 }: {
     report: AnalysisReport;
     catalog: RuleCatalog;
     open?: OpenEvidence | null;
     onOpenChange?: (open: OpenEvidence | null) => void;
+    /** Opens the same dump again, for a dump that could not be analysed on this attempt. */
+    onAgain?: (() => void) | undefined;
 }) {
     const [own, setOwn] = useState<OpenEvidence | null>(null);
     const open = shown === undefined ? own : shown;
@@ -53,7 +57,7 @@ export function Report({
                 <ExplainButton target={VERDICT}>Explain this verdict</ExplainButton>
                 <NoteSlot target={VERDICT} report={report} onOpen={setOpen} />
             </section>
-            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} />}
+            {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
             {report.verdict.kind === 'no-findings' && (
                 <div className="box" role="note">
@@ -99,10 +103,18 @@ function verdictKind(report: AnalysisReport): string {
     return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);
 }
 
-/** What was opened: the system, the runtime, how much of the heap the dump holds, and how long the checks took. */
+/**
+ * What was opened: the app and when the dump was written, where the dump records them, the system, the runtime, how much
+ * of the heap the dump holds, and how long the checks took.
+ */
 function Summary({ report }: { report: AnalysisReport }) {
-    const runtime = report.dump.runtimes[0];
-    const parts = [`${report.dump.os} ${report.dump.architecture}`];
+    const { dump } = report;
+    const runtime = dump.runtimes[0];
+    const parts = [
+        ...(dump.entryAssembly === null ? [] : [`app ${dump.entryAssembly}`]),
+        ...(dump.capturedAt === null ? [] : [`written ${when(dump.capturedAt)}`]),
+        `${dump.os} ${dump.architecture}`,
+    ];
     if (runtime !== undefined) {
         parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
         if (runtime.managedHeapCoverage !== null) {
@@ -200,9 +212,19 @@ function PartialBanner({ report }: { report: AnalysisReport }) {
  * Why no check ran: what each runtime that could not be opened reported, and every step DumpMiner took to find the
  * file it reads the runtime with.
  */
-function NotAnalyzed({ report }: { report: AnalysisReport }) {
+function NotAnalyzed({ report, onAgain }: { report: AnalysisReport; onAgain?: (() => void) | undefined }) {
+    const expert = useExpert();
     const failed = report.dump.runtimes.filter((runtime) => runtime.error !== null || runtime.dacNotes.length > 0);
     const reasons = [...new Set(report.rules.map((run) => run.reasonCode).filter((code) => code !== null))];
+    const steps = failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>));
+    // Another attempt can succeed when what was missing can still come: a download, a file, the network. The button
+    // says what has to change first, or it reads as a fix by itself.
+    const codes = new Set(failed.map((runtime) => runtime.errorCode));
+    const retry = codes.has('dac-fetch-failed')
+        ? 'Analysing again helps once this machine can reach the symbol server, or once the files are where the steps below say.'
+        : codes.has('dac-unavailable-offline')
+          ? 'Analysing again helps once the files are where the steps below say.'
+          : null;
     return (
         <div className="cols">
             <section className="box" aria-labelledby="what-happened">
@@ -211,13 +233,23 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
                 <p className="small">
                     None of the {plural(report.rules.length, 'check')} ran{reasons.length === 1 ? `: ${reasonText(reasons[0] ?? '')}` : ''}.
                 </p>
+                {retry !== null && onAgain !== undefined && (
+                    <>
+                        <p className="small">{retry}</p>
+                        <Button className="react-aria-Button" onPress={onAgain}>
+                            Analyse again
+                        </Button>
+                    </>
+                )}
             </section>
-            {failed.some((runtime) => runtime.dacNotes.length > 0) && (
+            {steps.length > 0 && (
                 <section className="box alt" aria-labelledby="tried">
                     <h2 id="tried">What DumpMiner tried</h2>
-                    <ol className="small steps">
-                        {failed.flatMap((runtime, i) => runtime.dacNotes.map((note, j) => <li key={`${String(i)}-${String(j)}`}>{note}</li>))}
-                    </ol>
+                    {/* Build IDs and cache paths, for whoever fetches the file by hand: folded unless asked for. */}
+                    <details open={expert}>
+                        <summary className="small">The {plural(steps.length, 'step')}, with the names of the files it looked for</summary>
+                        <ol className="small steps">{steps}</ol>
+                    </details>
                 </section>
             )}
         </div>
@@ -230,19 +262,17 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
     const { cited } = useHighlight();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
-    const gloss = (finding: Finding) => {
-        const description = catalog.rules.find((r) => r.id === finding.ruleId)?.description;
-        return description === undefined ? null : ruleGloss(description);
-    };
     return (
         <section aria-labelledby="chain">
             <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
             <ol className="plain chain">
-                {stations.map(({ finding, via, twins }) => {
+                {stations.map(({ finding, via, twins }, station) => {
                     // An unproven lead must not look like a proven cause.
                     const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
                     const first = finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
+                    const rule = catalog.rules.find((r) => r.id === finding.ruleId);
+                    const gloss = rule === undefined ? null : ruleGloss(rule.description);
                     return (
                         <li
                             key={finding.id}
@@ -251,7 +281,7 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
                             <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
                             <h3>{title(finding)}</h3>
-                            {gloss(finding) !== null && <p className="small mute">{gloss(finding)}</p>}
+                            {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
                             <p className="small mute">
                                 {finding.confidence} confidence
@@ -262,6 +292,19 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {rule?.whatToDo != null && (
+                                // The first station's advice is the one to act on; the others' stay folded.
+                                <details className="help what-to-do" open={station === 0}>
+                                    <summary>What to do</summary>
+                                    <Help markdown={rule.whatToDo} />
+                                </details>
+                            )}
+                            {rule?.whenItCanBeWrong != null && (
+                                <details className="help">
+                                    <summary>When this can be wrong</summary>
+                                    <Help markdown={rule.whenItCanBeWrong} />
+                                </details>
+                            )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
                                     Show the evidence: {evidenceTitle(evidence)}

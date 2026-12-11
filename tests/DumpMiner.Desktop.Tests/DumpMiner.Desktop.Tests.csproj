@@ -17,4 +17,8 @@
     <ProjectReference Include="../../src/DumpMiner.Desktop/DumpMiner.Desktop.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Shared/DamagedDump.cs" LinkBase="Shared" />
+  </ItemGroup>
+
 </Project>

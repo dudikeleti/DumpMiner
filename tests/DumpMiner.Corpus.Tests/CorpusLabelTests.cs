@@ -1,7 +1,10 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Dumps;
@@ -32,13 +35,19 @@ public sealed class CorpusLabelTests
     // The namespace of the async-hang and async-waits programs, with its trailing dot.
     private const string Fulfillment = "DumpMiner.Corpus.Scenarios.Fulfillment.";
 
+    /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
+    private const string CorpusProgram = "DumpMiner.Corpus";
+
+    /// <summary>Before any corpus dump was written; a capture time earlier than this was misread.</summary>
+    private static readonly DateTimeOffset CorpusEpoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> Variants => CorpusCase.VariantIds();
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void DumpInspector_opens_the_runtime_with_a_verified_dac(string id)
+    public void DumpInspector_opens_the_runtime_with_a_verified_dac_and_names_the_app(string id)
     {
         var corpusCase = CorpusCase.Load(id);
 
@@ -49,6 +58,46 @@ public sealed class CorpusLabelTests
         Assert.Equal(corpusCase.IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core, runtime.Kind);
         Assert.True(runtime.Dac is { Verification: DacVerification.BuildIdentity }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
+        Assert.Equal(CorpusProgram, summary.EntryAssembly);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(summary.CapturedAt is { } captured && captured > CorpusEpoch && captured < DateTimeOffset.UtcNow.AddDays(1), $"Capture time {summary.CapturedAt}.");
+        }
+        else
+        {
+            Assert.Null(summary.CapturedAt);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_heap_names_the_program_the_runtime_was_started_with(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var dump = corpusCase.Open();
+
+        string? program = DumpOrigin.StartedProgram(dump.Runtime);
+
+        // .NET Framework keeps no command line on the heap; its dumps name the app by the assemblies' headers.
+        Assert.True(program == CorpusProgram || (corpusCase.IsNetFramework && program is null), $"Program: {program}.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Without_the_runtime_a_Linux_dump_still_names_the_app_and_no_file_is_fetched(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var files = new RecordingFileLocator();
+        using var target = MachOThreadStates.LoadDump(corpusCase.DumpPath, new DataTargetOptions { FileLocator = files });
+
+        string? app = DumpOrigin.EntryAssembly(target, runtime: null);
+
+        Assert.Empty(files.Requests);
+        TestContext.Current.SendDiagnosticMessage($"{id}: {app ?? "no app"}");
+
+        // A Linux core lists every mapped file. A Windows dump lists only the files the system loader loaded, and a macOS
+        // dump only Mach-O images, while .NET maps assemblies itself: there only the runtime's own list names them.
+        Assert.True(app == CorpusProgram || (!OperatingSystem.IsLinux() && app is null), $"App: {app}.");
     }
 
     [Theory]
@@ -87,6 +136,20 @@ public sealed class CorpusLabelTests
         var runtime = Assert.Single(summary.Runtimes);
         Assert.Null(runtime.Error);
         Assert.True(runtime.Threads > 0);
+
+        // The variant has no heap, so only the assemblies' headers can name the app, and a Windows minidump lacks them.
+        Assert.True(summary.EntryAssembly == CorpusProgram || (OperatingSystem.IsWindows() && summary.EntryAssembly is null), $"App: {summary.EntryAssembly}.");
+        DateTimeOffset? fullCaptured = DumpOrigin.CapturedAt(corpusCase.DumpPath);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(
+                summary.CapturedAt >= fullCaptured && summary.CapturedAt <= fullCaptured + TimeSpan.FromMinutes(10),
+                $"The variant was written at {summary.CapturedAt}, the full dump at {fullCaptured}.");
+        }
+        else
+        {
+            Assert.Null(summary.CapturedAt);
+        }
 
         // .NET still lists the heap's segments in a minidump; what is missing is the objects in them. A few heap
         // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer).
@@ -1188,3 +1251,22 @@ public sealed class CorpusLabelTests
 
 /// <summary>A connection pool: the pool, its handler's pool manager and settings, its kind, whether it is disposed, and its manager's generation.</summary>
 internal readonly record struct HttpPoolFacts(ClrObject Pool, ClrObject Manager, ClrObject Settings, byte Kind, bool Disposed, Generation ManagerGeneration);
+
+/// <summary>Records ClrMD's requests for files and finds none.</summary>
+internal sealed class RecordingFileLocator : IFileLocator
+{
+    private readonly ConcurrentQueue<string> _requests = new();
+
+    public IReadOnlyCollection<string> Requests => _requests;
+
+    public string? FindPEImage(string fileName, int buildTimeStamp, int imageSize, bool checkProperties) => Record(fileName);
+
+    public string? FindPEImage(string fileName, SymbolProperties archivedUnder, ImmutableArray<byte> buildIdOrUUID, OSPlatform originalPlatform, bool checkProperties) =>
+        Record(fileName);
+
+    private string? Record(string fileName)
+    {
+        _requests.Enqueue(fileName);
+        return null;
+    }
+}

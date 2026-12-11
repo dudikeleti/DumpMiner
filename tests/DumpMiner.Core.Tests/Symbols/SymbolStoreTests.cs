@@ -162,6 +162,18 @@ public sealed class SymbolStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_download_says_where_to_put_the_file_as_an_offline_miss_does()
+    {
+        _server.Fail(Url(Primary), new HttpRequestException("Network is unreachable"));
+        using var store = Store(Primary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Failed, result.Status);
+        Assert.Contains(result.Notes, n => n.EndsWith($": Network is unreachable. To provide it, copy the file to {store.CachePath(Key)}.", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Download_over_the_size_limit_is_dropped_without_leaving_a_partial_file()
     {
         _server.Serve(Url(Primary), new byte[100]);

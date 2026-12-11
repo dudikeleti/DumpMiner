@@ -29,7 +29,9 @@
         "errorCode": null
       }
     ],
-    "symbolNotes": []
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": "Shop"
   },
   "status": "partial",
   "verdict": {
