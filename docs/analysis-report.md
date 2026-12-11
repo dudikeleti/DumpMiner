@@ -333,7 +333,11 @@ installed version. In .NET, `PublishedSchema` opens them.
 - `verdict.kind` is `inconclusive`, with no findings, when some rules could not
   decide; `status` is then `partial`. This includes a rule that `failed` or was
   `cancelled`, which used to allow `no-findings`.
-- The rule catalog gives each rule's `heapAccess`.
+- The rule catalog gives each rule's `heapAccess`, and `whatToDo` and
+  `whenItCanBeWrong`: what to do about a finding of the rule and when it can be
+  wrong, as the rule's documentation page says, in Markdown limited to
+  paragraphs, bulleted lists and inline code, one line per paragraph and list
+  item. They are `null` for a rule that has no page.
 - Each runtime in `dump` gives `managedHeapCoverage`, `managedHeapWalkable` and
   `errorCode`. `dump` gives `symbolNotes`, and `dac` gives where the DAC came from
   (`source`) and how it was checked (`verification`). See
