@@ -348,6 +348,40 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
     });
 
+    test('deadlock.net11.0: Ctrl K goes to a view or a piece of evidence, and focus comes back', async ({ page }) => {
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+        const palette = page.getByRole('dialog', { name: 'Go to' });
+        const search = palette.getByRole('searchbox', { name: 'Go to a view, a finding or evidence' });
+
+        await page.keyboard.press('Control+k');
+        await expect(search).toBeFocused();
+        await expectAccessible(page);
+        await search.fill('memory');
+        await page.keyboard.press('Enter');
+        await expect(palette).toBeHidden();
+        await expect(page.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');
+
+        await page.getByRole('button', { name: /^Go to/ }).click();
+        await search.fill('locks in the cycle');
+        await expect(palette.getByRole('menuitem')).toHaveCount(1);
+        await page.keyboard.press('Enter');
+        const drawer = page.getByRole('dialog', { name: /^Locks in the cycle/ });
+        await expect(drawer).toBeVisible();
+        await expect(page.getByRole('tab', { name: 'Report' })).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+
+        await page.keyboard.press('Control+k');
+        await search.fill('nothing like this');
+        await expect(palette).toContainText('Nothing here matches.');
+        // As in any search field, Escape clears the text first; the next one closes.
+        await page.keyboard.press('Escape');
+        await expect(search).toHaveValue('');
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
+    });
+
     test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
         const dump = join(corpus ?? '', 'busy-lock.net11.0', 'dump.dmp');
         const expected = analyzeWithCli(dump);

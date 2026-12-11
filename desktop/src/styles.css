@@ -729,3 +729,66 @@ table.changes tr.growing > th {
 .sos code {
     display: block;
 }
+
+.title-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+kbd {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.75rem;
+    padding: 0 0.3rem;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+}
+
+/* The palette: Ctrl K, a few letters, Enter. */
+.palette-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 0.25);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+    z-index: 20;
+}
+
+.palette {
+    width: min(640px, calc(100% - 2rem));
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.75rem;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.2);
+}
+
+.palette .react-aria-Input {
+    inline-size: 100%;
+    font: inherit;
+    padding: 0.5rem 0.6rem;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
+.palette-items {
+    max-block-size: 50vh;
+    overflow-y: auto;
+    margin-top: 0.5rem;
+}
+
+.palette-items .react-aria-MenuItem {
+    padding: 0.4rem 0.6rem;
+    border-radius: 4px;
+    cursor: pointer;
+    outline: none;
+}
+
+.palette-items .react-aria-MenuItem[data-focused] {
+    background: var(--panel2);
+}

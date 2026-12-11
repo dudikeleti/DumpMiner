@@ -14,8 +14,24 @@ type Open = (open: OpenEvidence) => void;
 const UNDECIDED: readonly RuleRun['outcome'][] = ['inconclusive', 'skipped', 'failed', 'cancelled'];
 
 /** The finished report: the verdict and the path from cause to effect, what was ruled out and what could not be. */
-export function Report({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
-    const [open, setOpen] = useState<OpenEvidence | null>(null);
+/** The report; the evidence open in the drawer is the caller's when it passes `open`, so that it can open evidence too. */
+export function Report({
+    report,
+    catalog,
+    open: shown,
+    onOpenChange,
+}: {
+    report: AnalysisReport;
+    catalog: RuleCatalog;
+    open?: OpenEvidence | null;
+    onOpenChange?: (open: OpenEvidence | null) => void;
+}) {
+    const [own, setOwn] = useState<OpenEvidence | null>(null);
+    const open = shown === undefined ? own : shown;
+    const setOpen = (next: OpenEvidence | null) => {
+        setOwn(next);
+        onOpenChange?.(next);
+    };
     const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
     const { stations, rest } = causalChain(report);
     const separate = rest.filter((f) => f.id !== lead?.id);
