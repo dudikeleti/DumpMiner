@@ -15,7 +15,18 @@ import { fileName, kindLabel, outcomeLabel } from './labels';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
-export function AnalysisScreen({ session, catalog, onDone }: { session: AnalysisSession; catalog: RuleCatalog; onDone: () => void }) {
+export function AnalysisScreen({
+    session,
+    catalog,
+    onDone,
+    onAgain,
+}: {
+    session: AnalysisSession;
+    catalog: RuleCatalog;
+    onDone: () => void;
+    /** Opens the same dump again. */
+    onAgain?: () => void;
+}) {
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
     const running = state.phase === 'opening' || state.phase === 'analyzing';
@@ -143,7 +154,7 @@ export function AnalysisScreen({ session, catalog, onDone }: { session: Analysis
                         <Tab id="compare">Compare</Tab>
                     </TabList>
                     <TabPanel id="report">
-                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} />
+                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
                         <Checks state={state} catalog={catalog} />
                     </TabPanel>
                     <TabPanel id="memory">

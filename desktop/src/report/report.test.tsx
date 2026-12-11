@@ -92,10 +92,32 @@ describe('Report', () => {
         });
         const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
         expect(text).toContain('What happenedThe DAC for this runtime build is not on this machine.');
-        expect(text).toContain('What DumpMiner triedNo runtime build on this machine matches the dump.');
+        // The steps name build IDs and cache paths: folded, for whoever fetches the file by hand.
+        expect(text).toContain('What DumpMiner triedThe 1 step, with the names of the files it looked forNo runtime build on this machine matches the dump.');
+        expect(renderToStaticMarkup(<Report report={report} catalog={catalog} />)).toContain('<details><summary class="small">The 1 step');
         expect(text).toContain('None of the 8 checks ran.');
         expect(text).not.toContain('Not ruled out');
         expect(text).not.toContain('could not finish or decide');
+        expect(text).not.toContain('Analyse again');
+    });
+
+    it('offers to analyse a dump again when the DAC could not be downloaded, and only then', () => {
+        const report = sample();
+        Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
+        Object.assign(report, { findings: [], links: [] });
+        const runtime = report.dump.runtimes[0];
+        if (runtime === undefined) {
+            throw new Error('The golden report changed: it has no runtime.');
+        }
+
+        const again = (errorCode: string) => {
+            Object.assign(runtime, { error: 'The DAC could not be had.', errorCode, dacNotes: [] });
+            return textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} onAgain={() => undefined} />)).includes('Analyse again');
+        };
+        expect(again('dac-fetch-failed')).toBe(true);
+        expect(again('dac-unavailable-offline')).toBe(true);
+        expect(again('dac-not-found')).toBe(false);
+        expect(again('cross-platform')).toBe(false);
     });
 
     it("gives each finding its rule's advice, the first one open, and its limits folded", () => {
@@ -138,7 +160,7 @@ describe('Report', () => {
     it.each(Object.entries(withMarkup(sample()).evidence))('shows evidence %s from the dump as text', (_id, evidence) => {
         const markup = renderToStaticMarkup(<EvidenceBody evidence={evidence} />);
         expect(markup).not.toContain('<img');
-        // A GC state holds numbers and generations only.
-        expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state');
+        // A GC state holds numbers and generations only; a counter shows its machine name only in the expert view.
+        expect(textOf(markup).includes(MARKUP)).toBe(evidence.kind !== 'gc-state' && evidence.kind !== 'counter');
     });
 });

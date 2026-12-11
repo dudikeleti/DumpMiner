@@ -51,6 +51,7 @@
       "heapAccess": "objects",
       "description": "Reports a Monitor or System.Threading.Lock held by a live thread that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner and waiters confirms it.",
       "messageTemplates": [
+        "{0} wait for the lock on {1}, held by thread {2}. The dump shows no deadlock: that thread waits for no lock, so they continue once it releases this one.",
         "{0} wait for the lock on {1}, held by thread {2}."
       ],
       "helpUri": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/rules/DM0004.md",

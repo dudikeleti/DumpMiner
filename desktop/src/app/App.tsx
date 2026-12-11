@@ -133,7 +133,11 @@ export function App() {
                 />
             )}
             {host.kind === 'ready' &&
-                (session === null ? <OpenScreen onOpen={open} /> : <AnalysisScreen key={session.id} session={session} catalog={host.catalog} onDone={done} />)}
+                (session === null ? (
+                    <OpenScreen onOpen={open} />
+                ) : (
+                    <AnalysisScreen key={session.id} session={session} catalog={host.catalog} onDone={done} onAgain={() => open(session.state.path)} />
+                ))}
         </div>
     );
 }
