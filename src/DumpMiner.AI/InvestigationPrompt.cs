@@ -19,7 +19,12 @@ internal sealed class InvestigationPrompt
     /// <summary>The problem for one that no rule names.</summary>
     public const string OtherProblem = "other";
 
-    private static readonly string[] SubjectKinds = ["thread", "type", "method", "field", "module", "object"];
+    /// <summary>
+    /// The lists of a conclusion's subjects, by the kind of subject they hold. One list per kind, with threads as
+    /// numbers, keeps a small model from writing a sentence or a list where one ID goes.
+    /// </summary>
+    internal static readonly (string List, string Kind)[] SubjectLists =
+        [("threads", "thread"), ("types", "type"), ("methods", "method"), ("fields", "field"), ("modules", "module"), ("objects", "object")];
 
     private InvestigationPrompt(string instructions, JsonElement stepSchema, JsonElement finalSchema, IReadOnlyList<string> problems)
     {
@@ -105,7 +110,7 @@ internal sealed class InvestigationPrompt
         {(reason is null ? "" : reason + " ")}Write your conclusion as JSON.
         - conclusion.kind: "diagnosed" only when the results you cite show the problem and what it is about; "inconclusive" when they point to a problem without showing it; "no-problem-found" when they show none.
         - conclusion.problem: the problem, or null with "no-problem-found".
-        - conclusion.subjects: what the problem is about, named exactly as the results name them: threads by managed thread ID, types by full name, methods as Namespace.Type.Method, fields as Namespace.Type.Field, modules by file name, objects by address.
+        - conclusion.subjects: what the problem is about, named exactly as the results name them: threads by managed thread ID, types by full name, methods as Namespace.Type.Method, fields as Namespace.Type.Field, modules by file name, objects by address. One ID per item; leave a list empty rather than guess.
         - conclusion.text and every alternative and statement: one or two plain sentences, citing the result, finding, evidence or rule IDs they rest on. Never cite nothing.
         - alternatives: other problems you weighed, "ruled-out" only when a result rules them out.
         - statements: at most {MaxStatements} more facts, inferences or suggestions, most important first.
@@ -165,11 +170,11 @@ internal sealed class InvestigationPrompt
             {
                 ["kind"] = Enum(["diagnosed", "inconclusive", "no-problem-found"]),
                 ["problem"] = new JsonObject { ["type"] = new JsonArray("string", "null"), ["enum"] = new JsonArray([.. problems.Select(p => JsonValue.Create(p)), null]) },
-                ["subjects"] = new JsonObject
+                ["subjects"] = StrictObject(new JsonObject(SubjectLists.Select(l => KeyValuePair.Create<string, JsonNode?>(l.List, new JsonObject
                 {
                     ["type"] = "array",
-                    ["items"] = StrictObject(new JsonObject { ["kind"] = Enum(SubjectKinds), ["id"] = new JsonObject { ["type"] = "string" } }),
-                },
+                    ["items"] = new JsonObject { ["type"] = l.Kind == "thread" ? "integer" : "string" },
+                })))),
                 ["text"] = new JsonObject { ["type"] = "string" },
                 ["citations"] = Citations(),
             }),
