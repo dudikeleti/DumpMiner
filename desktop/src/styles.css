@@ -792,3 +792,25 @@ kbd {
 .palette-items .react-aria-MenuItem[data-focused] {
     background: var(--panel2);
 }
+
+/* A rule's advice and its limits, from its documentation page. */
+.station details.help {
+    margin-top: 0.4rem;
+}
+
+.station details.help > summary {
+    cursor: pointer;
+    color: var(--claim);
+    font-weight: 600;
+    inline-size: fit-content;
+}
+
+.station details.help p,
+.station details.help ul {
+    margin: 0.3rem 0;
+    max-inline-size: 75ch;
+}
+
+.station details.help ul {
+    padding-inline-start: 1.25rem;
+}

@@ -5,6 +5,7 @@ import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
+import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
@@ -213,25 +214,23 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
     const expert = useExpert();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
-    const gloss = (finding: Finding) => {
-        const description = catalog.rules.find((r) => r.id === finding.ruleId)?.description;
-        return description === undefined ? null : ruleGloss(description);
-    };
     return (
         <section aria-labelledby="chain">
             <h2 id="chain">{stations.length > 1 ? 'How it happens' : 'The finding'}</h2>
             <ol className="plain chain">
-                {stations.map(({ finding, via, twins }) => {
+                {stations.map(({ finding, via, twins }, station) => {
                     // An unproven lead must not look like a proven cause.
                     const unproven = finding.id === lead && report.verdict.kind === 'inconclusive';
                     const first = finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
+                    const rule = catalog.rules.find((r) => r.id === finding.ruleId);
+                    const gloss = rule === undefined ? null : ruleGloss(rule.description);
                     return (
                         <li key={finding.id} className={`station ${unproven ? 'lead' : finding.role}`}>
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
                             <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
                             <h3>{title(finding)}</h3>
-                            {gloss(finding) !== null && <p className="small mute">{gloss(finding)}</p>}
+                            {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
                             <p className="small mute">
                                 {finding.confidence} confidence
@@ -242,6 +241,19 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {rule?.whatToDo != null && (
+                                // The first station's advice is the one to act on; the others' stay folded.
+                                <details className="help what-to-do" open={station === 0}>
+                                    <summary>What to do</summary>
+                                    <Help markdown={rule.whatToDo} />
+                                </details>
+                            )}
+                            {rule?.whenItCanBeWrong != null && (
+                                <details className="help">
+                                    <summary>When this can be wrong</summary>
+                                    <Help markdown={rule.whenItCanBeWrong} />
+                                </details>
+                            )}
                             {first !== undefined && evidence !== undefined && (
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
                                     Show the evidence: {evidenceTitle(evidence)}

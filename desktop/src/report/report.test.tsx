@@ -98,6 +98,21 @@ describe('Report', () => {
         expect(text).not.toContain('could not finish or decide');
     });
 
+    it("gives each finding its rule's advice, the first one open, and its limits folded", () => {
+        const report = sample();
+        for (const finding of report.findings) {
+            Object.assign(finding, { ruleId: 'DM0006' });
+        }
+
+        const rule = catalog.rules.find((r) => r.id === 'DM0006');
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        const advice = [...markup.matchAll(/<details class="help what-to-do"( open="")?><summary>What to do<\/summary>([\s\S]*?)<\/details>/g)];
+        expect(advice.length).toBeGreaterThan(1);
+        expect(advice.map((m) => m[1] !== undefined)).toEqual([true, ...advice.slice(1).map(() => false)]);
+        expect(textOf(advice[0]?.[2] ?? '')).toBe((rule?.whatToDo ?? '').replace(/`/g, '').replace(/\n\n/g, ''));
+        expect(markup).toContain('<details class="help"><summary>When this can be wrong</summary><ul><li>');
+    });
+
     it('makes the lead finding words that cite evidence into claims', () => {
         const markup = renderToStaticMarkup(<Report report={sample()} catalog={catalog} />);
         const claims = [...markup.matchAll(/<span class="claim" role="button" tabindex="0">([^<]*)<\/span>/g)].map((m) => m[1]);
