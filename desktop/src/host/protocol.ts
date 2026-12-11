@@ -4,13 +4,15 @@
 import type { AnalysisReport } from '../generated/analysis-report';
 import type { DiffReport } from '../generated/diff-report';
 import type { DumpInfo } from '../generated/dump-info';
+import type { Explanation } from '../generated/explanation';
 import type { MemoryReport } from '../generated/memory-report';
 import type { RetainedReport } from '../generated/retained-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '2';
+export const PROTOCOL_VERSION = '3';
 
-export type { AnalysisReport, DiffReport, DumpInfo, MemoryReport, RetainedReport };
+export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
+export type Statement = Explanation['statements'][number];
 export type TypeChange = DiffReport['types']['items'][number];
 export type OwnerChange = NonNullable<DiffReport['owners']>['items'][number];
 export type DiffDump = DiffReport['dumps'][number];
@@ -72,6 +74,26 @@ export interface DiffParams {
     top?: number;
 }
 
+/** The model to ask; left out, each is the host environment's choice, as for `dumpminer explain`. */
+export interface ModelChoice {
+    provider?: 'ollama' | 'openai';
+    model?: string;
+    endpoint?: string;
+}
+
+/** Parameters of the host's `explain` method. API keys never pass through the page: the host reads them itself. */
+export interface ExplainParams extends ModelChoice {
+    handle: string;
+    /** The user's question; left out to explain the verdict and the findings. At most 2,000 characters. */
+    question?: string;
+    /** Findings to explain; left out or empty for all. */
+    findingIds?: string[];
+    includeExceptionMessages?: boolean;
+    includePaths?: boolean;
+    /** Whether to ask the model; false prepares what would be sent and sends nothing. */
+    send?: boolean;
+}
+
 /** Parameters of the `analyze/progress` notification: a rule that completed, or a stage that completed. */
 export interface AnalysisProgress {
     requestId: number | string;
@@ -95,6 +117,7 @@ export const Methods = {
     open: 'open',
     analyze: 'analyze',
     diff: 'diff',
+    explain: 'explain',
     close: 'close',
     retained: 'retained',
     memory: 'memory',

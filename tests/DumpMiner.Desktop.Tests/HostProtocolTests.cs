@@ -168,6 +168,88 @@ public sealed class HostProtocolTests
         Assert.Equal("unknown-handle", Code(await host.ErrorAsync("diff", new { handles = (string[])["x-1", "x-2"] })));
     }
 
+    [Theory]
+    [InlineData("""{"handle":"x-1","unknown":true}""", "unknown")]
+    [InlineData("""{"handle":"x-1","findingIds":[""]}""", "empty finding")]
+    [InlineData("""{"handle":"x-1","apiKey":"sk-1"}""", "apiKey")]
+    [InlineData("""{"handle":"x-1"}""", "analyze the dump first")]
+    public async Task Explain_refuses_parameters_that_are_not_valid(string parameters, string expected)
+    {
+        await using HostProcess host = HostProcess.Start(NoAIEnvironment);
+
+        JsonElement error = await host.ErrorAsync("explain", JsonElement.Parse(parameters));
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", Code(error));
+        Assert.Contains(expected, error.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Explain_refuses_a_question_longer_than_the_limit()
+    {
+        await using HostProcess host = HostProcess.Start(NoAIEnvironment);
+
+        JsonElement error = await host.ErrorAsync("explain", new { handle = "x-1", question = new string('?', ExplainParams.MaxQuestionLength + 1) });
+
+        Assert.Equal("invalid-arguments", Code(error));
+    }
+
+    // The page could name any server; only this machine and OpenAI are reached, whichever setting names another.
+    [Theory]
+    [InlineData("https://models.example.com/v1", null, "models.example.com")]
+    [InlineData("https://api.openai.com.example.com/v1", null, "api.openai.com.example.com")]
+    [InlineData("http://192.168.1.20:11434", null, "without encryption")]
+    [InlineData(null, "https://models.example.com/v1", "models.example.com")]
+    public async Task Explain_sends_only_to_this_machine_or_OpenAI(string? endpoint, string? environmentEndpoint, string expected)
+    {
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?>(NoAIEnvironment) { ["DUMPMINER_AI_ENDPOINT"] = environmentEndpoint });
+
+        JsonElement error = await host.ErrorAsync("explain", new { handle = "x-1", provider = "openai", model = "m", endpoint });
+
+        Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+        Assert.Equal("invalid-arguments", Code(error));
+        Assert.Contains(expected, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("--", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Explain_reads_the_OpenAI_key_from_the_environment_only_when_it_sends()
+    {
+        await using HostProcess host = HostProcess.Start(NoAIEnvironment);
+        var parameters = new { handle = "x-1", provider = "openai", model = "m", endpoint = "https://api.openai.com/v1", send = true };
+
+        JsonElement error = await host.ErrorAsync("explain", parameters);
+
+        Assert.Equal(EngineProtocol.RequestFailed, error.GetProperty("code").GetInt32());
+        Assert.Equal("ai-not-configured", Code(error));
+        Assert.Contains("OPENAI_API_KEY", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+
+        // A preview needs no key, so the next failure is the missing analysis.
+        Assert.Contains("analyze the dump first", (await host.ErrorAsync("explain", parameters with { send = false })).GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Explain_names_the_setting_a_hosted_model_lacks()
+    {
+        await using HostProcess host = HostProcess.Start(NoAIEnvironment);
+
+        JsonElement error = await host.ErrorAsync("explain", new { handle = "x-1", provider = "openai", send = true });
+
+        Assert.Equal("ai-not-configured", Code(error));
+        Assert.Equal("Name the model in the AI settings.", error.GetProperty("data").GetProperty("hint").GetString());
+    }
+
+    // The settings the host would otherwise read from the machine that runs the tests.
+    internal static IReadOnlyDictionary<string, string?> NoAIEnvironment { get; } = new Dictionary<string, string?>
+    {
+        ["DUMPMINER_AI_PROVIDER"] = null,
+        ["DUMPMINER_AI_MODEL"] = null,
+        ["DUMPMINER_AI_ENDPOINT"] = null,
+        ["DUMPMINER_AI_TIMEOUT"] = null,
+        ["OLLAMA_HOST"] = null,
+        ["OPENAI_API_KEY"] = null,
+    };
+
     [Fact]
     public async Task An_id_can_be_used_again_as_soon_as_its_answer_arrives()
     {

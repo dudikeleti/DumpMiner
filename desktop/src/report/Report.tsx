@@ -1,5 +1,7 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Button } from 'react-aria-components';
+import { HighlightContext, useHighlight } from '../ai/context';
+import { ExplainButton, NoteSlot } from '../ai/MarginNote';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel } from '../app/labels';
@@ -35,8 +37,10 @@ export function Report({
     const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
     const { stations, rest } = causalChain(report);
     const separate = rest.filter((f) => f.id !== lead?.id);
+    const [cited, setCited] = useState<ReadonlySet<string>>(new Set());
+    const highlight = useMemo(() => ({ cited, setCited }), [cited]);
     return (
-        <>
+        <HighlightContext value={highlight}>
             <Summary report={report} />
             <section className="verdict" aria-labelledby="verdict">
                 <h2 id="verdict">Verdict</h2>
@@ -46,6 +50,8 @@ export function Report({
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
                 {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
+                <ExplainButton target={VERDICT}>Explain this verdict</ExplainButton>
+                <NoteSlot target={VERDICT} report={report} onOpen={setOpen} />
             </section>
             {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
@@ -63,7 +69,9 @@ export function Report({
                     <ul className="plain">
                         {separate.map((finding) => (
                             <li key={finding.id}>
-                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />
+                                <span className={`role ${finding.role}`}>{roleLabel(finding.role)}</span> <Message finding={finding} onOpen={setOpen} />{' '}
+                                <ExplainButton target={{ kind: 'finding', findingId: finding.id }}>Explain this finding</ExplainButton>
+                                <NoteSlot target={{ kind: 'finding', findingId: finding.id }} report={report} onOpen={setOpen} />
                             </li>
                         ))}
                     </ul>
@@ -76,9 +84,11 @@ export function Report({
                 </div>
             )}
             <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
-        </>
+        </HighlightContext>
     );
 }
+
+const VERDICT = { kind: 'verdict' } as const;
 
 /**
  * The verdict's kind; a diagnosis next to checks that could not decide says so, since the problems those checks look
@@ -141,7 +151,11 @@ function Headline({ report, lead, onOpen }: { report: AnalysisReport; lead: Find
 export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open }) {
     return messageSegments(finding).map((segment, i) => {
         const evidenceId = segment.argument?.evidenceId;
-        return evidenceId == null ? segment.text : <Claim key={i} text={segment.text} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />;
+        return evidenceId == null ? (
+            segment.text
+        ) : (
+            <Claim key={i} text={segment.text} evidenceId={evidenceId} onPress={() => onOpen({ evidenceId, findingId: finding.id })} />
+        );
     });
 }
 
@@ -149,7 +163,9 @@ export function Message({ finding, onOpen }: { finding: Finding; onOpen: Open })
  * A claim that opens its evidence. A span rather than a button, so that a long claim wraps with the sentence instead
  * of moving to a line of its own.
  */
-function Claim({ text, onPress }: { text: string; onPress: () => void }) {
+function Claim({ text, evidenceId, onPress }: { text: string; evidenceId: string; onPress: () => void }) {
+    // Marked while an AI note's citation of the same evidence has the pointer or focus.
+    const { cited } = useHighlight();
     const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
@@ -157,7 +173,7 @@ function Claim({ text, onPress }: { text: string; onPress: () => void }) {
         }
     };
     return (
-        <span className="claim" role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
+        <span className={cited.has(evidenceId) ? 'claim cited' : 'claim'} role="button" tabIndex={0} onClick={onPress} onKeyDown={onKeyDown}>
             {text}
         </span>
     );
@@ -211,6 +227,7 @@ function NotAnalyzed({ report }: { report: AnalysisReport }) {
 /** The findings from cause to effect, each with the plain meaning of its check and a way into its evidence. */
 function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; catalog: RuleCatalog; stations: readonly Station[]; onOpen: Open }) {
     const expert = useExpert();
+    const { cited } = useHighlight();
     const lead = report.verdict.findingIds[0];
     const title = (finding: Finding) => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
     const gloss = (finding: Finding) => {
@@ -227,7 +244,10 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                     const first = finding.evidenceIds.find((id) => id in report.evidence);
                     const evidence = first === undefined ? undefined : report.evidence[first];
                     return (
-                        <li key={finding.id} className={`station ${unproven ? 'lead' : finding.role}`}>
+                        <li
+                            key={finding.id}
+                            className={`station ${unproven ? 'lead' : finding.role}${finding.evidenceIds.some((e) => cited.has(e)) ? ' cited' : ''}`}
+                        >
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
                             <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
                             <h3>{title(finding)}</h3>
@@ -246,7 +266,9 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                 <Button className="react-aria-Button quiet" onPress={() => onOpen({ evidenceId: first, findingId: finding.id })}>
                                     Show the evidence: {evidenceTitle(evidence)}
                                 </Button>
-                            )}
+                            )}{' '}
+                            <ExplainButton target={{ kind: 'finding', findingId: finding.id }}>Explain this finding</ExplainButton>
+                            <NoteSlot target={{ kind: 'finding', findingId: finding.id }} report={report} onOpen={onOpen} />
                         </li>
                     );
                 })}

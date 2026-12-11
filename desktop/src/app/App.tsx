@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
+import { AiSettingsDialog } from '../ai/AiSettingsDialog';
+import { showAiSettings, useAiSettings } from '../ai/settings';
 import { setExpert, useExpert } from './expert';
 import { HostClient } from '../host/client';
 import type { RuleCatalog } from '../host/protocol';
@@ -19,6 +21,7 @@ const connect = () =>
 export function App() {
     const [host, setHost] = useState<Host>({ kind: 'connecting' });
     const expert = useExpert();
+    const ai = useAiSettings();
     const [session, setSession] = useState<AnalysisSession | null>(null);
     const [attempt, setAttempt] = useState(0);
 
@@ -71,10 +74,16 @@ export function App() {
             <header className="bar">
                 <span className="brand">DumpMiner</span>
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
-                <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
-                    Expert view
-                </ToggleButton>
+                <span className="bar-actions">
+                    <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
+                        AI notes: {ai.on ? 'on' : 'off'}
+                    </Button>
+                    <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
+                        Expert view
+                    </ToggleButton>
+                </span>
             </header>
+            <AiSettingsDialog />
             {host.kind === 'connecting' && (
                 <main className="screen">
                     <p role="status">Starting DumpMiner…</p>

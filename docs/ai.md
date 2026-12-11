@@ -190,6 +190,31 @@ document
 | `ai-answer-unusable` | The answer was cut off, has no statements, or is not the JSON that was asked for. |
 | `report-unreadable` | The input is JSON but not an analysis report of this version. Exit code 2. |
 
+## In the desktop app
+
+The [desktop app](desktop.md) shows an explanation as a note next to the
+verdict or the finding it explains, once AI notes are turned on in its header.
+It asks the same way and checks the same statements: before each note, it shows
+exactly what will be sent, as `--dry-run` does, with the question and the choice
+to include exception messages and file paths, and sends nothing until the user
+does.
+
+The app sends only to a model on this machine or to OpenAI:
+
+- Ollama, at `OLLAMA_HOST` or `DUMPMINER_AI_ENDPOINT` if either is set in the
+  app's environment, else on its own port. Name another model in the settings.
+- Another server on this machine with an OpenAI-compatible API, at the address
+  the settings name, with no key.
+- OpenAI, with the model the settings name and the key in `OPENAI_API_KEY`.
+
+The app never asks for a key and never stores one: it reads `OPENAI_API_KEY`
+from the environment it was started in, so set it in your user environment
+(on macOS, `launchctl setenv`, since apps started from the Dock do not read your
+shell's profile) and start the app again. `DUMPMINER_AI_TIMEOUT` sets how long
+it waits for an answer. A server on another machine, or another hosted service,
+is refused, even when the environment names it; use `dumpminer explain` for
+those, since it can name the variable that holds their key.
+
 ## In .NET
 
 `DumpMiner.AI` has the same features for other front ends:

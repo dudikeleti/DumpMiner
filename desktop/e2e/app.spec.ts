@@ -2,7 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, dirname, join } from 'node:path';
 import { crashAfterRule } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
@@ -100,6 +102,41 @@ interface CliDiff {
     verdict: { kind: string; text: string };
     types: { items: { growing: boolean }[] };
     owners: { items: { growing: boolean }[] } | null;
+}
+
+/**
+ * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it records each request and
+ * answers with `answer`, or never, while `hang` is set.
+ */
+async function startModelServer(
+    answer: () => object,
+): Promise<{ server: Server; url: string; requests: { messages: { content: string }[] }[]; hang: { on: boolean } }> {
+    const requests: { messages: { content: string }[] }[] = [];
+    const hang = { on: false };
+    const server = createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+        request.on('end', () => {
+            requests.push(JSON.parse(body) as { messages: { content: string }[] });
+            if (hang.on) {
+                return;
+            }
+
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    id: 'chatcmpl-1',
+                    object: 'chat.completion',
+                    created: 1,
+                    model: 'test-model',
+                    choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(answer()) }, finish_reason: 'stop' }],
+                    usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+                }),
+            );
+        });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { server, url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1`, requests, hang };
 }
 
 /** Opens a dump by its path and waits until its analysis ended. */
@@ -380,6 +417,111 @@ test.describe('on the corpus', () => {
         await expect(search).toHaveValue('');
         await page.keyboard.press('Escape');
         await expect(palette).toBeHidden();
+    });
+
+    test('deadlock.net11.0: an AI note explains the verdict, after a preview of exactly what will be sent', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const report = JSON.parse(spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout) as {
+            verdict: { findingIds: string[] };
+            findings: { id: string; evidenceIds: string[] }[];
+        };
+        const lead = report.findings.find((f) => f.id === report.verdict.findingIds[0]);
+        expect(lead).toBeDefined();
+        const model = await startModelServer(() => ({
+            statements: [
+                { kind: 'fact', citations: [lead?.id], text: 'Two threads wait for each other, so neither can go on. <b>bold</b>' },
+                { kind: 'inference', citations: ['F99'], text: 'A third thread is part of it.' },
+                { kind: 'suggestion', citations: [lead?.evidenceIds[0]], text: 'Take the locks in one order everywhere.' },
+            ],
+        }));
+        try {
+            await analyze(page, dump);
+            await expect(page.getByRole('button', { name: 'Explain this verdict' })).toHaveCount(0);
+
+            await page.getByRole('button', { name: 'AI notes: off' }).click();
+            const settings = page.getByRole('dialog', { name: 'AI notes' });
+            await settings.getByText('Explain with a language model').click();
+            await settings.getByText('Another server on this machine').click();
+            await settings.getByLabel('Model name').fill('test-model');
+            await settings.getByLabel('Server address').fill(model.url);
+            await expectAccessible(page);
+            await settings.getByRole('button', { name: 'Done' }).click();
+            await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
+
+            await page.getByRole('button', { name: 'Explain this verdict' }).click();
+            const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
+            await expect(preview).toContainText(`To test-model, a server on this machine (${new URL(model.url).host}).`);
+            await expect(preview).toContainText('Nothing leaves this machine.');
+            await preview.getByLabel('Your question (optional)').fill('Why is it stuck?');
+            await expect(preview.locator('pre.sent').last()).toContainText('Why is it stuck?');
+            await expect(preview.getByRole('button', { name: 'Send' })).toBeEnabled();
+            await expect(preview).not.toContainText(dirname(dump));
+            await expectAccessible(page);
+            const shown = await preview.locator('pre.sent').allTextContents();
+            expect(model.requests).toHaveLength(0);
+
+            await preview.getByRole('button', { name: 'Send' }).click();
+            const note = page.getByRole('note', { name: 'AI note on “Why is it stuck?”' });
+            await expect(note).toContainText('What the evidence shows');
+            expect(model.requests.map((r) => r.messages.map((m) => m.content))).toEqual([shown]);
+            await expect(note).toContainText('Two threads wait for each other, so neither can go on. <b>bold</b>');
+            await expect(note.locator('b', { hasText: 'bold' })).toHaveCount(0);
+            await expect(note.getByRole('listitem').filter({ hasText: 'A third thread is part of it.' })).toContainText('Rejected:');
+            await expectAccessible(page);
+
+            const cite = note.getByRole('button', { name: /^Cites/ }).last();
+            await cite.hover();
+            await expect(page.locator('.claim.cited').first()).toBeVisible();
+            await cite.click();
+            const drawer = page.getByRole('dialog');
+            await expect(drawer).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+            await expect(cite).toBeFocused();
+
+            await note.getByRole('button', { name: 'What was sent' }).click();
+            const sent = page.getByRole('dialog', { name: 'What was sent' });
+            expect(await sent.locator('pre.sent').allTextContents()).toEqual(shown);
+            await page.keyboard.press('Escape');
+
+            // Waiting for a slow model can be stopped; the host cancels the request.
+            model.hang.on = true;
+            await page.getByRole('button', { name: 'Explain this verdict' }).click();
+            await preview.getByRole('button', { name: 'Send' }).click();
+            const waiting = page.getByRole('note', { name: 'AI note on the verdict' });
+            await expect(waiting).toContainText('Asking test-model…');
+            await expect(page.getByRole('note', { name: 'AI note on “Why is it stuck?”' })).toHaveCount(0);
+            await waiting.getByRole('button', { name: 'Stop' }).click();
+            await expect(waiting).toContainText('Stopped.');
+            await waiting.getByRole('button', { name: 'Dismiss' }).click();
+            await expect(page.getByRole('note')).toHaveCount(0);
+        } finally {
+            model.server.closeAllConnections();
+            model.server.close();
+        }
+    });
+
+    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+        await page.getByRole('button', { name: 'AI notes: off' }).click();
+        const settings = page.getByRole('dialog', { name: 'AI notes' });
+        await settings.getByText('Explain with a language model').click();
+        await settings.getByText('OpenAI', { exact: true }).click();
+        await expect(settings.getByRole('alert')).toHaveText('Name the model.');
+        await settings.getByLabel('Model name').fill('gpt-test');
+        await expect(settings.getByRole('alert')).toHaveCount(0);
+        await settings.getByRole('button', { name: 'Done' }).click();
+
+        // Not sent: the machine that runs the tests may have a key.
+        await page.getByRole('button', { name: 'Explain this finding' }).first().click();
+        const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
+        await expect(preview).toContainText('To gpt-test, api.openai.com, a service on the internet.');
+        await expect(preview).toContainText('The text below leaves this machine.');
+        await expect(preview).toContainText('This text leaves this machine.');
+        await expectAccessible(page);
+        await preview.getByRole('button', { name: 'Cancel' }).click();
+        await expect(preview).toBeHidden();
+        await expect(page.getByRole('note')).toHaveCount(0);
     });
 
     test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
