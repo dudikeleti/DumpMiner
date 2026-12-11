@@ -95,6 +95,20 @@ function cliJson<T>(command: 'memory' | 'retained' | 'diff', ...dumps: string[])
     });
 }
 
+interface CliCatalog {
+    rules: { id: string; whatToDo: string | null; whenItCanBeWrong: string | null }[];
+}
+
+/** The rule catalog of the command-line tool, which the page shows the rules' advice from. */
+function catalogWithCli(): CliCatalog {
+    const run = spawnSync(host, ['rules', '--json'], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    return JSON.parse(run.stdout) as CliCatalog;
+}
+
+/** A section of a rule's documentation as the page shows it: the text of its paragraphs and items, run together. */
+const helpText = (markdown: string | null): string => (markdown ?? '').replace(/`/g, '').replace(/^- /gm, '').replace(/\s+/g, '');
+
 interface CliDiff {
     status: string;
     verdict: { kind: string; text: string };
@@ -122,6 +136,10 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly.
+    const stations = page.locator('.chain > .station');
+    await expect(stations.locator('details.what-to-do')).toHaveCount(await stations.count());
+    await expect(stations.locator('details.what-to-do[open]')).toHaveCount(Math.min(1, await stations.count()));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
     const shown = await Promise.all(items.map(async (item) => `${(await item.getAttribute('data-rule')) ?? ''} ${(await item.getAttribute('class')) ?? ''}`));
@@ -145,6 +163,12 @@ async function expectNoOverflow(page: Page, state: string): Promise<void> {
  * must give focus back when it closes.
  */
 async function expectEveryState(page: Page): Promise<void> {
+    // With every rule's advice and limits open, which are the longest texts of the report.
+    const folded = page.locator('details.help:not([open]) > summary');
+    while ((await folded.count()) > 0) {
+        await folded.first().click();
+    }
+
     for (const colorScheme of ['light', 'dark'] as const) {
         // Without motion, so that no color is measured halfway through its transition to the other scheme.
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -306,6 +330,17 @@ test.describe('on the corpus', () => {
         await page.keyboard.press('Escape');
         await expect(drawer).toBeHidden();
         await expect(claim).toBeFocused();
+
+        // The cause's advice is the rule's, from its documentation page; its limits open from the keyboard.
+        const rule = catalogWithCli().rules.find((r) => r.id === 'DM0006');
+        const cause = chain.locator('.station').first();
+        expect(helpText(await cause.locator('details.what-to-do').textContent())).toBe(`Whattodo${helpText(rule?.whatToDo ?? null)}`);
+        const limits = cause.locator('details.help', { hasText: 'When this can be wrong' });
+        await limits.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        await expect(limits).toHaveAttribute('open', '');
+        expect(helpText(await limits.textContent())).toBe(`Whenthiscanbewrong${helpText(rule?.whenItCanBeWrong ?? null)}`);
+        await expectAccessible(page);
 
         await expectKeyboardReachesEverything(page);
 
