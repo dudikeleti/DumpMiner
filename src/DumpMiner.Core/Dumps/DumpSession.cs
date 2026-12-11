@@ -104,7 +104,12 @@ public sealed partial class DumpSession : IDisposable
                 }
             }
 
-            var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes) { SymbolNotes = files.Notes };
+            var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes)
+            {
+                SymbolNotes = files.Notes,
+                CapturedAt = DumpOrigin.CapturedAt(fullPath),
+                EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
+            };
             return new DumpSession(dump, target, kept, files, map, owned);
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)

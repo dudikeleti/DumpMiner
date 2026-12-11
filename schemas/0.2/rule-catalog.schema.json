@@ -74,6 +74,20 @@
             "description": "Documentation of the rule.",
             "type": "string",
             "format": "uri"
+          },
+          "whatToDo": {
+            "description": "What to do about a finding of the rule, as its documentation says; null when the rule has no documentation. Markdown limited to paragraphs, bulleted lists (- ) and inline code, with each paragraph and list item on one line and an empty line between blocks.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "whenItCanBeWrong": {
+            "description": "When a finding of the rule can be wrong, or the rule can miss its problem, as its documentation says; null when the rule has no documentation. Markdown, as whatToDo.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -84,7 +98,9 @@
           "heapAccess",
           "description",
           "messageTemplates",
-          "helpUri"
+          "helpUri",
+          "whatToDo",
+          "whenItCanBeWrong"
         ]
       }
     }

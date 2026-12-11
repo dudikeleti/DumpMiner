@@ -3,11 +3,14 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using DumpMiner.AI;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 
@@ -27,6 +30,11 @@ public sealed class HostServer : IAsyncDisposable
     private readonly AnalysisRunner _runner;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _requests = new();
+
+    // The report each dump's last analysis returned to the page, stopped ones too, until the page closes the dump: explain
+    // explains what the page shows. Kept by the host, not the registry, so a dump that the registry closed to open
+    // another, while the page still shows it, can still be explained.
+    private readonly ConcurrentDictionary<string, AnalysisReport> _reports = new(StringComparer.Ordinal);
 
     private HostServer(Stream output, HostSettings settings, AnalysisRunner runner)
     {
@@ -202,8 +210,14 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await OpenAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.OpenParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.OpenResult);
                 case HostProtocol.Analyze:
                     return Result(id, await AnalyzeAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.AnalyzeParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.AnalysisReport);
+                case HostProtocol.Diff:
+                    return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
+                case HostProtocol.Explain:
+                    return Result(id, await ExplainAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ExplainParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Explanation);
                 case HostProtocol.Close:
-                    await _dumps.CloseAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle).ConfigureAwait(false);
+                    string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
+                    _reports.TryRemove(closed, out _);
+                    await _dumps.CloseAsync(closed).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
                 case var engineMethod when HostProtocol.EngineMethods.Contains(engineMethod):
                     return Result(id, await ForwardAsync(engineMethod, parameters, cancellationToken).ConfigureAwait(false), HostJsonContext.Default.JsonElement);
@@ -266,6 +280,55 @@ public sealed class HostServer : IAsyncDisposable
         return new OpenResult { Handle = dump.Handle, Info = dump.Info };
     }
 
+    private async Task<DiffReport> DiffAsync(DiffParams parameters, CancellationToken cancellationToken)
+    {
+        if (parameters.Handles.Count < 2)
+        {
+            throw new JsonRpcParamsException("handles must name at least two dumps.");
+        }
+
+        if (parameters.Handles.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new JsonRpcParamsException("handles has an empty handle.");
+        }
+
+        if (parameters.Handles.Distinct(StringComparer.Ordinal).Count() != parameters.Handles.Count)
+        {
+            throw new JsonRpcParamsException("handles names a dump more than once.");
+        }
+
+        // More dumps than the host keeps open cannot all be open: opening the last closed the first.
+        if (parameters.Handles.Count > _settings.MaxOpenDumps)
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"handles names {parameters.Handles.Count} dumps, but this host keeps at most {_settings.MaxOpenDumps} open."));
+        }
+
+        if (parameters.MinBytes < 0 || parameters.MinCount < 0 || parameters.Top < 0)
+        {
+            throw new JsonRpcParamsException("minBytes, minCount and top must not be negative.");
+        }
+
+        // Each dump's engine takes its census, at once: they are separate processes. The diff of the censuses is cheap.
+        long start = Stopwatch.GetTimestamp();
+        var request = new CensusRequest { Owners = parameters.Owners };
+        HeapCensus[] censuses = await Task.WhenAll(parameters.Handles.Select(handle => _dumps.UseAsync(
+            handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Census, request, EngineJsonContext.Default.CensusRequest, EngineJsonContext.Default.HeapCensus, null, budget.Token),
+            cancellationToken))).ConfigureAwait(false);
+        try
+        {
+            return DumpDiff.Compare(censuses, new DiffOptions { MinBytes = parameters.MinBytes, MinCount = parameters.MinCount, Top = parameters.Top, Owners = parameters.Owners }, start);
+        }
+        catch (ArgumentException ex) when (ex.ParamName == "censuses")
+        {
+            // The censuses come from one build, so only a dump can make them unfit: owners that do not form a tree.
+            throw new EngineException(Detail(
+                ErrorCode.DumpUnreadable,
+                "The dumps cannot be compared: the owners measured in one of them do not form a tree.",
+                "A dump is probably damaged. Compare the types of the dumps alone."));
+        }
+    }
+
     private Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeParams parameters, CancellationToken cancellationToken)
     {
         if (parameters.Rules is { Count: 0 })
@@ -319,10 +382,93 @@ public sealed class HostServer : IAsyncDisposable
                     dump.LatestReport = report;
                 }
 
+                // The page shows it either way, so it is the one to explain.
+                _reports[dump.Handle] = report;
                 return report;
             },
             cancellationToken);
     }
+
+    private async Task<Explanation> ExplainAsync(ExplainParams parameters, CancellationToken cancellationToken)
+    {
+        if (parameters.Question is { Length: > ExplainParams.MaxQuestionLength })
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"question has more than {ExplainParams.MaxQuestionLength} characters."));
+        }
+
+        if (parameters.FindingIds?.Any(string.IsNullOrWhiteSpace) == true)
+        {
+            throw new JsonRpcParamsException("findingIds has an empty finding ID.");
+        }
+
+        ModelSettings model = ResolveModel(parameters);
+        if (!_reports.TryGetValue(parameters.Handle, out AnalysisReport? report))
+        {
+            throw new JsonRpcParamsException($"There is no analysis of {parameters.Handle} to explain: analyze the dump first.");
+        }
+
+        var request = new ExplanationRequest
+        {
+            Question = string.IsNullOrWhiteSpace(parameters.Question) ? null : parameters.Question.Trim(),
+            FindingIds = [.. (parameters.FindingIds ?? []).Select(f => f.ToUpperInvariant()).Distinct(StringComparer.Ordinal)],
+            IncludeExceptionMessages = parameters.IncludeExceptionMessages,
+            IncludePaths = parameters.IncludePaths,
+        };
+        if (request.FindingIds.FirstOrDefault(f => !report.Findings.Any(found => found.Id == f)) is { } unknown)
+        {
+            throw new JsonRpcParamsException($"The report has no finding {unknown}.");
+        }
+
+        using ModelConnection connection = ModelConnection.Create(model);
+        var explainer = new Explainer(connection);
+        return parameters.Send
+            ? await explainer.ExplainAsync(report, request, cancellationToken).ConfigureAwait(false)
+            : explainer.Prepare(report, request);
+    }
+
+    /// <summary>
+    /// The model to ask, as <c>dumpminer explain</c> resolves it from its options and the environment, but only on this
+    /// machine or at api.openai.com: the page shows text from the dump, and a script that got into it must not be able to
+    /// make the host send the report, or a key, to a server of its choosing.
+    /// </summary>
+    private ModelSettings ResolveModel(ExplainParams parameters)
+    {
+        try
+        {
+            // First without the key, so a destination the app does not send to is refused before a key is read for it.
+            ModelSettings settings = ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment, dryRun: true);
+            if (!IsAppDestination(settings.Endpoint))
+            {
+                throw new EngineException(Detail(
+                    ErrorCode.InvalidArguments,
+                    $"The app sends to a model on this machine or to {OpenAIHost}, not to {settings.Endpoint.Host}.",
+                    $"Use a model on this machine, or OpenAI. To reach another service, use dumpminer explain. Check DUMPMINER_AI_ENDPOINT and OLLAMA_HOST in DumpMiner's environment if the AI settings name no other server."));
+            }
+
+            return parameters.Send ? ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment) : settings;
+        }
+        catch (ModelConfigurationException ex)
+        {
+            throw new EngineException(Detail(ex.Code, ex.Message, AppHint(ex)));
+        }
+    }
+
+    private const string OpenAIHost = "api.openai.com";
+
+    private static bool IsAppDestination(Uri endpoint) =>
+        (endpoint.Scheme == Uri.UriSchemeHttps && string.Equals(endpoint.IdnHost, OpenAIHost, StringComparison.OrdinalIgnoreCase)) || IsLoopback(endpoint);
+
+    private static bool IsLoopback(Uri endpoint) =>
+        endpoint.IsLoopback || (System.Net.IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out System.Net.IPAddress? address) && System.Net.IPAddress.IsLoopback(address));
+
+    // The command-line tool's hints name its options; the app has settings instead.
+    private static string AppHint(ModelConfigurationException ex) => ex.Code switch
+    {
+        ErrorCode.AINotConfigured when ex.Message.Contains("API key", StringComparison.Ordinal) =>
+            $"Set {ModelSettings.DefaultApiKeyVariable} in your user environment, then start DumpMiner again. The app reads the key from its environment only: it never stores it, and the window never sees it.",
+        ErrorCode.AINotConfigured => "Name the model in the AI settings.",
+        _ => $"Check the AI settings, and {ModelSettings.EndpointVariable}, OLLAMA_HOST and {ModelSettings.TimeoutVariable} in DumpMiner's environment.",
+    };
 
     // Progress arrives on the engine's reader thread, in order; writing it there keeps it in order and ahead of the
     // report.

@@ -67,6 +67,8 @@ DumpModule.name                          dump-name
 DumpModule.path                          path
 DumpModule.sizeBytes                     dump-name
 DumpSummary.architecture                 generated
+DumpSummary.capturedAt                   dump-name        # the time a minidump's header records
+DumpSummary.entryAssembly                dump-name        # an assembly's file name without .dll or .exe, never a path
 DumpSummary.os                           generated
 DumpSummary.path                         path
 DumpSummary.symbolNotes                  generated-text
@@ -247,6 +249,8 @@ RuleInfo.id                              generated
 RuleInfo.messageTemplates                generated-text
 RuleInfo.problem                         generated
 RuleInfo.title                           generated-text
+RuleInfo.whatToDo                        generated-text
+RuleInfo.whenItCanBeWrong                generated-text
 RuleRun.cost                             generated
 RuleRun.evidenceIds                      generated
 RuleRun.findingIds                       generated

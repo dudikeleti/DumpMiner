@@ -58,6 +58,7 @@ pub fn run() {
         host_send,
         host_stop,
         opened_paths,
+        smoke::launch_test_mark,
         smoke::launch_test_report
     ]);
 

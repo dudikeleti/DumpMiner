@@ -4,7 +4,11 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type DiffParams,
+    type DiffReport,
     type ErrorDetail,
+    type ExplainParams,
+    type Explanation,
     type HostInfo,
     type MemoryParams,
     type MemoryReport,
@@ -162,6 +166,20 @@ export class HostClient {
     /** Where the dumped process's memory goes. */
     memory(params: MemoryParams, signal?: AbortSignal): Promise<MemoryReport> {
         return this.#request<MemoryReport>(Methods.memory, params, signal).result;
+    }
+
+    /** Compares open dumps of one process, oldest first: which live objects grew and what keeps them alive. */
+    diff(params: DiffParams, signal?: AbortSignal): Promise<DiffReport> {
+        return this.#request<DiffReport>(Methods.diff, params, signal).result;
+    }
+
+    /**
+     * Prepares, or with `send`, asks a language model for, an explanation of the report of the dump's last analysis. A
+     * model's failure comes back in the explanation; a request the host refuses, such as a destination the app does not
+     * send to, fails.
+     */
+    explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
+        return this.#request<Explanation>(Methods.explain, params, signal).result;
     }
 
     async close(handle: string): Promise<void> {

@@ -288,6 +288,54 @@ public sealed class PeImageRebuilderTests
         Assert.Throws<InvalidDataException>(() => PeImageRebuilder.Rebuild(memory.Read, PreferredBase));
     }
 
+    [Fact]
+    public void The_CLI_header_is_read_from_a_loaded_or_a_flat_image()
+    {
+        const ulong Base = 0x7f00_0000_0000;
+        int entryPoint = Headers.CorHeader!.EntryPointTokenOrRelativeVirtualAddress;
+
+        CorHeader? loaded = PeImageRebuilder.ReadCorHeader(FakeMemory.Loaded(Assembly, PreferredBase).Read, PreferredBase);
+        CorHeader? flat = PeImageRebuilder.ReadCorHeader(FakeMemory.Flat(Assembly, Base).Read, Base);
+
+        Assert.Equal(entryPoint, loaded?.EntryPointTokenOrRelativeVirtualAddress);
+        Assert.Equal(entryPoint, flat?.EntryPointTokenOrRelativeVirtualAddress);
+    }
+
+    [Fact]
+    public void Bytes_of_a_flat_image_that_read_as_a_CLI_header_where_a_loaded_one_has_it_are_not_taken_for_it()
+    {
+        const ulong Base = 0x7f00_0000_0000;
+        byte[] file = [.. Assembly];
+        int cliAddress = Headers.PEHeader!.CorHeaderTableDirectory.RelativeVirtualAddress;
+        int cliSize = Headers.PEHeader.CorHeaderTableDirectory.Size;
+        file.AsSpan(Headers.CorHeaderStartOffset, cliSize).CopyTo(file.AsSpan(cliAddress));
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(cliAddress + 8), cliAddress);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(cliAddress + 12), cliSize);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(cliAddress + 20), 0x0600_7FFF);
+
+        CorHeader? cor = PeImageRebuilder.ReadCorHeader(FakeMemory.Flat(file, Base).Read, Base);
+
+        Assert.Equal(Headers.CorHeader!.EntryPointTokenOrRelativeVirtualAddress, cor?.EntryPointTokenOrRelativeVirtualAddress);
+    }
+
+    [Fact]
+    public void No_CLI_header_is_read_from_a_native_image_or_one_whose_CLI_header_or_metadata_the_dump_lacks()
+    {
+        byte[] native = [.. Assembly];
+        BinaryPrimitives.WriteInt64LittleEndian(native.AsSpan(CliDirectoryOffset), 0);
+        var withoutCli = FakeMemory.Loaded(Assembly, PreferredBase);
+        withoutCli.Remove((PreferredBase + (uint)Headers.PEHeader!.CorHeaderTableDirectory.RelativeVirtualAddress) & ~0xFFFUL);
+        var withoutMetadata = FakeMemory.Loaded(Assembly, PreferredBase);
+        withoutMetadata.Remove((PreferredBase + (uint)Headers.CorHeader!.MetadataDirectory.RelativeVirtualAddress) & ~0xFFFUL);
+        var withoutHeaders = FakeMemory.Loaded(Assembly, PreferredBase);
+        withoutHeaders.Remove(PreferredBase);
+
+        Assert.Null(PeImageRebuilder.ReadCorHeader(FakeMemory.Loaded(native, PreferredBase).Read, PreferredBase));
+        Assert.Null(PeImageRebuilder.ReadCorHeader(withoutCli.Read, PreferredBase));
+        Assert.Null(PeImageRebuilder.ReadCorHeader(withoutMetadata.Read, PreferredBase));
+        Assert.Null(PeImageRebuilder.ReadCorHeader(withoutHeaders.Read, PreferredBase));
+    }
+
     private static int NativeHeaderOffset =>
         ReadyToRunHeaders.TryGetDirectoryOffset(ReadyToRunHeaders.CorHeader!.ManagedNativeHeaderDirectory, out int offset) ? offset : throw new InvalidOperationException();
 

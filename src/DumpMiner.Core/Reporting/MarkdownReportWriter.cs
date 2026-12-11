@@ -24,6 +24,16 @@ public static class MarkdownReportWriter
         writer.WriteLine(Escape(report.Verdict.Text));
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
+        if (report.Dump.EntryAssembly is { } app)
+        {
+            writer.WriteLine($"- App: {Escape(app)}");
+        }
+
+        if (report.Dump.CapturedAt is { } captured)
+        {
+            writer.WriteLine(string.Create(Invariant, $"- Written: {captured.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC"));
+        }
+
         foreach (RuntimeSummary runtime in report.Dump.Runtimes)
         {
             string name = runtime.Kind == RuntimeKind.Framework ? ".NET Framework" : ".NET";

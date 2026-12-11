@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from 'react-aria-components';
+import { Button, ToggleButton } from 'react-aria-components';
+import { AiSettingsDialog } from '../ai/AiSettingsDialog';
+import { showAiSettings, useAiSettings } from '../ai/settings';
+import { setExpert, useExpert } from './expert';
 import { HostClient } from '../host/client';
 import type { RuleCatalog } from '../host/protocol';
 import { watchOpenedPaths } from '../host/opened';
@@ -18,6 +21,8 @@ const connect = () =>
 
 export function App() {
     const [host, setHost] = useState<Host>({ kind: 'connecting' });
+    const expert = useExpert();
+    const ai = useAiSettings();
     const [session, setSession] = useState<AnalysisSession | null>(null);
     const [attempt, setAttempt] = useState(0);
     // The session on screen, also for callbacks that outlive a render, such as a dump the system asks to open.
@@ -112,7 +117,16 @@ export function App() {
             <header className="bar">
                 <span className="brand">DumpMiner</span>
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
+                <span className="bar-actions">
+                    <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
+                        AI notes: {ai.on ? 'on' : 'off'}
+                    </Button>
+                    <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
+                        Expert view
+                    </ToggleButton>
+                </span>
             </header>
+            <AiSettingsDialog />
             {host.kind === 'connecting' && (
                 <main className="screen">
                     <p role="status">Starting DumpMiner…</p>
@@ -128,7 +142,11 @@ export function App() {
                 />
             )}
             {host.kind === 'ready' &&
-                (session === null ? <OpenScreen onOpen={open} /> : <AnalysisScreen key={session.id} session={session} catalog={host.catalog} onDone={done} />)}
+                (session === null ? (
+                    <OpenScreen onOpen={open} />
+                ) : (
+                    <AnalysisScreen key={session.id} session={session} catalog={host.catalog} onDone={done} onAgain={() => open(session.state.path)} />
+                ))}
         </div>
     );
 }

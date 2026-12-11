@@ -740,6 +740,16 @@ internal sealed partial class CliApp
         _output.WriteLine(string.Create(c, $"Dump:          {summary.Path}"));
         _output.WriteLine(string.Create(c, $"OS:            {summary.OS}"));
         _output.WriteLine(string.Create(c, $"Architecture:  {summary.Architecture}"));
+        if (summary.EntryAssembly is { } app)
+        {
+            _output.WriteLine(string.Create(c, $"App:           {app}"));
+        }
+
+        if (summary.CapturedAt is { } captured)
+        {
+            _output.WriteLine(string.Create(c, $"Written:       {captured.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC"));
+        }
+
         foreach (var (index, note) in summary.SymbolNotes.Index())
         {
             _output.WriteLine(string.Create(c, $"{(index == 0 ? "Symbol files:" : string.Empty),-15}{note}"));

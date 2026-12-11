@@ -33,6 +33,8 @@ public sealed class SeriesCorpusCase
 
     public bool IsMacOS => Parsed.Dump.Os == "macos";
 
+    public bool IsWindows => Parsed.Dump.Os == "windows";
+
     public IReadOnlyList<string> StepPaths => new SeriesCase(Directory, Parsed).StepPaths;
 
     public string? AfterFixPath => new SeriesCase(Directory, Parsed).AfterFixPath;
