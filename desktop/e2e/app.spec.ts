@@ -3,7 +3,7 @@ import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { crashAfterRule } from '../playwright.config';
+import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
@@ -49,8 +49,12 @@ async function expectAccessible(page: Page): Promise<void> {
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
-function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
-    const run = spawnSync(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...env } });
+function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}, options: string[] = []): CliReport {
+    const run = spawnSync(host, ['analyze', dump, '--json', '--offline', ...options], {
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        env: { ...process.env, ...env },
+    });
     expect(run.status, run.stderr).toBeLessThanOrEqual(1);
     return JSON.parse(run.stdout) as CliReport;
 }
@@ -289,6 +293,28 @@ test('a dump that does not exist shows the host error, and the user can go back'
 
 test.describe('on the corpus', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
+
+    test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        await page.goto('/');
+        const path = page.getByLabel('Full path of a dump on this machine');
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+
+        // As a crash would: the relay kills the host the page started.
+        expect(await page.evaluate(async () => (await fetch('/__dumpminer/kill', { method: 'POST' })).status)).toBe(204);
+        await expect(page.getByRole('heading', { name: 'DumpMiner stopped working', level: 1 })).toBeFocused();
+        await expect(page.getByRole('alert')).toContainText('The DumpMiner host ended');
+        await expectAccessible(page);
+
+        await page.getByRole('button', { name: 'Start again' }).click();
+        await path.fill(dump);
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+        await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+        await expectReport(page, analyzeWithCli(dump));
+    });
 
     for (const id of ['deadlock.net11.0', 'event-handler-leak.net11.0']) {
         test(`${id}: the page shows every check and the command-line tool's verdict`, async ({ page }) => {
@@ -547,6 +573,25 @@ test.describe('on the corpus', () => {
             expect(expected.rules.filter((rule) => rule.outcome === 'failed').length).toBeGreaterThan(0);
 
             await analyze(page, dump);
+            await expect(page.getByText('Partial', { exact: true })).toBeVisible();
+            await expectReport(page, expected);
+            await expectAccessible(page);
+        });
+    });
+
+    test.describe('with an engine that hangs', () => {
+        test.use({ baseURL: 'http://127.0.0.1:4175' });
+
+        test('the page shows the partial report within the time limit and the grace period to stop', async ({ page }) => {
+            const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+            const expected = analyzeWithCli(dump, { DUMPMINER_ENGINE_HANG_ON: crashAfterRule }, ['--time-limit', String(hangTimeLimitSeconds)]);
+            expect(expected.status).toBe('partial');
+
+            const started = Date.now();
+            await analyze(page, dump);
+            // The time limit, then up to 10 seconds for the engine to stop before the host ends it, and some slack for
+            // opening the dump and a busy machine.
+            expect(Date.now() - started).toBeLessThan((hangTimeLimitSeconds + 10 + 15) * 1000);
             await expect(page.getByText('Partial', { exact: true })).toBeVisible();
             await expectReport(page, expected);
             await expectAccessible(page);
