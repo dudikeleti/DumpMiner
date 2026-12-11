@@ -109,6 +109,7 @@ public sealed class Investigator
         // Made after the opening calls, from the tools the host offers once it has seen the dump.
         private InvestigationPrompt _prompt = null!;
         private readonly ObservationGrounding _grounding = new();
+        private readonly HiddenNames _hidden = new();
         private readonly List<InvestigationStep> _steps = [];
         private readonly List<ChatMessage> _messages = [];
         private readonly Dictionary<string, string> _calls = new(StringComparer.Ordinal);
@@ -127,7 +128,11 @@ public sealed class Investigator
         private double _charactersPerToken = 2;
         private bool _calibrated;
 
-        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken)
+        // What the model wrote and called is shown with the words of the names it was not shown.
+        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken) =>
+            _hidden.Show(await InvestigateAsync(send, cancellationToken).ConfigureAwait(false));
+
+        private async Task<Investigation> InvestigateAsync(bool send, CancellationToken cancellationToken)
         {
             List<string> opening = [];
             foreach (string tool in IInvestigationTools.OpeningCalls)
@@ -240,14 +245,16 @@ public sealed class Investigator
             string id = string.Create(CultureInfo.InvariantCulture, $"O{_steps.Count + 1}");
             JsonObject given = WithoutNulls(arguments);
             long started = owner._time.GetTimestamp();
-            ToolObservation observation = await tools.CallAsync(tool, (JsonObject)given.DeepClone(), cancellationToken).ConfigureAwait(false);
+            ToolObservation observation = await tools.CallAsync(tool, _hidden.Show((JsonObject)given.DeepClone()), cancellationToken).ConfigureAwait(false);
             double durationMs = owner._time.GetElapsedTime(started).TotalMilliseconds;
             _toolsMs += durationMs;
 
             ErrorDetail? error = observation.Document is null
                 ? observation.Error ?? new ErrorDetail { Code = ErrorCode.InternalError, Message = $"{tool} returned nothing." }
                 : null;
-            (JsonNode shown, bool truncated) = observation.Document is { } document ? Observations.Shown(document, maxCharacters) : (Observations.Shown(error!), false);
+            (JsonNode shown, bool truncated) = observation.Document is { } document
+                ? Observations.Shown(_hidden.Hide(document), maxCharacters)
+                : (_hidden.Hide(Observations.Shown(error!)), false);
             string json = Observations.Json(shown);
             if (json.Length > maxCharacters)
             {
