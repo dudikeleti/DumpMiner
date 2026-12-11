@@ -23,14 +23,15 @@ a few billion parameters on a CPU takes minutes for each answer.
 
 ## How an investigation runs
 
-1. **Opening.** Every investigation makes the same five calls, so that a model
+1. **Opening.** Every investigation makes the same six calls, so that a model
    of any size starts from the same picture: `analyze_dump`, `get_memory`,
-   `list_threads` (10 groups of at most 12 frames), `get_retained` (5 owners) and
-   `list_types` (10 types). Their results are `O1` to `O5`.
+   `list_threads` (10 groups of at most 12 frames), `list_locks` (10 locks, with
+   who holds each and who waits for it), `get_retained` (5 owners) and
+   `list_types` (10 types). Their results are `O1` to `O6`.
 2. **Calls.** Each turn the model answers with up to five hypotheses, each about
    a problem of the [rule catalog](rules/README.md) or `other`, and the one call that
    best tells them apart, or none to conclude. It may call `get_finding`,
-   `get_evidence`, `list_threads`, `list_types`, `list_objects`, `get_object`,
+   `get_evidence`, `list_threads`, `list_locks`, `list_types`, `list_objects`, `get_object`,
    `find_roots`, `get_retained`, `what_if` and `list_modules`, with smaller pages
    than an MCP client gets by default; `get_finding` and `get_evidence` are not
    offered when the analysis has no findings or no evidence, and a page size or

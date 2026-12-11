@@ -20,7 +20,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
-    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -29,6 +29,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_finding"] = [("maxFrames", 12)],
         ["get_evidence"] = [("maxFrames", 12)],
         ["list_threads"] = [("maxItems", 10), ("maxFrames", 12)],
+        ["list_locks"] = [("maxItems", 10)],
         ["list_types"] = [("maxItems", 10)],
         ["list_objects"] = [("maxItems", 10)],
         ["get_object"] = [("maxItems", 10)],

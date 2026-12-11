@@ -107,15 +107,7 @@ public static class MarkdownReportWriter
 
                 break;
             case LockTableEvidence table:
-                writer.WriteLine();
-                writer.WriteLine("| Lock | Kind | Owner | Waiters |");
-                writer.WriteLine("|---|---|---|---|");
-                foreach (LockEntry entry in table.Locks)
-                {
-                    string waiters = entry.Waiters.Count == 0 ? "none" : string.Join(", ", entry.Waiters.Select(Thread));
-                    writer.WriteLine($"| {Escape(entry.LockObject.Type)} at {entry.LockObject.Address} | {Words(entry.Kind)} | {(entry.Owner is { } owner ? Thread(owner) : "none")} | {waiters} |");
-                }
-
+                WriteLocks(table.Locks, writer);
                 break;
             case ObjectPathEvidence path:
                 writer.WriteLine();
@@ -144,6 +136,18 @@ public static class MarkdownReportWriter
                 }
 
                 break;
+        }
+    }
+
+    internal static void WriteLocks(IReadOnlyList<LockEntry> locks, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("| Lock | Kind | Owner | Waiters |");
+        writer.WriteLine("|---|---|---|---|");
+        foreach (LockEntry entry in locks)
+        {
+            string waiters = entry.Waiters.Count == 0 ? "none" : string.Join(", ", entry.Waiters.Select(Thread));
+            writer.WriteLine($"| {Escape(entry.LockObject.Type)} at {entry.LockObject.Address} | {Words(entry.Kind)} | {(entry.Owner is { } owner ? Thread(owner) : "none")} | {waiters} |");
         }
     }
 

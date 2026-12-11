@@ -191,7 +191,7 @@ public sealed class InvestigationEvaluatorTests
         Steps =
         [
             new InvestigationStep { ObservationId = "O1", Origin = StepOrigin.Opening, Tool = "analyze_dump", Arguments = JsonElement.Parse("{}"), Characters = 1, Truncated = false, DurationMs = 1 },
-            new InvestigationStep { ObservationId = "O6", Origin = StepOrigin.Model, Tool = "list_threads", Arguments = JsonElement.Parse("{}"), Characters = 1, Truncated = false, DurationMs = 1 },
+            new InvestigationStep { ObservationId = "O7", Origin = StepOrigin.Model, Tool = "list_threads", Arguments = JsonElement.Parse("{}"), Characters = 1, Truncated = false, DurationMs = 1 },
         ],
         Hypotheses = [],
         Conclusion = new Conclusion { Kind = kind, Problem = problem, Subjects = subjects, Summary = Statement("s"), DisagreesWithRules = false },

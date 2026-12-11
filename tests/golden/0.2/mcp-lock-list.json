@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "waiting": 1,
+  "page": {
+    "total": 2,
+    "truncated": true,
+    "nextCursor": "c1"
+  },
+  "locks": [
+    {
+      "lockObject": {
+        "address": "0x7f1000",
+        "type": "Shop.Account"
+      },
+      "kind": "sync-block",
+      "owner": {
+        "managedThreadId": 4,
+        "osThreadId": 1234
+      },
+      "waiters": [
+        {
+          "managedThreadId": 5,
+          "osThreadId": 1235
+        }
+      ]
+    }
+  ],
+  "unknownWaiters": [],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_locks",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c1",
+        "maxItems": 1
+      },
+      "reason": "More locks follow."
+    }
+  ]
+}

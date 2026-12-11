@@ -57,6 +57,7 @@ public sealed class EngineTests
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dumps[0]);
         ThreadReport firstThreads = await Threads(engine);
+        LockReport firstLocks = await Locks(engine);
         TypeReport firstTypes = await Types(engine, new TypeOptions());
         RetainedReport firstRetained = await Retained(engine, new RetainedOptions { Top = 1 });
         HeapCensus firstCensus = await Census(engine, owners: false);
@@ -67,6 +68,7 @@ public sealed class EngineTests
         DumpInfo second = await Open(engine, dumps[1]);
         AnalysisReport report = await engine.RequestAsync(EngineProtocol.Analyze, new AnalyzeRequest { Rules = ["DM0001"] }, EngineJsonContext.Default.AnalyzeRequest, AnalysisJsonContext.Default.AnalysisReport, null, Cancellation);
         ThreadReport secondThreads = await Threads(engine);
+        LockReport secondLocks = await Locks(engine);
         TypeReport secondTypes = await Types(engine, new TypeOptions());
         RetainedReport secondRetained = await Retained(engine, new RetainedOptions { Top = 1 });
         HeapCensus secondCensus = await Census(engine, owners: false);
@@ -76,6 +78,7 @@ public sealed class EngineTests
         Assert.Equal(Path.GetFullPath(dumps[1]), second.Dump.Path);
         Assert.Equal(Path.GetFullPath(dumps[1]), report.Dump.Path);
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstThreads.Dump.Path, secondThreads.Dump.Path));
+        Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstLocks.Dump.Path, secondLocks.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstTypes.Dump.Path, secondTypes.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstRetained.Dump.Path, secondRetained.Dump.Path));
         Assert.Equal((Path.GetFullPath(dumps[0]), Path.GetFullPath(dumps[1])), (firstCensus.Dump.Path, secondCensus.Dump.Path));
@@ -469,6 +472,9 @@ public sealed class EngineTests
 
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
+
+    private static Task<LockReport> Locks(EngineClient engine) =>
+        engine.RequestAsync(EngineProtocol.Locks, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.LockReport, null, Cancellation);
 
     private static Task<RetainedReport> Retained(EngineClient engine, RetainedOptions options) =>
         engine.RequestAsync(EngineProtocol.Retained, options, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, Cancellation);

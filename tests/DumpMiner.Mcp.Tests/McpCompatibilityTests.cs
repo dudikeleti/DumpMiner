@@ -145,6 +145,21 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_threads", "More groups of threads follow.", ("cursor", "c1"), ("maxItems", 1), ("maxFrames", 2))],
                 },
                 McpJsonContext.Default.ThreadList),
+            "mcp-lock-list" => Serialize(
+                new LockList
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Waiting = 1,
+                    Page = new Page { Total = 2, Truncated = true, NextCursor = "c1" },
+                    Locks = [((LockTableEvidence)report.Evidence["E2"]).Locks[0]],
+                    UnknownWaiters = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_locks", "More locks follow.", ("cursor", "c1"), ("maxItems", 1))],
+                },
+                McpJsonContext.Default.LockList),
             "mcp-type-list" => Serialize(
                 new TypeList
                 {
