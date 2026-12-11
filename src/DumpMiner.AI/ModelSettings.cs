@@ -20,6 +20,12 @@ public sealed record ModelSettings
     /// <summary>Environment variable that selects the endpoint when none is given.</summary>
     public const string EndpointVariable = "DUMPMINER_AI_ENDPOINT";
 
+    /// <summary>Environment variable that sets <see cref="AnswerTimeout"/>, in minutes, when none is given.</summary>
+    public const string TimeoutVariable = "DUMPMINER_AI_TIMEOUT";
+
+    /// <summary>The longest <see cref="AnswerTimeout"/> accepted, in minutes.</summary>
+    public const int MostTimeoutMinutes = 240;
+
     /// <summary>Environment variable that holds the API key of the OpenAI provider, unless another one is named.</summary>
     public const string DefaultApiKeyVariable = "OPENAI_API_KEY";
 
@@ -42,8 +48,14 @@ public sealed record ModelSettings
     public string? ApiKey { get; init; }
 
     /// <summary>
+    /// The longest wait for one answer: ten minutes unless set. A model of a few billion parameters on a CPU can need
+    /// longer for a long prompt.
+    /// </summary>
+    public TimeSpan AnswerTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
     /// Resolves the settings from explicit values, falling back to the environment: <see cref="ProviderVariable"/>,
-    /// <see cref="ModelVariable"/>, <see cref="EndpointVariable"/> and Ollama's own <c>OLLAMA_HOST</c>. The API key is
+    /// <see cref="ModelVariable"/>, <see cref="EndpointVariable"/>, <see cref="TimeoutVariable"/> and Ollama's own <c>OLLAMA_HOST</c>. The API key is
     /// read from <paramref name="apiKeyVariable"/>; when none is named, from <see cref="DefaultApiKeyVariable"/>, but
     /// only for api.openai.com, so an OpenAI key never reaches another service.
     /// </summary>
@@ -53,8 +65,9 @@ public sealed record ModelSettings
     /// <param name="apiKeyVariable">The environment variable that holds the API key; null for the default.</param>
     /// <param name="environment">Reads an environment variable.</param>
     /// <param name="dryRun">Nothing will be sent, so a missing API key is not an error.</param>
+    /// <param name="timeoutMinutes">The longest wait for one answer, in minutes; null for the environment's choice, else ten.</param>
     /// <exception cref="ModelConfigurationException">A value is missing or invalid.</exception>
-    public static ModelSettings Resolve(string? provider, string? model, string? endpoint, string? apiKeyVariable, Func<string, string?> environment, bool dryRun = false)
+    public static ModelSettings Resolve(string? provider, string? model, string? endpoint, string? apiKeyVariable, Func<string, string?> environment, bool dryRun = false, int? timeoutMinutes = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         string? Variable(string name) => environment(name) is { Length: > 0 } value ? value.Trim() : null;
@@ -71,7 +84,7 @@ public sealed record ModelSettings
 
         model ??= Variable(ModelVariable);
         endpoint ??= Variable(EndpointVariable);
-        return kind switch
+        ModelSettings settings = kind switch
         {
             ModelProvider.Ollama => new ModelSettings
             {
@@ -81,6 +94,19 @@ public sealed record ModelSettings
             },
             _ => OpenAI(model, ParseEndpoint(endpoint) ?? DefaultOpenAIEndpoint, apiKeyVariable, Variable, dryRun),
         };
+        return Minutes(timeoutMinutes, Variable(TimeoutVariable)) is { } minutes ? settings with { AnswerTimeout = TimeSpan.FromMinutes(minutes) } : settings;
+    }
+
+    private static int? Minutes(int? explicitMinutes, string? variable)
+    {
+        int? minutes = explicitMinutes
+            ?? (variable is null ? null : int.TryParse(variable, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0);
+        return minutes is null or (>= 1 and <= MostTimeoutMinutes)
+            ? minutes
+            : throw new ModelConfigurationException(
+                ErrorCode.InvalidArguments,
+                $"The answer timeout must be a whole number of minutes from 1 to {MostTimeoutMinutes}{(explicitMinutes is null ? $"; {TimeoutVariable} is '{variable}'" : "")}.",
+                $"Pass --model-timeout with the minutes to wait for each answer, or set {TimeoutVariable}.");
     }
 
     /// <summary>Whether <paramref name="endpoint"/> is on this machine.</summary>
@@ -106,7 +132,7 @@ public sealed record ModelSettings
     // The generated ToString would print the key into logs and assertion messages.
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append(CultureInfo.InvariantCulture, $"Provider = {Provider}, Model = {Model}, Endpoint = {Display(Endpoint)}, ApiKey = {(ApiKey is null ? "null" : "***")}");
+        builder.Append(CultureInfo.InvariantCulture, $"Provider = {Provider}, Model = {Model}, Endpoint = {Display(Endpoint)}, ApiKey = {(ApiKey is null ? "null" : "***")}, AnswerTimeout = {AnswerTimeout}");
         return true;
     }
 

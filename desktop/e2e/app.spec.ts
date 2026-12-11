@@ -1,12 +1,22 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { crashAfterRule } from '../playwright.config';
 
 const corpus = process.env.DUMPMINER_CORPUS;
 const host = process.env.DUMPMINER_HOST ?? '';
+const everyDump = process.env.DUMPMINER_E2E_EVERY_DUMP === '1';
+
+/** The corpus cases that have a full dump. */
+const corpusCases = (): string[] =>
+    corpus === undefined || !existsSync(corpus)
+        ? []
+        : readdirSync(corpus, { withFileTypes: true })
+              .filter((entry) => entry.isDirectory() && existsSync(join(corpus, entry.name, 'dump.dmp')))
+              .map((entry) => entry.name)
+              .sort();
 
 /** Every test fails if the page wrote an error to the console or threw. */
 const test = base.extend<{ pageErrors: string[] }>({
@@ -44,6 +54,21 @@ function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}): CliReport {
     return JSON.parse(run.stdout) as CliReport;
 }
 
+/** The command-line tool's report on the same dump, without holding up the page while the tool runs. */
+function analyzeWithCliAsync(dump: string): Promise<CliReport> {
+    return new Promise((resolve, reject) => {
+        execFile(host, ['analyze', dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+            // Exit code 1 means the analysis found a problem; only a higher one is an error.
+            if (error !== null && (typeof error.code !== 'number' || error.code > 1)) {
+                reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as CliReport);
+        });
+    });
+}
+
 /** Opens a dump by its path and waits until its analysis ended. */
 async function analyze(page: Page, dump: string): Promise<void> {
     await page.goto('/');
@@ -57,7 +82,12 @@ async function analyze(page: Page, dump: string): Promise<void> {
 /** Checks that the page shows the report's verdict and each check with the report's outcome. */
 async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const verdict = page.getByRole('region', { name: 'Verdict' });
-    await expect(verdict.locator('.sentence')).toHaveText(expected.verdict.text);
+    // A verdict without a lead shows its first sentence as the headline and the rest below it.
+    const sentence = (await verdict.locator('.sentence, .detail').allTextContents()).join(' ');
+    expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
+    // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
+    const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
+    await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
     await expect(page.locator('.checks li')).toHaveCount(expected.rules.length);
     const items = await page.locator('.checks li').all();
@@ -65,6 +95,70 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
         items.map(async (item) => `${(await item.locator('.mono').textContent()) ?? ''} ${(await item.getAttribute('class')) ?? ''}`),
     );
     expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
+}
+
+const WIDTHS = [1440, 720, 400];
+
+/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
+async function expectNoOverflow(page: Page, state: string): Promise<void> {
+    const wider = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+            .filter((element) => element.scrollWidth > element.clientWidth + 1)
+            .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
+    );
+    expect(wider, `elements wider than the window: ${state}`).toEqual([]);
+}
+
+/**
+ * Checks the report in both color schemes at every width, and each piece of evidence it cites in the drawer, which
+ * must give focus back when it closes.
+ */
+async function expectEveryState(page: Page): Promise<void> {
+    for (const colorScheme of ['light', 'dark'] as const) {
+        // Without motion, so that no color is measured halfway through its transition to the other scheme.
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `report, ${colorScheme}, ${String(width)} px`);
+        }
+    }
+
+    const drawer = page.getByRole('dialog');
+    for (const show of await page.getByRole('button', { name: /^Show the evidence/ }).all()) {
+        await show.click();
+        await expect(drawer).toBeVisible();
+        await expectAccessible(page);
+        await expectNoOverflow(page, `evidence ${(await show.textContent()) ?? ''}`);
+        for (const more of await drawer.getByRole('region', { name: 'More evidence for this finding' }).getByRole('button').all()) {
+            const name = (await more.textContent()) ?? '';
+            await more.click();
+            await expect(drawer).toHaveAccessibleName(name);
+            await expectAccessible(page);
+            await expectNoOverflow(page, `evidence ${name}`);
+        }
+
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(show).toBeFocused();
+    }
+}
+
+/** Tab alone must reach every control on the page. */
+async function expectKeyboardReachesEverything(page: Page): Promise<void> {
+    const controls = await page
+        .locator('button, [role="button"], a[href], input, [tabindex="0"]')
+        .evaluateAll((elements) =>
+            elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
+        );
+    const reached: string[] = [];
+    await page.locator('body').focus();
+    for (let i = 0; i < controls.length + 5; i++) {
+        await page.keyboard.press('Tab');
+        reached.push(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.control ?? 'other'));
+    }
+
+    expect(new Set(reached.filter((control) => control !== 'other'))).toEqual(new Set(controls));
 }
 
 test.beforeAll(() => {
@@ -113,6 +207,67 @@ test.describe('on the corpus', () => {
             await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
         });
     }
+
+    test('sync-over-async.net11.0: the report reads from cause to effect, and each claim opens its evidence', async ({ page }) => {
+        const dump = join(corpus ?? '', 'sync-over-async.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        await expectReport(page, expected);
+
+        const chain = page.getByRole('region', { name: 'How it happens' });
+        await expect(chain.locator('.station')).toHaveCount(2);
+        await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+
+        const claim = page.getByRole('region', { name: 'Verdict' }).getByRole('button').first();
+        await claim.focus();
+        await page.keyboard.press('Enter');
+        const drawer = page.getByRole('dialog');
+        await expect(drawer).toBeVisible();
+        await expect(drawer).toHaveAccessibleName(/threads stopped in/);
+        await expectAccessible(page);
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(claim).toBeFocused();
+
+        await expectKeyboardReachesEverything(page);
+
+        const show = chain
+            .locator('.station')
+            .nth(1)
+            .getByRole('button', { name: /^Show the evidence/ });
+        await show.click();
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole('button', { name: 'Close' }).click();
+        await expect(drawer).toBeHidden();
+        await expect(show).toBeFocused();
+    });
+
+    test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
+        const dump = join(corpus ?? '', 'busy-lock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        expect(expected.verdict.kind).toBe('inconclusive');
+        await analyze(page, dump);
+        await expectReport(page, expected);
+
+        const station = page.getByRole('region', { name: 'The finding' }).locator('.station');
+        await expect(station).toHaveClass(/\blead\b/);
+        await expect(station).toContainText('Best lead, not proven');
+        await expect(station).not.toContainText('Root cause');
+        await expectAccessible(page);
+    });
+
+    test.describe('every dump', () => {
+        test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
+
+        for (const id of corpusCases()) {
+            test(`${id}: the page shows the command-line tool's report, and every state of it reads well`, async ({ page }) => {
+                const dump = join(corpus ?? '', id, 'dump.dmp');
+                const [expected] = await Promise.all([analyzeWithCliAsync(dump), analyze(page, dump)]);
+                await expectReport(page, expected);
+                await expectEveryState(page);
+            });
+        }
+    });
 
     test.describe('with an engine that crashes', () => {
         test.use({ baseURL: 'http://127.0.0.1:4174' });

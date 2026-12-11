@@ -25,6 +25,8 @@ internal sealed class BatchInProgressScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["memory-leak", "memory-growth"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override JsonObject Arrange(ScenarioContext context)

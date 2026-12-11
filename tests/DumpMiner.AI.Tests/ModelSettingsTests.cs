@@ -83,6 +83,33 @@ public sealed class ModelSettingsTests
     }
 
     [Fact]
+    public void Answer_timeout_comes_from_the_command_line_else_the_environment_else_ten_minutes()
+    {
+        Dictionary<string, string> environment = new() { [ModelSettings.TimeoutVariable] = "45" };
+
+        Assert.Equal(TimeSpan.FromMinutes(10), Resolve().AnswerTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(45), Resolve(environment: environment).AnswerTimeout);
+        Assert.Equal(TimeSpan.FromMinutes(30), ModelSettings.Resolve(null, null, null, null, environment.GetValueOrDefault, timeoutMinutes: 30).AnswerTimeout);
+        using ModelConnection connection = ModelConnection.Create(Resolve() with { AnswerTimeout = TimeSpan.FromMinutes(20) });
+        Assert.Equal(TimeSpan.FromMinutes(20), connection.AnswerTimeout);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("241")]
+    [InlineData("-5")]
+    [InlineData("ten")]
+    [InlineData("1.5")]
+    public void Answer_timeout_outside_its_range_is_refused(string minutes)
+    {
+        ModelConfigurationException refused = Refused(environment: new() { [ModelSettings.TimeoutVariable] = minutes });
+
+        Assert.Equal(ErrorCode.InvalidArguments, refused.Code);
+        Assert.Contains(ModelSettings.TimeoutVariable, refused.Message, StringComparison.Ordinal);
+        Assert.Equal(ErrorCode.InvalidArguments, Assert.Throws<ModelConfigurationException>(() => ModelSettings.Resolve(null, null, null, null, _ => null, timeoutMinutes: 0)).Code);
+    }
+
+    [Fact]
     public void Dry_run_needs_no_key()
     {
         ModelSettings settings = ModelSettings.Resolve("openai", "m", null, null, _ => null, dryRun: true);

@@ -17,9 +17,6 @@ public sealed class ModelConnection : IDisposable
     /// <summary>Longest answer asked of a local model; <see cref="Prompt.MaxStatements"/> statements fit with room to spare.</summary>
     internal const int AnswerTokens = 4096;
 
-    /// <summary>Longest wait for an answer. A large local model on a CPU can take minutes.</summary>
-    internal static readonly TimeSpan Timeout = TimeSpan.FromMinutes(10);
-
     private readonly HttpClient? _http;
     private readonly string? _apiKey;
 
@@ -28,14 +25,16 @@ public sealed class ModelConnection : IDisposable
     /// <param name="client">
     /// The client. Any <see cref="IChatClient"/> works, so a host can plug in a provider DumpMiner has no adapter for.
     /// </param>
-    public ModelConnection(ModelInfo model, IChatClient client)
+    /// <param name="answerTimeout">The longest wait for one answer; ten minutes when null.</param>
+    public ModelConnection(ModelInfo model, IChatClient client, TimeSpan? answerTimeout = null)
     {
         Model = model;
         Client = client;
+        AnswerTimeout = answerTimeout ?? TimeSpan.FromMinutes(10);
     }
 
-    private ModelConnection(ModelInfo model, IChatClient client, HttpClient? http, string? apiKey)
-        : this(model, client)
+    private ModelConnection(ModelInfo model, IChatClient client, TimeSpan answerTimeout, HttpClient? http, string? apiKey)
+        : this(model, client, answerTimeout)
     {
         _http = http;
         _apiKey = apiKey;
@@ -43,6 +42,9 @@ public sealed class ModelConnection : IDisposable
 
     /// <summary>The model.</summary>
     public ModelInfo Model { get; }
+
+    /// <summary>The longest wait for one answer.</summary>
+    public TimeSpan AnswerTimeout { get; }
 
     internal IChatClient Client { get; }
 
@@ -62,17 +64,17 @@ public sealed class ModelConnection : IDisposable
         if (settings.Provider == ModelProvider.Ollama)
         {
             // OllamaSharp's own HttpClient gives up after 100 seconds, before a local model on a CPU is done.
-            var http = new HttpClient { BaseAddress = settings.Endpoint, Timeout = Timeout };
-            return new ModelConnection(info, new OllamaApiClient(http, settings.Model), http, null);
+            var http = new HttpClient { BaseAddress = settings.Endpoint, Timeout = settings.AnswerTimeout };
+            return new ModelConnection(info, new OllamaApiClient(http, settings.Model), settings.AnswerTimeout, http, null);
         }
 
         // The client needs a key even for a server that ignores it; a dry run sends nothing.
         IChatClient client = new OpenAIClient(
                 new ApiKeyCredential(settings.ApiKey ?? "no-key"),
-                new OpenAIClientOptions { Endpoint = settings.Endpoint, NetworkTimeout = Timeout })
+                new OpenAIClientOptions { Endpoint = settings.Endpoint, NetworkTimeout = settings.AnswerTimeout })
             .GetChatClient(settings.Model)
             .AsIChatClient();
-        return new ModelConnection(info, client, null, settings.ApiKey);
+        return new ModelConnection(info, client, settings.AnswerTimeout, null, settings.ApiKey);
     }
 
     /// <summary>Removes the API key from text that is shown or written, such as an error message an endpoint echoed.</summary>

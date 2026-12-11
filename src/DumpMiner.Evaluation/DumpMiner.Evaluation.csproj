@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>DumpMiner.Evaluation</RootNamespace>
-    <Description>Measures the accuracy of DumpMiner's rules against a labelled dump corpus.</Description>
+    <Description>Measures the accuracy of DumpMiner's rules, and of investigations by a language model, against a labelled dump corpus.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="../../schemas/*/evaluation-report.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../schemas/*/investigation-evaluation.schema.json" LogicalName="DumpMiner.$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
