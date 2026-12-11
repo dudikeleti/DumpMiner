@@ -20,8 +20,32 @@ internal sealed class GroundingFacts
     /// <summary>Whether a managed or OS thread with this number appears.</summary>
     public bool HasThread(long id) => _threads.Contains(id);
 
-    /// <summary>Whether a text contains <paramref name="name"/>, so "Monitor.Enter" matches a frame of "System.Threading.Monitor.Enter".</summary>
-    public bool HasName(string name) => _texts.Exists(text => text.Contains(name, StringComparison.Ordinal));
+    /// <summary>
+    /// Whether a text contains <paramref name="name"/> from the start of a name, so "Monitor.Enter" matches a frame of
+    /// "System.Threading.Monitor.Enter" and "Printer.Print" does not match "LabelPrinter.Print".
+    /// A method also matches the type the compiler made for it: "LabelPrinter.PrintAsync" is in "LabelPrinter+&lt;PrintAsync&gt;d__0",
+    /// its state machine, as a reader of the dump would name it.
+    /// </summary>
+    public bool HasName(string name)
+    {
+        int dot = name.LastIndexOf('.');
+        string? generated = dot > 0 && dot < name.Length - 1 ? $"{name[..dot]}+<{name[(dot + 1)..]}>" : null;
+        return _texts.Exists(text => Contains(text, name) || (generated is not null && Contains(text, generated)));
+    }
+
+    // From the start of a name, so that "Printer.Print" is not in "LabelPrinter.Print".
+    private static bool Contains(string text, string name)
+    {
+        for (int at = text.IndexOf(name, StringComparison.Ordinal); at >= 0; at = text.IndexOf(name, at + 1, StringComparison.Ordinal))
+        {
+            if (at == 0 || !(char.IsLetterOrDigit(text[at - 1]) || text[at - 1] == '_'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Adds what <paramref name="node"/> and everything below it contains.</summary>
     public void Collect(JsonNode? node, string? property = null)

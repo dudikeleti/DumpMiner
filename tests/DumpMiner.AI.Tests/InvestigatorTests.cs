@@ -15,7 +15,7 @@ public sealed class InvestigatorTests
 {
     private const string Diagnosis = """
         {"conclusion":{"kind":"diagnosed","problem":"deadlock",
-          "subjects":[{"kind":"thread","id":"4"},{"kind":"thread","id":"5"},{"kind":"type","id":"Shop.Account"}],
+          "subjects":{"threads":[4,5],"types":["Shop.Account"]},
           "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
          "alternatives":[{"problem":"blocked-finalizer","status":"ruled-out","text":"The finalizer thread is idle.","citations":["DM9003"]}],
          "statements":[
@@ -200,7 +200,7 @@ public sealed class InvestigatorTests
     [Fact]
     public async Task A_conclusion_that_cannot_be_used_twice_fails()
     {
-        const string Wrong = """{"conclusion":{"kind":"diagnosed","problem":"cosmic-rays","subjects":[],"text":"Bits flipped.","citations":["O1"]}}""";
+        const string Wrong = """{"conclusion":{"kind":"diagnosed","problem":"cosmic-rays","subjects":{},"text":"Bits flipped.","citations":["O1"]}}""";
         var client = Scripted(Wrong, Wrong);
 
         Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
@@ -228,11 +228,11 @@ public sealed class InvestigatorTests
     }
 
     [Theory]
-    [InlineData("""{"kind":"diagnosed","problem":null,"subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoProblem)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoSubject)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"4"}],"text":"Threads 4 and 12 are stuck.","citations":["F1"]}""", DowngradeCode.SummaryRejected)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"thread","id":"12"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
-    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":[{"kind":"type","id":"Shop.Basket"}],"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":null,"subjects":{"threads":[4]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoProblem)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.NoSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[4]},"text":"Threads 4 and 12 are stuck.","citations":["F1"]}""", DowngradeCode.SummaryRejected)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[12]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
+    [InlineData("""{"kind":"diagnosed","problem":"deadlock","subjects":{"types":["Shop.Basket"]},"text":"Threads 4 and 5 are stuck.","citations":["F1"]}""", DowngradeCode.UngroundedSubject)]
     public async Task A_diagnosis_the_evidence_does_not_hold_becomes_inconclusive(string conclusion, DowngradeCode code)
     {
         var client = Scripted(Concluding(conclusion));
@@ -245,9 +245,9 @@ public sealed class InvestigatorTests
     }
 
     [Theory]
-    [InlineData("""{"kind":"inconclusive","problem":"memory-leak","subjects":[],"text":"Shop.Cache holds 64 MB.","citations":["F2"]}""", true)]
-    [InlineData("""{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]}""", true)]
-    [InlineData("""{"kind":"inconclusive","problem":"deadlock","subjects":[],"text":"Threads 4 and 5 may be deadlocked.","citations":["F1"]}""", false)]
+    [InlineData("""{"kind":"inconclusive","problem":"memory-leak","subjects":{},"text":"Shop.Cache holds 64 MB.","citations":["F2"]}""", true)]
+    [InlineData("""{"kind":"no-problem-found","problem":"deadlock","subjects":{},"text":"Nothing is wrong.","citations":["O1"]}""", true)]
+    [InlineData("""{"kind":"inconclusive","problem":"deadlock","subjects":{},"text":"Threads 4 and 5 may be deadlocked.","citations":["F1"]}""", false)]
     public async Task A_conclusion_says_when_it_disagrees_with_the_rules(string conclusion, bool disagrees)
     {
         var client = Scripted(Concluding(conclusion));
@@ -261,7 +261,7 @@ public sealed class InvestigatorTests
     [Fact]
     public async Task No_problem_found_names_no_problem()
     {
-        var client = Scripted("""{"conclusion":{"kind":"no-problem-found","problem":"deadlock","subjects":[],"text":"Nothing is wrong.","citations":["O1"]},"alternatives":[],"statements":[],"nextCapture":[]}""");
+        var client = Scripted("""{"conclusion":{"kind":"no-problem-found","problem":"deadlock","subjects":{},"text":"Nothing is wrong.","citations":["O1"]},"alternatives":[],"statements":[],"nextCapture":[]}""");
 
         Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
 
@@ -281,6 +281,32 @@ public sealed class InvestigatorTests
         Assert.Equal(5, investigation.Steps.Count);
         Assert.Equal(1, investigation.Sent.Requests);
         WriteSample(investigation, "failed.json");
+    }
+
+    [Fact]
+    public async Task The_tools_offered_are_the_host_s_after_the_opening()
+    {
+        Investigation investigation = await Prepare(Scripted(), new FakeTools { NoFindings = true });
+
+        string instructions = investigation.Sent.Messages[0].Text;
+        Assert.DoesNotContain("- get_finding:", instructions, StringComparison.Ordinal);
+        Assert.Contains("- list_threads:", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Subjects_are_listed_by_kind_and_a_placeholder_names_nothing()
+    {
+        var client = Scripted("""
+            {"conclusion":{"kind":"diagnosed","problem":"deadlock",
+              "subjects":{"threads":[4,"5"],"types":["Shop.Account","unknown"],"methods":[],"fields":[],"modules":["n/a"],"objects":[]},
+              "text":"Threads 4 and 5 are deadlocked on two Shop.Account locks.","citations":["F1"]},
+             "alternatives":[],"statements":[],"nextCapture":[]}
+            """);
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal([Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account")], investigation.Conclusion?.Subjects);
+        Assert.Null(investigation.Conclusion?.Downgrade);
     }
 
     [Fact]
@@ -443,12 +469,18 @@ public sealed class InvestigatorTests
 
         public string DumpName => "shop.dmp";
 
-        public IReadOnlyList<InvestigationTool> Tools { get; } =
+        private static readonly InvestigationTool[] All =
         [
             new("get_finding", "Show one finding with all its evidence.", JsonElement.Parse("""{"type":"object","properties":{"findingId":{"type":"string"},"maxFrames":{"type":"integer"}},"required":["findingId"]}""")),
             new("list_threads", "List the threads, grouped by stack.", JsonElement.Parse("""{"type":"object","properties":{"maxItems":{"type":"integer"},"maxFrames":{"type":"integer"},"cursor":{"type":"string"}}}""")),
             new("get_object", "Show an object.", JsonElement.Parse("""{"type":"object","properties":{"address":{"type":"string"}},"required":["address"]}""")),
         ];
+
+        // As a host that has seen an analysis without findings.
+        public bool NoFindings { get; init; }
+
+        public IReadOnlyList<InvestigationTool> Tools =>
+            NoFindings && Calls.Any(c => c.Tool == "analyze_dump") ? [.. All.Where(t => t.Name != "get_finding")] : All;
 
         public List<(string Tool, JsonObject Arguments)> Calls { get; } = [];
 
