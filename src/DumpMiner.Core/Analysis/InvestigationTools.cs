@@ -21,7 +21,10 @@ public interface IInvestigationTools
     /// <summary>The dump's file name, without its directory.</summary>
     string DumpName { get; }
 
-    /// <summary>The tools the model may ask for, in the order they are listed to it.</summary>
+    /// <summary>
+    /// The tools the model may ask for, in the order they are listed to it. Read after the opening calls, so that a host
+    /// can leave out a tool the opening showed has nothing to give.
+    /// </summary>
     IReadOnlyList<InvestigationTool> Tools { get; }
 
     /// <summary>

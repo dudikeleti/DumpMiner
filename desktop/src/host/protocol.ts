@@ -3,11 +3,15 @@
 // are typed here.
 import type { AnalysisReport } from '../generated/analysis-report';
 import type { DumpInfo } from '../generated/dump-info';
+import type { MemoryReport } from '../generated/memory-report';
+import type { RetainedReport } from '../generated/retained-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
 export const PROTOCOL_VERSION = '1';
 
-export type { AnalysisReport, DumpInfo };
+export type { AnalysisReport, DumpInfo, MemoryReport, RetainedReport };
+export type MemoryCategory = MemoryReport['categories'][number];
+export type Owner = NonNullable<RetainedReport['owners']>['items'][number];
 export type { RuleCatalog } from '../generated/rule-catalog';
 export type Finding = AnalysisReport['findings'][number];
 export type RuleRun = AnalysisReport['rules'][number];
@@ -36,6 +40,22 @@ export interface AnalyzeParams {
     timeLimitSeconds?: number;
 }
 
+/** Parameters of the engine's `retained` method on an open dump. */
+export interface RetainedParams {
+    handle: string;
+    /** How many owners to list; 0 for all. */
+    top?: number;
+    /** The smallest retained size an owner must have to be listed. */
+    minBytes?: number;
+}
+
+/** Parameters of the engine's `memory` method on an open dump. */
+export interface MemoryParams {
+    handle: string;
+    /** Whether to walk the heap for the free space between objects. */
+    measureFreeSpace?: boolean;
+}
+
 /** Parameters of the `analyze/progress` notification: a rule that completed, or a stage that completed. */
 export interface AnalysisProgress {
     requestId: number | string;
@@ -59,6 +79,8 @@ export const Methods = {
     open: 'open',
     analyze: 'analyze',
     close: 'close',
+    retained: 'retained',
+    memory: 'memory',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
 } as const;

@@ -40,6 +40,7 @@ interface CliReport {
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
+    links: { from: string; to: string; relation: string }[];
 }
 
 async function expectAccessible(page: Page): Promise<void> {
@@ -65,6 +66,31 @@ function analyzeWithCliAsync(dump: string): Promise<CliReport> {
             }
 
             resolve(JSON.parse(stdout) as CliReport);
+        });
+    });
+}
+
+interface CliMemory {
+    status: string;
+    categories: { category: string; bytes: number | null }[];
+}
+
+interface CliRetained {
+    status: string;
+    owners: { items: { parent: string | null; root: { name: string | null } }[] } | null;
+}
+
+/** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
+function cliJson<T>(command: 'memory' | 'retained', dump: string): Promise<T> {
+    return new Promise((resolve, reject) => {
+        execFile(host, [command, dump, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+            // A report the tool could only partly measure still comes as JSON; no JSON is an error.
+            if (error !== null && stdout.trim() === '') {
+                reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as T);
         });
     });
 }
@@ -144,10 +170,52 @@ async function expectEveryState(page: Page): Promise<void> {
     }
 }
 
+/** Opens the memory view and waits until both its measurements ended, each with a report. */
+async function openMemory(page: Page): Promise<void> {
+    await page.getByRole('tab', { name: 'Memory' }).click();
+    await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.', { timeout: 150_000 });
+}
+
+/** Checks that the memory view shows the command-line tool's composition and the owner that keeps the most alive. */
+async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained): Promise<void> {
+    const parts = page.locator('section[aria-labelledby="composition"] > ul.parts > li.part');
+    expect(await parts.evaluateAll((items) => items.map((item) => item.classList[1]))).toEqual(
+        memory.categories
+            .filter((category) => category.bytes !== null && category.bytes > 0)
+            .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))
+            .map((category) => category.category),
+    );
+
+    const items = retained.owners?.items ?? [];
+    await expect(page.locator('.owner')).toHaveCount(items.length);
+    const top = items.find((owner) => owner.parent === null);
+    if (top === undefined) {
+        await expect(page.locator('.owner-root')).toHaveCount(0);
+    } else if (top.root.name !== null) {
+        await expect(page.locator('.owner-root')).toHaveAttribute('title', top.root.name);
+    }
+}
+
+/** Opens every part that has parts of its own, then checks the memory view in both color schemes at every width. */
+async function expectMemoryReadsWell(page: Page): Promise<void> {
+    for (const summary of await page.locator('.parts summary').all()) {
+        await summary.click();
+    }
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `memory, ${colorScheme}, ${String(width)} px`);
+        }
+    }
+}
+
 /** Tab alone must reach every control on the page. */
 async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const controls = await page
-        .locator('button, [role="button"], a[href], input, [tabindex="0"]')
+        .locator('button, [role="button"], a[href], input, summary, [tabindex="0"]')
         .evaluateAll((elements) =>
             elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
         );
@@ -214,9 +282,14 @@ test.describe('on the corpus', () => {
         await analyze(page, dump);
         await expectReport(page, expected);
 
-        const chain = page.getByRole('region', { name: 'How it happens' });
-        await expect(chain.locator('.station')).toHaveCount(2);
-        await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        // Whether the thread pool still had work queued when the dump was written, and so whether the report links the
+        // starvation it caused, depends on the machine that generated the corpus.
+        const linked = expected.links.length > 0;
+        const chain = page.getByRole('region', { name: linked ? 'How it happens' : 'The finding' });
+        if (linked) {
+            await expect(chain.locator('.station')).toHaveCount(2);
+            await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        }
 
         const claim = page.getByRole('region', { name: 'Verdict' }).getByRole('button').first();
         await claim.focus();
@@ -233,7 +306,7 @@ test.describe('on the corpus', () => {
 
         const show = chain
             .locator('.station')
-            .nth(1)
+            .last()
             .getByRole('button', { name: /^Show the evidence/ });
         await show.click();
         await expect(drawer).toBeVisible();
@@ -256,15 +329,43 @@ test.describe('on the corpus', () => {
         await expectAccessible(page);
     });
 
+    test('dictionary-cache.net11.0: the memory view shows where the memory goes and what keeps it, as the command-line tool does', async ({ page }) => {
+        const dump = join(corpus ?? '', 'dictionary-cache.net11.0', 'dump.dmp');
+        const [memory, retained] = await Promise.all([cliJson<CliMemory>('memory', dump), cliJson<CliRetained>('retained', dump), analyze(page, dump)]);
+        expect(memory.status).toBe('complete');
+        expect(retained.status).toBe('complete');
+
+        await openMemory(page);
+        await expectMemory(page, memory, retained);
+        await expect(page.locator('.owner-root')).toHaveText('The static field SessionCache.Sessions');
+        await expectMemoryReadsWell(page);
+        await expectKeyboardReachesEverything(page);
+
+        // The report is still there, and going back to the memory view does not measure again.
+        await page.getByRole('tab', { name: 'Report' }).click();
+        await expect(page.getByRole('region', { name: 'Verdict' })).toBeVisible();
+        await page.getByRole('tab', { name: 'Memory' }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.');
+    });
+
     test.describe('every dump', () => {
         test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
 
         for (const id of corpusCases()) {
-            test(`${id}: the page shows the command-line tool's report, and every state of it reads well`, async ({ page }) => {
+            test(`${id}: the page shows the command-line tool's report and memory, and every state of them reads well`, async ({ page }) => {
                 const dump = join(corpus ?? '', id, 'dump.dmp');
-                const [expected] = await Promise.all([analyzeWithCliAsync(dump), analyze(page, dump)]);
+                const [expected, memory, retained] = await Promise.all([
+                    analyzeWithCliAsync(dump),
+                    cliJson<CliMemory>('memory', dump),
+                    cliJson<CliRetained>('retained', dump),
+                    analyze(page, dump),
+                ]);
                 await expectReport(page, expected);
                 await expectEveryState(page);
+
+                await openMemory(page);
+                await expectMemory(page, memory, retained);
+                await expectMemoryReadsWell(page);
             });
         }
     });

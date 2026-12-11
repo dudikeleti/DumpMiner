@@ -1,5 +1,6 @@
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
+import { MemorySession } from '../memory/memory-session';
 
 /** `stopped`: the user stopped before the analysis started, so there is no report. */
 export type Phase = 'opening' | 'analyzing' | 'done' | 'stopped' | 'failed';
@@ -33,6 +34,8 @@ export class AnalysisSession {
     readonly #stop = new AbortController();
     #state: AnalysisState;
     readonly #opened: Promise<string | null>;
+    #handle: string | null = null;
+    #memory: MemorySession | null = null;
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
@@ -65,9 +68,24 @@ export class AnalysisSession {
         }
     }
 
+    /**
+     * Where the dump's memory goes and what keeps its objects alive, measured once, from the first call on. Null until
+     * the analysis has ended, since the host runs one request at a time on a dump.
+     */
+    memory(): MemorySession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#memory ??= MemorySession.start(this.#client, this.#handle);
+        return this.#memory;
+    }
+
     /** Stops what runs and closes the dump, ending its engine. */
     async close(): Promise<void> {
         this.stop();
+        this.#memory?.stop();
         const handle = await this.#opened;
         if (handle !== null && this.#client.closed === null) {
             // The host may be gone already; then the dump is closed with it.
@@ -82,6 +100,7 @@ export class AnalysisSession {
             // Opening is not cancelled: the host finishes an open that others may share, so a stop waits for it.
             const opened = await this.#client.open(this.#state.path);
             handle = opened.handle;
+            this.#handle = handle;
             if (this.#stop.signal.aborted) {
                 this.#update({ phase: 'stopped', info: opened.info, stopping: false });
                 return handle;
