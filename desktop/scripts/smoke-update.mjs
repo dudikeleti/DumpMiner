@@ -22,12 +22,25 @@ const work = mkdtempSync(join(tmpdir(), 'dumpminer-update-'));
 const run = (file, args, options = {}) => execFileSync(file, args, { encoding: 'utf8', cwd: desktop, ...options });
 const step = (text) => console.log(`\n== ${text}`);
 const [first, second] = ['0.0.1', '0.0.2'];
+// The version dpkg has finished installing: while it unpacks or configures, the status is not "install ok installed".
 const installed = () => {
     try {
-        return run('dpkg-query', ['--show', '--showformat=${Version}', 'dump-miner']);
+        const [status, version] = run('dpkg-query', ['--show', '--showformat=${Status}\t${Version}', 'dump-miner']).split('\t');
+        return status === 'install ok installed' ? version : null;
     } catch {
         return null;
     }
+};
+/** The running app shells, each with whether a host runs under it. */
+const apps = () => {
+    const processes = run('ps', ['-axo', 'pid=,ppid=,command='])
+        .split('\n')
+        .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+        .filter((match) => match !== null)
+        .map(([, pid, parent, command]) => ({ pid, parent, command }));
+    return processes
+        .filter(({ command }) => /^\/usr\/bin\/dumpminer-desktop\s*$/.test(command))
+        .map(({ pid }) => ({ pid, host: processes.some((p) => p.parent === pid && / host(\s|$)/.test(p.command)) }));
 };
 
 step('Build two versions with a throwaway key');
@@ -174,16 +187,19 @@ async function update() {
         return text.includes(`DumpMiner ${second} is available.`) && text;
     });
     console.log(offer);
+    const [old] = apps();
+    if (old === undefined) {
+        throw new Error('The app WebDriver started is not running.');
+    }
+
     await press('Install and restart');
     await until(`${second} installed`, 180, () => installed() === second);
     console.log(`dpkg: dump-miner ${installed()}`);
 
-    // The app starts again from the new version, and starts its host.
+    // The old app ends, and the new version starts in its place with its host.
     const app = await until('The new version running with its host', 60, () => {
-        const processes = run('ps', ['-axo', 'pid=,ppid=,command=']).split('\n');
-        const shell = processes.find((line) => /\/usr\/bin\/dumpminer-desktop\s*$/.test(line));
-        const pid = shell?.trim().split(/\s+/)[0];
-        return pid !== undefined && processes.some((line) => line.trim().split(/\s+/)[1] === pid && / host(\s|$)/.test(line)) && shell;
+        const running = apps();
+        return !running.some(({ pid }) => pid === old.pid) && running.find(({ host }) => host);
     });
-    console.log(`running: ${app.trim()}`);
+    console.log(`app ${old.pid} ended; app ${app.pid} runs with its host`);
 }
