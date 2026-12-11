@@ -22,6 +22,7 @@ dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
+dumpminer eval-investigate artifacts/corpus --held-out  # how often a model finds each case's problem without its rule
 dumpminer mcp                               # serve AI agents over the Model Context Protocol
 ```
 
@@ -437,13 +438,43 @@ labels of a rule's problem in that rule's recall and adds `series`.
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
 
+### `eval-investigate <corpus>`
+
+Has a language model investigate every case of a labelled corpus, as
+`investigate` does with its default privacy settings, and scores each conclusion
+against the case's labels: how often it diagnoses a labelled problem and one of
+its labelled subjects, how often the problem is in its top three, how often it
+diagnoses a problem that is not there, and how often it stays inconclusive.
+`--held-out` keeps the rules of each case's problem out of the analysis, so the
+model must find the problem with the other tools; the corpus's names are
+neutralised so that no class name gives the problem away.
+[Measuring investigations](investigate.md#measuring-investigations) describes
+the method and the scores.
+
+| Option | Meaning |
+|---|---|
+| `--held-out` | Hold out the rules of each case's problem, and for a trap the rules it tests. |
+| `--max-tool-calls <n>` | As for `investigate`, in each case. Default 8; 0 measures conclusions from the opening calls alone. |
+| `--case <id>` | Only this case; repeat the option for several. |
+| `--investigations <folder>` | Also write each case's investigation, with what was sent, to `<case>.json` in this folder. |
+| `--combine <report>...` | Instead of investigating, combine the JSON reports of parts of a corpus, run with one model under one condition. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`investigation-evaluation.schema.json`](../schemas/0.2/investigation-evaluation.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--markdown-output <file>` | Also write the Markdown report to a file. |
+
+The model options are `explain`'s, and the dump options `investigate`'s.
+Progress, one line per case, goes to standard error. The exit code is 0 when
+every case was investigated, whatever the scores, and 1 when one failed; its
+`error` says why.
+
 ### `schema [<name>]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
 `retained-report`, `whatif-report`, `thread-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
-`evaluation-report`, or the result of an [MCP tool](mcp.md#tools):
+`investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`,

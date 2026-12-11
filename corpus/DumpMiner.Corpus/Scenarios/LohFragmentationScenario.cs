@@ -95,6 +95,8 @@ internal sealed class LohFragmentationScenario : Scenario
 
     public override string Problem => _variant is Variant.Fragmented or Variant.OutOfMemory ? "loh-fragmentation" : "none";
 
+    public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["loh-fragmentation"] : [];
+
     public override DumpTrigger Trigger => _variant == Variant.OutOfMemory ? DumpTrigger.Crash : DumpTrigger.Live;
 
     public override IReadOnlyDictionary<string, string> ProcessEnvironment => _variant == Variant.OutOfMemory

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace DumpMiner.Evaluation;
 
-/// <summary>Reads corpus labels and writes evaluation reports, with the conventions of the analysis report.</summary>
+/// <summary>Reads corpus labels and writes evaluation reports of rules and of investigations, with the conventions of the analysis report.</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
@@ -14,4 +14,5 @@ namespace DumpMiner.Evaluation;
 [JsonSerializable(typeof(CaseLabels))]
 [JsonSerializable(typeof(SeriesLabels))]
 [JsonSerializable(typeof(EvaluationReport))]
+[JsonSerializable(typeof(InvestigationEvaluation))]
 public sealed partial class EvaluationJsonContext : JsonSerializerContext;

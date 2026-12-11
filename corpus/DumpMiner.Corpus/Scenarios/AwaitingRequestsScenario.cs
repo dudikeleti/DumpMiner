@@ -23,6 +23,8 @@ internal sealed class AwaitingRequestsScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["sync-over-async"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override JsonObject Arrange(ScenarioContext context)

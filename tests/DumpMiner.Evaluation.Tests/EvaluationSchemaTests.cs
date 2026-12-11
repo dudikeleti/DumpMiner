@@ -1,16 +1,26 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Analysis;
 using DumpMiner.Evaluation;
 
 namespace DumpMiner.Tests.Evaluation;
 
 public sealed class EvaluationSchemaTests
 {
-    [Fact]
-    public void Published_schema_matches_the_report_types()
+    private static readonly Dictionary<string, PublishedSchema> Schemas = new()
     {
-        var schema = EvaluationReport.Schema;
+        [EvaluationReport.Schema.Name] = EvaluationReport.Schema,
+        [InvestigationEvaluation.Schema.Name] = InvestigationEvaluation.Schema,
+    };
+
+    public static TheoryData<string> Names => [.. Schemas.Keys];
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Published_schema_matches_the_report_types(string name)
+    {
+        var schema = Schemas[name];
 
         string generated = JsonSchemaGenerator.Generate(
             EvaluationJsonContext.Default.Options,
@@ -22,11 +32,12 @@ public sealed class EvaluationSchemaTests
         SchemaSnapshot.AssertMatches(generated, schema.RepositoryPath);
     }
 
-    [Fact]
-    public void Embedded_schema_is_the_published_file()
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Embedded_schema_is_the_published_file(string name)
     {
-        using var reader = new StreamReader(EvaluationReport.Schema.Open());
+        using var reader = new StreamReader(Schemas[name].Open());
 
-        Assert.Equal(RepositoryFiles.ReadText(EvaluationReport.Schema.RepositoryPath), reader.ReadToEnd().ReplaceLineEndings("\n"));
+        Assert.Equal(RepositoryFiles.ReadText(Schemas[name].RepositoryPath), reader.ReadToEnd().ReplaceLineEndings("\n"));
     }
 }

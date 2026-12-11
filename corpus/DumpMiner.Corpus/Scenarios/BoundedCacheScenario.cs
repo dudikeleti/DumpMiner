@@ -23,6 +23,8 @@ internal sealed class BoundedCacheScenario : Scenario
 
     public override string Problem => "none";
 
+    public override IReadOnlyList<string> TrapFor => ["memory-growth"];
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
