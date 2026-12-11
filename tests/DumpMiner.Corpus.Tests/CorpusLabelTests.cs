@@ -71,7 +71,7 @@ public sealed class CorpusLabelTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Without_the_runtime_the_app_is_found_in_the_dumps_own_module_list_and_no_file_is_fetched(string id)
+    public void Without_the_runtime_a_Linux_dump_still_names_the_app_and_no_file_is_fetched(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         var files = new RecordingFileLocator();
@@ -82,8 +82,9 @@ public sealed class CorpusLabelTests
         Assert.Empty(files.Requests);
         TestContext.Current.SendDiagnosticMessage($"{id}: {app ?? "no app"}");
 
-        // A Windows dump lists only the files the system loader loaded, and .NET can map an assembly without it.
-        Assert.True(app == CorpusProgram || (OperatingSystem.IsWindows() && app is null), $"App: {app}.");
+        // A Linux core lists every mapped file. A Windows dump lists only the files the system loader loaded, and a macOS
+        // dump only Mach-O images, while .NET maps assemblies itself: there only the runtime's own list names them.
+        Assert.True(app == CorpusProgram || (!OperatingSystem.IsLinux() && app is null), $"App: {app}.");
     }
 
     [Theory]

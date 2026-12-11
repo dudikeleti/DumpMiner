@@ -42,7 +42,8 @@ internal static class DumpOrigin
     /// <param name="target">The dump.</param>
     /// <param name="runtime">
     /// The opened runtime, whose module list holds every assembly it loaded; without it, the dump's module list, which
-    /// can lack assemblies the runtime mapped as files.
+    /// holds them on Linux, where a core lists every mapped file, but not on macOS, whose dumps list only Mach-O images,
+    /// and not always on Windows, whose dumps list only what the system loader loaded.
     /// </param>
     public static string? EntryAssembly(DataTarget target, ClrRuntime? runtime)
     {
