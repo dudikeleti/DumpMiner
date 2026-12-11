@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { DiffReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/diff-report.json';
+import { when } from '../report/format';
 import { DiffResult } from './CompareView';
 
 const report = () => structuredClone(golden) as unknown as DiffReport;
@@ -36,6 +37,16 @@ describe('DiffResult', () => {
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
         expect(text).not.toContain('Different processes');
+        expect(text).not.toContain('written');
+    });
+
+    it('says when each dump was written, where the dump records it', () => {
+        const timed = report();
+        const at = '2026-12-11T05:12:30+00:00';
+        Object.assign(timed.dumps[0]?.dump ?? {}, { capturedAt: at });
+        const text = textOf(renderToStaticMarkup(<DiffResult report={timed} />));
+        expect(text).toContain(`A shop-1.dmp (written ${when(at)}) : 3.3 MiB live in 6,565 objects.`);
+        expect(text).toContain('B shop-2.dmp :');
     });
 
     it('lists what grew first, folds what only changed, and says how many the report left out', () => {

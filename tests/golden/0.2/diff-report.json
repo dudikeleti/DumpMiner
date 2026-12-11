@@ -43,7 +43,9 @@
             "errorCode": null
           }
         ],
-        "symbolNotes": []
+        "symbolNotes": [],
+        "capturedAt": null,
+        "entryAssembly": null
       },
       "processId": 6577,
       "compared": true,
@@ -81,7 +83,9 @@
             "errorCode": null
           }
         ],
-        "symbolNotes": []
+        "symbolNotes": [],
+        "capturedAt": null,
+        "entryAssembly": null
       },
       "processId": 6577,
       "compared": true,
@@ -119,7 +123,9 @@
             "errorCode": null
           }
         ],
-        "symbolNotes": []
+        "symbolNotes": [],
+        "capturedAt": null,
+        "entryAssembly": null
       },
       "processId": 6577,
       "compared": true,

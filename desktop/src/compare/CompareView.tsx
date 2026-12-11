@@ -4,8 +4,8 @@ import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { inTauri } from '../host/tauri-transport';
-import { bytes, count, plural, rootKind, shortName } from '../report/format';
-import { MAX_DUMPS, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
+import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
+import { MAX_DUMPS, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
 
 /** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
 const isFullPath = (path: string): boolean => /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
@@ -44,6 +44,9 @@ export function CompareView({ session }: { session: CompareSession }) {
     const [path, setPath] = useState('');
     const app = inTauri();
     const idle = state.phase === 'idle';
+    const opened = state.dumps.filter((dump) => dump.handle !== null);
+    const outOfOrder = againstTime(opened);
+    const otherApps = apps(opened);
 
     const choose = async () => {
         const chosen = await chooseFiles({ multiple: true, directory: false, title: 'Add dumps of this process' });
@@ -58,7 +61,10 @@ export function CompareView({ session }: { session: CompareSession }) {
                 <h2 id="compare-dumps">Compare with other dumps of this process</h2>
                 <p>
                     Dumps of one process written minutes apart show what grows: memory that leaks grows in every dump, while a cache stops growing once it is
-                    full. List the dumps in the order they were written, oldest first; DumpMiner cannot read from a dump when it was written.
+                    full.{' '}
+                    {allTimed(opened)
+                        ? 'DumpMiner lists them oldest first, by the time each dump records.'
+                        : 'List the dumps in the order they were written, oldest first: only Windows dumps record when they were written.'}
                 </p>
                 <ol className="plain dump-list">
                     {state.dumps.map((dump, index) => (
@@ -70,6 +76,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                                 <span className="mono" title={dump.path}>
                                     {fileName(dump.path)}
                                 </span>
+                                {dump.capturedAt !== null && <span className="small mute"> · written {when(dump.capturedAt)}</span>}
                                 {dump.own && <span className="small mute"> · the dump of this report</span>}
                                 {dump.handle === null && <span className="small mute"> · opening…</span>}
                             </span>
@@ -104,6 +111,17 @@ export function CompareView({ session }: { session: CompareSession }) {
                         </li>
                     ))}
                 </ol>
+                {outOfOrder !== null && (
+                    <p className="small banner">
+                        <b>Out of order</b>: {fileName(outOfOrder.writtenFirst.path)} was written before {fileName(outOfOrder.listedFirst.path)}, so it goes
+                        first. Compared in the wrong order, growth reads as shrinking.
+                    </p>
+                )}
+                {otherApps.length > 0 && (
+                    <p className="small banner">
+                        <b>Different apps</b>: these dumps are of {otherApps.join(', ')}. A difference between apps is not growth over time.
+                    </p>
+                )}
                 {state.dumps.length < MAX_DUMPS && (
                     <Form
                         className="path"
@@ -225,6 +243,7 @@ function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
             <span className="mono" title={dump.dump.path}>
                 {fileName(dump.dump.path)}
             </span>
+            {dump.dump.capturedAt !== null && <span className="mute"> (written {when(dump.dump.capturedAt)})</span>}
             {dump.compared && dump.liveBytes !== null && dump.liveObjects !== null ? (
                 <>
                     : {bytes(dump.liveBytes)} live in {plural(dump.liveObjects, 'object')}.

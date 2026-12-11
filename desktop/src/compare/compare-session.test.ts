@@ -1,18 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HostError, type HostClient } from '../host/client';
 import type { DiffReport, OpenResult } from '../host/protocol';
-import { CompareSession, MAX_DUMPS, TOP } from './compare-session';
+import { CompareSession, MAX_DUMPS, TOP, againstTime, apps, type DumpOrigin } from './compare-session';
 
 const report = { status: 'complete', verdict: { kind: 'growth', text: 'Grew.' } } as unknown as DiffReport;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function fake(open: (path: string) => Promise<OpenResult> = (path) => Promise.resolve({ handle: `h-${path}` } as OpenResult)) {
+/** What the host returns for an open dump: its handle, and where it came from as far as the dump records it. */
+const opened = (handle: string, capturedAt: string | null = null, entryAssembly: string | null = null): OpenResult =>
+    ({ handle, info: { schemaVersion: '0.2', dump: { capturedAt, entryAssembly } } }) as unknown as OpenResult;
+
+function fake(open: (path: string) => Promise<OpenResult> = (path) => Promise.resolve(opened(`h-${path}`)), origin: DumpOrigin | null = null) {
     const client = {
         open: vi.fn(open),
         close: vi.fn<(handle: string) => Promise<void>>(() => Promise.resolve()),
         diff: vi.fn<(params: unknown, signal?: AbortSignal) => Promise<DiffReport>>(() => Promise.resolve(report)),
     };
-    const session = new CompareSession(client as unknown as HostClient, '/d/a.dmp', 'h-own');
+    const session = new CompareSession(client as unknown as HostClient, '/d/a.dmp', 'h-own', origin);
     return { client, session };
 }
 
@@ -35,6 +39,50 @@ describe('CompareSession', () => {
         expect(session.getSnapshot()).toMatchObject({ phase: 'idle', report, stale: false, error: null });
     });
 
+    it('lists the dumps by when each was written when every one records it, and as the user orders them otherwise', async () => {
+        const times: Record<string, string> = { '/d/b.dmp': '2026-12-11T05:00:00+00:00', '/d/c.dmp': '2026-12-11T04:00:00+00:00' };
+        const { session } = fake((path) => Promise.resolve(opened(`h-${path}`, times[path] ?? null, 'Shop')), {
+            capturedAt: '2026-12-11T03:00:00+00:00',
+            entryAssembly: 'Shop',
+        });
+        await session.add('/d/b.dmp');
+        await session.add('/d/c.dmp');
+        expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp']);
+        expect(againstTime(session.getSnapshot().dumps)).toBeNull();
+
+        session.move(1, 1);
+        expect(againstTime(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
+
+        // A dump that records no time goes last, and the order the user gave stays.
+        await session.add('/d/d.dmp');
+        expect(handles(session)).toEqual(['h-own', 'h-/d/b.dmp', 'h-/d/c.dmp', 'h-/d/d.dmp']);
+        expect(againstTime(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
+    });
+
+    it('keeps dumps written in the same second in the order the user gives them, and never calls them out of order', async () => {
+        // Minidumps record whole seconds, so dumps written in a quick series can share one.
+        const { session } = fake((path) => Promise.resolve(opened(`h-${path}`, '2026-12-11T05:00:00+00:00')), {
+            capturedAt: '2026-12-11T04:00:00+00:00',
+            entryAssembly: null,
+        });
+        await session.add('/d/c.dmp');
+        await session.add('/d/b.dmp');
+        expect(handles(session)).toEqual(['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp']);
+
+        session.move(2, -1);
+        expect(handles(session)).toEqual(['h-own', 'h-/d/b.dmp', 'h-/d/c.dmp']);
+        expect(againstTime(session.getSnapshot().dumps)).toBeNull();
+    });
+
+    it('names the apps when the dumps are of more than one, and none when the dumps do not say', async () => {
+        const app: Record<string, string> = { '/d/b.dmp': 'Shop', '/d/c.dmp': 'Billing' };
+        const { session } = fake((path) => Promise.resolve(opened(`h-${path}`, null, app[path] ?? null)));
+        await session.add('/d/b.dmp');
+        expect(apps(session.getSnapshot().dumps)).toEqual([]);
+        await session.add('/d/c.dmp');
+        expect(apps(session.getSnapshot().dumps)).toEqual(['Shop', 'Billing']);
+    });
+
     it('marks the result stale when the list changes, and removes and closes only the dumps it added', async () => {
         const { client, session } = fake();
         await session.add('/d/b.dmp');
@@ -50,7 +98,7 @@ describe('CompareSession', () => {
     });
 
     it('refuses a dump twice, by path or by the handle the host gives an open dump, and past the limit', async () => {
-        const { client, session } = fake((path) => Promise.resolve({ handle: path === '/d/A.dmp' ? 'h-own' : `h-${path}` } as OpenResult));
+        const { client, session } = fake((path) => Promise.resolve(opened(path === '/d/A.dmp' ? 'h-own' : `h-${path}`)));
         await session.add('/d/a.dmp');
         expect(session.getSnapshot().addError?.message).toBe('This dump is in the list already.');
         expect(client.open).not.toHaveBeenCalled();

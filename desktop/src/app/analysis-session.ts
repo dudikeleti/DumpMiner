@@ -95,7 +95,7 @@ export class AnalysisSession {
             return null;
         }
 
-        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle);
+        this.#compare ??= new CompareSession(this.#client, this.#state.info?.dump.path ?? this.#state.path, this.#handle, this.#state.info?.dump ?? null);
         return this.#compare;
     }
 

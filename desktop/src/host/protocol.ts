@@ -14,6 +14,7 @@ export type { AnalysisReport, DiffReport, DumpInfo, MemoryReport, RetainedReport
 export type TypeChange = DiffReport['types']['items'][number];
 export type OwnerChange = NonNullable<DiffReport['owners']>['items'][number];
 export type DiffDump = DiffReport['dumps'][number];
+export type DumpSummary = DumpInfo['dump'];
 export type MemoryCategory = MemoryReport['categories'][number];
 export type Owner = NonNullable<RetainedReport['owners']>['items'][number];
 export type { RuleCatalog } from '../generated/rule-catalog';

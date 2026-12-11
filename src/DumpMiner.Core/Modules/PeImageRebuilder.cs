@@ -131,6 +131,44 @@ internal static class PeImageRebuilder
         return new RebuiltImage(file, used, pagesTotal, pagesMissing, headers.CoffHeader.TimeDateStamp, pe.SizeOfImage, SignatureOmitted: signedSize > fileSize, HasNativeCode(read, imageBase, used, headers, firstPage));
     }
 
+    /// <summary>
+    /// The CLI header of the .NET assembly loaded at <paramref name="imageBase"/>, in either layout; null when the image
+    /// is not one, or the dump lacks its headers or the metadata they point to. Only a parse that finds the metadata
+    /// signature where its CLI header says counts, so bytes of the other layout are never read as a CLI header.
+    /// </summary>
+    public static CorHeader? ReadCorHeader(ReadMemory read, ulong imageBase)
+    {
+        byte[] firstPage = new byte[PageSize];
+        if (!HasPEHeader(read, imageBase) || ReadZeroFilled(read, imageBase, firstPage).PagesMissing > 0)
+        {
+            return null;
+        }
+
+        uint sizeOfImage = BinaryPrimitives.ReadUInt32LittleEndian(firstPage.AsSpan(BinaryPrimitives.ReadInt32LittleEndian(firstPage.AsSpan(0x3C)) + 24 + 56));
+        if (sizeOfImage is 0 or > MaxImageSize)
+        {
+            return null;
+        }
+
+        foreach (bool loaded in (ReadOnlySpan<bool>)[true, false])
+        {
+            try
+            {
+                using var view = new MemoryView(read, imageBase, sizeOfImage, firstPage);
+                var headers = new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
+                if (headers.CorHeader is { } cor && HasMetadataSignature(read, imageBase + (uint)headers.MetadataStartOffset))
+                {
+                    return cor;
+                }
+            }
+            catch (BadImageFormatException)
+            {
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Returns whether <paramref name="imageBase"/> holds DOS and PE headers that <see cref="Rebuild"/> can find.</summary>
     public static bool HasPEHeader(ReadMemory read, ulong imageBase)
     {

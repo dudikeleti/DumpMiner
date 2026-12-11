@@ -4,6 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
+import { when } from './format';
 import { Report } from './Report';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -61,6 +62,17 @@ describe('Report', () => {
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
         const sentence = /<p class="sentence">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '';
         expect(textOf(sentence)).toBe(report.verdict.text);
+    });
+
+    it('names the app and says when the dump was written, where the dump records them', () => {
+        const summary = (report: AnalysisReport): string =>
+            textOf(/<p class="summary[^"]*">(.*?)<\/p>/.exec(renderToStaticMarkup(<Report report={report} catalog={catalog} />))?.[1] ?? '');
+        expect(summary(sample())).toMatch(/^app Shop · linux X64 · /);
+
+        const at = '2026-12-11T05:12:30+00:00';
+        const windows = sample();
+        Object.assign(windows.dump, { capturedAt: at, entryAssembly: null });
+        expect(summary(windows).startsWith(`written ${when(at)} · linux X64 · `)).toBe(true);
     });
 
     it('shows the first sentence of a verdict without a lead as the headline, and the rest below it', () => {

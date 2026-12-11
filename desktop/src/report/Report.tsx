@@ -6,7 +6,7 @@ import { kindLabel, roleLabel } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
 import { Help } from './Help';
-import { bytes, count, duration, firstSentence, plural, ruleGloss } from './format';
+import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
 import { reasonAdvice, reasonText } from './reasons';
 
@@ -93,10 +93,18 @@ function verdictKind(report: AnalysisReport): string {
     return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);
 }
 
-/** What was opened: the system, the runtime, how much of the heap the dump holds, and how long the checks took. */
+/**
+ * What was opened: the app and when the dump was written, where the dump records them, the system, the runtime, how much
+ * of the heap the dump holds, and how long the checks took.
+ */
 function Summary({ report }: { report: AnalysisReport }) {
-    const runtime = report.dump.runtimes[0];
-    const parts = [`${report.dump.os} ${report.dump.architecture}`];
+    const { dump } = report;
+    const runtime = dump.runtimes[0];
+    const parts = [
+        ...(dump.entryAssembly === null ? [] : [`app ${dump.entryAssembly}`]),
+        ...(dump.capturedAt === null ? [] : [`written ${when(dump.capturedAt)}`]),
+        `${dump.os} ${dump.architecture}`,
+    ];
     if (runtime !== undefined) {
         parts.push(`${runtime.kind === 'framework' ? '.NET Framework' : '.NET'} ${runtime.version ?? runtime.fileVersion ?? '(version not recorded)'}`);
         if (runtime.managedHeapCoverage !== null) {
