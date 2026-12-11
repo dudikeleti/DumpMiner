@@ -40,6 +40,7 @@ interface CliReport {
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
+    links: { from: string; to: string; relation: string }[];
 }
 
 async function expectAccessible(page: Page): Promise<void> {
@@ -281,9 +282,14 @@ test.describe('on the corpus', () => {
         await analyze(page, dump);
         await expectReport(page, expected);
 
-        const chain = page.getByRole('region', { name: 'How it happens' });
-        await expect(chain.locator('.station')).toHaveCount(2);
-        await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        // Whether the thread pool still had work queued when the dump was written, and so whether the report links the
+        // starvation it caused, depends on the machine that generated the corpus.
+        const linked = expected.links.length > 0;
+        const chain = page.getByRole('region', { name: linked ? 'How it happens' : 'The finding' });
+        if (linked) {
+            await expect(chain.locator('.station')).toHaveCount(2);
+            await expect(chain.locator('.station').nth(1)).toContainText('which causes');
+        }
 
         const claim = page.getByRole('region', { name: 'Verdict' }).getByRole('button').first();
         await claim.focus();
@@ -300,7 +306,7 @@ test.describe('on the corpus', () => {
 
         const show = chain
             .locator('.station')
-            .nth(1)
+            .last()
             .getByRole('button', { name: /^Show the evidence/ });
         await show.click();
         await expect(drawer).toBeVisible();
