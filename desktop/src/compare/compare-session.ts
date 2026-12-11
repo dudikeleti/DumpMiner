@@ -1,5 +1,5 @@
 import { HostError, type HostClient } from '../host/client';
-import type { DiffReport } from '../host/protocol';
+import type { DiffReport, DumpSummary } from '../host/protocol';
 
 /** Most dumps one comparison takes: as many as the host keeps open by default, the dump of the report included. */
 export const MAX_DUMPS = 8;
@@ -14,6 +14,48 @@ export interface CompareDump {
     readonly handle: string | null;
     /** The dump of the report, which this view did not open and so never closes. */
     readonly own: boolean;
+    /** When the dump was written, as the dump records it; null when it does not, or while it opens. */
+    readonly capturedAt: string | null;
+    /** The app the dump is of; null when the dump does not name it, or while it opens. */
+    readonly app: string | null;
+}
+
+/** What the host says about where a dump came from. */
+export type DumpOrigin = Pick<DumpSummary, 'capturedAt' | 'entryAssembly'>;
+
+const time = (dump: CompareDump): number | null => (dump.capturedAt === null ? null : Date.parse(dump.capturedAt));
+
+/** Whether every dump records when it was written, so the list can follow that order. */
+export const allTimed = (dumps: readonly CompareDump[]): boolean => dumps.every((dump) => dump.capturedAt !== null);
+
+/** The dumps oldest first when every one records when it was written; otherwise as they are. */
+function byTime(dumps: readonly CompareDump[]): readonly CompareDump[] {
+    return allTimed(dumps) ? dumps.toSorted((a, b) => (time(a) ?? 0) - (time(b) ?? 0)) : dumps;
+}
+
+/** The first dump listed after one written later than it, with that one; null when the list keeps the recorded order. */
+export function againstTime(dumps: readonly CompareDump[]): { readonly listedFirst: CompareDump; readonly writtenFirst: CompareDump } | null {
+    let previous: CompareDump | null = null;
+    for (const dump of dumps) {
+        const at = time(dump);
+        if (at === null) {
+            continue;
+        }
+
+        if (previous !== null && (time(previous) ?? 0) > at) {
+            return { listedFirst: previous, writtenFirst: dump };
+        }
+
+        previous = dump;
+    }
+
+    return null;
+}
+
+/** The apps of the dumps when they are not all one, each once; empty when they are or the dumps do not name them. */
+export function apps(dumps: readonly CompareDump[]): string[] {
+    const named = [...new Set(dumps.map((dump) => dump.app).filter((app) => app !== null))];
+    return named.length > 1 ? named : [];
 }
 
 export interface CompareFailure {
@@ -27,7 +69,7 @@ export type ComparePhase = 'idle' | 'opening' | 'comparing';
 /** What the compare view shows; a new object on every change. */
 export interface CompareState {
     readonly phase: ComparePhase;
-    /** Oldest first, as the user ordered them. */
+    /** Oldest first: by when each was written, when every dump records it, and otherwise as the user ordered them. */
     readonly dumps: readonly CompareDump[];
     /** A dump that could not be added, and why. */
     readonly addError: (CompareFailure & { readonly path: string }) | null;
@@ -55,11 +97,11 @@ export class CompareSession {
     #closed = false;
     #state: CompareState;
 
-    constructor(client: HostClient, path: string, handle: string) {
+    constructor(client: HostClient, path: string, handle: string, origin: DumpOrigin | null) {
         this.#client = client;
         this.#state = {
             phase: 'idle',
-            dumps: [{ path, handle, own: true }],
+            dumps: [{ path, handle, own: true, capturedAt: origin?.capturedAt ?? null, app: origin?.entryAssembly ?? null }],
             addError: null,
             report: null,
             stale: false,
@@ -91,7 +133,7 @@ export class CompareSession {
         return dumps.length >= MAX_DUMPS ? `At most ${String(MAX_DUMPS)} dumps can be compared at once.` : null;
     }
 
-    /** Opens a dump and adds it at the end of the list, as the latest. */
+    /** Opens a dump and adds it at the end of the list, as the latest, or where its time puts it when every dump records one. */
     async add(path: string): Promise<void> {
         const refused = this.refusal(path);
         if (refused !== null) {
@@ -99,9 +141,9 @@ export class CompareSession {
             return;
         }
 
-        this.#update({ phase: 'opening', addError: null, dumps: [...this.#state.dumps, { path, handle: null, own: false }] });
+        this.#update({ phase: 'opening', addError: null, dumps: [...this.#state.dumps, { path, handle: null, own: false, capturedAt: null, app: null }] });
         try {
-            const { handle } = await this.#client.open(path);
+            const { handle, info } = await this.#client.open(path);
             if (this.#closed) {
                 await this.#client.close(handle).catch(() => undefined);
                 return;
@@ -117,7 +159,12 @@ export class CompareSession {
                 return;
             }
 
-            this.#update({ phase: 'idle', stale: this.#state.report !== null, dumps: this.#state.dumps.map((d) => (d.path === path ? { ...d, handle } : d)) });
+            const { capturedAt, entryAssembly } = info.dump;
+            this.#update({
+                phase: 'idle',
+                stale: this.#state.report !== null,
+                dumps: byTime(this.#state.dumps.map((d) => (d.path === path ? { ...d, handle, capturedAt, app: entryAssembly } : d))),
+            });
         } catch (error) {
             this.#update({ phase: 'idle', addError: { path, ...failure(error) }, dumps: this.#state.dumps.filter((d) => d.path !== path) });
         }

@@ -20,6 +20,11 @@ export function bytes(value: number): string {
 
 export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+/** A time from the report, such as when a dump was written, in this machine's time zone and language. */
+export const when = (iso: string): string => moment.format(new Date(iso));
+
 /** Splits a .NET name on the dots outside generic brackets. */
 export function nameParts(name: string): string[] {
     const parts: string[] = [];

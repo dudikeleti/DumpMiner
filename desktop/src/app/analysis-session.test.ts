@@ -5,7 +5,10 @@ import type { AnalysisProgress, AnalysisReport, OpenResult } from '../host/proto
 import { AnalysisSession, type AnalysisState } from './analysis-session';
 
 const run = (ruleId: string, outcome = 'ruled-out') => ({ ruleId, outcome }) as unknown as NonNullable<AnalysisProgress['run']>;
-const opened = { handle: 'h-1', info: { dump: { path: '/dumps/app.dmp' } } } as unknown as OpenResult;
+const opened = {
+    handle: 'h-1',
+    info: { dump: { path: '/dumps/app.dmp', capturedAt: '2026-12-11T05:00:00+00:00', entryAssembly: 'Shop' } },
+} as unknown as OpenResult;
 
 function fakeClient(analyze: HostClient['analyze'], open: () => Promise<OpenResult> = () => Promise.resolve(opened)) {
     const openMock = vi.fn(open);
@@ -156,8 +159,10 @@ describe('AnalysisSession', () => {
         const comparing = session.compare();
         expect(comparing).not.toBeNull();
         expect(session.compare()).toBe(comparing);
-        expect(comparing?.getSnapshot().dumps).toEqual([{ path: '/dumps/app.dmp', handle: 'h-1', own: true }]);
-        open.mockResolvedValueOnce({ handle: 'h-2' } as OpenResult);
+        expect(comparing?.getSnapshot().dumps).toEqual([
+            { path: '/dumps/app.dmp', handle: 'h-1', own: true, capturedAt: '2026-12-11T05:00:00+00:00', app: 'Shop' },
+        ]);
+        open.mockResolvedValueOnce({ handle: 'h-2', info: { dump: { capturedAt: null, entryAssembly: 'Shop' } } } as unknown as OpenResult);
         await comparing?.add('/dumps/app-2.dmp');
 
         await session.close();

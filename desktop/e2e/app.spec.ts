@@ -37,6 +37,7 @@ const test = base.extend<{ pageErrors: string[] }>({
 });
 
 interface CliReport {
+    dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
@@ -114,6 +115,7 @@ function catalogWithCli(): CliCatalog {
 const helpText = (markdown: string | null): string => (markdown ?? '').replace(/`/g, '').replace(/^- /gm, '').replace(/\s+/g, '');
 
 interface CliDiff {
+    dumps: { dump: { capturedAt: string | null } }[];
     status: string;
     verdict: { kind: string; text: string };
     types: { items: { growing: boolean }[] };
@@ -140,6 +142,10 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    // The summary names the app and says when the dump was written where the dump records them, as the tool's report does.
+    const summary = (await page.locator('.summary').textContent()) ?? '';
+    expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
+    expect(summary.includes(' written ') || summary.startsWith('written ')).toBe(expected.dump.capturedAt !== null);
     // Every built-in rule has a documentation page, so each finding in the chain says what to do, the first one openly.
     const stations = page.locator('.chain > .station');
     await expect(stations.locator('details.what-to-do')).toHaveCount(await stations.count());
@@ -494,16 +500,31 @@ test.describe('on the corpus', () => {
         const path = panel.getByLabel('Full path of another dump of this process');
         const names = panel.locator('.dump-item .dump-name .mono');
 
-        // Added out of order, then put in the order they were written.
+        // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
+        // the order the user gives them.
         for (const dump of [third, second]) {
             await path.fill(dump);
             await panel.getByRole('button', { name: 'Add', exact: true }).click();
-            await expect(names.last()).toHaveText(basename(dump));
+            await expect(names.filter({ hasText: basename(dump) })).toHaveCount(1);
             await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
         }
 
-        await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+        const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
+        if (cli.dumps.every((dump) => dump.dump.capturedAt !== null)) {
+            await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
+            await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+            await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
+            await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
+            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+        } else {
+            await expect(panel).toContainText('only Windows dumps record when they were written');
+            await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
+            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+        }
+
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+        await expect(outOfOrder).toHaveCount(0);
+        await expect(panel.locator('.banner', { hasText: 'Different apps' })).toHaveCount(0);
 
         await path.fill(second);
         await panel.getByRole('button', { name: 'Add', exact: true }).click();
