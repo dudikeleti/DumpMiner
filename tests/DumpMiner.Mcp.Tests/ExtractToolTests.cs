@@ -13,7 +13,7 @@ using ModelContextProtocol.Protocol;
 namespace DumpMiner.Tests.Mcp;
 
 /// <summary><c>extract_modules</c> through a real server started with <c>--write-files-to</c>.</summary>
-public sealed class FilesFolderolTests : IDisposable
+public sealed class ExtractToolTests : IDisposable
 {
     private const string AppModule = "DumpMiner.Corpus";
 
