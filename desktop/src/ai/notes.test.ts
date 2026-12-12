@@ -161,14 +161,14 @@ describe('AiNotes', () => {
             new HostError('explain', -32000, 'No model was chosen for the OpenAI provider.', {
                 code: 'ai-not-configured',
                 message: 'No model was chosen for the OpenAI provider.',
-                hint: 'Name the model in the AI settings.',
+                hint: 'Choose a model in the AI settings.',
             }),
         );
         await tick();
         expect(draft.state).toMatchObject({
             phase: 'failed',
             preview: null,
-            error: { message: 'No model was chosen for the OpenAI provider.', hint: 'Name the model in the AI settings.' },
+            error: { message: 'No model was chosen for the OpenAI provider.', hint: 'Choose a model in the AI settings.' },
         });
 
         draft.setOptions({ includePaths: true });

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "key",
+  "description": "What the page in the key window may do: show whether an OpenAI API key is saved in the system's credential store and how it ends, save or remove it, and close its window. Only this window may: it shows nothing from a dump.",
+  "windows": ["key"],
+  "permissions": ["core:window:allow-close", "allow-openai-key-state", "allow-openai-key-save", "allow-openai-key-remove"]
+}

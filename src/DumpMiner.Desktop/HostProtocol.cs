@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DumpMiner.AI;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Engine;
@@ -20,7 +21,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "3";
+    public const string Version = "4";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -53,11 +54,42 @@ public static class HostProtocol
     /// </summary>
     public const string Explain = "explain";
 
+    /// <summary>
+    /// Lists the models a provider has, and whether the API key it needs is set, so the page offers names that exist:
+    /// <see cref="ModelsParams"/> in, a <see cref="ModelList"/> out. A provider that cannot be asked is reported in the
+    /// list's error. The key, from <see cref="ShellApiKey"/> or the host's environment, is never returned.
+    /// </summary>
+    public const string Models = "models";
+
+    /// <summary>
+    /// Downloads the default Ollama model into the Ollama the host's environment names: <see cref="PullModelParams"/> in,
+    /// <c>{}</c> out, and a <see cref="PullModelProgressNotification"/> for each step. Only the default model, so a page
+    /// cannot fill the disk.
+    /// </summary>
+    public const string PullModel = "pullModel";
+
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";
 
+    /// <summary>
+    /// Notification from the shell, never the page, with <see cref="ShellApiKeyParams"/>: the OpenAI API key the person
+    /// saved in the app, which the host then uses instead of the one in its environment. Only a message that carries
+    /// the token the shell gave the host when it started it counts; the page never learns the token, so it can neither
+    /// set a key nor read one. The host answers nothing, not even to a message with an ID.
+    /// </summary>
+    public const string ShellApiKey = "$/shell/apiKey";
+
+    /// <summary>
+    /// Environment variable in which the shell gives the host the token of <see cref="ShellApiKey"/>. The host removes it
+    /// from its environment as it starts, so its engines do not inherit it.
+    /// </summary>
+    public const string ShellTokenVariable = "DUMPMINER_SHELL_TOKEN";
+
     /// <summary>Notification from the host while an analysis runs, with <see cref="AnalysisProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
+
+    /// <summary>Notification from the host while a model downloads, with <see cref="PullModelProgress"/>.</summary>
+    public const string PullModelProgressNotification = "pullModel/progress";
 
     /// <summary>
     /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
@@ -67,7 +99,7 @@ public static class HostProtocol
         [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Models, PullModel, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -194,6 +226,49 @@ public sealed record ExplainParams
     public string? Endpoint { get; init; }
 }
 
+/// <summary>Parameters of <see cref="HostProtocol.Models"/>: the provider to ask, as in <see cref="ExplainParams"/>.</summary>
+public sealed record ModelsParams
+{
+    /// <summary><c>ollama</c> or <c>openai</c>; null for the environment's choice, else Ollama.</summary>
+    public string? Provider { get; init; }
+
+    /// <summary>
+    /// The API's base URL; null for the environment's choice, else the provider's own. Only a server on this machine or
+    /// api.openai.com.
+    /// </summary>
+    public string? Endpoint { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.ShellApiKey"/>.</summary>
+public sealed record ShellApiKeyParams
+{
+    /// <summary>The token the shell gave the host when it started it, in <see cref="HostSettings.ShellToken"/>.</summary>
+    public required string Token { get; init; }
+
+    /// <summary>The key the person saved; null when none is saved, or when it could not be read.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>Why the saved key could not be read; null when it was read, or none is saved.</summary>
+    public string? Error { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.PullModel"/>.</summary>
+public sealed record PullModelParams
+{
+    /// <summary>The model to download: the default Ollama model.</summary>
+    public required string Model { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.PullModelProgressNotification"/>: a step of a download.</summary>
+public sealed record PullModelProgress
+{
+    /// <summary>The ID of the pullModel request this progress belongs to.</summary>
+    public required JsonElement RequestId { get; init; }
+
+    /// <summary>The step.</summary>
+    public required PullProgress Step { get; init; }
+}
+
 /// <summary>
 /// Parameters of <see cref="HostProtocol.AnalyzeProgressNotification"/>: a rule that completed, with its outcome and
 /// findings, or a stage of rules of one cost that completed, with the verdict so far.
@@ -236,6 +311,11 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(DiffParams))]
 [JsonSerializable(typeof(ExplainParams))]
 [JsonSerializable(typeof(AnalysisProgress))]
+[JsonSerializable(typeof(ModelsParams))]
+[JsonSerializable(typeof(ModelList))]
+[JsonSerializable(typeof(PullModelParams))]
+[JsonSerializable(typeof(PullModelProgress))]
+[JsonSerializable(typeof(ShellApiKeyParams))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(Empty))]
 public sealed partial class HostJsonContext : JsonSerializerContext;

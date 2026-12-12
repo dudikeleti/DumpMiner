@@ -72,7 +72,49 @@ class FakeHost implements Transport {
     }
 }
 
+/** The app's shell, which can give the host the OpenAI key saved in the app; it records when it was asked to. */
+class FakeShell extends FakeHost {
+    readonly order: string[] = [];
+
+    override send(line: string): Promise<void> {
+        this.order.push(String((JSON.parse(line) as Record<string, unknown>).method));
+        return super.send(line);
+    }
+
+    loadOpenAIKey(): Promise<void> {
+        this.order.push('loadOpenAIKey');
+        return Promise.resolve();
+    }
+}
+
 describe('HostClient', () => {
+    it('has the saved OpenAI key given to the host before a request to OpenAI itself, and only then', async () => {
+        const shell = new FakeShell();
+        const client = await HostClient.connect(shell);
+        const answer = async (method: string, result: object) => {
+            const request = await shell.all(method, shell.sent.filter((m) => m.method === method).length + 1).then((all) => all.at(-1) ?? {});
+            shell.write({ jsonrpc: '2.0', id: request.id, result });
+        };
+        const list = {
+            provider: 'openai',
+            endpoint: 'x',
+            isLocal: false,
+            apiKeyVariable: null,
+            apiKeyFound: false,
+            apiKeySource: null,
+            models: [],
+            error: null,
+        };
+
+        await Promise.all([client.models({ provider: 'openai' }), answer('models', list)]);
+        await Promise.all([client.models({ provider: 'openai', endpoint: 'http://127.0.0.1:1234/v1' }), answer('models', list)]);
+        await Promise.all([client.models({ provider: 'ollama' }), answer('models', list)]);
+        await Promise.all([client.explain({ handle: 'h', provider: 'openai', send: false }), answer('explain', {})]);
+        await Promise.all([client.explain({ handle: 'h', provider: 'openai', send: true }), answer('explain', {})]);
+
+        expect(shell.order).toEqual(['initialize', 'loadOpenAIKey', 'models', 'models', 'models', 'explain', 'loadOpenAIKey', 'explain']);
+    });
+
     it('initializes first, and refuses and stops a host of another protocol version', async () => {
         const other = new FakeHost('0');
         await expect(HostClient.connect(other)).rejects.toBeInstanceOf(HostUnavailableError);

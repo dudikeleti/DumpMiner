@@ -70,31 +70,69 @@ public sealed record ModelSettings
     public static ModelSettings Resolve(string? provider, string? model, string? endpoint, string? apiKeyVariable, Func<string, string?> environment, bool dryRun = false, int? timeoutMinutes = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
-        string? Variable(string name) => environment(name) is { Length: > 0 } value ? value.Trim() : null;
-
-        ModelProvider kind = (provider ?? Variable(ProviderVariable))?.ToLowerInvariant() switch
-        {
-            null or "ollama" => ModelProvider.Ollama,
-            "openai" => ModelProvider.OpenAI,
-            { } other => throw new ModelConfigurationException(
-                ErrorCode.InvalidArguments,
-                $"Unknown AI provider '{other}'.",
-                "Use ollama or openai (any OpenAI-compatible service, with --endpoint)."),
-        };
-
-        model ??= Variable(ModelVariable);
-        endpoint ??= Variable(EndpointVariable);
+        Func<string, string?> variable = Trimmed(environment);
+        ModelProvider kind = ParseProvider(provider ?? variable(ProviderVariable));
+        model ??= variable(ModelVariable);
+        ModelEndpoint place = ResolveEndpoint(kind, endpoint, apiKeyVariable, variable);
         ModelSettings settings = kind switch
         {
-            ModelProvider.Ollama => new ModelSettings
-            {
-                Provider = kind,
-                Model = model ?? DefaultOllamaModel,
-                Endpoint = ParseEndpoint(endpoint ?? OllamaHost(Variable("OLLAMA_HOST"))) ?? DefaultOllamaEndpoint,
-            },
-            _ => OpenAI(model, ParseEndpoint(endpoint) ?? DefaultOpenAIEndpoint, apiKeyVariable, Variable, dryRun),
+            ModelProvider.Ollama => new ModelSettings { Provider = kind, Model = model ?? DefaultOllamaModel, Endpoint = place.Endpoint },
+            _ => OpenAI(model, place, variable, dryRun),
         };
-        return Minutes(timeoutMinutes, Variable(TimeoutVariable)) is { } minutes ? settings with { AnswerTimeout = TimeSpan.FromMinutes(minutes) } : settings;
+        return Minutes(timeoutMinutes, variable(TimeoutVariable)) is { } minutes ? settings with { AnswerTimeout = TimeSpan.FromMinutes(minutes) } : settings;
+    }
+
+    /// <summary>
+    /// Resolves where a provider is reached, and which environment variable holds the key it gets, as
+    /// <see cref="Resolve"/> does but without a model: to list the models a provider has. The key itself is not read.
+    /// </summary>
+    /// <param name="provider">ollama or openai; null for the environment's choice, else Ollama.</param>
+    /// <param name="endpoint">The API's base URL; null for the environment's choice, else the provider's own.</param>
+    /// <param name="environment">Reads an environment variable.</param>
+    /// <exception cref="ModelConfigurationException">A value is invalid.</exception>
+    public static ModelEndpoint ResolveEndpoint(string? provider, string? endpoint, Func<string, string?> environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        Func<string, string?> variable = Trimmed(environment);
+        return ResolveEndpoint(ParseProvider(provider ?? variable(ProviderVariable)), endpoint, apiKeyVariable: null, variable);
+    }
+
+    /// <summary>The API key for <paramref name="endpoint"/>; null when it gets none or the variable is not set.</summary>
+    public static AI.ApiKey? ReadApiKey(ModelEndpoint endpoint, Func<string, string?> environment)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(environment);
+        return endpoint.ApiKeyVariable is { } name && Trimmed(environment)(name) is { } value ? AI.ApiKey.FromEnvironment(name, value) : null;
+    }
+
+    private static Func<string, string?> Trimmed(Func<string, string?> environment) =>
+        name => environment(name) is { Length: > 0 } value && value.Trim() is { Length: > 0 } trimmed ? trimmed : null;
+
+    private static ModelProvider ParseProvider(string? provider) => provider?.ToLowerInvariant() switch
+    {
+        null or "ollama" => ModelProvider.Ollama,
+        "openai" => ModelProvider.OpenAI,
+        { } other => throw new ModelConfigurationException(
+            ErrorCode.InvalidArguments,
+            $"Unknown AI provider '{other}'.",
+            "Use ollama or openai (any OpenAI-compatible service, with --endpoint)."),
+    };
+
+    private static ModelEndpoint ResolveEndpoint(ModelProvider provider, string? endpoint, string? apiKeyVariable, Func<string, string?> variable)
+    {
+        endpoint ??= variable(EndpointVariable);
+        if (provider == ModelProvider.Ollama)
+        {
+            return new ModelEndpoint { Provider = provider, Endpoint = ParseEndpoint(endpoint ?? OllamaHost(variable("OLLAMA_HOST"))) ?? DefaultOllamaEndpoint };
+        }
+
+        Uri uri = ParseEndpoint(endpoint) ?? DefaultOpenAIEndpoint;
+        return new ModelEndpoint
+        {
+            Provider = provider,
+            Endpoint = uri,
+            ApiKeyVariable = apiKeyVariable ?? (string.Equals(uri.Host, DefaultOpenAIEndpoint.Host, StringComparison.OrdinalIgnoreCase) ? DefaultApiKeyVariable : null),
+        };
     }
 
     private static int? Minutes(int? explicitMinutes, string? variable)
@@ -136,7 +174,7 @@ public sealed record ModelSettings
         return true;
     }
 
-    private static ModelSettings OpenAI(string? model, Uri endpoint, string? apiKeyVariable, Func<string, string?> variable, bool dryRun)
+    private static ModelSettings OpenAI(string? model, ModelEndpoint place, Func<string, string?> variable, bool dryRun)
     {
         if (model is null)
         {
@@ -146,7 +184,8 @@ public sealed record ModelSettings
                 $"Pass --model with the name of the model to use, or set {ModelVariable}.");
         }
 
-        string? keyVariable = apiKeyVariable ?? (string.Equals(endpoint.Host, DefaultOpenAIEndpoint.Host, StringComparison.OrdinalIgnoreCase) ? DefaultApiKeyVariable : null);
+        Uri endpoint = place.Endpoint;
+        string? keyVariable = place.ApiKeyVariable;
         string? key = keyVariable is null ? null : variable(keyVariable);
 
         // A server on this machine, such as LM Studio or Ollama's OpenAI-compatible API, needs no key.
@@ -215,6 +254,25 @@ public sealed record ModelSettings
         RequireEncryption(uri);
         return uri;
     }
+}
+
+/// <summary>Where a provider is reached, and which environment variable holds the API key it gets.</summary>
+public sealed record ModelEndpoint
+{
+    /// <summary>The API.</summary>
+    public required ModelProvider Provider { get; init; }
+
+    /// <summary>The API's base address. HTTPS, unless it is on this machine.</summary>
+    public required Uri Endpoint { get; init; }
+
+    /// <summary>The environment variable that holds the API key; null when the endpoint gets no key.</summary>
+    public string? ApiKeyVariable { get; init; }
+
+    /// <summary>Whether <see cref="Endpoint"/> is on this machine.</summary>
+    public bool IsLocal => ModelSettings.IsLoopback(Endpoint);
+
+    /// <summary>The endpoint as it may be shown: no credentials, query or fragment.</summary>
+    public string Display => ModelSettings.Display(Endpoint);
 }
 
 /// <summary>The model settings are missing or invalid; <see cref="Code"/> says which error to report.</summary>

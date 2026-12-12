@@ -11,4 +11,10 @@ export interface Transport {
 
     /** Stops the host, which cancels what runs and ends its engines. */
     stop(): Promise<void>;
+
+    /**
+     * Has the shell give the host the OpenAI key saved in the app, which the page never sees; once a host has it, it
+     * does nothing. Only the app has one: elsewhere the host reads its environment.
+     */
+    loadOpenAIKey?(): Promise<void>;
 }

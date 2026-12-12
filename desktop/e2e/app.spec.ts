@@ -147,8 +147,8 @@ interface CliDiff {
 }
 
 /**
- * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it records each request and
- * answers with `answer`, or never, while `hang` is set.
+ * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it lists one model,
+ * test-model, records each chat request and answers it with `answer`, or never, while `hang` is set.
  */
 async function startModelServer(
     answer: () => object,
@@ -156,6 +156,12 @@ async function startModelServer(
     const requests: { messages: { content: string }[] }[] = [];
     const hang = { on: false };
     const server = createServer((request, response) => {
+        if (request.method === 'GET' && request.url === '/v1/models') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ object: 'list', data: [{ id: 'test-model', object: 'model', created: 1, owned_by: 'test' }] }));
+            return;
+        }
+
         let body = '';
         request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
         request.on('end', () => {
@@ -354,6 +360,104 @@ test('the open screen is accessible and checks the path before it opens anything
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
 });
 
+/** The app's shell, as the key window sees it: a store that starts with `saved`, and a record of what was asked. */
+async function openKeyWindow(page: Page, saved: string | null, environmentKey: boolean, storeError: string | null = null): Promise<void> {
+    await page.addInitScript(
+        ({ initial, environment, error }) => {
+            let key = initial;
+            const asked: string[] = [];
+            Object.assign(window, {
+                asked,
+                __TAURI_INTERNALS__: {
+                    metadata: { currentWindow: { label: 'key' }, currentWebview: { windowLabel: 'key', label: 'key' } },
+                    invoke: (command: string, args: { key?: string }) => {
+                        asked.push(command === 'openai_key_save' ? `${command} ${args.key ?? ''}` : command);
+                        switch (command) {
+                            case 'openai_key_state':
+                                return Promise.resolve({
+                                    store: 'the test store',
+                                    savedEnding: key?.slice(-4) ?? null,
+                                    environmentKey: environment,
+                                    error,
+                                });
+                            case 'openai_key_save':
+                                if (/\s/.test((args.key ?? '').trim())) {
+                                    // As the shell refuses it (src-tauri/src/keys.rs).
+                                    return Promise.reject(new Error('An API key has no spaces or line breaks: copy only the key.'));
+                                }
+                                key = (args.key ?? '').trim();
+                                return Promise.resolve(null);
+                            case 'openai_key_remove':
+                                key = null;
+                                return Promise.resolve(null);
+                            case 'plugin:window|close':
+                                return Promise.resolve(null);
+                            default:
+                                return Promise.reject(new Error(`The key window may not ask for ${command}.`));
+                        }
+                    },
+                },
+            });
+        },
+        { initial: saved, environment: environmentKey, error: storeError },
+    );
+    await page.goto('/key.html');
+}
+
+const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
+test('the key window says whether a key is saved, refuses what is not one, and closes once it saved one', async ({ page }) => {
+    await openKeyWindow(page, null, false);
+    await expect(page.getByRole('status')).toHaveText('No key is saved yet.');
+    await expect(page.getByText('DumpMiner keeps it in the test store')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+    await expectAccessible(page);
+
+    const field = page.getByLabel('Key', { exact: true });
+    await expect(field).toHaveAttribute('type', 'password');
+    await field.fill('sk-test 0123');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('An API key has no spaces or line breaks: copy only the key.')).toBeVisible();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    // What was typed is wrong, not the store: the environment is no way out.
+    await expect(page.getByText('set OPENAI_API_KEY in DumpMiner’s environment instead')).toHaveCount(0);
+    await expectAccessible(page);
+
+    await field.fill('  sk-test-0123456789abcd\n');
+    await field.press('Enter');
+    await expect.poll(() => asked(page)).toContain('plugin:window|close');
+    expect(await asked(page)).toEqual(['openai_key_state', 'openai_key_save sk-test 0123', 'openai_key_save   sk-test-0123456789abcd', 'plugin:window|close']);
+});
+
+test('the key window says which key the app uses, and the saved key can be removed', async ({ page }) => {
+    await openKeyWindow(page, 'sk-test-0123456789abcd', true);
+    await expect(page.getByRole('status')).toHaveText(
+        'A key ending in abcd is saved, and DumpMiner uses it. OPENAI_API_KEY is set in DumpMiner’s environment too, but the saved key comes first.',
+    );
+    await expect(page.getByLabel('New key', { exact: true })).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole('button', { name: 'Remove the saved key' }).click();
+    await expect(page.getByRole('status')).toHaveText(
+        'No key is saved here. OPENAI_API_KEY is set in DumpMiner’s environment, and DumpMiner uses that key until you save one here.',
+    );
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect.poll(() => asked(page)).toEqual(['openai_key_state', 'openai_key_remove', 'openai_key_state', 'plugin:window|close']);
+});
+
+test('the key window says when the store is out of reach, and what to do then', async ({ page }) => {
+    const locked = 'DumpMiner could not read the key saved in the test store, which may be locked: unlock it, then try again. (locked)';
+    await openKeyWindow(page, null, false, locked);
+    await expect(page.getByRole('status')).toHaveText(locked);
+    await expect(
+        page.getByText('If the store stays out of reach, set OPENAI_API_KEY in DumpMiner’s environment instead: the AI settings say how.'),
+    ).toBeVisible();
+    await expectAccessible(page);
+});
+
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
     await openPage(page);
@@ -545,9 +649,12 @@ test.describe('on the corpus', () => {
             await expect(settings).toContainText('press Explain this finding or Explain this verdict in a report');
             await expect(settings).toContainText('reads the report, not the dump, so it finds nothing the checks did not');
             await settings.getByText('Explain with a language model').click();
+            await settings.getByRole('button', { name: 'Advanced' }).click();
             await settings.getByText('Another server on this machine').click();
-            await settings.getByLabel('Model name').fill('test-model');
             await settings.getByLabel('Server address').fill(model.url);
+            // The page asks the server for its models and chooses the only one.
+            await expect(settings.getByRole('status')).toHaveText(`The server at ${model.url} answers.`);
+            await expect(settings.getByRole('button', { name: /^test-model/ })).toBeVisible();
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
             await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
@@ -605,20 +712,35 @@ test.describe('on the corpus', () => {
         }
     });
 
-    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
-        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+    test('the AI settings say what each place lacks: Ollama that does not run, an OpenAI key that is not set', async ({ page }) => {
+        await openPage(page);
         await page.getByRole('button', { name: 'AI notes: off' }).click();
         const settings = page.getByRole('dialog', { name: 'AI notes' });
         await settings.getByText('Explain with a language model').click();
-        await settings.getByText('OpenAI', { exact: true }).click();
-        await expect(settings.getByRole('alert')).toHaveText('Name the model.');
-        // The field says what to type, and only the alert says what is missing.
-        await expect(settings.getByLabel('Model name')).toHaveAccessibleDescription("A model ID from OpenAI's list of models, such as gpt-6.2-sol.");
-        await settings.getByLabel('Model name').fill('gpt-test');
-        await expect(settings.getByRole('alert')).toHaveCount(0);
-        await settings.getByRole('button', { name: 'Done' }).click();
 
-        // Not sent: the machine that runs the tests may have a key.
+        // The host's Ollama is at a port nothing listens on (playwright.config.ts).
+        await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');
+        await expect(settings.getByRole('status')).toContainText('Install Ollama from ollama.com and start it, then check again.');
+        await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
+        await expectAccessible(page);
+
+        // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the app's: a page in a browser
+        // can only say how to set the variable.
+        await settings.getByText('OpenAI', { exact: true }).click();
+        await expect(settings.getByRole('status')).toContainText("OPENAI_API_KEY is not set in DumpMiner's environment.");
+        await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
+        await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
+        await expectAccessible(page);
+    });
+
+    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
+        // A model chosen earlier, from the list a key gave then.
+        await page.addInitScript(() => {
+            localStorage.setItem('dumpminer.ai', JSON.stringify({ on: true, place: 'openai', model: 'gpt-test', endpoint: '' }));
+        });
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+
+        // Not sent: there is no key, and a preview needs none.
         await page.getByRole('button', { name: 'Explain this finding' }).first().click();
         const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
         await expect(preview).toContainText('To gpt-test, api.openai.com, a service on the internet.');

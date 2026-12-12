@@ -12,7 +12,11 @@ import {
     type HostInfo,
     type MemoryParams,
     type MemoryReport,
+    type ModelList,
+    type ModelsParams,
     type OpenResult,
+    type PullModelProgress,
+    type PullProgress,
     type RetainedParams,
     type RetainedReport,
     type RuleCatalog,
@@ -178,8 +182,43 @@ export class HostClient {
      * model's failure comes back in the explanation; a request the host refuses, such as a destination the app does not
      * send to, fails.
      */
-    explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
+    async explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
+        if (params.send === true) {
+            await this.#loadOpenAIKey(params);
+        }
+
         return this.#request<Explanation>(Methods.explain, params, signal).result;
+    }
+
+    /** The models a provider has, and whether the API key it needs is set. A provider that cannot be asked is reported in the list. */
+    async models(params: ModelsParams, signal?: AbortSignal): Promise<ModelList> {
+        await this.#loadOpenAIKey(params);
+        return this.#request<ModelList>(Methods.models, params, signal).result;
+    }
+
+    // Before a request to OpenAI itself, the key saved in the app goes to the host, ahead of the request. A key that
+    // cannot be read is reported by the host, which then has no key.
+    async #loadOpenAIKey({ provider, endpoint }: ModelsParams): Promise<void> {
+        if (provider === 'openai' && endpoint === undefined) {
+            await this.#transport.loadOpenAIKey?.().catch(() => undefined);
+        }
+    }
+
+    /** Downloads the default Ollama model; onProgress gets each step. Fails with Ollama's reason. */
+    async pullModel(model: string, onProgress: (step: PullProgress) => void, signal?: AbortSignal): Promise<void> {
+        const request = this.#request<object>(Methods.pullModel, { model }, signal, (id) =>
+            this.on(Methods.pullModelProgress, (value) => {
+                const progress = value as PullModelProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress.step);
+                }
+            }),
+        );
+        try {
+            await request.result;
+        } finally {
+            request.dispose();
+        }
     }
 
     async close(handle: string): Promise<void> {

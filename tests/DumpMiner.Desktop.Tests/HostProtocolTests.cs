@@ -239,7 +239,7 @@ public sealed partial class HostProtocolTests
         JsonElement error = await host.ErrorAsync("explain", new { handle = "x-1", provider = "openai", send = true });
 
         Assert.Equal("ai-not-configured", Code(error));
-        Assert.Equal("Name the model in the AI settings.", error.GetProperty("data").GetProperty("hint").GetString());
+        Assert.Equal("Choose a model in the AI settings.", error.GetProperty("data").GetProperty("hint").GetString());
     }
 
     // The settings the host would otherwise read from the machine that runs the tests.
