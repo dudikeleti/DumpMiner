@@ -352,6 +352,13 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+SavedObject.bytes                        generated
+SavedObject.content                      generated
+SavedObject.path                         path             # the file written; its name unless --include-paths
+SavedObjectView.handle                   generated
+SavedObjectView.reasonCode               generated
+SavedObjectView.schemaVersion            generated
+SavedObjectView.status                   generated
 SegmentKindTotal.allocatedBytes          generated
 SegmentKindTotal.committedBytes          generated
 SegmentKindTotal.count                   generated

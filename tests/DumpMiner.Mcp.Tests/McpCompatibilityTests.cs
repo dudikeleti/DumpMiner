@@ -333,6 +333,19 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.ObjectView),
+            "mcp-saved-object" => Serialize(
+                new SavedObjectView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c4e1000", "System.Byte[]", 65_560, ObjectGeneration.Large),
+                    Saved = redactor.Saved(new SavedObject("/srv/saved/app-objects/0x7f3a2c4e1000-Byte.bin", SavedContent.Elements, 65_536)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedObjectView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

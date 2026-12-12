@@ -133,6 +133,7 @@ public sealed class MarkdownObjectWriterTests
         TypeModule = null,
         TypeToken = null,
         Header = null,
+        Saved = null,
         Exception = null,
         Retained = null,
         Fields = null,

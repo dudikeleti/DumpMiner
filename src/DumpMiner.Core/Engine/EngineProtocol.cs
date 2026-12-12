@@ -290,6 +290,12 @@ public sealed record ObjectRequest
     /// the result until the dump closes, so later objects and retained reports cost little.
     /// </summary>
     public bool Retained { get; init; }
+
+    /// <summary>
+    /// Where to save the object, and how: a full path to a file that does not exist. A file that exists or cannot be
+    /// written fails the request with <c>output-not-writable</c>, and nothing is written.
+    /// </summary>
+    public ObjectSave? Save { get; init; }
 }
 
 /// <summary>

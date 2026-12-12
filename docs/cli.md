@@ -493,6 +493,20 @@ the whole heap and computes its dominator tree, as [`retained`](#retained-dump)
 does, so it takes as long. Follow `dominator` with `object --retained` to walk
 up to what holds the memory.
 
+`--save <file>` also writes the object to a new file, and the report's `saved`
+says what was written and how many bytes. A string is written as its text, in
+UTF-8 (half of a surrogate pair becomes U+FFFD), and an array of numbers,
+characters or Booleans as its elements, as the process stored them, which saves
+a buffer, an image or a message the program held. Any other object is written as
+the heap stores it: its header word, its method table pointer and the rest of it,
+as many bytes as its size. `--raw` writes strings and arrays that way too. A file
+is never replaced: a file that exists is `output-not-writable`, and so is one
+that cannot be written whole, which is then removed.
+
+```sh
+dumpminer object app.dmp 0x7f3a2c4e1000 --save payload.bin
+```
+
 The CLI tests compare objects with SOS on every corpus dump of .NET: the method
 table, size, type token, module file and each instance field's token and offset
 with `dumpmt` and `dumpobj`, and each held monitor's sync block index, owner's OS
@@ -515,6 +529,8 @@ does not have to be live: `object` reads what is at the address, and
 | `--element-offset <n>` | Start at this element of an array. Default: 0. |
 | `--max-text <n>` | Show at most this many characters of a string; 0 shows all. Default: 1024. |
 | `--retained` | Also measure what the object keeps alive and what keeps it alive. Walks the whole heap. |
+| `--save <file>` | Also write the object to this new file: a string's text, an array's elements, or the object as the heap stores it. |
+| `--raw` | With `--save`, write strings and arrays as the heap stores them too. |
 
 The report shows the process's data as it is, strings and arrays included,
 because the person who runs the command reads it; the MCP server withholds them
@@ -526,8 +542,9 @@ never wrote it, as macOS dumps do, reads as zeros, which is what it held.
 It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
 and a report whose status says why when the heap could not be read (for example
 `failed` with `heap-not-in-dump` for a minidump) or another runtime could not be
-opened; and with 2 for `unknown-object` or an address that is not `0x` and 1 to
-16 hexadecimal digits.
+opened; and with 2 for `unknown-object`, an address that is not `0x` and 1 to
+16 hexadecimal digits, or a `--save` file that exists or cannot be written
+(`output-not-writable`).
 
 ### `roots <dump> <address>`
 
@@ -676,7 +693,7 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-object-view`, `mcp-saved-object`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 

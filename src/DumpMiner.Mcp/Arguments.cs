@@ -267,6 +267,19 @@ internal sealed record GetObjectArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>save_object</c>.</summary>
+internal sealed record SaveObjectArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Address { get; init; }
+
+    [Description("Write the object as the heap stores it (header word, method table pointer and the rest of it) also for a string or an array, instead of a string's text as UTF-8 or the elements of an array of numbers, characters or Booleans (default false).")]
+    public bool Raw { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {

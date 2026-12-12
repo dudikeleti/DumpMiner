@@ -416,6 +416,38 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task An_object_is_saved_only_to_a_new_file_named_by_its_full_path()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-engine-save-");
+        try
+        {
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+            string address;
+            using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+            {
+                address = $"0x{session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.IsString == true && o.AsString(1) is not null).Address:x}";
+            }
+
+            string file = Path.Combine(folder.FullName, "text.txt");
+            ObjectReport saved = await ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file } });
+            var replace = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file, Raw = true } }));
+            var relative = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = "text.txt" } }));
+
+            Assert.Equal((file, SavedContent.Text), (saved.Saved!.Path, saved.Saved.Content));
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.OutputNotWritable, replace.Error.Code);
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.InvalidArguments, relative.Error.Code);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);

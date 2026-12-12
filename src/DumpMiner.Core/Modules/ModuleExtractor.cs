@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Globalization;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -24,9 +23,6 @@ internal sealed record ModuleFile(string Path, ModuleFileSource Source);
 /// </remarks>
 public sealed class ModuleExtractor
 {
-    // Serializes the choice of a new folder's name among this process's calls.
-    private static readonly Lock FolderLock = new();
-
     private readonly DumpSession _session;
     private readonly Dictionary<string, Candidate> _candidates;
     private readonly Dictionary<(string File, int TimeStamp, int ImageSize), ModuleExtraction> _written = [];
@@ -139,25 +135,7 @@ public sealed class ModuleExtractor
     /// <returns>The folder's full path.</returns>
     /// <exception cref="IOException">The folder cannot be created.</exception>
     /// <exception cref="UnauthorizedAccessException"><paramref name="parent"/> cannot be written to.</exception>
-    public static string CreateFolder(string parent, string dumpPath)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(parent);
-        ArgumentException.ThrowIfNullOrEmpty(dumpPath);
-        string full = Path.GetFullPath(parent);
-        string stem = Path.GetFileNameWithoutExtension(dumpPath);
-        string name = PortableFileName.MakeValid($"{(stem.Length > 0 ? stem : "dump")}-modules", "dump-modules");
-        lock (FolderLock)
-        {
-            string folder = Path.Combine(full, name);
-            for (int n = 2; Directory.Exists(folder) || File.Exists(folder); n++)
-            {
-                folder = Path.Combine(full, $"{name}-{n.ToString(CultureInfo.InvariantCulture)}");
-            }
-
-            Directory.CreateDirectory(folder);
-            return folder;
-        }
-    }
+    public static string CreateFolder(string parent, string dumpPath) => OutputFolder.Create(parent, dumpPath, "modules");
 
     /// <summary>The report of <paramref name="modules"/> and what was extracted of them.</summary>
     public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions) =>

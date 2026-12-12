@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -35,6 +36,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private readonly DumpRegistry _dumps;
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
     private readonly Dictionary<string, ToolDefinition> _tools;
+    private readonly ConcurrentDictionary<string, string> _objectFolders = new(StringComparer.Ordinal);
 
     public DumpMinerTools(McpServerSettings settings)
     {
@@ -65,6 +67,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 Define("extract_modules", "Write modules as files",
                     "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--write-files-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
                     McpArgumentsContext.Default.ExtractModulesArguments, McpSchemas.ExtractedModules, openWorld: online, ExtractModulesAsync) with { WritesFiles = true },
+                Define("save_object", "Save an object to a file",
+                    "Write one object of an open dump's heap to a file, such as a byte array that holds a file, an image or a message, or a long string: a string's text as UTF-8, the elements of an array of numbers, characters or Booleans as they are in memory, or any other object as the heap stores it (raw does that for strings and arrays too). Strings and such arrays are the process's data, so they are saved only when the user also started the server with --include-object-contents. The file goes into a folder for the dump inside the folder the user started the server with (--write-files-to), named after the object's address and type, and never replaces a file. The result names the file without its path unless the user started the server with --include-paths.",
+                    McpArgumentsContext.Default.SaveObjectArguments, McpSchemas.SavedObjectView, openWorld: online, SaveObjectAsync) with { WritesFiles = true },
             ]),
             Define("list_threads", "List threads",
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
@@ -366,6 +371,66 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
         static string[] WithoutImage(IReadOnlyList<string> modules, IReadOnlyList<string> names) =>
             [.. modules.Where(m => names.Any(n => m.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+    }
+
+    private async Task<ToolResult> SaveObjectAsync(SaveObjectArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("save_object is only offered with --write-files-to.");
+        string address = AddressOf(arguments.Address);
+        var read = new ObjectRequest { Address = address, MaxElements = 1, MaxTextLength = 1 };
+        ObjectReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            async (dump, engine, budget) =>
+            {
+                ObjectReport target = await engine.RequestAsync(EngineProtocol.ReadObject, read, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token).ConfigureAwait(false);
+                if (target.Target is not { } heapObject)
+                {
+                    return target;
+                }
+
+                string? elementType = target.Elements?.ElementType;
+                if (ObjectFile.HoldsContents(heapObject.Type, elementType) && !_settings.IncludeObjectContents)
+                {
+                    throw new EngineException(new ErrorDetail
+                    {
+                        Code = ErrorCode.InvalidArguments,
+                        Message = $"{heapObject.Address} is a {heapObject.Type}{(elementType is null ? string.Empty : $" of {elementType}")}, whose contents this server withholds, so it was not saved.",
+                        Hint = "The user can allow strings and arrays of numbers, characters and Booleans with --include-object-contents when starting the server.",
+                    });
+                }
+
+                string path;
+                try
+                {
+                    string folder = ObjectFolder(dump);
+                    Directory.CreateDirectory(folder);
+                    path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, ObjectFile.ContentOf(heapObject.Type, elementType, arguments.Raw));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
+                }
+
+                var save = read with { Save = new ObjectSave { Path = path, Raw = arguments.Raw } };
+                return await engine.RequestAsync(EngineProtocol.ReadObject, save, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new SavedObjectView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Saved = report.Saved is { } saved ? redactor.Saved(saved) : null,
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.SavedObjectView, redactor);
+
+        // One folder per open dump, made on its first save, so files of dumps with the same name stay apart.
+        string ObjectFolder(RegisteredDump dump) => _objectFolders.GetOrAdd(dump.Handle, _ => OutputFolder.Create(root, dump.Path, "objects"));
     }
 
     private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
