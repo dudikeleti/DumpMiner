@@ -17,9 +17,9 @@ public sealed class TolerantReadingTests
     // Reviewed list: an enum is open when a later minor version may add values to it (docs/analysis-report.md#versioning).
     private static readonly string[] Open =
     [
-        nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
-        nameof(ErrorCode), nameof(ExplanationStatus), nameof(FrameKind), nameof(InvestigationStatus), nameof(LockKind),
-        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(ModelProvider),
+        nameof(CausalRelation), nameof(CodeRegionKind), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
+        nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(ILToNativeKind), nameof(InvestigationStatus), nameof(LockKind),
+        nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
         nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
         nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),

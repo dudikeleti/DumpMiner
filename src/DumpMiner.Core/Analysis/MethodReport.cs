@@ -1,0 +1,333 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
+using DumpMiner.Modules;
+using DumpMiner.Serialization;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// One managed method of a dump: how it was compiled, where its native code is, its IL with exception clauses and
+/// local variables, and which native code each IL offset became, as <c>dumpminer method --json</c> writes it.
+/// </summary>
+public sealed record MethodReport
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The tool that wrote the report.</summary>
+    public required ToolInfo Tool { get; init; }
+
+    /// <summary>The dump.</summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>
+    /// Complete when the method was read and every runtime in the dump was opened; partial when the method was read but
+    /// another runtime could not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/> saying
+    /// why.
+    /// </summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the method was not read; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The address asked for.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>What the address was found to be; null when the method was not read.</summary>
+    public required MethodFoundBy? FoundBy { get; init; }
+
+    /// <summary>The method; null when it was not read.</summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>How the code that runs was made; null when the method was not read.</summary>
+    public required MethodCompilation? Compilation { get; init; }
+
+    /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split. Empty when it has none.</summary>
+    public required IReadOnlyList<CodeRegion> Code { get; init; }
+
+    /// <summary>The method's IL; null when it was not read, with <see cref="ILNote"/> saying why.</summary>
+    public required MethodIL? IL { get; init; }
+
+    /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
+    public required string? ILNote { get; init; }
+
+    /// <summary>
+    /// Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information.
+    /// Empty when the method has no native code or the runtime kept no map.
+    /// </summary>
+    public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>Reads the method that <paramref name="address"/> names in an open dump.</summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="address">
+    /// The method's descriptor (<see cref="MethodRef.MethodDesc"/>), or an address in its native code, such as a frame's
+    /// instruction pointer.
+    /// </param>
+    /// <exception cref="UnknownMethodException"><paramref name="address"/> is neither a method descriptor nor in a method's native code.</exception>
+    public static MethodReport Read(DumpSession session, ulong address)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        if (session.Runtime is not { } runtime)
+        {
+            return new MethodReport
+            {
+                SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+                Tool = ToolInfo.Current,
+                Dump = dump,
+                Status = AnalysisStatus.Failed,
+                ReasonCode = OutcomeReason.NoRuntime,
+                Address = Hex.Address(address),
+                FoundBy = null,
+                Method = null,
+                Compilation = null,
+                Code = [],
+                IL = null,
+                ILNote = null,
+                ILToNative = [],
+            };
+        }
+
+        (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
+            : runtime.GetMethodByInstructionPointer(address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
+            : throw new UnknownMethodException(address);
+        (MethodIL? il, string? ilNote) = MethodBodyReader.Read(session, method);
+        HotColdRegions regions = method.HotColdInfo;
+        return new MethodReport
+        {
+            SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+            Tool = ToolInfo.Current,
+            Dump = dump,
+            Status = RetainedAnalysis.StatusOf(dump, measured: true),
+            ReasonCode = null,
+            Address = Hex.Address(address),
+            FoundBy = foundBy,
+            Method = ClrMapping.Method(method),
+            Compilation = method.CompilationType switch
+            {
+                MethodCompilationType.Jit => MethodCompilation.Jit,
+                MethodCompilationType.Ngen => MethodCompilation.AheadOfTime,
+                _ => MethodCompilation.NotCompiled,
+            },
+            Code = [
+                .. regions.HotSize > 0 ? [new CodeRegion(CodeRegionKind.Hot, Hex.Address(regions.HotStart), regions.HotSize)] : Array.Empty<CodeRegion>(),
+                .. regions.ColdSize > 0 ? [new CodeRegion(CodeRegionKind.Cold, Hex.Address(regions.ColdStart), regions.ColdSize)] : Array.Empty<CodeRegion>(),
+            ],
+            IL = il,
+            ILNote = ilNote,
+            ILToNative = [.. method.ILOffsetMap.Select(static e => new ILToNative(
+                e.ILOffset >= 0 ? e.ILOffset : null,
+                e.ILOffset switch
+                {
+                    >= 0 => ILToNativeKind.IL,
+                    PrologOffset => ILToNativeKind.Prolog,
+                    EpilogOffset => ILToNativeKind.Epilog,
+                    _ => ILToNativeKind.NoMapping,
+                },
+                Hex.Address(e.StartAddress),
+                Hex.Address(e.EndAddress)))],
+        };
+    }
+
+    // ICorDebugInfo::MappingTypes: NO_MAPPING = -1, PROLOG = -2, EPILOG = -3.
+    private const int PrologOffset = -2;
+    private const int EpilogOffset = -3;
+
+    /// <summary>Where to find a method's address, for messages.</summary>
+    public const string AddressHint =
+        "Give a method descriptor (methodDesc of a method reference) or an address in the method's native code, such as a frame's instruction pointer.";
+}
+
+/// <summary>What the address given to <see cref="MethodReport.Read"/> was. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodFoundBy>))]
+public enum MethodFoundBy
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The method's descriptor.</summary>
+    MethodDesc,
+
+    /// <summary>An address in the method's native code.</summary>
+    InstructionPointer,
+}
+
+/// <summary>How the code of a method that runs was made. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodCompilation>))]
+public enum MethodCompilation
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>Compiled by the JIT compiler while the process ran.</summary>
+    Jit,
+
+    /// <summary>Compiled before the process ran: ReadyToRun code on .NET, an NGen image on .NET Framework.</summary>
+    AheadOfTime,
+
+    /// <summary>Not compiled: the method had not run, or its code is not in the dump.</summary>
+    NotCompiled,
+}
+
+/// <summary>A range of a method's native code.</summary>
+/// <param name="Kind">Which part of the code it is.</param>
+/// <param name="Start">Its first byte.</param>
+/// <param name="SizeBytes">Its size in bytes.</param>
+public sealed record CodeRegion(CodeRegionKind Kind, string Start, ulong SizeBytes);
+
+/// <summary>The parts native code can be split into. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CodeRegionKind>))]
+public enum CodeRegionKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The code that runs usually; all of it when the code is not split.</summary>
+    Hot,
+
+    /// <summary>Code the compiler moved away because it rarely runs, such as exception handlers.</summary>
+    Cold,
+}
+
+/// <summary>A method's IL, as its module defines it.</summary>
+public sealed record MethodIL
+{
+    /// <summary>
+    /// Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found
+    /// elsewhere. IL the program replaced while it ran, such as by a profiler, is only in the dump.
+    /// </summary>
+    public required ModuleFileSource Source { get; init; }
+
+    /// <summary>Where the IL code starts in the process, after its header.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>The size of the IL code in bytes.</summary>
+    public required int SizeBytes { get; init; }
+
+    /// <summary>The most values the method keeps on the evaluation stack.</summary>
+    public required int MaxStack { get; init; }
+
+    /// <summary>Whether the method's local variables start zeroed (<c>localsinit</c>).</summary>
+    public required bool InitLocals { get; init; }
+
+    /// <summary>The metadata token of the signature of the local variables (<c>0x11xxxxxx</c>); null when the method has none.</summary>
+    public required string? LocalSignature { get; init; }
+
+    /// <summary>Where the names in operands, clauses and locals came from; null when the module's metadata could not be read, and they are tokens.</summary>
+    public required ModuleFileSource? MetadataSource { get; init; }
+
+    /// <summary>The instructions, in order.</summary>
+    public required IReadOnlyList<ILInstruction> Instructions { get; init; }
+
+    /// <summary>The exception handling clauses, innermost first, as the method lists them.</summary>
+    public required IReadOnlyList<ExceptionClause> ExceptionClauses { get; init; }
+
+    /// <summary>The local variables, by index; empty when the method has none or their signature could not be read.</summary>
+    public required IReadOnlyList<LocalVariable> Locals { get; init; }
+}
+
+/// <summary>One IL instruction.</summary>
+/// <param name="Offset">Its offset in the method's IL.</param>
+/// <param name="OpCode">Its opcode as IL assembly writes it, such as <c>call</c> or <c>ldloc.0</c>.</param>
+/// <param name="Operand">
+/// Its operand as IL assembly writes it: a branch target (<c>IL_001a</c>), a number, a quoted string, or the member,
+/// type or signature a token names; the token itself when the metadata could not be read. Null when it has none.
+/// </param>
+/// <param name="Token">The metadata token of the operand (<c>0x0Axxxxxx</c>); null when the operand is not a token.</param>
+public sealed record ILInstruction(int Offset, string OpCode, string? Operand, string? Token);
+
+/// <summary>An exception handling clause of a method's IL.</summary>
+/// <param name="Kind">What the handler does.</param>
+/// <param name="TryOffset">Where the protected block starts.</param>
+/// <param name="TryLength">The protected block's length in bytes.</param>
+/// <param name="HandlerOffset">Where the handler starts.</param>
+/// <param name="HandlerLength">The handler's length in bytes.</param>
+/// <param name="CatchType">The exception type a catch clause handles; null for other clauses.</param>
+/// <param name="FilterOffset">Where a filter clause's filter starts; null for other clauses.</param>
+public sealed record ExceptionClause(ExceptionClauseKind Kind, int TryOffset, int TryLength, int HandlerOffset, int HandlerLength, string? CatchType, int? FilterOffset);
+
+/// <summary>Kinds of exception handling clause. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ExceptionClauseKind>))]
+public enum ExceptionClauseKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>Handles exceptions of one type.</summary>
+    Catch,
+
+    /// <summary>Handles the exceptions its filter accepts.</summary>
+    Filter,
+
+    /// <summary>Runs whenever the protected block is left.</summary>
+    Finally,
+
+    /// <summary>Runs when the protected block is left by an exception.</summary>
+    Fault,
+}
+
+/// <summary>A local variable of a method.</summary>
+/// <param name="Index">Its index, as <c>ldloc</c> takes it.</param>
+/// <param name="Type">Its type, as IL assembly writes it; the signature's bytes in hexadecimal when it could not be read.</param>
+/// <param name="Pinned">Whether it pins what it references.</param>
+/// <param name="ByRef">Whether it is a managed reference (<c>ref</c>).</param>
+public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByRef);
+
+/// <summary>The native code one IL offset, or a part of the method without one, became.</summary>
+/// <param name="ILOffset">The IL offset; null for the other kinds.</param>
+/// <param name="Kind">What the code is.</param>
+/// <param name="Start">The code's first byte.</param>
+/// <param name="End">The address just past the code's last byte; equal to <paramref name="Start"/> when the IL became no code of its own.</param>
+public sealed record ILToNative(int? ILOffset, ILToNativeKind Kind, string Start, string End);
+
+/// <summary>What a range of native code is. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<ILToNativeKind>))]
+public enum ILToNativeKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>Code for the IL at an offset.</summary>
+    IL,
+
+    /// <summary>The prolog, which sets up the frame before the first IL instruction runs.</summary>
+    Prolog,
+
+    /// <summary>An epilog, which tears the frame down before the method returns.</summary>
+    Epilog,
+
+    /// <summary>Code the compiler made for no IL offset, such as a call to a helper.</summary>
+    NoMapping,
+}
+
+/// <summary>An address is neither a method descriptor nor in a method's native code.</summary>
+public sealed class UnknownMethodException : Exception
+{
+    /// <summary>Creates the exception for <paramref name="address"/>.</summary>
+    public UnknownMethodException(ulong address)
+        : base($"{Hex.Address(address)} is neither a method descriptor nor an address in a method's native code.") => Address = address;
+
+    /// <inheritdoc/>
+    public UnknownMethodException()
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownMethodException(string message)
+        : base(message)
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownMethodException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The address asked for.</summary>
+    public ulong Address { get; }
+}

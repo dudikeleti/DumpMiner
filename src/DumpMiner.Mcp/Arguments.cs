@@ -161,6 +161,22 @@ internal sealed record GetObjectArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_method</c>.</summary>
+internal sealed record GetMethodArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The method's descriptor (methodDesc of a method reference), or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits.")]
+    public required string Address { get; init; }
+
+    [Description("Most IL instructions to return (1-1000, default 200).")]
+    public int MaxItems { get; init; } = Limits.DefaultInstructions;
+
+    [Description("nextCursor of the previous page of IL instructions, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {
@@ -280,6 +296,8 @@ internal static class Limits
 {
     public const int DefaultItems = 20;
     public const int MaxItems = 200;
+    public const int DefaultInstructions = 200;
+    public const int MaxInstructions = 1000;
     public const int DefaultFrames = 30;
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;

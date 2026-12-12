@@ -307,6 +307,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the method report, written by `dumpminer method --json`
+  ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json), described in
+  [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
 - the root path report, written by `dumpminer roots --json`
   ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
@@ -363,7 +366,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   report joins the documents that share the version.
 - The error report's `code` can be `unknown-handle` or `unknown-item`, which
   only the MCP server returns, or `engine-crashed`, `time-limit`,
-  `resource-limit` or `unknown-object`.
+  `resource-limit`, `unknown-object` or `unknown-method`.
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial
@@ -373,7 +376,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the root path
+  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the root path
   report of `dumpminer roots`, and the results of the MCP server's tools,
   `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them

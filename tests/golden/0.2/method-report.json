@@ -1,0 +1,495 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "address": "0x7f49ac0c4562",
+  "foundBy": "instruction-pointer",
+  "method": {
+    "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+    "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier)",
+    "module": "DumpMiner.Corpus.dll",
+    "metadataToken": "0x060004cc",
+    "methodDesc": "0x7f49ac7f6e90"
+  },
+  "compilation": "jit",
+  "code": [
+    {
+      "kind": "hot",
+      "start": "0x7f49ac0c44f0",
+      "sizeBytes": 411
+    }
+  ],
+  "il": {
+    "source": "dump",
+    "address": "0x7f4a2a3a0be4",
+    "sizeBytes": 97,
+    "maxStack": 3,
+    "initLocals": true,
+    "localSignature": "0x110000d1",
+    "metadataSource": "dump",
+    "instructions": [
+      {
+        "offset": 0,
+        "opCode": "ldarg.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 1,
+        "opCode": "stloc.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 2,
+        "opCode": "ldc.i4.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 3,
+        "opCode": "stloc.1",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 4,
+        "opCode": "ldloc.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 5,
+        "opCode": "ldloca.s",
+        "operand": "V_1",
+        "token": null
+      },
+      {
+        "offset": 7,
+        "opCode": "call",
+        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool&)",
+        "token": "0x0a00021d"
+      },
+      {
+        "offset": 12,
+        "opCode": "ldarg.2",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 13,
+        "opCode": "callvirt",
+        "operand": "instance void [System.Threading]System.Threading.Barrier::SignalAndWait()",
+        "token": "0x0a000369"
+      },
+      {
+        "offset": 18,
+        "opCode": "ldarg.1",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 19,
+        "opCode": "stloc.2",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 20,
+        "opCode": "ldc.i4.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 21,
+        "opCode": "stloc.3",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 22,
+        "opCode": "ldloc.2",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 23,
+        "opCode": "ldloca.s",
+        "operand": "V_3",
+        "token": null
+      },
+      {
+        "offset": 25,
+        "opCode": "call",
+        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool&)",
+        "token": "0x0a00021d"
+      },
+      {
+        "offset": 30,
+        "opCode": "ldarg.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 31,
+        "opCode": "dup",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 32,
+        "opCode": "callvirt",
+        "operand": "instance valuetype [System.Runtime]System.Decimal DumpMiner.Corpus.Scenarios.Banking.Account::get_Balance()",
+        "token": "0x060004c9"
+      },
+      {
+        "offset": 37,
+        "opCode": "ldsfld",
+        "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::One",
+        "token": "0x0a00036a"
+      },
+      {
+        "offset": 42,
+        "opCode": "call",
+        "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::op_Subtraction(valuetype [System.Runtime]System.Decimal, valuetype [System.Runtime]System.Decimal)",
+        "token": "0x0a000338"
+      },
+      {
+        "offset": 47,
+        "opCode": "callvirt",
+        "operand": "instance void DumpMiner.Corpus.Scenarios.Banking.Account::set_Balance(valuetype [System.Runtime]System.Decimal)",
+        "token": "0x060004ca"
+      },
+      {
+        "offset": 52,
+        "opCode": "ldarg.1",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 53,
+        "opCode": "dup",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 54,
+        "opCode": "callvirt",
+        "operand": "instance valuetype [System.Runtime]System.Decimal DumpMiner.Corpus.Scenarios.Banking.Account::get_Balance()",
+        "token": "0x060004c9"
+      },
+      {
+        "offset": 59,
+        "opCode": "ldsfld",
+        "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::One",
+        "token": "0x0a00036a"
+      },
+      {
+        "offset": 64,
+        "opCode": "call",
+        "operand": "valuetype [System.Runtime]System.Decimal [System.Runtime]System.Decimal::op_Addition(valuetype [System.Runtime]System.Decimal, valuetype [System.Runtime]System.Decimal)",
+        "token": "0x0a0002f3"
+      },
+      {
+        "offset": 69,
+        "opCode": "callvirt",
+        "operand": "instance void DumpMiner.Corpus.Scenarios.Banking.Account::set_Balance(valuetype [System.Runtime]System.Decimal)",
+        "token": "0x060004ca"
+      },
+      {
+        "offset": 74,
+        "opCode": "leave.s",
+        "operand": "IL_0060",
+        "token": null
+      },
+      {
+        "offset": 76,
+        "opCode": "ldloc.3",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 77,
+        "opCode": "brfalse.s",
+        "operand": "IL_0055",
+        "token": null
+      },
+      {
+        "offset": 79,
+        "opCode": "ldloc.2",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 80,
+        "opCode": "call",
+        "operand": "void [System.Threading]System.Threading.Monitor::Exit(object)",
+        "token": "0x0a00021e"
+      },
+      {
+        "offset": 85,
+        "opCode": "endfinally",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 86,
+        "opCode": "ldloc.1",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 87,
+        "opCode": "brfalse.s",
+        "operand": "IL_005f",
+        "token": null
+      },
+      {
+        "offset": 89,
+        "opCode": "ldloc.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 90,
+        "opCode": "call",
+        "operand": "void [System.Threading]System.Threading.Monitor::Exit(object)",
+        "token": "0x0a00021e"
+      },
+      {
+        "offset": 95,
+        "opCode": "endfinally",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 96,
+        "opCode": "ret",
+        "operand": null,
+        "token": null
+      }
+    ],
+    "exceptionClauses": [
+      {
+        "kind": "finally",
+        "tryOffset": 22,
+        "tryLength": 54,
+        "handlerOffset": 76,
+        "handlerLength": 10,
+        "catchType": null,
+        "filterOffset": null
+      },
+      {
+        "kind": "finally",
+        "tryOffset": 4,
+        "tryLength": 82,
+        "handlerOffset": 86,
+        "handlerLength": 10,
+        "catchType": null,
+        "filterOffset": null
+      }
+    ],
+    "locals": [
+      {
+        "index": 0,
+        "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
+        "pinned": false,
+        "byRef": false
+      },
+      {
+        "index": 1,
+        "type": "bool",
+        "pinned": false,
+        "byRef": false
+      },
+      {
+        "index": 2,
+        "type": "class DumpMiner.Corpus.Scenarios.Banking.Account",
+        "pinned": false,
+        "byRef": false
+      },
+      {
+        "index": 3,
+        "type": "bool",
+        "pinned": false,
+        "byRef": false
+      }
+    ]
+  },
+  "ilNote": null,
+  "ilToNative": [
+    {
+      "ilOffset": null,
+      "kind": "prolog",
+      "start": "0x7f49ac0c44f0",
+      "end": "0x7f49ac0c4520"
+    },
+    {
+      "ilOffset": 0,
+      "kind": "il",
+      "start": "0x7f49ac0c4520",
+      "end": "0x7f49ac0c4528"
+    },
+    {
+      "ilOffset": 2,
+      "kind": "il",
+      "start": "0x7f49ac0c4528",
+      "end": "0x7f49ac0c452d"
+    },
+    {
+      "ilOffset": 4,
+      "kind": "il",
+      "start": "0x7f49ac0c452d",
+      "end": "0x7f49ac0c453b"
+    },
+    {
+      "ilOffset": 12,
+      "kind": "il",
+      "start": "0x7f49ac0c453b",
+      "end": "0x7f49ac0c4547"
+    },
+    {
+      "ilOffset": 18,
+      "kind": "il",
+      "start": "0x7f49ac0c4547",
+      "end": "0x7f49ac0c454f"
+    },
+    {
+      "ilOffset": 20,
+      "kind": "il",
+      "start": "0x7f49ac0c454f",
+      "end": "0x7f49ac0c4554"
+    },
+    {
+      "ilOffset": 22,
+      "kind": "il",
+      "start": "0x7f49ac0c4554",
+      "end": "0x7f49ac0c4562"
+    },
+    {
+      "ilOffset": 30,
+      "kind": "il",
+      "start": "0x7f49ac0c4562",
+      "end": "0x7f49ac0c45d1"
+    },
+    {
+      "ilOffset": 52,
+      "kind": "il",
+      "start": "0x7f49ac0c45d1",
+      "end": "0x7f49ac0c4644"
+    },
+    {
+      "ilOffset": null,
+      "kind": "no-mapping",
+      "start": "0x7f49ac0c4644",
+      "end": "0x7f49ac0c4650"
+    },
+    {
+      "ilOffset": 96,
+      "kind": "il",
+      "start": "0x7f49ac0c4650",
+      "end": "0x7f49ac0c4650"
+    },
+    {
+      "ilOffset": null,
+      "kind": "epilog",
+      "start": "0x7f49ac0c4650",
+      "end": "0x7f49ac0c4659"
+    },
+    {
+      "ilOffset": null,
+      "kind": "prolog",
+      "start": "0x7f49ac0c4659",
+      "end": "0x7f49ac0c465a"
+    },
+    {
+      "ilOffset": 76,
+      "kind": "il",
+      "start": "0x7f49ac0c465a",
+      "end": "0x7f49ac0c4662"
+    },
+    {
+      "ilOffset": 79,
+      "kind": "il",
+      "start": "0x7f49ac0c4662",
+      "end": "0x7f49ac0c466c"
+    },
+    {
+      "ilOffset": 85,
+      "kind": "il",
+      "start": "0x7f49ac0c466c",
+      "end": "0x7f49ac0c466d"
+    },
+    {
+      "ilOffset": null,
+      "kind": "epilog",
+      "start": "0x7f49ac0c466d",
+      "end": "0x7f49ac0c4672"
+    },
+    {
+      "ilOffset": null,
+      "kind": "prolog",
+      "start": "0x7f49ac0c4672",
+      "end": "0x7f49ac0c4673"
+    },
+    {
+      "ilOffset": 86,
+      "kind": "il",
+      "start": "0x7f49ac0c4673",
+      "end": "0x7f49ac0c467b"
+    },
+    {
+      "ilOffset": 89,
+      "kind": "il",
+      "start": "0x7f49ac0c467b",
+      "end": "0x7f49ac0c4685"
+    },
+    {
+      "ilOffset": 95,
+      "kind": "il",
+      "start": "0x7f49ac0c4685",
+      "end": "0x7f49ac0c4686"
+    },
+    {
+      "ilOffset": null,
+      "kind": "epilog",
+      "start": "0x7f49ac0c4686",
+      "end": "0x7f49ac0c468b"
+    }
+  ]
+}

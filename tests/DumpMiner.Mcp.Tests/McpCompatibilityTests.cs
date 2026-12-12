@@ -224,6 +224,49 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.ObjectView),
+            "mcp-method-view" => Serialize(
+                new MethodView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Address = "0x7f3a80586868",
+                    FoundBy = MethodFoundBy.InstructionPointer,
+                    Method = new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" },
+                    Compilation = MethodCompilation.Jit,
+                    Code = [new CodeRegion(CodeRegionKind.Hot, "0x7f3a80586820", 112)],
+                    Page = new Page { Total = 6, Truncated = true, NextCursor = "c4" },
+                    IL = new MethodIL
+                    {
+                        Source = ModuleFileSource.Dump,
+                        Address = "0x7f3a9c0d2250",
+                        SizeBytes = 21,
+                        MaxStack = 2,
+                        InitLocals = true,
+                        LocalSignature = "0x11000007",
+                        MetadataSource = ModuleFileSource.Dump,
+                        Instructions =
+                        [
+                            new ILInstruction(0, "ldarg.0", null, null),
+                            new ILInstruction(1, "ldstr", null, "0x70000123"),
+                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019"),
+                            new ILInstruction(11, "leave.s", "IL_0014", null),
+                        ],
+                        ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null)],
+                        Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false)],
+                    },
+                    ILNote = null,
+                    ILToNative =
+                    [
+                        new ILToNative(null, ILToNativeKind.Prolog, "0x7f3a80586820", "0x7f3a80586830"),
+                        new ILToNative(0, ILToNativeKind.IL, "0x7f3a80586830", "0x7f3a80586868"),
+                        new ILToNative(null, ILToNativeKind.Epilog, "0x7f3a80586868", "0x7f3a80586890"),
+                    ],
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
+                },
+                McpJsonContext.Default.MethodView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

@@ -296,6 +296,58 @@ public sealed record ObjectListView
 }
 
 /// <summary>
+/// Result of <c>get_method</c>: one method of the dump, with how it was compiled, where its native code is, one page of
+/// its IL, its exception clauses and locals, and which native code each IL offset became.
+/// </summary>
+public sealed record MethodView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the method was not read, such as <c>no-runtime</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The address asked for.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>What the address was found to be; null when the method was not read.</summary>
+    public required MethodFoundBy? FoundBy { get; init; }
+
+    /// <summary>The method; null when it was not read.</summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>How the code that runs was made; null when the method was not read.</summary>
+    public required MethodCompilation? Compilation { get; init; }
+
+    /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split.</summary>
+    public required IReadOnlyList<CodeRegion> Code { get; init; }
+
+    /// <summary>Where this page is in the IL's instructions; null when the IL was not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The method's IL with the instructions of this page; null when it was not read, with <see cref="ILNote"/> saying why.</summary>
+    public required MethodIL? IL { get; init; }
+
+    /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
+    public required string? ILNote { get; init; }
+
+    /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
+    public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
 /// Result of <c>get_object</c>: one object of the dump's heap, with its fields, one page of an array's elements, or a
 /// string's text.
 /// </summary>
@@ -614,8 +666,9 @@ public sealed record Redactions
 
     /// <summary>
     /// Number of objects whose contents were left out: the text of a string, the elements of an array of numbers,
-    /// characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with
-    /// <c>--include-object-contents</c> to include them. Null in results of versions before <c>get_object</c>.
+    /// characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data;
+    /// the user can start the server with <c>--include-object-contents</c> to include them. Null in results of versions
+    /// before <c>get_object</c>.
     /// </summary>
     public int? ObjectContents { get; init; }
 }

@@ -302,7 +302,7 @@
           "type": "integer"
         },
         "objectContents": {
-          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
           "type": [
             "integer",
             "null"
