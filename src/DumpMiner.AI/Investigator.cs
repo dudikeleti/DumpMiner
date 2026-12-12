@@ -109,6 +109,7 @@ public sealed class Investigator
         // Made after the opening calls, from the tools the host offers once it has seen the dump.
         private InvestigationPrompt _prompt = null!;
         private readonly ObservationGrounding _grounding = new();
+        private readonly HiddenNames _hidden = new();
         private readonly List<InvestigationStep> _steps = [];
         private readonly List<ChatMessage> _messages = [];
         private readonly Dictionary<string, string> _calls = new(StringComparer.Ordinal);
@@ -127,7 +128,11 @@ public sealed class Investigator
         private double _charactersPerToken = 2;
         private bool _calibrated;
 
-        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken)
+        // What the model wrote and called is shown with the words of the names it was not shown.
+        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken) =>
+            _hidden.Show(await InvestigateAsync(send, cancellationToken).ConfigureAwait(false));
+
+        private async Task<Investigation> InvestigateAsync(bool send, CancellationToken cancellationToken)
         {
             List<string> opening = [];
             foreach (string tool in IInvestigationTools.OpeningCalls)
@@ -240,14 +245,16 @@ public sealed class Investigator
             string id = string.Create(CultureInfo.InvariantCulture, $"O{_steps.Count + 1}");
             JsonObject given = WithoutNulls(arguments);
             long started = owner._time.GetTimestamp();
-            ToolObservation observation = await tools.CallAsync(tool, (JsonObject)given.DeepClone(), cancellationToken).ConfigureAwait(false);
+            ToolObservation observation = await tools.CallAsync(tool, _hidden.Show((JsonObject)given.DeepClone()), cancellationToken).ConfigureAwait(false);
             double durationMs = owner._time.GetElapsedTime(started).TotalMilliseconds;
             _toolsMs += durationMs;
 
             ErrorDetail? error = observation.Document is null
                 ? observation.Error ?? new ErrorDetail { Code = ErrorCode.InternalError, Message = $"{tool} returned nothing." }
                 : null;
-            (JsonNode shown, bool truncated) = observation.Document is { } document ? Observations.Shown(document, maxCharacters) : (Observations.Shown(error!), false);
+            (JsonNode shown, bool truncated) = observation.Document is { } document
+                ? Observations.Shown(_hidden.Hide(document), maxCharacters)
+                : (_hidden.Hide(Observations.Shown(error!)), false);
             string json = Observations.Json(shown);
             if (json.Length > maxCharacters)
             {
@@ -489,12 +496,16 @@ public sealed class Investigator
             Statement summary = StatementCheck.Check(StatementKind.Inference, final.Text, final.Citations, _grounding);
             ConclusionKind kind = final.Kind;
             string? problem = kind == ConclusionKind.NoProblemFound ? null : final.Problem;
-            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, summary) : null;
+            // A diagnosis keeps the subjects its summary's citations show; the others are named apart, not claimed.
+            List<Subject> uncited = kind == ConclusionKind.Diagnosed && summary.Rejection is null ? Uncited(final.Subjects, summary) : [];
+            List<Subject> subjects = [.. final.Subjects.Except(uncited)];
+            ConclusionDowngrade? downgrade = kind == ConclusionKind.Diagnosed ? Downgrade(problem, final.Subjects, subjects, summary) : null;
             var conclusion = new Conclusion
             {
                 Kind = downgrade is null ? kind : ConclusionKind.Inconclusive,
                 Problem = problem,
-                Subjects = final.Subjects,
+                Subjects = downgrade is null ? subjects : final.Subjects,
+                UncitedSubjects = downgrade is null && uncited.Count > 0 ? uncited : null,
                 Summary = summary,
                 Downgrade = downgrade,
                 DisagreesWithRules = _rulesProblem is not null && problem != _rulesProblem,
@@ -548,7 +559,7 @@ public sealed class Investigator
         }
 
         // A diagnosis stands only when it names a problem and what it is about, and the evidence it cites holds both.
-        private ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, Statement summary)
+        private static ConclusionDowngrade? Downgrade(string? problem, IReadOnlyList<Subject> subjects, List<Subject> cited, Statement summary)
         {
             if (problem is null)
             {
@@ -565,14 +576,19 @@ public sealed class Investigator
                 return new ConclusionDowngrade { Code = DowngradeCode.SummaryRejected, Message = $"The evidence check rejected the summary: {rejection.Message}" };
             }
 
-            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
-            return subjects.FirstOrDefault(s => !Grounded(s, facts)) is { } ungrounded
+            return cited.Count == 0
                 ? new ConclusionDowngrade
                 {
                     Code = DowngradeCode.UngroundedSubject,
-                    Message = $"The {AnalysisJsonContext.Wire(ungrounded.Kind)} {ungrounded.Id} is not in what the summary cites.",
+                    Message = $"No subject is in what the summary cites: {string.Join(", ", subjects.Select(s => $"{AnalysisJsonContext.Wire(s.Kind)} {s.Id}"))}.",
                 }
                 : null;
+        }
+
+        private List<Subject> Uncited(IReadOnlyList<Subject> subjects, Statement summary)
+        {
+            GroundingFacts facts = _grounding.FactsOf([.. summary.Citations, .. _grounding.IdsIn(summary.Text)]);
+            return [.. subjects.Where(s => !Grounded(s, facts))];
         }
 
         private static bool Grounded(Subject subject, GroundingFacts facts) => subject.Kind switch

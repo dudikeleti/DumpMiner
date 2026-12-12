@@ -20,7 +20,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
-    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -29,6 +29,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_finding"] = [("maxFrames", 12)],
         ["get_evidence"] = [("maxFrames", 12)],
         ["list_threads"] = [("maxItems", 10), ("maxFrames", 12)],
+        ["list_locks"] = [("maxItems", 10)],
         ["list_types"] = [("maxItems", 10)],
         ["list_objects"] = [("maxItems", 10)],
         ["get_object"] = [("maxItems", 10)],
@@ -51,6 +52,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     private readonly string _handle;
     private readonly string[]? _rules;
     private readonly IReadOnlyList<InvestigationTool> _offered;
+    private readonly HashSet<ulong> _shownAddresses = [];
     private bool _noFindings;
     private bool _noEvidence;
 
@@ -141,6 +143,18 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             }
         }
 
+        // A model asked to choose an object writes "0x...", null, a module's base or a hash when no result showed it
+        // one; the tool would only say that no object starts there.
+        if (tool is "get_object" or "find_roots" && call["address"] is var address && !Shown(address))
+        {
+            return new ToolObservation(null, new ErrorDetail
+            {
+                Code = ErrorCode.InvalidArguments,
+                Message = $"No result of this investigation shows an object at {address?.ToJsonString() ?? "null"}.",
+                Hint = "Take the address of an object that a result shows: list_objects lists the objects of a type, list_locks the objects that threads wait on, and get_object the objects that an object's fields reference.",
+            });
+        }
+
         call["handle"] = _handle;
         foreach ((string name, int value) in Defaults.GetValueOrDefault(tool) ?? [])
         {
@@ -183,11 +197,50 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             }
         }
 
+        Collect(document);
         return new ToolObservation(document, null);
     }
 
     /// <inheritdoc/>
     public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    private bool Shown(JsonNode? address) =>
+        address is JsonValue value && value.TryGetValue(out string? text) && ObjectReport.TryParseAddress(text, out ulong parsed) && _shownAddresses.Contains(parsed);
+
+    // Every address a result shows, as a value or inside a text such as a title.
+    private void Collect(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (_, child) in obj)
+                {
+                    Collect(child);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (JsonNode? child in array)
+                {
+                    Collect(child);
+                }
+
+                break;
+            case JsonValue value when value.TryGetValue(out string? text):
+                foreach (Match match in Address().Matches(text))
+                {
+                    if (ObjectReport.TryParseAddress(match.Value, out ulong address))
+                    {
+                        _shownAddresses.Add(address);
+                    }
+                }
+
+                break;
+        }
+    }
+
+    [GeneratedRegex(@"\b0[xX][0-9a-fA-F]{1,16}\b")]
+    private static partial Regex Address();
 
     // The verdict's count of the rules that ran, which would tell how many were held out.
     [GeneratedRegex(@" ?Ruled out \d+ of \d+ problems(?:; \d+ not checked)?\.")]

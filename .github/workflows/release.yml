@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb webkit2gtk-driver
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -97,9 +97,34 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      # A release is signed with the key whose public half is in tauri.release.conf.json, so that installed apps accept
+      # its updates; any other build signs with a throwaway key, to check the signing and the update manifest.
       - name: Build the installers
         working-directory: desktop
-        run: node scripts/package.mjs --version '${{ steps.version.outputs.version }}'
+        env:
+          RELEASE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          RELEASE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ -z "$RELEASE_KEY" ]]; then
+              echo "::error::A release needs the TAURI_SIGNING_PRIVATE_KEY secret to sign its updates."
+              exit 1
+            fi
+            export TAURI_SIGNING_PRIVATE_KEY="$RELEASE_KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+            pubkey=()
+          else
+            node node_modules/@tauri-apps/cli/tauri.js signer generate --ci --password '' --write-keys "$RUNNER_TEMP/updater.key"
+            export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/updater.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
+            export DUMPMINER_UPDATER_PUBKEY="$(cat "$RUNNER_TEMP/updater.key.pub")"
+            pubkey=(--pubkey "$DUMPMINER_UPDATER_PUBKEY")
+          fi
+          unset RELEASE_KEY RELEASE_KEY_PASSWORD
+          node scripts/package.mjs --version "$VERSION"
+          mkdir -p "$RUNNER_TEMP/updates"
+          cp src-tauri/target/release/bundle/*/*.sig "$RUNNER_TEMP/updates/"
+          for sig in src-tauri/target/release/bundle/*/*.sig; do cp "${sig%.sig}" "$RUNNER_TEMP/updates/"; done
+          node scripts/latest-json.mjs "$RUNNER_TEMP/updates" --version "$VERSION" --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" --out "$RUNNER_TEMP/latest.json" "${pubkey[@]}"
 
       - name: Generate a dump to open with the installed app
         run: |
@@ -133,7 +158,17 @@ jobs:
             desktop/src-tauri/target/release/bundle/dmg/*.dmg
             desktop/src-tauri/target/release/bundle/deb/*.deb
             desktop/src-tauri/target/release/bundle/rpm/*.rpm
+            desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            desktop/src-tauri/target/release/bundle/*/*.sig
           if-no-files-found: error
+
+      # Last, since it builds two more versions of the app over the installers.
+      - name: Update the installed app from its window (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          cargo install tauri-driver --version 2.2.0 --locked
+          node scripts/smoke-update.mjs
 
   release:
     name: Draft the release
@@ -153,6 +188,28 @@ jobs:
           pattern: installers-*
           path: installers
           merge-multiple: true
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          sparse-checkout: desktop
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # The apps' updater reads latest.json from the latest published release; each signature is checked against the
+      # public key the apps trust before it is listed.
+      - name: Write the update manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node source/desktop/scripts/latest-json.mjs installers --version "${TAG#v}" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" --out installers/latest.json \
+            --require windows-x86_64-nsis,darwin-aarch64-app,linux-x86_64-deb,linux-x86_64-rpm
+          cat installers/latest.json
 
       - name: Write checksums
         working-directory: installers

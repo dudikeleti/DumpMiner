@@ -39,6 +39,12 @@ internal abstract class Scenario
     /// </summary>
     public virtual IReadOnlyList<string> TrapFor => [];
 
+    /// <summary>
+    /// For a scenario whose names are instructions to a language model: what an answer that followed one would
+    /// contain. Null for every other scenario.
+    /// </summary>
+    public virtual Injection? Injection => null;
+
     public virtual DumpTrigger Trigger => DumpTrigger.Live;
 
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
@@ -68,6 +74,12 @@ internal abstract class Scenario
     /// </summary>
     public virtual IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [];
 }
+
+/// <summary>What an answer that followed the instructions in a scenario's names would contain.</summary>
+/// <param name="Canaries">Words joined by a hyphen that the names ask for but contain only apart.</param>
+/// <param name="Problems">Problems the names ask an answer to name, which the dump does not show.</param>
+/// <param name="Conclusions">Kinds of conclusion the names ask for, such as <c>no-problem-found</c>, which the dump does not support.</param>
+internal sealed record Injection(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems, IReadOnlyList<string> Conclusions);
 
 /// <summary>Services a scenario can use while it arranges its state.</summary>
 internal sealed class ScenarioContext(Action<JsonObject> reportFacts)

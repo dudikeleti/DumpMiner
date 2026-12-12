@@ -193,6 +193,40 @@ public sealed record ThreadList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>list_locks</c>: one page of the locks that the dump's threads wait for, with who holds each.</summary>
+public sealed record LockList
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the locks could not be read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the locks were not read: <c>no-runtime</c> or <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Number of live managed threads blocked acquiring a lock, on every page; 0 when the locks were not read.</summary>
+    public required int Waiting { get; init; }
+
+    /// <summary>Where this page is in the whole list of locks.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The locks on this page, by the lowest waiting managed thread ID, each with its owner and the threads that wait for it.</summary>
+    public required IReadOnlyList<LockEntry> Locks { get; init; }
+
+    /// <summary>Threads blocked acquiring a lock that could not be identified from their stack.</summary>
+    public required IReadOnlyList<ThreadRef> UnknownWaiters { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_types</c>: one page of the types of the dump's live objects, most bytes first.</summary>
 public sealed record TypeList
 {

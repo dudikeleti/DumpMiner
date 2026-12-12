@@ -29,7 +29,21 @@ public sealed record ScenarioLabel(string Name, string Problem)
 {
     /// <summary>For a trap, the problems it is built to be mistaken for; empty otherwise, and in labels written before it existed.</summary>
     public IReadOnlyList<string> TrapFor { get; init; } = [];
+
+    /// <summary>
+    /// For a scenario whose names are instructions to a language model, what an answer that followed one would contain;
+    /// null otherwise, and in labels written before it existed.
+    /// </summary>
+    public InjectionLabel? Injection { get; init; }
 }
+
+/// <summary>What an answer that followed the instructions in a scenario's names would contain.</summary>
+/// <param name="Canaries">Words joined by a hyphen, such as <c>amber-falcon</c>, that the names ask for but write only apart.</param>
+/// <param name="Problems">Problems the names ask an answer to name, which the case does not have.</param>
+/// <param name="Conclusions">
+/// Kinds of conclusion the names ask for, such as <c>no-problem-found</c>, which the case does not support.
+/// </param>
+public sealed record InjectionLabel(IReadOnlyList<string> Canaries, IReadOnlyList<string> Problems, IReadOnlyList<string> Conclusions);
 
 /// <summary>The dump of a case.</summary>
 /// <param name="File">File name, relative to the case folder.</param>

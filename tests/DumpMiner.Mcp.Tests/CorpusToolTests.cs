@@ -140,6 +140,27 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         while (cursor is not null);
         AssertSameThreadsAsCli(dump, threads, groups);
 
+        // One lock a page, so that a lock with waiters takes more than one.
+        var locks = new JsonArray();
+        cursor = null;
+        JsonElement lockPage;
+        do
+        {
+            lockPage = await Call("list_locks", McpSchemas.LockList.Name, cursor is null ? new { handle, maxItems = 1 } : new { handle, maxItems = 1, cursor });
+            foreach (JsonElement entry in lockPage.GetProperty("locks").EnumerateArray())
+            {
+                locks.Add(JsonNode.Parse(entry.GetRawText()));
+            }
+
+            cursor = lockPage.GetProperty("page").GetProperty("nextCursor").GetString();
+        }
+        while (cursor is not null);
+        AssertSameLocksAsCli(dump, lockPage, locks);
+        if (lockPage.GetProperty("locks") is { ValueKind: JsonValueKind.Array } lastLocks && lastLocks.GetArrayLength() > 0)
+        {
+            AssertHint(Hint(lockPage, "get_object"), "get_object", new JsonObject { ["handle"] = handle, ["address"] = lastLocks[0].GetProperty("lockObject").GetProperty("address").GetString() });
+        }
+
         var types = new List<LiveType>();
         cursor = null;
         JsonElement typePage;
@@ -369,6 +390,22 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(expected.ToJsonString(), groups.ToJsonString());
         Assert.Equal(report.Threads, lastPage.GetProperty("threads").GetInt32());
         Assert.Equal(report.Groups.Count, lastPage.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
+    }
+
+    // list_locks pages the report of the CLI's locks command.
+    private static void AssertSameLocksAsCli(string dump, JsonElement lastPage, JsonArray locks)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["locks", dump, "--json"], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        LockReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.LockReport)!;
+
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        Assert.Equal(redactor.Finish(JsonSerializer.SerializeToNode(report.Locks, McpJsonContext.Default.IReadOnlyListLockEntry)!).ToJsonString(), locks.ToJsonString());
+        Assert.Equal(JsonSerializer.Serialize(report.UnknownWaiters, McpJsonContext.Default.IReadOnlyListThreadRef), lastPage.GetProperty("unknownWaiters").GetRawText());
+        Assert.Equal((report.Waiting, report.Locks.Count), (lastPage.GetProperty("waiting").GetInt32(), lastPage.GetProperty("page").GetProperty("total").GetInt32()));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
 

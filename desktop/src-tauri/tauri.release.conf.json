@@ -31,5 +31,12 @@
         "compression": { "type": "xz", "level": 9 }
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2QjhCOTREMTEwODg2MUUKUldRZWhnZ1JUYm00aHRJYTV6S0paTU50YVFjWDNBZUdVWVlJN00wMzEzZTFFdHpvOE5jODU3Y3IK",
+      "endpoints": ["https://github.com/dudikeleti/DumpMiner/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
   }
 }

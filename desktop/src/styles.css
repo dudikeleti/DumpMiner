@@ -90,6 +90,17 @@ h1:focus {
     margin-inline-start: auto;
 }
 
+.update {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+}
+
+/* An error can be long; it wraps rather than pushing the header's buttons off the window. */
+.update [role='status'] {
+    white-space: normal;
+}
+
 .screen {
     max-width: 980px;
     margin: 0 auto;

@@ -65,7 +65,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `types`, `objects`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -256,6 +256,31 @@ It takes the same DAC and symbol options as `analyze`. The exit code is 1, with 
 `failed` report that has no groups and the `reasonCode` `no-runtime`, when no
 runtime could be opened; and 1, with a `partial` report, when the threads were
 read but another runtime in the dump could not be opened.
+
+### `locks <dump>`
+
+Shows the locks that threads wait for: each lock's object and kind, the thread
+that holds it and the threads blocked acquiring it, by the lowest waiting thread,
+and the threads blocked on a lock their stack does not identify. It is the table
+of who holds what, from which a reader sees a cycle of threads that each hold
+the lock the next one waits for, or many threads queued behind one owner. Thread
+IDs are managed thread IDs, as `threads` shows them. It covers monitors (the C#
+`lock` statement) and `System.Threading.Lock`; events, semaphores, tasks and
+reader-writer locks record no owner and are not listed. The locks are those the
+rules cite as `lock-table` evidence in the [analysis report](analysis-report.md#evidence).
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
+`failed` report that lists no locks, when no runtime could be opened
+(`no-runtime`) or the dump does not hold the heap that locks and their owners
+are read from, as a minidump (`heap-not-in-dump`); and 1, with a `partial`
+report, when the locks were read but another runtime in the dump could not be
+opened.
 
 ### `types <dump>`
 
@@ -482,10 +507,10 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
+`retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`,
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`,
 `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
