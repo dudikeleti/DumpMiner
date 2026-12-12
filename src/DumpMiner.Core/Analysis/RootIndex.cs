@@ -379,7 +379,7 @@ public sealed class RootIndex : IDisposable
                 {
                     { IsDependentHandle: true } => (ReferenceKind.DependentHandle, null, null),
                     { IsArrayElement: true } => Element(obj, type, reference),
-                    _ => (ReferenceKind.Field, FieldPath(reference), (int?)null),
+                    _ => (ReferenceKind.Field, FieldAt(type, reference.Offset), (int?)null),
                 };
             }
         }
@@ -397,21 +397,6 @@ public sealed class RootIndex : IDisposable
         };
     }
 
-    // A field of a struct held inline is named outer.inner, through every struct on the way.
-    private static string? FieldPath(ClrReference reference) =>
-        reference.Field is { } outer ? string.Join('.', [HeapGraph.FieldName(outer.Name), .. InnerFields(reference)]) : null;
-
-    private static List<string> InnerFields(ClrReference reference)
-    {
-        List<string> names = [];
-        for (ClrReference? inner = reference.InnerField; inner is { Field: { } field } next; inner = next.InnerField)
-        {
-            names.Add(HeapGraph.FieldName(field.Name));
-        }
-
-        return names;
-    }
-
     // ClrMD counts a reference's offset from the end of the method table pointer, as field offsets are counted, and
     // takes that pointer's size from its own process. It names no field for an array's struct element: the field is
     // found from the offset within the element.
@@ -426,22 +411,27 @@ public sealed class RootIndex : IDisposable
 
         ulong offset = slot - first;
         int index = (int)(offset / (ulong)type.ComponentSize);
-        string? field = type.ComponentType is { IsValueType: true } element ? StructField(element, (int)(offset % (ulong)type.ComponentSize)) : null;
+        string? field = type.ComponentType is { IsValueType: true } element ? FieldAt(element, (int)(offset % (ulong)type.ComponentSize)) : null;
         return (ReferenceKind.Element, field, index);
     }
 
-    // The field of a struct at an offset from the struct's start, through every struct on the way.
-    private static string? StructField(ClrType type, int offset)
+    // The reference field at an offset from where a type's fields start, a field of a struct held inline as
+    // outer.inner; null when no declared field holds a reference there. ClrMD names the field that starts last at or
+    // before the offset instead, so a reference in the data a runtime async continuation keeps after its declared
+    // fields would read as one of them.
+    private static string? FieldAt(ClrType type, int offset)
     {
         foreach (ClrInstanceField field in type.Fields)
         {
-            if (offset < field.Offset || offset >= field.Offset + Math.Max(field.Size, 1))
+            if (field.IsObjectReference && field.Offset == offset)
             {
-                continue;
+                return HeapGraph.FieldName(field.Name);
             }
 
-            string name = HeapGraph.FieldName(field.Name);
-            return field is { ElementType: ClrElementType.Struct, Type: { } inner } && StructField(inner, offset - field.Offset) is { } rest ? $"{name}.{rest}" : name;
+            if (field is { ElementType: ClrElementType.Struct, Type: { } inner } && offset >= field.Offset && FieldAt(inner, offset - field.Offset) is { } rest)
+            {
+                return $"{HeapGraph.FieldName(field.Name)}.{rest}";
+            }
         }
 
         return null;

@@ -20,6 +20,7 @@ public sealed class MarkdownReferrerWriterTests
             Item("0x10", "Shop.Session", ReferenceKind.Field, "Owner.Name", index: null, slots: 1),
             Item("0x20", "Shop.Entry[]", ReferenceKind.Element, "key", index: 100, slots: 3),
             Item("0x30", "System.Object[]", ReferenceKind.Element, field: null, index: 7, slots: 2),
+            Item("0x40", "Shop.Session", ReferenceKind.Field, field: null, index: null, slots: 1),
             Item("0x50", "Shop.Tag", ReferenceKind.DependentHandle, field: null, index: null, slots: 1),
         ];
         ReferrerTypeCount[] byType = [new("Shop.Session", 7), new("Shop.Entry[]", 1), new("System.Object[]", 1), new("Shop.Tag", 1)];
@@ -29,10 +30,11 @@ public sealed class MarkdownReferrerWriterTests
 
         Assert.Contains("## Roots that reference it\n\n- static field Shop.Names.Last\n", markdown, StringComparison.Ordinal);
         Assert.Contains("10 objects of 4 types.\n\n| Objects | Type |\n|---:|---|\n| 7 | Shop.Session |\n| 1 | Shop.Entry\\[\\] |\n", markdown, StringComparison.Ordinal);
-        Assert.Contains("Referrers 3 to 6 of 10, and how each references the object:", markdown, StringComparison.Ordinal);
+        Assert.Contains("Referrers 3 to 7 of 10, and how each references the object:", markdown, StringComparison.Ordinal);
         Assert.Contains("- Shop.Session at 0x10, in field Owner.Name.\n", markdown, StringComparison.Ordinal);
         Assert.Contains("- Shop.Entry\\[\\] at 0x20, in field key of element 100, and 2 more slots.\n", markdown, StringComparison.Ordinal);
         Assert.Contains("- System.Object\\[\\] at 0x30, in element 7, and 1 more slot.\n", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Shop.Session at 0x40, in a slot that no field of its type declares.\n", markdown, StringComparison.Ordinal);
         Assert.Contains("- Shop.Tag at 0x50, through a dependent handle whose key it is, as a ConditionalWeakTable entry.\n", markdown, StringComparison.Ordinal);
     }
 

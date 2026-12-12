@@ -96,7 +96,8 @@ public sealed record Referrer
     /// <summary>
     /// The referrer's field that holds the object, as object paths name fields; a field of a struct the referrer holds
     /// inline as <c>outer.inner</c>, and the field of an array's struct element by its own name. Null for an element of
-    /// an array of references and for a dependent handle.
+    /// an array of references, for a dependent handle, and where no declared field holds it, as in the data a .NET 11
+    /// runtime async continuation keeps after its declared fields.
     /// </summary>
     public required string? Field { get; init; }
 
@@ -114,7 +115,10 @@ public enum ReferenceKind
     /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
     Unknown = -1,
 
-    /// <summary>An instance field, or a field of a struct the object holds inline.</summary>
+    /// <summary>
+    /// An instance field, a field of a struct the object holds inline, or data after the declared fields that no field
+    /// names, as a .NET 11 runtime async continuation keeps its saved locals.
+    /// </summary>
     Field,
 
     /// <summary>An element of an array, or a field of an array's struct element.</summary>

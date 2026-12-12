@@ -161,8 +161,8 @@ public sealed class ReferrerReportTests
     {
         ClrObject obj = heap.GetObject(address);
         ClrType type = obj.Type!;
-        int slots = obj.EnumerateReferencesWithFields(carefully: true, considerDependantHandles: true).Count(r => r.Object.Address == target);
-        Assert.Equal(Math.Max(1, slots), referrer.Slots);
+        ClrReference[] holding = [.. obj.EnumerateReferencesWithFields(carefully: true, considerDependantHandles: true).Where(r => r.Object.Address == target)];
+        Assert.Equal(Math.Max(1, holding.Length), referrer.Slots);
         switch (referrer.Kind)
         {
             case ReferenceKind.DependentHandle:
@@ -178,10 +178,26 @@ public sealed class ReferrerReportTests
             default:
                 Assert.Equal(ReferenceKind.Field, referrer.Kind);
                 Assert.Null(referrer.Index);
-                Assert.Equal(target, Read(heap, address + (ulong)heap.Runtime.DataTarget.DataReader.PointerSize + (ulong)FieldOffset(type, referrer.Field!)));
+                int offset = holding[0].Offset;
+                Assert.Equal(target, Read(heap, address + (ulong)heap.Runtime.DataTarget.DataReader.PointerSize + (ulong)offset));
+                if (referrer.Field is { } field)
+                {
+                    Assert.Equal(offset, FieldOffset(type, field));
+                }
+                else
+                {
+                    // Such as the saved locals a runtime async continuation keeps after its declared fields.
+                    Assert.DoesNotContain(offset, ReferenceFieldOffsets(type));
+                }
+
                 break;
         }
     }
+
+    // Where each reference field of a type is, through every struct held inline.
+    private static IEnumerable<int> ReferenceFieldOffsets(ClrType type) =>
+        type.Fields.SelectMany(f => f.IsObjectReference ? [f.Offset]
+            : f is { ElementType: ClrElementType.Struct, Type: { } inner } ? ReferenceFieldOffsets(inner).Select(o => f.Offset + o) : []);
 
     // The offset of a field, a struct's field as outer.inner, from where the fields start; backing fields go by property.
     private static int FieldOffset(ClrType type, string path)

@@ -406,7 +406,9 @@ thread-static field, a GC handle, a thread's stack, the finalization queue), and
 every live object that references it. The objects are counted by type, most
 first (`byType`), and listed in that order, then by address, each with how it
 holds the object: `kind` `field` with the `field` (a field of a struct it holds
-inline as `outer.inner`), `element` with the first array `index` that holds it
+inline as `outer.inner`; null for a slot no declared field covers, such as the
+saved locals of a .NET 11 runtime async continuation), `element` with the first
+array `index` that holds it
 (and the `field` of a struct element), or `dependent-handle` when a dependent
 handle whose key it is keeps the object alive, as an entry of a
 `ConditionalWeakTable` does. `slots` counts its references to the object.

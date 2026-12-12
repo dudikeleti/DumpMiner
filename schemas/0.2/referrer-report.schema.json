@@ -596,7 +596,7 @@
                 "oneOf": [
                   {
                     "const": "field",
-                    "description": "An instance field, or a field of a struct the object holds inline."
+                    "description": "An instance field, a field of a struct the object holds inline, or data after the declared fields that no field names, as a .NET 11 runtime async continuation keeps its saved locals."
                   },
                   {
                     "const": "element",
@@ -610,7 +610,7 @@
                 "x-dumpminer-open": true
               },
               "field": {
-                "description": "The referrer's field that holds the object, as object paths name fields; a field of a struct the referrer holds inline as outer.inner, and the field of an array's struct element by its own name. Null for an element of an array of references and for a dependent handle.",
+                "description": "The referrer's field that holds the object, as object paths name fields; a field of a struct the referrer holds inline as outer.inner, and the field of an array's struct element by its own name. Null for an element of an array of references, for a dependent handle, and where no declared field holds it, as in the data a .NET 11 runtime async continuation keeps after its declared fields.",
                 "type": [
                   "string",
                   "null"

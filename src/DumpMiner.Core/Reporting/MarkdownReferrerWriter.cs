@@ -113,7 +113,7 @@ public static class MarkdownReferrerWriter
             { Kind: ReferenceKind.Element, Index: { } index, Field: { } field } => string.Create(Invariant, $"in field {Escape(field)} of element {index:N0}"),
             { Kind: ReferenceKind.Element, Index: { } index } => string.Create(Invariant, $"in element {index:N0}"),
             { Field: { } name } => $"in field {Escape(name)}",
-            _ => "in a slot the dump does not name",
+            _ => "in a slot that no field of its type declares",
         };
         return referrer.Slots == 1 ? $"{how}." : string.Create(Invariant, $"{how}, and {referrer.Slots - 1:N0} more {(referrer.Slots == 2 ? "slot" : "slots")}.");
     }
