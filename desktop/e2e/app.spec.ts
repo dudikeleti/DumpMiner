@@ -610,6 +610,8 @@ test.describe('on the corpus', () => {
         await settings.getByText('Explain with a language model').click();
         await settings.getByText('OpenAI', { exact: true }).click();
         await expect(settings.getByRole('alert')).toHaveText('Name the model.');
+        // The field says what to type, and only the alert says what is missing.
+        await expect(settings.getByLabel('Model name')).toHaveAccessibleDescription("A model ID from OpenAI's list of models, such as gpt-6.1-terra.");
         await settings.getByLabel('Model name').fill('gpt-test');
         await expect(settings.getByRole('alert')).toHaveCount(0);
         await settings.getByRole('button', { name: 'Done' }).click();
