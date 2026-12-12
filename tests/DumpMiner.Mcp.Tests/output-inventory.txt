@@ -192,6 +192,7 @@ MethodView.compilation                   generated
 MethodView.foundBy                       generated
 MethodView.handle                        generated
 MethodView.ilNote                        generated-text
+MethodView.ilToNativeNote                generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
 MethodView.status                        generated

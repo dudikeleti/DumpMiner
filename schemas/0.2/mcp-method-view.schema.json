@@ -527,6 +527,13 @@
         ]
       }
     },
+    "ilToNativeNote": {
+      "description": "Why ILToNative is empty although Code is not; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
       "type": "object",
@@ -601,6 +608,7 @@
     "il",
     "ilNote",
     "ilToNative",
+    "ilToNativeNote",
     "redactions",
     "next"
   ]

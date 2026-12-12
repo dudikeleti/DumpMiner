@@ -48,12 +48,16 @@ public sealed class MethodReportTests
             {
                 Assert.NotNull(byHandle.CodeNote);
                 Assert.Equal(byHandle.CodeNote, byCode.CodeNote);
+                Assert.Empty(byHandle.ILToNative);
+                Assert.Null(byHandle.ILToNativeNote);
             }
             else
             {
                 Assert.Null(byHandle.CodeNote);
                 // A frame can run an earlier version of the code than the one the runtime records.
                 Assert.Equal(byHandle.Code.Any(r => InRegion(r, ip)), byCode.CodeNote is null);
+                Assert.Equal(byHandle.ILToNative.Count == 0, byHandle.ILToNativeNote is not null);
+                Assert.All(byHandle.ILToNative, e => Assert.Contains(byHandle.Code, r => InRegion(r, Address(e.Start)) || Address(r.Start) + r.SizeBytes == Address(e.Start)));
             }
 
             string? file = method.Type.Module.Name;
@@ -109,9 +113,11 @@ public sealed class MethodReportTests
 
     private static bool InRegion(CodeRegion region, ulong address)
     {
-        ulong start = ulong.Parse(region.Start.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        ulong start = Address(region.Start);
         return address >= start && address < start + region.SizeBytes;
     }
+
+    private static ulong Address(string hex) => ulong.Parse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     /// <summary>Instructions follow each other without gaps, none is unknown, and every branch lands on one.</summary>
     private static void AssertInstructionsCoverTheCode(MethodIL il)

@@ -519,6 +519,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             IL = il,
             ILNote = report.ILNote,
             ILToNative = report.ILToNative,
+            ILToNativeNote = report.ILToNativeNote,
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is { } cursor
                 ? [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]

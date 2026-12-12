@@ -343,6 +343,9 @@ public sealed record MethodView
     /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
 
+    /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
+    public required string? ILToNativeNote { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

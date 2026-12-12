@@ -42,6 +42,10 @@ public static class MarkdownMethodWriter
             }}");
             string regions = string.Join(", ", report.Code.Select(Region));
             writer.WriteLine($"- Native code: {(report.CodeNote is { } codeNote ? $"{regions}{(regions.Length > 0 ? ". " : string.Empty)}{Escape(codeNote)}" : regions)}");
+            if (report.ILToNativeNote is { } mapNote)
+            {
+                writer.WriteLine($"- IL to native code: {Escape(mapNote)}");
+            }
         }
 
         if (report.IL is { } il)

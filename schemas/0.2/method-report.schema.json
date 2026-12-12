@@ -732,7 +732,7 @@
       ]
     },
     "ilToNative": {
-      "description": "Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information. Empty when the method has no native code or the runtime kept no map.",
+      "description": "Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information. Empty when Code is, and, with ILToNativeNote saying why, when the runtime kept no map of that code.",
       "type": "array",
       "items": {
         "description": "The native code one IL offset, or a part of the method without one, became.",
@@ -783,6 +783,13 @@
           "end"
         ]
       }
+    },
+    "ilToNativeNote": {
+      "description": "Why ILToNative is empty although Code is not; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -799,6 +806,7 @@
     "codeNote",
     "il",
     "ilNote",
-    "ilToNative"
+    "ilToNative",
+    "ilToNativeNote"
   ]
 }

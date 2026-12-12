@@ -66,9 +66,13 @@ public sealed record MethodReport
 
     /// <summary>
     /// Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information.
-    /// Empty when the method has no native code or the runtime kept no map.
+    /// Empty when <see cref="Code"/> is, and, with <see cref="ILToNativeNote"/> saying why, when the runtime kept no map
+    /// of that code.
     /// </summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
+    public required string? ILToNativeNote { get; init; }
 
     /// <summary>Reads the method that <paramref name="address"/> names in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
@@ -99,6 +103,7 @@ public sealed record MethodReport
                 IL = null,
                 ILNote = null,
                 ILToNative = [],
+                ILToNativeNote = null,
             };
         }
 
@@ -111,6 +116,12 @@ public sealed record MethodReport
             .. regions.HotSize > 0 ? [(regions.HotStart, (ulong)regions.HotSize)] : Array.Empty<(ulong, ulong)>(),
             .. regions.ColdSize > 0 ? [(regions.ColdStart, (ulong)regions.ColdSize)] : Array.Empty<(ulong, ulong)>(),
         ];
+        // After tiered compilation the runtime can keep the map of another version of the code than the one it records
+        // as current; such a map would point at no instruction of this code.
+        ILToNativeMap[] map = [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start <= r.Size))];
+        string? mapNote = code.Length == 0 || map.Length > 0 ? null
+            : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
+            : "The runtime kept no IL-to-native map of this code.";
         return new MethodReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -131,7 +142,7 @@ public sealed record MethodReport
             CodeNote = CodeNoteFor(method, code, foundBy == MethodFoundBy.InstructionPointer ? address : null),
             IL = il,
             ILNote = ilNote,
-            ILToNative = [.. method.ILOffsetMap.Select(static e => new ILToNative(
+            ILToNative = [.. map.Select(static e => new ILToNative(
                 e.ILOffset >= 0 ? e.ILOffset : null,
                 e.ILOffset switch
                 {
@@ -142,6 +153,7 @@ public sealed record MethodReport
                 },
                 Hex.Address(e.StartAddress),
                 Hex.Address(e.EndAddress)))],
+            ILToNativeNote = mapNote,
         };
     }
 
@@ -157,7 +169,7 @@ public sealed record MethodReport
         // Tiered compilation and on-stack replacement compile a method more than once; the runtime records only the
         // current version, and a frame can still run an earlier one.
         return address is { } ip && !code.Any(r => ip >= r.Start && ip - r.Start < r.Size)
-            ? $"{Hex.Address(ip)} is in another version of the method's native code than the current one given here: tiered compilation or on-stack replacement compiled the method more than once. The IL-to-native map is of the current version too."
+            ? $"{Hex.Address(ip)} is in another version of the method's native code than the current one given here: tiered compilation or on-stack replacement compiled the method more than once, and the runtime records one version."
             : null;
     }
 
