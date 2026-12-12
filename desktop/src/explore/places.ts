@@ -15,7 +15,8 @@ export type Place =
     | { readonly tab: 'report' }
     | { readonly tab: 'memory' }
     | { readonly tab: 'compare' }
-    | { readonly tab: 'threads'; readonly thread: number | null }
+    /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
+    | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
     | { readonly tab: 'modules'; readonly module: string | null };
 

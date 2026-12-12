@@ -296,7 +296,9 @@ export function AnalysisScreen({
                                     <CompareView session={compare} />
                                 )}
                             </TabPanel>
-                            <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
+                            <TabPanel id="threads">
+                                {place.tab === 'threads' && <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />}
+                            </TabPanel>
                             <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
                             <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
                         </Tabs>
