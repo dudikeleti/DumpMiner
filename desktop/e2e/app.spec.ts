@@ -542,11 +542,11 @@ test.describe('on the corpus', () => {
             await analyze(page, dump);
             await expect(page.getByRole('button', { name: 'Explain this verdict' })).toHaveCount(0);
 
-            await page.getByRole('button', { name: 'AI notes: off' }).click();
-            const settings = page.getByRole('dialog', { name: 'AI notes' });
-            await expect(settings).toContainText('press Explain this finding or Explain this verdict in a report');
-            await expect(settings).toContainText('reads the report, not the dump, so it finds nothing the checks did not');
-            await settings.getByText('Explain with a language model').click();
+            await page.getByRole('button', { name: 'AI help: off' }).click();
+            const settings = page.getByRole('dialog', { name: 'AI help' });
+            await expect(settings).toContainText('Explain this finding and Explain this verdict, in a report, say what the checks found in plain words');
+            await expect(settings).toContainText("It reads the dump with DumpMiner's own tools, as you would.");
+            await settings.getByText('Use a language model').click();
             await settings.getByRole('button', { name: 'Advanced' }).click();
             await settings.getByText('Another server on this machine').click();
             await settings.getByLabel('Server address').fill(model.url);
@@ -555,7 +555,7 @@ test.describe('on the corpus', () => {
             await expect(settings.getByRole('button', { name: /^test-model/ })).toBeVisible();
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
-            await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
+            await expect(page.getByRole('button', { name: 'AI help: on' })).toBeFocused();
 
             await page.getByRole('button', { name: 'Explain this verdict' }).click();
             const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
@@ -612,9 +612,9 @@ test.describe('on the corpus', () => {
 
     test('the AI settings say what each place lacks: Ollama that does not run, an OpenAI key that is not set', async ({ page }) => {
         await openPage(page);
-        await page.getByRole('button', { name: 'AI notes: off' }).click();
-        const settings = page.getByRole('dialog', { name: 'AI notes' });
-        await settings.getByText('Explain with a language model').click();
+        await page.getByRole('button', { name: 'AI help: off' }).click();
+        const settings = page.getByRole('dialog', { name: 'AI help' });
+        await settings.getByText('Use a language model').click();
 
         // The host's Ollama is at a port nothing listens on (playwright.config.ts).
         await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');

@@ -1,9 +1,11 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, Tab, TabList, TabPanel, Tabs, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
+import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
 import { AiContext } from '../ai/context';
 import { PrivacyPreview } from '../ai/PrivacyPreview';
 import { modelChoice, settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
 import type { RuleCatalog, Verdict } from '../host/protocol';
+import { AskPanel } from '../ask/AskPanel';
+import { placeWords, askPlace } from '../ask/ask-places';
 import { CompareView } from '../compare/CompareView';
 import type { CompareSession } from '../compare/compare-session';
 import { MemoryView } from '../memory/MemoryView';
@@ -154,6 +156,16 @@ export function AnalysisScreen({
     // Once the analysis has ended; the host explains the report it returned.
     const notes = useMemo(() => (report === null ? null : session.notes()), [session, report]);
     const aiContext = useMemo(() => (notes === null ? null : { notes, settings: ai }), [notes, ai]);
+    // Ask AI: questions about the dump or what the views show, once the analysis has ended.
+    const ask = useMemo(() => (report === null ? null : session.ask()), [session, report]);
+    const [askOpen, setAskOpen] = useState(false);
+    const askHeading = useRef<HTMLHeadingElement>(null);
+    const askToggle = useRef<HTMLButtonElement>(null);
+    const openAsk = (open: boolean) => {
+        setAskOpen(open);
+        // Focus goes to the panel that opened, and back to its button when it closes.
+        setTimeout(() => (open ? askHeading.current : askToggle.current)?.focus(), 0);
+    };
     const items: PaletteItem[] = [
         ...(report === null
             ? []
@@ -184,7 +196,7 @@ export function AnalysisScreen({
                   {
                       id: 'explain-verdict',
                       label: 'Explain the verdict with AI',
-                      group: 'AI note',
+                      group: 'AI',
                       run: () => {
                           navigation.go({ tab: 'report' });
                           if (settingsProblem(ai) === null) {
@@ -196,8 +208,9 @@ export function AnalysisScreen({
                   },
               ]
             : []),
+        ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
-        { id: 'ai-settings', label: `AI notes settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
+        { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 
@@ -219,7 +232,7 @@ export function AnalysisScreen({
     }, [running, state]);
 
     return (
-        <main className="screen analysis">
+        <main className={askOpen && state.report !== null ? 'screen analysis with-ask' : 'screen analysis'}>
             <header className="title">
                 <div>
                     <h1 ref={heading} tabIndex={-1}>
@@ -246,6 +259,11 @@ export function AnalysisScreen({
                             />
                         </>
                     )}
+                    {state.report !== null && (
+                        <ToggleButton ref={askToggle} className="react-aria-ToggleButton ask-toggle" isSelected={askOpen} onChange={openAsk}>
+                            Ask AI
+                        </ToggleButton>
+                    )}
                     <Button className="react-aria-Button quiet" onPress={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
                         Go to… <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
                     </Button>
@@ -267,39 +285,53 @@ export function AnalysisScreen({
             {state.report !== null ? (
                 <ExploreContext value={explorer}>
                     <PlaceContext value={place}>
-                        <Tabs selectedKey={place.tab} onSelectionChange={show}>
-                            <TabList aria-label="Views of this dump" className="views">
-                                <Tab id="report">Report</Tab>
-                                <Tab id="memory">Memory</Tab>
-                                <Tab id="compare">Compare</Tab>
-                                <Tab id="threads">Threads</Tab>
-                                <Tab id="heap">Heap</Tab>
-                                <Tab id="modules">Modules</Tab>
-                            </TabList>
-                            <TabPanel id="report">
-                                <AiContext value={aiContext}>
-                                    <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
-                                </AiContext>
-                                <Checks state={state} catalog={catalog} />
-                            </TabPanel>
-                            <TabPanel id="memory">
-                                {memory === null ? (
-                                    <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
-                                ) : (
-                                    <MemoryView session={memory} />
-                                )}
-                            </TabPanel>
-                            <TabPanel id="compare">
-                                {compare === null ? (
-                                    <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
-                                ) : (
-                                    <CompareView session={compare} />
-                                )}
-                            </TabPanel>
-                            <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
-                            <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
-                            <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
-                        </Tabs>
+                        <div className={askOpen ? 'with-panel' : undefined}>
+                            <Tabs selectedKey={place.tab} onSelectionChange={show}>
+                                <TabList aria-label="Views of this dump" className="views">
+                                    <Tab id="report">Report</Tab>
+                                    <Tab id="memory">Memory</Tab>
+                                    <Tab id="compare">Compare</Tab>
+                                    <Tab id="threads">Threads</Tab>
+                                    <Tab id="heap">Heap</Tab>
+                                    <Tab id="modules">Modules</Tab>
+                                </TabList>
+                                <TabPanel id="report">
+                                    <AiContext value={aiContext}>
+                                        <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                                    </AiContext>
+                                    <Checks state={state} catalog={catalog} />
+                                </TabPanel>
+                                <TabPanel id="memory">
+                                    {memory === null ? (
+                                        <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
+                                    ) : (
+                                        <MemoryView session={memory} />
+                                    )}
+                                </TabPanel>
+                                <TabPanel id="compare">
+                                    {compare === null ? (
+                                        <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
+                                    ) : (
+                                        <CompareView session={compare} />
+                                    )}
+                                </TabPanel>
+                                <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
+                                <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
+                                <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
+                            </Tabs>
+                            {askOpen && (
+                                <AskPanel
+                                    session={ask}
+                                    heading={askHeading}
+                                    onClose={() => openAsk(false)}
+                                    onEvidence={(evidenceId) => {
+                                        const finding = state.report?.findings.find((f) => f.evidenceIds.includes(evidenceId));
+                                        navigation.go({ tab: 'report' });
+                                        setEvidence({ evidenceId, findingId: finding?.id ?? null });
+                                    }}
+                                />
+                            )}
+                        </div>
                     </PlaceContext>
                 </ExploreContext>
             ) : (

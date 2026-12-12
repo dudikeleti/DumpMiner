@@ -123,7 +123,7 @@ export function App() {
                 <span className="bar-actions">
                     {canUpdate() && <UpdateControl />}
                     <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
-                        AI notes: {ai.on ? 'on' : 'off'}
+                        AI help: {ai.on ? 'on' : 'off'}
                     </Button>
                     <TooltipTrigger delay={400} closeDelay={0}>
                         <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>

@@ -1,6 +1,7 @@
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
 import { AiNotes } from '../ai/notes';
+import { AskSession } from '../ask/ask-session';
 import { CompareSession } from '../compare/compare-session';
 import { ExploreSession } from '../explore/explore-session';
 import { MemorySession } from '../memory/memory-session';
@@ -42,6 +43,7 @@ export class AnalysisSession {
     #memory: MemorySession | null = null;
     #compare: CompareSession | null = null;
     #notes: AiNotes | null = null;
+    #ask: AskSession | null = null;
     #explore: ExploreSession | null = null;
 
     private constructor(client: HostClient, path: string) {
@@ -131,12 +133,27 @@ export class AnalysisSession {
         return this.#notes;
     }
 
+    /**
+     * Questions to a model about the dump, which it answers with DumpMiner's tools. Null until the analysis has ended:
+     * the model starts from the report the analysis returned, also when it was stopped.
+     */
+    ask(): AskSession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#state.report === null || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#ask ??= new AskSession(this.#client, this.#handle);
+        return this.#ask;
+    }
+
     /** Stops what runs and closes the dump, and the dumps opened to compare it with, ending their engines. */
     async close(): Promise<void> {
         this.stop();
         this.#memory?.stop();
         this.#explore?.close();
         this.#notes?.close();
+        this.#ask?.close();
         this.#compare?.close();
         const handle = await this.#opened;
         if (handle !== null && this.#client.closed === null) {

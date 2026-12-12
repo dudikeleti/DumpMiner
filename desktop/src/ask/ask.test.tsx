@@ -1,0 +1,384 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import goldenInvestigation from '../../../tests/golden/0.2/investigation.json';
+import { DEFAULT_SETTINGS, setAiSettings } from '../ai/settings';
+import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
+import { objectPlace, threadPlace, typePlace, type Place } from '../explore/places';
+import { HostError, type HostClient } from '../host/client';
+import type { AskParams, AskProgress, Investigation } from '../host/protocol';
+import { askPlace, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention } from './ask-places';
+import { AskPanel } from './AskPanel';
+import { AskSession, EVERYTHING, NOTHING_MORE } from './ask-session';
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const cancelled = () => new HostError('ask', -32000, 'The ask request was cancelled.', { code: 'cancelled', message: 'cancelled', hint: null });
+
+const textOf = (markup: string): string =>
+    markup
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;/g, "'")
+        .replace(/&amp;/g, '&')
+        .replace(/\s+/g, ' ');
+
+const OBJECT = '0x7f1000';
+const MARKUP = '<img src=x onerror=alert(1)>';
+
+/** The host's record of an answered question about the object, with a mention in each accepted statement. */
+function answered(question = 'Why is this object still alive?'): Investigation {
+    const investigation = structuredClone(goldenInvestigation) as unknown as Investigation;
+    const summary = `Thread 4 keeps the object at ${OBJECT} alive. ${MARKUP}`;
+    return {
+        ...investigation,
+        request: { ...investigation.request, question, place: { kind: 'object', value: OBJECT } },
+        conclusion: null,
+        hypotheses: [],
+        alternatives: [],
+        answer: {
+            summary: {
+                kind: 'fact',
+                text: summary,
+                citations: ['O6'],
+                status: 'accepted',
+                rejection: null,
+                mentions: [
+                    { text: 'Thread 4', start: 0, kind: 'thread', value: '4' },
+                    { text: OBJECT, start: summary.indexOf(OBJECT), kind: 'object', value: OBJECT },
+                ],
+            },
+            cannotTell: false,
+        },
+        statements: [
+            {
+                kind: 'suggestion',
+                text: 'Release the lock in Shop.Cart.Add.',
+                citations: ['O6'],
+                status: 'accepted',
+                rejection: null,
+                mentions: [{ text: 'Shop.Cart', start: 16, kind: 'type', value: 'Shop.Cart' }],
+            },
+            {
+                kind: 'fact',
+                text: 'Thread 9 holds it too.',
+                citations: ['O6'],
+                status: 'rejected',
+                rejection: { code: 'ungrounded-thread', message: 'Thread 9 is not in what it cites.' },
+                mentions: null,
+            },
+        ],
+    };
+}
+
+/** A host whose ask requests wait for the test; an aborted signal fails a request as the host does. */
+function host() {
+    const calls: {
+        params: AskParams;
+        progress: (p: AskProgress) => void;
+        resolve: (value: Investigation) => void;
+        reject: (error: unknown) => void;
+    }[] = [];
+    const ask = vi.fn(
+        (params: AskParams, progress: (p: AskProgress) => void, signal?: AbortSignal) =>
+            new Promise<Investigation>((resolve, reject) => {
+                calls.push({ params, progress, resolve, reject });
+                signal?.addEventListener('abort', () => {
+                    reject(cancelled());
+                });
+            }),
+    );
+    return { client: { ask } as unknown as HostClient, calls };
+}
+
+const progress = (change: Partial<AskProgress>): AskProgress => ({ requestId: 1, handle: 'h-1', calling: null, called: null, asking: null, ...change });
+const ollama = { provider: 'ollama' } as const;
+const place = { kind: 'object', value: OBJECT } as const;
+
+describe('AskSession', () => {
+    it('asks a model on this machine at once, with everything the tools show, and shows each step as it runs', async () => {
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+
+        session.ask('  Why is this object still alive?  ', place, ollama, EVERYTHING);
+
+        expect(calls.map((c) => c.params)).toEqual([
+            {
+                handle: 'h-1',
+                question: 'Why is this object still alive?',
+                place,
+                maxToolCalls: 8,
+                includePaths: true,
+                includeExceptionMessages: true,
+                includeObjectContents: true,
+                provider: 'ollama',
+                send: true,
+            },
+        ]);
+        expect(session.busy).toBe(true);
+        const call = calls[0];
+        const step = { observationId: 'O1', origin: 'opening' as const, tool: 'get_object', arguments: { address: OBJECT }, reason: null };
+        call?.progress(progress({ calling: step }));
+        expect(session.state.exchanges[0]?.steps).toEqual([{ ...step, result: null }]);
+        const result = { ...step, error: null, characters: 120, truncated: false, durationMs: 3 };
+        call?.progress(progress({ called: result }));
+        call?.progress(progress({ asking: 1 }));
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'asking', asking: 1, steps: [{ ...step, result }] });
+
+        const investigation = answered();
+        call?.resolve(investigation);
+        await tick();
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'done', asking: null, investigation, error: null });
+        expect(session.busy).toBe(false);
+        expect(session.follows(ollama)).toBe(true);
+        expect(session.privacy).toEqual(EVERYTHING);
+    });
+
+    it('follows the conversation with its own model and privacy settings, until the model changes', async () => {
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why?', null, ollama, EVERYTHING);
+        calls[0]?.resolve(answered('Why?'));
+        await tick();
+
+        expect(session.follows({ provider: 'ollama', model: 'other' })).toBe(false);
+        session.followUp('And then?', place);
+        expect(calls[1]?.params).toMatchObject({ question: 'And then?', place, continue: true, includePaths: true, provider: 'ollama' });
+        calls[1]?.resolve(answered('And then?'));
+        await tick();
+        expect(session.state.exchanges.map((e) => e.question)).toEqual(['Why?', 'And then?']);
+
+        // A new conversation leaves the earlier questions behind.
+        session.ask('Something else?', null, { provider: 'openai', model: 'm', endpoint: 'http://127.0.0.1:1/v1' }, EVERYTHING);
+        expect(calls[2]?.params.continue).toBeUndefined();
+        expect(session.state.exchanges.map((e) => e.question)).toEqual(['Something else?']);
+        expect(session.state.follows).toBe(false);
+    });
+
+    it('ends the conversation when a question fails or is stopped, so that the next one starts a new one', async () => {
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why?', null, ollama, EVERYTHING);
+        const failed = {
+            ...answered('Why?'),
+            status: 'failed',
+            answer: null,
+            error: { code: 'resource-limit', message: 'No room.', hint: 'Start a new conversation.' },
+        };
+        calls[0]?.resolve(failed as Investigation);
+        await tick();
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'failed', error: { message: 'No room.', hint: 'Start a new conversation.' } });
+        expect(session.follows(ollama)).toBe(false);
+
+        session.ask('Why again?', null, ollama, EVERYTHING);
+        session.ask('Not while one is answered', null, ollama, EVERYTHING);
+        expect(calls).toHaveLength(2);
+        session.stop();
+        await tick();
+        expect(session.state.exchanges.at(-1)).toMatchObject({ question: 'Why again?', phase: 'stopped' });
+        expect(session.follows(ollama)).toBe(false);
+
+        session.ask('Refused?', null, ollama, EVERYTHING);
+        calls[2]?.reject(new HostError('ask', -32602, 'There is no analysis of h-1 to ask about: analyze the dump first.', null));
+        await tick();
+        expect(session.state.exchanges.at(-1)).toMatchObject({
+            phase: 'failed',
+            error: { message: 'There is no analysis of h-1 to ask about: analyze the dump first.' },
+        });
+    });
+
+    it('shows what a first question to the internet would send, sends nothing until asked, and only the latest preview', async () => {
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        const openai = { provider: 'openai', model: 'gpt-test', endpoint: 'https://api.openai.com/v1' } as const;
+
+        session.prepare('Why?', place, openai, NOTHING_MORE);
+        session.setDraftPrivacy({ includeObjectContents: true });
+        expect(calls.map((c) => c.params.send)).toEqual([false, false]);
+        expect(calls[1]?.params).toMatchObject({ includeObjectContents: true, includePaths: false, includeExceptionMessages: false, place });
+        const latest = { ...answered('Why?'), status: 'not-sent' } as Investigation;
+        calls[1]?.resolve(latest);
+        calls[0]?.resolve({ ...answered('Why?'), status: 'not-sent' });
+        await tick();
+        expect(session.state.draft).toMatchObject({ phase: 'preview', preview: latest });
+        expect(session.state.exchanges).toHaveLength(0);
+
+        session.send();
+        expect(session.state.draft).toBeNull();
+        expect(calls[2]?.params).toMatchObject({ send: true, includeObjectContents: true, provider: 'openai', model: 'gpt-test' });
+        calls[2]?.resolve(answered('Why?'));
+        await tick();
+        expect(session.privacy).toEqual({ ...NOTHING_MORE, includeObjectContents: true });
+
+        session.prepare('Dropped?', null, openai, NOTHING_MORE);
+        session.discardDraft();
+        calls[3]?.resolve({ ...answered('Dropped?'), status: 'not-sent' });
+        await tick();
+        expect(session.state.draft).toBeNull();
+        expect(calls).toHaveLength(4);
+    });
+});
+
+describe('Places to ask about', () => {
+    it('asks about the object, the type, the thread or the module a view shows, and about the whole dump elsewhere', () => {
+        expect(askPlace(objectPlace(OBJECT))).toEqual({ kind: 'object', value: OBJECT });
+        expect(askPlace(typePlace('Shop.Cart'))).toEqual({ kind: 'type', value: 'Shop.Cart' });
+        expect(askPlace(threadPlace(4))).toEqual({ kind: 'thread', value: '4' });
+        expect(askPlace({ tab: 'modules', module: 'Shop.dll' })).toEqual({ kind: 'module', value: 'Shop.dll' });
+        for (const whole of [
+            { tab: 'report' },
+            { tab: 'threads', thread: null },
+            { tab: 'heap', heap: { kind: 'types' } },
+            { tab: 'modules', module: null },
+        ] as Place[]) {
+            expect(askPlace(whole)).toBeNull();
+        }
+
+        expect(placeWords(null)).toBe('the whole dump');
+        expect(placeWords({ kind: 'type', value: 'Shop.Orders.Cart' })).toBe('the Orders.Cart objects');
+        expect(suggestions(null)).toContain('What is wrong with this process?');
+        expect(suggestions(place)).toContain('Why is this object still alive?');
+        expect(suggestions({ kind: 'lock', value: OBJECT })).toEqual([`Is the lock on ${OBJECT} part of the problem?`]);
+    });
+
+    it('links what an answer mentions to its view, and cuts the text around the mentions that match it', () => {
+        const mention = (kind: Mention['kind'], value: string): Mention => ({ text: value, start: 0, kind, value });
+        expect(mentionPlace(mention('object', OBJECT))).toEqual(objectPlace(OBJECT));
+        expect(mentionPlace(mention('lock', OBJECT))).toEqual(objectPlace(OBJECT));
+        expect(mentionPlace(mention('thread', '4'))).toEqual(threadPlace(4));
+        expect(mentionPlace(mention('module', 'Shop.dll'))).toEqual({ tab: 'modules', module: 'Shop.dll' });
+        expect(mentionPlace(mention('method', '0x7f2000'))).toBeNull();
+
+        const text = 'Thread 4 holds 0x10.';
+        expect(
+            splitMentions(text, [
+                { text: '0x10', start: 15, kind: 'object', value: '0x10' },
+                { text: 'Thread 4', start: 0, kind: 'thread', value: '4' },
+                { text: 'elsewhere', start: 3, kind: 'type', value: 'X' },
+            ]),
+        ).toEqual([{ text: 'Thread 4', start: 0, kind: 'thread', value: '4' }, ' holds ', { text: '0x10', start: 15, kind: 'object', value: '0x10' }, '.']);
+        expect(stepWords('get_object', { address: OBJECT })).toBe(`Read the object at ${OBJECT}`);
+        expect(stepWords('get_evidence', { evidenceIds: ['E1', 'E2'] })).toBe('Read evidence E1, E2');
+        expect(stepWords('unknown_tool', {})).toBe('unknown_tool');
+    });
+});
+
+describe('The Ask AI panel', () => {
+    afterEach(() => {
+        setAiSettings(DEFAULT_SETTINGS);
+    });
+
+    const render = (session: AskSession | null, at: Place = objectPlace(OBJECT)) => {
+        const go = vi.fn();
+        const explorer: Explorer = { go, replace: go, session: null, dumpPath: '/dumps/dump.dmp' };
+        const markup = renderToStaticMarkup(
+            <ExploreContext value={explorer}>
+                <PlaceContext value={at}>
+                    <AskPanel session={session} heading={{ current: null }} onClose={() => undefined} onEvidence={() => undefined} />
+                </PlaceContext>
+            </ExploreContext>,
+        );
+        return { markup, text: textOf(markup) };
+    };
+
+    it('asks for a model before anything else, while AI help is off', () => {
+        const { text } = render(new AskSession(host().client, 'h-1'));
+        expect(text).toContain('Turn on AI help and choose a model first.');
+        expect(text).toContain('Set up AI help');
+        expect(text).not.toContain('Suggested');
+    });
+
+    it('offers questions about the place on screen, says where they go, and whether they follow the conversation', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        const shown = render(session);
+        let text = shown.text;
+        expect(text).toContain(`About the object at ${OBJECT} the whole dump`);
+        expect(text).toContain('Why is this object still alive?');
+        expect(text).toContain('Asks qwen3.5:9b, in Ollama on this machine. Nothing leaves this machine.');
+        expect(shown.markup).not.toContain('New conversation');
+
+        text = render(session, { tab: 'report' }).text;
+        expect(text).toContain('About the whole dump . To ask about an object');
+        expect(text).toContain('What is wrong with this process?');
+
+        session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
+        calls[0]?.resolve(answered());
+        await tick();
+        text = render(session).text;
+        expect(text).toContain('Follows the conversation above: the model remembers it.');
+        expect(text).toContain('New conversation');
+
+        setAiSettings({ place: 'openai', model: 'gpt-test' });
+        text = render(session).text;
+        expect(text).toContain('Asks gpt-test, at api.openai.com, a service on the internet. Starts a new conversation, because the AI settings changed.');
+    });
+
+    it('shows the answer first, links what it mentions, groups the statements and keeps the rejected ones apart, as text', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
+        calls[0]?.progress(
+            progress({ calling: { observationId: 'O6', origin: 'model', tool: 'get_finding', arguments: { findingId: 'F1' }, reason: 'To see the lock.' } }),
+        );
+        const waiting = render(session).text;
+        expect(waiting).toContain('Read finding F1 (reading) To see the lock.');
+        expect(waiting).toContain('Reading the dump…');
+        expect(waiting).toContain('Stop');
+
+        calls[0]?.resolve(answered());
+        await tick();
+        const { text, markup } = render(session);
+        expect(text).toContain(`Thread 4 keeps the object at ${OBJECT} alive. ${MARKUP}`);
+        expect(markup).not.toContain('<img');
+        expect(text).toContain('(rests on O6, read finding f1)');
+        expect(markup).toContain('class="go"');
+        expect(markup).toContain('class="go mono"');
+        expect(text).toContain('What to check or change next');
+        expect(text).toContain('1 statement rejected by the evidence check');
+        expect(text).toContain('What the model read: 1 result');
+        expect(text).toContain('What was sent');
+        expect(text.indexOf('keeps the object')).toBeLessThan(text.indexOf('What to check or change next'));
+    });
+
+    it('says when the dump cannot tell, and what to capture next time', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why?', null, { provider: 'ollama' }, EVERYTHING);
+        const investigation = answered('Why?');
+        const summary = investigation.answer?.summary ?? answered().answer?.summary;
+        if (summary === undefined) {
+            throw new Error('The test investigation has an answer.');
+        }
+
+        calls[0]?.resolve({
+            ...investigation,
+            answer: {
+                summary: {
+                    ...summary,
+                    status: 'rejected',
+                    rejection: { code: 'ungrounded-address', message: '0x1 is not in what it cites.' },
+                    mentions: null,
+                },
+                cannotTell: true,
+            },
+            nextCapture: [
+                {
+                    id: 'full-dump',
+                    title: 'A full dump',
+                    reason: 'To read the stacks.',
+                    commands: [{ platform: 'any', command: 'dotnet-dump collect -p <pid> --type Full' }],
+                },
+            ],
+        });
+        await tick();
+        const { text } = render(session);
+        expect(text).toContain('Rejected by the evidence check: 0x1 is not in what it cites. Do not rely on this answer.');
+        expect(text).toContain('This dump cannot tell. What to capture next time:');
+        expect(text).toContain('A full dump : To read the stacks.');
+        expect(text).toContain('dotnet-dump collect -p <pid> --type Full');
+    });
+});
