@@ -318,6 +318,7 @@ public sealed class McpCompatibilityTests
                     TypeToken = "0x0200002a",
                     Header = new ObjectHeader { Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
                     Exception = null,
+                    Delegate = null,
                     Retained = null,
                     Fields =
                     [
@@ -361,6 +362,49 @@ public sealed class McpCompatibilityTests
                     Next = [Next("compare_objects", "More differing elements follow.", ("left", "0x7f3a2c4e1000"), ("right", "0x7f3a2c4e2018"), ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.ObjectComparisonView),
+            "mcp-stack" => Serialize(
+                new StackView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Thread = new StackThread
+                    {
+                        ManagedThreadId = 7,
+                        OSThreadId = 1_526,
+                        Address = "0x55c41f503050",
+                        IsAlive = true,
+                        IsFinalizer = false,
+                        IsGc = false,
+                        StackBase = null,
+                        StackLimit = null,
+                        CurrentException = null,
+                    },
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    Frames =
+                    [
+                        redactor.Frame(new ThreadFrame
+                        {
+                            Index = 0,
+                            Kind = FrameKind.Managed,
+                            Name = "Shop.Banking.Account.Transfer",
+                            Module = "Shop.dll",
+                            InstructionPointer = "0x7f3a39b3d4f2",
+                            StackPointer = "0x7f3a24ffdbd0",
+                            Method = new MethodRef { Name = "Shop.Banking.Account.Transfer", Signature = "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f3a3a2071c8" },
+                            IlOffset = 42,
+                            IlOffsetNote = null,
+                            Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
+                            SourceNote = null,
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                        }),
+                    ],
+                    RootsNote = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_stack", "More frames follow, toward the thread's start.", ("thread", 7), ("cursor", "c1"), ("maxItems", 1))],
+                },
+                McpJsonContext.Default.StackView),
             "mcp-saved-object" => Serialize(
                 new SavedObjectView
                 {

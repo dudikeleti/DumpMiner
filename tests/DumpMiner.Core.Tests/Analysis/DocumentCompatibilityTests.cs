@@ -39,6 +39,7 @@ public sealed class DocumentCompatibilityTests
         ["root-path-report"] = AnalysisJsonContext.Default.RootPathReport,
         ["rule-catalog"] = AnalysisJsonContext.Default.RuleCatalog,
         ["segment-report"] = AnalysisJsonContext.Default.SegmentReport,
+        ["stack-report"] = AnalysisJsonContext.Default.StackReport,
         ["thread-report"] = AnalysisJsonContext.Default.ThreadReport,
         ["type-report"] = AnalysisJsonContext.Default.TypeReport,
         ["whatif-report"] = AnalysisJsonContext.Default.WhatIfReport,

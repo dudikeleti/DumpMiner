@@ -30,6 +30,7 @@ public sealed class ToolListTests
         ["get_method"] = McpSchemas.MethodView,
         ["decompile"] = McpSchemas.DecompileView,
         ["compare_objects"] = McpSchemas.ObjectComparisonView,
+        ["get_stack"] = McpSchemas.StackView,
         ["find_roots"] = McpSchemas.RootPathView,
         ["get_memory"] = McpSchemas.MemoryView,
         ["get_retained"] = McpSchemas.RetainedView,

@@ -70,6 +70,10 @@ DecompiledItem.module                    dump-name
 DecompiledItem.name                      dump-name
 DecompilerInfo.name                      generated
 DecompilerInfo.version                   generated
+DelegateCalls.invocationCount            dump-name
+DelegateCalls.truncated                  generated
+DelegateInvocation.delegate              dump-name
+DelegateInvocation.index                 generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -283,6 +287,11 @@ MethodView.ilToNativeNote                generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
 MethodView.status                        generated
+MethodRef.metadataToken                  dump-name
+MethodRef.methodDesc                     dump-name
+MethodRef.module                         dump-name        # a file name, never a path
+MethodRef.name                           dump-name
+MethodRef.signature                      dump-name
 ModuleExtraction.dataWrittenByProcess    generated
 ModuleExtraction.error                   generated-text
 ModuleExtraction.isComplete              generated
@@ -461,6 +470,26 @@ SegmentListView.regions                  generated
 SegmentListView.schemaVersion            generated
 SegmentListView.server                   generated
 SegmentListView.status                   generated
+SourceLocation.column                    dump-name        # read from the module's PDB
+SourceLocation.file                      path             # the path the compiler recorded in the PDB
+SourceLocation.line                      dump-name        # read from the module's PDB
+StackRoot.interior                       dump-name
+StackRoot.pinned                         dump-name
+StackRoot.register                       dump-name
+StackRoot.slot                           dump-name
+StackThread.address                      dump-name
+StackThread.isAlive                      dump-name
+StackThread.isFinalizer                  dump-name
+StackThread.isGc                         dump-name
+StackThread.managedThreadId              dump-name
+StackThread.osThreadId                   dump-name
+StackThread.stackBase                    dump-name
+StackThread.stackLimit                   dump-name
+StackView.handle                         generated
+StackView.reasonCode                     generated
+StackView.rootsNote                      generated
+StackView.schemaVersion                  generated
+StackView.status                         generated
 StringText.length                        dump-name
 StringText.truncated                     generated
 StringText.value                         dump-contents
@@ -469,6 +498,15 @@ Subject.kind                             generated
 TextComparison.firstDifference           generated        # an index, never the text
 TextComparison.leftLength                dump-name
 TextComparison.rightLength               dump-name
+ThreadFrame.ilOffset                     dump-name
+ThreadFrame.ilOffsetNote                 generated
+ThreadFrame.index                        generated
+ThreadFrame.instructionPointer           dump-name
+ThreadFrame.kind                         generated
+ThreadFrame.module                       dump-name
+ThreadFrame.name                         dump-name
+ThreadFrame.sourceNote                   generated
+ThreadFrame.stackPointer                 dump-name
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated
 ThreadGroupEvidence.stackSignature       generated

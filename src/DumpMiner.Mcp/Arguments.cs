@@ -345,6 +345,22 @@ internal sealed record CompareObjectsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_stack</c>.</summary>
+internal sealed record GetStackArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
+    public required int Thread { get; init; }
+
+    [Description("Most frames to return, innermost first (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page of frames, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {

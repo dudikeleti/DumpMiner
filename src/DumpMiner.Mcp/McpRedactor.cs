@@ -125,6 +125,11 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         OutputPath = extraction.OutputPath is { } path ? Redaction.FileNameOf(path) : null,
     };
 
+    /// <summary>A frame with its source file reduced to its name, unless paths are included.</summary>
+    public ThreadFrame Frame(ThreadFrame frame) => includePaths || frame.Source is not { } source
+        ? frame
+        : frame with { Source = source with { File = Redaction.FileNameOf(source.File) } };
+
     /// <summary>The saved file reduced to its name, unless paths are included.</summary>
     public SavedObject Saved(SavedObject saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
 
