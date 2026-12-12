@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
@@ -159,9 +159,19 @@ async function startModelServer(
     return { server, url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1`, requests, hang };
 }
 
+/**
+ * Loads the page and waits for the open screen, which the page shows once the host it starts has answered. The first
+ * start of a freshly built host can take longer than an assertion's usual 5 s: it did in 2 of 29 Windows CI runs, where
+ * the whole first test otherwise takes under 2.5 s.
+ */
+async function openPage(page: Page): Promise<void> {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
+}
+
 /** Opens a dump by its path and waits until its analysis ended. */
 async function analyze(page: Page, dump: string): Promise<void> {
-    await page.goto('/');
+    await openPage(page);
     await page.getByLabel('Full path of a dump on this machine').fill(dump);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
 
@@ -310,9 +320,8 @@ test.beforeAll(() => {
 });
 
 test('the open screen is accessible and checks the path before it opens anything', async ({ page }) => {
-    await page.goto('/');
+    await openPage(page);
 
-    await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
     await expectAccessible(page);
     await page.getByLabel('Full path of a dump on this machine').fill('dumps/app.dmp');
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -323,7 +332,7 @@ test('the open screen is accessible and checks the path before it opens anything
 
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
-    await page.goto('/');
+    await openPage(page);
 
     await page.getByLabel('Full path of a dump on this machine').fill(missing);
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -339,7 +348,7 @@ test.describe('on the corpus', () => {
 
     test('when the host ends during an analysis, the page says so, and starting again opens dumps again', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
-        await page.goto('/');
+        await openPage(page);
         const path = page.getByLabel('Full path of a dump on this machine');
         await path.fill(dump);
         await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -709,6 +718,21 @@ test.describe('on the corpus', () => {
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp']);
         await expect(panel.getByRole('status')).toHaveText('The list changed since the comparison: compare again to update the result.');
         await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+    });
+
+    test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {
+        // Cut in half, the dump still opens, but the runtime in it cannot: the report is the one a missing DAC gives.
+        const source = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const dump = testInfo.outputPath('cut-short.dmp');
+        copyFileSync(source, dump);
+        truncateSync(dump, Math.floor(statSync(source).size / 2));
+        const expected = analyzeWithCli(dump);
+        expect(expected.verdict.kind).toBe('not-analyzed');
+
+        await analyze(page, dump);
+        await expectReport(page, expected);
+        await expectEveryState(page);
+        await expectKeyboardReachesEverything(page);
     });
 
     test.describe('every dump', () => {

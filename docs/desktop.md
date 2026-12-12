@@ -195,7 +195,7 @@ content security policy, so check anything the policy affects with a build:
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
 | `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, each finding's advice and limits rendered from the catalog's Markdown, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops; and of the comparison on the golden diff report (what grew first, what only changed folded, dumps not compared, different processes) of the list of dumps (order by the time each dump records, or the user's, dumps listed against that time, different apps, duplicates, limit, removal, stops, closing); and of the expert view, off at first, then with rule IDs, addresses, OS thread IDs, signatures, SOS commands and every frame; and of AI notes: the settings kept and checked, a preview before every send, only the latest preview kept, a note per target, stops, and a note's statements grouped by kind with its citations resolved and the model's text shown as text. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, and within the time limit and the grace period from one that hangs, as the command-line tool reports them; a host that ends mid-analysis, which the page reports before it starts another; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, and a comparison of three dumps of a growing process, added out of order and put in order by the times they record or by the user, that shows the command-line tool's `diff` verdict and growing types and owners; and an AI note from a model played by the test: turned on in the settings, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, with its app and the time the dump was written, axe in light and dark with every rule's advice and limits open, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, within the time limit and the grace period from one that hangs, and from a dump cut short, which is not analysed and says why, as the command-line tool reports them; a host that ends mid-analysis, which the page reports before it starts another; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, and a comparison of three dumps of a growing process, added out of order and put in order by the times they record or by the user, that shows the command-line tool's `diff` verdict and growing types and owners; and an AI note from a model played by the test: turned on in the settings, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, with its app and the time the dump was written, axe in light and dark with every rule's advice and limits open, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
 | `dotnet test tests/DumpMiner.Desktop.Tests`, from the repository root | The host through a real `dumpminer host` process: the protocol, and with `DUMPMINER_CORPUS` the command-line tool's analyses, comparisons and explanation previews, a model on this machine played by the test, and stops while it answers, engines that crash or hang, and 53 truncated or corrupted copies of corpus dumps, on which every request the page sends answers with a result or a structured error and the host outlives them all. |
 | `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
 
@@ -216,8 +216,17 @@ processes hold once idle after an analysis (USS, or the footprint on macOS),
 and how long each rule's progress takes from the host to the screen. The page
 prints these measurements on the way, and stays idle after the analysis for
 `DUMPMINER_LAUNCH_TEST_IDLE_MS` so the script can sample its memory. The
-numbers come from a debug build of the shell on a shared runner, so they are
-reported, not enforced.
+numbers come from a debug build of the shell on a shared runner, so the limits
+in [`scripts/launch-budgets.json`](../desktop/scripts/launch-budgets.json) catch
+regressions rather than set targets: each is the highest median seen in CI, plus
+15% for memory and 30% for time. The job fails when the median memory or the
+fastest run's time passes its limit. Noise on a shared runner only adds time, and
+not to every run: in 27 CI jobs on Windows, the median first paint passed its
+limit once, at 892 ms in a job whose fastest run took 532 ms, while the fastest
+run stayed under 660 ms. A change that slows the app slows every run, the
+fastest too. Idle memory varies by less than 3% between runs on every system;
+macOS launch times vary fourfold, so there only memory is limited. Progress is
+reported, not limited.
 
 ## Trying the host
 
@@ -297,10 +306,12 @@ the app and the association.
 The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
 the same dump.
 
-A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the `VersionPrefix` in
-[`Directory.Build.props`](../Directory.Build.props), builds the same
-installers with that version, writes `SHA256SUMS`, attests where each file was
-built ([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
+Each run then puts the three systems' files side by side, as a release holds
+them, checks that every installer is there, and writes `latest.json` and
+`SHA256SUMS`. A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the
+`VersionPrefix` in [`Directory.Build.props`](../Directory.Build.props), builds
+the same installers with that version, attests where each file was built
+([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
 and creates a draft release for a maintainer to review and publish. Check a
 download with `gh attestation verify <file> --repo dudikeleti/DumpMiner`.
 
@@ -331,8 +342,9 @@ in the repository's `TAURI_SIGNING_PRIVATE_KEY` and
 [`scripts/latest-json.mjs`](../desktop/scripts/latest-json.mjs) then checks every
 signature against that public key before it writes `latest.json` into the
 release, so a release signed with another key fails rather than reaching apps
-that would refuse it. Pull requests sign with a throwaway key, which checks the
-same steps. On Linux, the workflow then updates an installed app as a person
+that would refuse it. Outside a release, each system signs with a throwaway key
+of its own, and `latest.json` is checked against those keys' public halves, so
+pull requests run the same steps. On Linux, the workflow then updates an installed app as a person
 would ([`scripts/smoke-update.mjs`](../desktop/scripts/smoke-update.mjs)): it
 installs a first version, serves a second one and its `latest.json` from the
 runner, presses "Check for updates" and "Install and restart" in the app through
