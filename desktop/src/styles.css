@@ -1125,3 +1125,102 @@ pre.sent:focus-visible {
 .station details.help ul {
     padding-inline-start: 1.25rem;
 }
+
+/* The state of the chosen model place, its models, and the default model's download. */
+.setup {
+    margin: 0.75rem 0;
+}
+
+.setup p {
+    margin: 0.4rem 0;
+}
+
+.setup-ok {
+    color: var(--ok);
+}
+
+.setup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.5rem 0;
+}
+
+.setup details > summary {
+    cursor: pointer;
+    color: var(--claim);
+}
+
+.select-button {
+    display: inline-flex;
+    justify-content: space-between;
+    gap: 1rem;
+    min-inline-size: 18rem;
+    color: var(--ink);
+    background: var(--bg);
+    border-color: var(--idle);
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+.select-popover {
+    min-inline-size: var(--trigger-width);
+    max-block-size: 18rem;
+    overflow: auto;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+.select-popover .react-aria-ListBox {
+    outline: none;
+}
+
+.model-item {
+    padding: 0.35rem 0.75rem;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    cursor: pointer;
+    outline: none;
+}
+
+.model-item[data-focused],
+.model-item[data-hovered] {
+    background: var(--panel);
+}
+
+.model-item[data-selected] {
+    font-weight: 600;
+}
+
+.model-item[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: -2px;
+}
+
+.download {
+    margin: 0.75rem 0;
+}
+
+.download-bar {
+    display: grid;
+    gap: 0.25rem;
+    margin-block-end: 0.4rem;
+}
+
+.download-bar .track {
+    display: block;
+    block-size: 6px;
+    background: var(--panel2);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.download-bar .fill {
+    display: block;
+    block-size: 100%;
+    background: var(--claim);
+}
+
+.advanced {
+    margin: 0.5rem 0;
+}

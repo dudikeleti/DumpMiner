@@ -214,6 +214,11 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
                 case HostProtocol.Explain:
                     return Result(id, await ExplainAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ExplainParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Explanation);
+                case HostProtocol.Models:
+                    return Result(id, await ListModelsAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ModelsParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.ModelList);
+                case HostProtocol.PullModel:
+                    await PullModelAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.PullModelParams), cancellationToken).ConfigureAwait(false);
+                    return Result(id, new Empty(), HostJsonContext.Default.Empty);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
@@ -426,6 +431,50 @@ public sealed class HostServer : IAsyncDisposable
             : explainer.Prepare(report, request);
     }
 
+    private Task<ModelList> ListModelsAsync(ModelsParams parameters, CancellationToken cancellationToken)
+    {
+        ModelEndpoint endpoint = ResolveEndpoint(parameters.Provider, parameters.Endpoint);
+        return ModelCatalog.ListAsync(endpoint, ModelSettings.ReadApiKey(endpoint, _settings.Environment), cancellationToken);
+    }
+
+    private async Task PullModelAsync(JsonElement id, PullModelParams parameters, CancellationToken cancellationToken)
+    {
+        if (!ModelCatalog.DownloadableOllamaModels.Contains(parameters.Model, StringComparer.Ordinal))
+        {
+            throw new JsonRpcParamsException($"The app downloads only {string.Join(", ", ModelCatalog.DownloadableOllamaModels)}. Download other models with ollama pull.");
+        }
+
+        ModelEndpoint endpoint = ResolveEndpoint("ollama", endpoint: null);
+        ErrorDetail? failure = await ModelCatalog.PullAsync(
+            endpoint,
+            parameters.Model,
+            step => Notify(HostProtocol.PullModelProgressNotification, new PullModelProgress { RequestId = id, Step = step }, HostJsonContext.Default.PullModelProgress),
+            cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
+        {
+            throw new EngineException(failure);
+        }
+    }
+
+    // Where a provider is, refused before its key is read unless it is a destination of the app.
+    private ModelEndpoint ResolveEndpoint(string? provider, string? endpoint)
+    {
+        try
+        {
+            ModelEndpoint resolved = ModelSettings.ResolveEndpoint(provider, endpoint, _settings.Environment);
+            return IsAppDestination(resolved.Endpoint) ? resolved : throw new EngineException(NotAppDestination(resolved.Endpoint));
+        }
+        catch (ModelConfigurationException ex)
+        {
+            throw new EngineException(Detail(ex.Code, ex.Message, AppHint(ex)));
+        }
+    }
+
+    private static ErrorDetail NotAppDestination(Uri endpoint) => Detail(
+        ErrorCode.InvalidArguments,
+        $"The app sends to a model on this machine or to {OpenAIHost}, not to {endpoint.Host}.",
+        $"Use a model on this machine, or OpenAI. To reach another service, use dumpminer explain. Check DUMPMINER_AI_ENDPOINT and OLLAMA_HOST in DumpMiner's environment if the AI settings name no other server.");
+
     /// <summary>
     /// The model to ask, as <c>dumpminer explain</c> resolves it from its options and the environment, but only on this
     /// machine or at api.openai.com: the page shows text from the dump, and a script that got into it must not be able to
@@ -439,10 +488,7 @@ public sealed class HostServer : IAsyncDisposable
             ModelSettings settings = ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment, dryRun: true);
             if (!IsAppDestination(settings.Endpoint))
             {
-                throw new EngineException(Detail(
-                    ErrorCode.InvalidArguments,
-                    $"The app sends to a model on this machine or to {OpenAIHost}, not to {settings.Endpoint.Host}.",
-                    $"Use a model on this machine, or OpenAI. To reach another service, use dumpminer explain. Check DUMPMINER_AI_ENDPOINT and OLLAMA_HOST in DumpMiner's environment if the AI settings name no other server."));
+                throw new EngineException(NotAppDestination(settings.Endpoint));
             }
 
             return parameters.Send ? ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment) : settings;
@@ -466,17 +512,19 @@ public sealed class HostServer : IAsyncDisposable
     {
         ErrorCode.AINotConfigured when ex.Message.Contains("API key", StringComparison.Ordinal) =>
             $"Set {ModelSettings.DefaultApiKeyVariable} in your user environment, then start DumpMiner again. The app reads the key from its environment only: it never stores it, and the window never sees it.",
-        ErrorCode.AINotConfigured => "Name the model in the AI settings.",
+        ErrorCode.AINotConfigured => "Choose a model in the AI settings.",
         _ => $"Check the AI settings, and {ModelSettings.EndpointVariable}, OLLAMA_HOST and {ModelSettings.TimeoutVariable} in DumpMiner's environment.",
     };
 
     // Progress arrives on the engine's reader thread, in order; writing it there keeps it in order and ahead of the
     // report.
-    private void Notify(AnalysisProgress progress)
+    private void Notify(AnalysisProgress progress) => Notify(HostProtocol.AnalyzeProgressNotification, progress, HostJsonContext.Default.AnalysisProgress);
+
+    private void Notify<T>(string method, T value, JsonTypeInfo<T> type)
     {
         try
         {
-            _rpc.WriteNotificationAsync(HostProtocol.AnalyzeProgressNotification, progress, HostJsonContext.Default.AnalysisProgress).GetAwaiter().GetResult();
+            _rpc.WriteNotificationAsync(method, value, type).GetAwaiter().GetResult();
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {

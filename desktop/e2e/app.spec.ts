@@ -147,8 +147,8 @@ interface CliDiff {
 }
 
 /**
- * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it records each request and
- * answers with `answer`, or never, while `hang` is set.
+ * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it lists one model,
+ * test-model, records each chat request and answers it with `answer`, or never, while `hang` is set.
  */
 async function startModelServer(
     answer: () => object,
@@ -156,6 +156,12 @@ async function startModelServer(
     const requests: { messages: { content: string }[] }[] = [];
     const hang = { on: false };
     const server = createServer((request, response) => {
+        if (request.method === 'GET' && request.url === '/v1/models') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ object: 'list', data: [{ id: 'test-model', object: 'model', created: 1, owned_by: 'test' }] }));
+            return;
+        }
+
         let body = '';
         request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
         request.on('end', () => {
@@ -543,9 +549,12 @@ test.describe('on the corpus', () => {
             await expect(settings).toContainText('press Explain this finding or Explain this verdict in a report');
             await expect(settings).toContainText('reads the report, not the dump, so it finds nothing the checks did not');
             await settings.getByText('Explain with a language model').click();
+            await settings.getByRole('button', { name: 'Advanced' }).click();
             await settings.getByText('Another server on this machine').click();
-            await settings.getByLabel('Model name').fill('test-model');
             await settings.getByLabel('Server address').fill(model.url);
+            // The page asks the server for its models and chooses the only one.
+            await expect(settings.getByRole('status')).toHaveText(`The server at ${model.url} answers.`);
+            await expect(settings.getByRole('button', { name: /^test-model/ })).toBeVisible();
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
             await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
@@ -603,20 +612,34 @@ test.describe('on the corpus', () => {
         }
     });
 
-    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
-        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+    test('the AI settings say what each place lacks: Ollama that does not run, an OpenAI key that is not set', async ({ page }) => {
+        await openPage(page);
         await page.getByRole('button', { name: 'AI notes: off' }).click();
         const settings = page.getByRole('dialog', { name: 'AI notes' });
         await settings.getByText('Explain with a language model').click();
-        await settings.getByText('OpenAI', { exact: true }).click();
-        await expect(settings.getByRole('alert')).toHaveText('Name the model.');
-        // The field says what to type, and only the alert says what is missing.
-        await expect(settings.getByLabel('Model name')).toHaveAccessibleDescription("A model ID from OpenAI's list of models, such as gpt-6.2-sol.");
-        await settings.getByLabel('Model name').fill('gpt-test');
-        await expect(settings.getByRole('alert')).toHaveCount(0);
-        await settings.getByRole('button', { name: 'Done' }).click();
 
-        // Not sent: the machine that runs the tests may have a key.
+        // The host's Ollama is at a port nothing listens on (playwright.config.ts).
+        await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');
+        await expect(settings.getByRole('status')).toContainText('Install Ollama from ollama.com and start it, then check again.');
+        await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
+        await expectAccessible(page);
+
+        // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the shell's.
+        await settings.getByText('OpenAI', { exact: true }).click();
+        await expect(settings.getByRole('status')).toContainText('DumpMiner has no OpenAI API key yet.');
+        await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
+        await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
+        await expectAccessible(page);
+    });
+
+    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
+        // A model chosen earlier, from the list a key gave then.
+        await page.addInitScript(() => {
+            localStorage.setItem('dumpminer.ai', JSON.stringify({ on: true, place: 'openai', model: 'gpt-test', endpoint: '' }));
+        });
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+
+        // Not sent: there is no key, and a preview needs none.
         await page.getByRole('button', { name: 'Explain this finding' }).first().click();
         const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
         await expect(preview).toContainText('To gpt-test, api.openai.com, a service on the internet.');

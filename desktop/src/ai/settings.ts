@@ -12,7 +12,7 @@ export interface AiSettings {
     /** AI notes are off until the user turns them on. */
     readonly on: boolean;
     readonly place: ModelPlace;
-    /** The model's name; empty for the host's default, which only Ollama has. */
+    /** The model's name, chosen from the place's list; empty for the host's default, which only Ollama has. */
     readonly model: string;
     /** The OpenAI-compatible server on this machine, for `local`. */
     readonly endpoint: string;
@@ -20,6 +20,8 @@ export interface AiSettings {
 
 export const OPENAI_ENDPOINT = 'https://api.openai.com/v1';
 export const DEFAULT_OLLAMA_MODEL = 'qwen3.5:9b';
+/** What the default model takes on disk, as ollama.com lists its default tag (December 2026). */
+export const DEFAULT_OLLAMA_MODEL_SIZE = '6.6 GB';
 export const DEFAULT_SETTINGS: AiSettings = { on: false, place: 'ollama', model: '', endpoint: 'http://127.0.0.1:1234/v1' };
 
 const KEY = 'dumpminer.ai';
@@ -114,7 +116,7 @@ export function modelChoice(value: AiSettings): ModelChoice {
 /** Why the settings cannot be used yet; null when they can. */
 export function settingsProblem(value: AiSettings): string | null {
     if (value.place !== 'ollama' && value.model.trim() === '') {
-        return 'Name the model.';
+        return 'Choose a model.';
     }
 
     if (value.place === 'local' && !isLocalUrl(value.endpoint.trim())) {

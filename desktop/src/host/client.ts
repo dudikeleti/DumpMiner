@@ -12,7 +12,11 @@ import {
     type HostInfo,
     type MemoryParams,
     type MemoryReport,
+    type ModelList,
+    type ModelsParams,
     type OpenResult,
+    type PullModelProgress,
+    type PullProgress,
     type RetainedParams,
     type RetainedReport,
     type RuleCatalog,
@@ -180,6 +184,28 @@ export class HostClient {
      */
     explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
         return this.#request<Explanation>(Methods.explain, params, signal).result;
+    }
+
+    /** The models a provider has, and whether the API key it needs is set. A provider that cannot be asked is reported in the list. */
+    models(params: ModelsParams, signal?: AbortSignal): Promise<ModelList> {
+        return this.#request<ModelList>(Methods.models, params, signal).result;
+    }
+
+    /** Downloads the default Ollama model; onProgress gets each step. Fails with Ollama's reason. */
+    async pullModel(model: string, onProgress: (step: PullProgress) => void, signal?: AbortSignal): Promise<void> {
+        const request = this.#request<object>(Methods.pullModel, { model }, signal, (id) =>
+            this.on(Methods.pullModelProgress, (value) => {
+                const progress = value as PullModelProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress.step);
+                }
+            }),
+        );
+        try {
+            await request.result;
+        } finally {
+            request.dispose();
+        }
     }
 
     async close(handle: string): Promise<void> {

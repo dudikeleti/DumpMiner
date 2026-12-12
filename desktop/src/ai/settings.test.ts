@@ -29,7 +29,7 @@ describe('AI notes settings', () => {
 
     it('say what is missing before a model can be asked', () => {
         expect(settingsProblem(settings({ place: 'ollama' }))).toBeNull();
-        expect(settingsProblem(settings({ place: 'openai' }))).toBe('Name the model.');
+        expect(settingsProblem(settings({ place: 'openai' }))).toBe('Choose a model.');
         expect(settingsProblem(settings({ place: 'local', model: 'm', endpoint: 'https://models.example.com/v1' }))).toMatch(/on this machine/);
         expect(settingsProblem(settings({ place: 'local', model: 'm', endpoint: 'http://localhost:1234/v1' }))).toBeNull();
     });

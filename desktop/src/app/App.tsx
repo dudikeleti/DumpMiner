@@ -135,7 +135,7 @@ export function App() {
                     </TooltipTrigger>
                 </span>
             </header>
-            <AiSettingsDialog />
+            <AiSettingsDialog client={host.kind === 'ready' ? host.client : null} onSetKey={null} />
             {host.kind === 'connecting' && (
                 <main className="screen">
                     <p role="status">Starting DumpMiner…</p>
