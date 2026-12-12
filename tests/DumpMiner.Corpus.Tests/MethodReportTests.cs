@@ -121,6 +121,15 @@ public sealed class MethodReportTests
         foreach (ClrMethod method in methods)
         {
             MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.Code.Count == 0)
+            {
+                // A transition frame's method can have no code of its own; codeNote says why.
+                Assert.Null(report.Disassembly);
+                Assert.NotNull(report.CodeNote);
+                Assert.Equal("There is no native code to disassemble.", report.DisassemblyNote);
+                continue;
+            }
+
             if (!decodable)
             {
                 Assert.Null(report.Disassembly);
@@ -130,14 +139,6 @@ public sealed class MethodReportTests
 
             if (report.Disassembly is not { } code)
             {
-                if (report.Code.Count == 0)
-                {
-                    // A transition frame's method can have no code of its own; codeNote says why.
-                    Assert.NotNull(report.CodeNote);
-                    Assert.Equal("There is no native code to disassemble.", report.DisassemblyNote);
-                    continue;
-                }
-
                 // Only code the dump lacks, with no same build of its module at hand, goes undecoded.
                 Assert.StartsWith("The dump lacks the method's native code", report.DisassemblyNote, StringComparison.Ordinal);
                 continue;
