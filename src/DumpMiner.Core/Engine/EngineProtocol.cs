@@ -65,6 +65,13 @@ public static class EngineProtocol
     public const string ReadMethod = "method";
 
     /// <summary>
+    /// Decompiles a method or a type of the open dump into C#: <see cref="DecompileRequest"/> in,
+    /// <see cref="DecompileReport"/> out. An address that is no method fails with <see cref="ErrorCode.UnknownMethod"/>,
+    /// a name that is no type with <see cref="ErrorCode.UnknownType"/>.
+    /// </summary>
+    public const string Decompile = "decompile";
+
+    /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
     /// <see cref="RootPathReport"/> out. The first request walks the heap; later ones reuse the walk until
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
@@ -126,7 +133,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, ReadMethod, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, ReadMethod, Decompile, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -241,6 +248,19 @@ public sealed record MethodRequest
     public required string Address { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Decompile"/>.</summary>
+public sealed record DecompileRequest
+{
+    /// <summary>
+    /// The method or type to decompile, as <see cref="DecompileReport.Read"/> takes it. A module is refused: its project
+    /// is files, and the engine writes none.
+    /// </summary>
+    public required string Target { get; init; }
+
+    /// <summary>Whether to replace string literals with <see cref="DecompileReport.WithheldString"/>.</summary>
+    public bool WithholdStrings { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
 public sealed record ObjectRequest
 {
@@ -309,6 +329,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(MethodRequest))]
+[JsonSerializable(typeof(DecompileRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]

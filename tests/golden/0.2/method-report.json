@@ -102,7 +102,7 @@
       {
         "offset": 7,
         "opCode": "call",
-        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool&)",
+        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool\u0026)",
         "token": "0x0a00021d"
       },
       {
@@ -156,7 +156,7 @@
       {
         "offset": 25,
         "opCode": "call",
-        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool&)",
+        "operand": "void [System.Threading]System.Threading.Monitor::Enter(object, bool\u0026)",
         "token": "0x0a00021d"
       },
       {
@@ -511,7 +511,7 @@
       {
         "address": "0x7f49ac0c44f8",
         "bytes": "488dac24a0000000",
-        "text": "lea rbp, [rsp+0xa0]",
+        "text": "lea rbp, [rsp\u002B0xa0]",
         "target": null
       },
       {

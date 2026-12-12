@@ -269,6 +269,33 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
                 },
                 McpJsonContext.Default.MethodView),
+            "mcp-decompile-view" => Serialize(
+                new DecompileView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "0x7f3a80586868",
+                    Item = new DecompiledItem(
+                        DecompiledKind.Method,
+                        "Shop.CacheEntry.Refresh",
+                        "Shop.dll",
+                        "0x0600002a",
+                        new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" }),
+                    Source = ModuleFileSource.Dump,
+                    Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
+                    Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+                    Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the code references, so the decompiler knows its types only by the names the module gives them, and code that uses them may read less well."],
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next =
+                    [
+                        Next("decompile", "More lines follow.", ("target", "0x7f3a80586868"), ("cursor", "c5"), ("maxLines", 5)),
+                        Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f3a80a1c3d8")),
+                    ],
+                },
+                McpJsonContext.Default.DecompileView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

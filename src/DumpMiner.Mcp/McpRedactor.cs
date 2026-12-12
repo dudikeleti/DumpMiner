@@ -83,6 +83,9 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         })];
     }
 
+    /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
+    public void WithheldStrings(int count) => _objectContents += count;
+
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with
     {

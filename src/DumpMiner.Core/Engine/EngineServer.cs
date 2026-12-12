@@ -262,6 +262,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.ReadMethod:
                     await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Decompile:
+                    await _rpc.WriteResultAsync(id, Decompile(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.DecompileRequest), cancellationToken), AnalysisJsonContext.Default.DecompileReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -432,6 +435,37 @@ public sealed class EngineServer : IDisposable
         catch (UnknownMethodException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message));
+        }
+    }
+
+    private DecompileReport Decompile(DecompileRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target))
+        {
+            throw new JsonRpcParamsException("target is empty.");
+        }
+
+        if (DecompileReport.IsModuleTarget(request.Target.Trim()))
+        {
+            throw new JsonRpcParamsException($"{request.Target} is a module: a module decompiles into a project of files, which the engine does not write.");
+        }
+
+        var options = new DecompileOptions { WithholdStrings = request.WithholdStrings };
+        try
+        {
+            return DecompileReport.Read(SessionOrFail(), request.Target, options, cancellationToken);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
         }
     }
 

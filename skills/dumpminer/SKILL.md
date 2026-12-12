@@ -78,7 +78,10 @@ without claiming more than the evidence shows.
    code of that frame's method: its IL, exception clauses, locals, and which
    native code each IL offset became, or with `list` `native` its x64
    instructions and the method each call reaches; its string literals are
-   withheld the same way.
+   withheld the same way. `decompile(handle, target)` with the same address,
+   or a type's full name, gives the C# the decompiler makes of it, which is
+   easier to read than IL; check what it says against the IL before you rely
+   on a detail, and read its `notes`.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

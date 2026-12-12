@@ -7,6 +7,7 @@ distributed and are not listed.
 | Component | Version | License | Copyright | Source |
 |---|---|---|---|---|
 | Microsoft.Diagnostics.Runtime (ClrMD) | 4.2.751201 | MIT | .NET Foundation and Contributors | https://github.com/microsoft/clrmd |
+| ICSharpCode.Decompiler | 11.3.0.10298 | MIT | AlphaSierraPapa for the SharpDevelop Team | https://github.com/icsharpcode/ILSpy |
 | Iced | 1.22.0 | MIT | iced project and contributors | https://github.com/icedland/iced |
 | Microsoft.Diagnostics.NETCore.Client | 0.2.750501 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
 | System.CommandLine | 3.0.0 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
@@ -31,7 +32,8 @@ distributed and are not listed.
 The Azure and identity packages are dependencies of ClrMD, which uses them to
 authenticate to private symbol servers.
 
-Iced decodes and formats the x64 native code of methods for `dumpminer method`.
+Iced decodes and formats the x64 native code of methods for `dumpminer method`;
+ICSharpCode.Decompiler turns a module of the dump back into C# for `dumpminer decompile`.
 
 Microsoft.Extensions.AI, OpenAI and OllamaSharp are used by `dumpminer explain`
 to talk to a language model; System.Numerics.Tensors is a dependency of

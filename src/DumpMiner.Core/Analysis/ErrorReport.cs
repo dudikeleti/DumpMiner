@@ -126,4 +126,7 @@ public enum ErrorCode
     /// was found there.
     /// </summary>
     UnknownMethod,
+
+    /// <summary>No module of the dump defines a type of the name given, or the dump has no module of that name.</summary>
+    UnknownType,
 }
