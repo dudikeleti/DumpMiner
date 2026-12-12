@@ -125,14 +125,16 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`3`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`5`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/0.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
 | `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/0.2/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `explain` | `handle`; optionally `question` (at most 2,000 characters), `findingIds`, `includeExceptionMessages`, `includePaths`, `provider`, `model`, `endpoint`, with the defaults of `dumpminer explain`, and `send` (default `false`) | The [explanation](../schemas/0.2/explanation.schema.json) of `dumpminer explain --json` of the report that the dump's last `analyze` returned, a stopped or partial one too. Without `send` it is what `--dry-run` writes: what would be sent, with nothing sent. The host sends only to a model on this machine or to https://api.openai.com, and reads API keys and its AI defaults from its own environment, as the command-line tool does; no request carries a key. It needs no engine, so it does not wait for the dump's other requests. A model that cannot answer gives an explanation with the status `failed` and the reason in `error`, not a JSON-RPC error. |
+| `saveModules` | `handle`, `folder`: the full path of a folder on this machine the user chose; optionally `names`, parts of the file names of the modules to write (all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --extract --json`, whose `extractions` name the files written. They go into a new folder inside `folder`, named after the dump: `<dump>-modules`, or with `-2`, `-3` and so on, so nothing there is replaced. |
+| `saveObject` | `handle`, `address`, `folder` as for `saveModules`; optionally `raw` (default `false`) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --save --json`, whose `saved` names the file written: a string's text as UTF-8, an array of numbers, characters or Booleans as its elements, any other object, or any object with `raw`, as the heap stores it. The file is named after the object's address and type and goes into one folder for the dump inside `folder` (`<dump>-objects`, created on the first save), and never replaces a file. |
 | `close` | `handle` | `{}`. Ends the dump's engine and forgets its report. |
-| `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
+| `modules`, `threads`, `locks`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `method`, `decompile`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. These only read the dump: `object` refuses `save`, and the engine's `extract` is not served, since the page must not name the files the host writes; `saveObject` and `saveModules` write instead. |
 
 While `analyze` runs, the host sends `analyze/progress` notifications with the
 request's `requestId` and the dump's `handle`, and either a rule that completed,
@@ -152,7 +154,7 @@ A request that cannot be served gets a JSON-RPC error whose `data`, for -32602 a
 | -32700, -32600 | The line is not JSON, or not a request, or a request with the same `id` is still running. No `data`. |
 | -32601 | The host does not serve the method. No `data`. |
 | -32602 | The parameters are not valid (`invalid-arguments`): unknown properties, a path that is not a full path on this machine, an engine method's own parameter checks, or an `explain` of a dump with no analysis, of a finding the report does not have, or to a model the app does not send to. |
-| -32000 | The request failed: `dump-not-found`, `dac-not-found`, `dump-unreadable`, `unknown-handle`, `unknown-rule`, `unknown-object`, `resource-limit`, `time-limit`, `engine-crashed`, `cancelled` or `internal-error`; for `explain`, `ai-not-configured` when a hosted model has no name or the key is not in the host's environment. |
+| -32000 | The request failed: `dump-not-found`, `dac-not-found`, `dump-unreadable`, `unknown-handle`, `unknown-rule`, `unknown-object`, `unknown-method`, `unknown-type`, `resource-limit`, `time-limit`, `engine-crashed`, `cancelled` or `internal-error`; `output-not-writable` when `saveModules` or `saveObject` cannot write in the folder; for `explain`, `ai-not-configured` when a hosted model has no name or the key is not in the host's environment. |
 
 A request on a dump may work for at most the host's `--call-time-limit`, because
 the DAC can loop on a damaged dump. An analysis cut
@@ -255,7 +257,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","close","modules","threads","locks","types","objects","object","roots","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"5","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","saveModules","saveObject","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","method","decompile","roots","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```
