@@ -267,12 +267,14 @@ internal sealed partial class HiddenNames
 
     private string Show(string text) => Placeholder().Replace(text, m => _words.GetValueOrDefault(m.Value, m.Value));
 
-    // The values of name properties, and the texts of a message's arguments, which are the names its text quotes.
-    private static IEnumerable<string> Names(JsonNode? node, string? property, bool argument = false) => node switch
+    // The values of name properties. A finding's message quotes the names of its subjects, whose IDs are among them; its
+    // arguments are not, because DumpMiner writes some as phrases around a name, such as "a lock on Shop.Ledger held by
+    // thread 4", which would read as a sentence.
+    private static IEnumerable<string> Names(JsonNode? node, string? property) => node switch
     {
-        JsonObject obj => obj.SelectMany(p => Names(p.Value, p.Key, argument)),
-        JsonArray array => array.SelectMany(item => Names(item, property, argument: property == "arguments")),
-        JsonValue value when property is not null && (NameProperties.Contains(property) || (argument && property == "text")) && Text(value) is { } text => [text],
+        JsonObject obj => obj.SelectMany(p => Names(p.Value, p.Key)),
+        JsonArray array => array.SelectMany(item => Names(item, property)),
+        JsonValue value when property is not null && NameProperties.Contains(property) && Text(value) is { } text => [text],
         _ => [],
     };
 
