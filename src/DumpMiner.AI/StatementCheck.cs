@@ -10,9 +10,9 @@ namespace DumpMiner.AI;
 /// Accepts a model's statement only when what it cites exists and contains every dump-specific detail it mentions.
 /// </summary>
 /// <remarks>
-/// The check is deterministic and errs on the side of rejecting. It proves that addresses, threads, links, code names
-/// and the counts, sizes and percentages stated come from the cited evidence; it cannot prove that the reasoning
-/// connecting them is right. Suggestions are general advice, so their code names and numbers are not checked: a
+/// The check is deterministic and errs on the side of rejecting. It proves that addresses, threads, links and code names
+/// come from the cited evidence, and the counts, sizes and percentages stated from what the model was given; it cannot
+/// prove that the reasoning connecting them is right. Suggestions are general advice, so their code names and numbers are not checked: a
 /// suggestion may name an API the dump does not contain, such as <c>Task.ConfigureAwait</c>, or a limit to set.
 /// </remarks>
 internal static partial class StatementCheck
@@ -84,9 +84,13 @@ internal static partial class StatementCheck
             return Rejection(RejectionCode.UngroundedName, $"It mentions {name}, which is not in {Sources()}.");
         }
 
-        if (Mentions.Quantities(text).FirstOrDefault(q => !facts.HasQuantity(q)) is { } quantity)
+        // A number is checked against everything the model was given, not only what it cites: small models often cite
+        // the wrong item for a number they copied, while the numbers it computes, such as sums, are in nothing it was given.
+        if (Mentions.Quantities(text).FirstOrDefault(q => !context.Given.HasNumber(q) && !facts.HasShare(q)) is { } quantity)
         {
-            return Rejection(RejectionCode.UngroundedNumber, $"It states {quantity.Text}, which is not in {Sources()}.");
+            return Rejection(RejectionCode.UngroundedNumber, quantity.IsPercentage
+                ? $"It states {quantity.Text}, which is not in what the model was given, nor the share of a total in {Sources()}."
+                : $"It states {quantity.Text}, which is not in what the model was given.");
         }
 
         return null;

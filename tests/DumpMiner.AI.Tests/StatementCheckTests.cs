@@ -28,6 +28,7 @@ public sealed class StatementCheckTests
     [InlineData("Shop.Cache retains 67,108,864 bytes, about 64 MiB or 67.1 MB.", "E4")]
     [InlineData("The stack of thread 4 is more than 1,000 frames deep.", "E1")]
     [InlineData("Gen 0 holds 1 KB on .NET 11, in a 64-bit process, as of 2026-12-11 10:30.", "E5")]
+    [InlineData("Thread 4 waits while 64 MB of cache stays alive.", "E1")]
     public void Grounded_fact_is_accepted(string text, params string[] citations)
     {
         Statement statement = StatementCheck.Check(StatementKind.Fact, text, citations, Context);
@@ -54,6 +55,7 @@ public sealed class StatementCheckTests
     [InlineData("Shop.Cache holds 80% of the heap.", new[] { "F2" }, RejectionCode.UngroundedNumber)]
     [InlineData("The stack of thread 4 is 300 frames deep.", new[] { "E1" }, RejectionCode.UngroundedNumber)]
     [InlineData("Thread 99999999999999999999 waits.", new[] { "E1" }, RejectionCode.UngroundedNumber)]
+    [InlineData("Shop.Cache and the LOH hold 128 MB together.", new[] { "E4", "E5" }, RejectionCode.UngroundedNumber)]
     public void Unsupported_fact_is_rejected(string text, string[] citations, RejectionCode expected)
     {
         Statement statement = StatementCheck.Check(StatementKind.Fact, text, citations, Context);
@@ -111,7 +113,7 @@ public sealed class StatementCheckTests
         var facts = new GroundingFacts();
         facts.Collect(JsonNode.Parse("""{"count":128000,"liveBytes":26214400,"entryBytes":6144000,"share":0.31,"arrays":["a","b","c","d","e","f","g","h","i","j","k","l"]}"""));
 
-        Assert.Equal(holds, Mentions.Quantities(text).All(facts.HasQuantity));
+        Assert.Equal(holds, Mentions.Quantities(text).All(q => facts.HasNumber(q) || facts.HasShare(q)));
     }
 
     [Theory]

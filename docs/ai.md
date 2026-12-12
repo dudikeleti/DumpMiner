@@ -127,7 +127,7 @@ DumpMiner rejects a statement when:
 | `ungrounded-thread` | names a thread that is not in what it cites. |
 | `ungrounded-link` | contains a web or file link that is not in what it cites. |
 | `ungrounded-name` | names a type, method or module (a dotted name such as `Shop.Orders.Apply`) that is not in what it cites. Not checked for suggestions, which may name code to change. |
-| `ungrounded-number` | states a count, size or percentage that is not in what it cites. Not checked for suggestions, which may name a limit to set. |
+| `ungrounded-number` | states a count, size or percentage that is in nothing the model was given, such as a sum. Not checked for suggestions, which may name a limit to set. |
 
 A finding's citations include its evidence, and a rule's include its findings
 and their evidence. Rejected statements are kept and shown as rejected, with
@@ -135,17 +135,20 @@ the reason, so a reader sees what the model got wrong instead of a silently
 shortened answer.
 
 Numbers are read as written: "128,000 objects", "about 25 MiB", "over 1,000
-frames", "42%". A number holds when one in what the statement cites is within
+frames", "42%". A number holds when one in what the model was given is within
 the precision it is written with (`25 MiB` is 24 to 26 MiB, read as MiB or as
 MB, and `128,000` is 127,000 to 129,000), within a tenth when it is approximate
 ("about", "~"), or past its bound ("over", "up to"). The numbers it can hold are
-the values in the cited items, the numbers in their texts, a fraction as a
-percentage, how many items a list holds, and the share of one of them in a
-total they hold, such as the live heap or private memory. Any other number the
-model computes, such as a sum, is rejected: with enough numbers to choose from,
-almost any sum would match. A number below 10 without a unit is not checked,
-because prose is full of them ("2 locks"), and neither is a number inside a
-name, an ID, a version, a date or an address.
+the values, the numbers in texts, a fraction as a percentage and how many items
+a list holds. Unlike names, a number may come from an item the statement does
+not cite: small models often copy a number right and cite the wrong item for
+it, and rejecting those hid correct answers. A percentage may also be the share
+of a number in a total that the statement cites, such as the live heap or
+private memory. Any other number the model computes, such as a sum, is
+rejected: with enough numbers to choose from, almost any sum would match. A
+number below 10 without a unit is not checked, because prose is full of them
+("2 locks"), and neither is a number inside a name, an ID, a version, a date or
+an address.
 
 The check proves where the names, threads, addresses and numbers in a statement
 come from. It cannot prove that the reasoning is right: a statement can cite the

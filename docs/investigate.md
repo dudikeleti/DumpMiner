@@ -52,8 +52,9 @@ a few billion parameters on a CPU takes minutes for each answer.
 4. **Check.** Every summary, alternative and statement must cite the results,
    findings, evidence or rules it rests on (`O1`, `F1`, `E1`, `DM0001`), and is
    checked as [an explanation's statements are](ai.md#how-statements-are-checked):
-   what it cites must exist and hold every address, thread, name, link and
-   number it mentions. Rejected statements are kept and shown as rejected.
+   what it cites must exist and hold every address, thread, name and link it
+   mentions, and every number it states must be in a result. Rejected
+   statements are kept and shown as rejected.
 
 An answer that is not the JSON asked for is asked for again once. After two such
 answers in a row the model is asked to conclude; a conclusion that cannot be used

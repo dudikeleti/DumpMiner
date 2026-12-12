@@ -51,9 +51,10 @@ internal sealed class GroundingContext : IGrounding
 
     private readonly FrozenDictionary<string, Item> _items;
 
-    private GroundingContext(string json, FrozenDictionary<string, Item> items, int withheldExceptionMessages, int omittedFrames, HiddenNames hidden)
+    private GroundingContext(JsonObject root, FrozenDictionary<string, Item> items, int withheldExceptionMessages, int omittedFrames, HiddenNames hidden)
     {
-        Json = json;
+        Json = root.ToJsonString(Compact);
+        Given.Collect(root);
         _items = items;
         WithheldExceptionMessages = withheldExceptionMessages;
         OmittedFrames = omittedFrames;
@@ -74,6 +75,9 @@ internal sealed class GroundingContext : IGrounding
 
     /// <summary>The names written as sentences that the content shows as placeholders.</summary>
     public HiddenNames Hidden { get; }
+
+    /// <inheritdoc/>
+    public GroundingFacts Given { get; } = new();
 
     /// <summary>Whether <paramref name="id"/> is a finding, evidence or rule ID that was sent.</summary>
     public bool Contains(string id) => _items.ContainsKey(id);
@@ -189,7 +193,7 @@ internal sealed class GroundingContext : IGrounding
         // In place, so that the items a statement cites hold what the model was shown.
         var hidden = new HiddenNames();
         hidden.HideIn(root);
-        return new GroundingContext(root.ToJsonString(Compact), items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
+        return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
     }
 
     private static JsonObject Without(JsonObject node, string property)

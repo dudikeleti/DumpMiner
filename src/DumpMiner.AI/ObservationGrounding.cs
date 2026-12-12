@@ -24,7 +24,11 @@ internal sealed partial class ObservationGrounding : IGrounding
     {
         Item(observationId).Add(shown);
         Index(shown);
+        Given.Collect(shown);
     }
+
+    /// <inheritdoc/>
+    public GroundingFacts Given { get; } = new();
 
     /// <inheritdoc/>
     public bool Contains(string id) => _items.ContainsKey(id);

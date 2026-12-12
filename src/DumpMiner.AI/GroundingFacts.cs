@@ -28,19 +28,25 @@ internal sealed class GroundingFacts
     public bool HasThread(long id) => _threads.Contains(id);
 
     /// <summary>
-    /// Whether a number the cited items hold is what <paramref name="quantity"/> states: within the precision it is
-    /// written with, within a tenth when it is approximate, or past its bound. The numbers are the values, the numbers in
-    /// texts with their units, a fraction as a percentage, and how many items each list holds. A percentage may also be
-    /// the share of one of them in a total they hold, such as the live heap; any other number computed from them, such
-    /// as a sum, is not among them: with enough numbers to choose from, almost any would be.
+    /// Whether a number these facts hold is what <paramref name="quantity"/> states: within the precision it is written
+    /// with, within a tenth when it is approximate, or past its bound. The numbers are the values, the numbers in texts
+    /// with their units, a fraction as a percentage, and how many items each list holds. Any number computed from them,
+    /// such as a sum, is not among them: with enough numbers to choose from, almost any would be.
     /// </summary>
-    public bool HasQuantity(Quantity quantity) => quantity.Candidates.Any(candidate => quantity.Bound switch
+    public bool HasNumber(Quantity quantity) => quantity.Candidates.Any(candidate => quantity.Bound switch
     {
         Bound.AtLeast => _numbers.Exists(n => n >= candidate.Value - candidate.Tolerance),
         Bound.AtMost => _numbers.Exists(n => n > 0 && n <= candidate.Value + candidate.Tolerance),
-        _ => _numbers.Exists(n => Math.Abs(n - candidate.Value) <= candidate.Tolerance)
-            || (quantity.IsPercentage && _totals.Exists(total => total > 0 && _numbers.Exists(n => n <= total && Math.Abs((100 * n / total) - candidate.Value) <= candidate.Tolerance))),
+        _ => _numbers.Exists(n => Math.Abs(n - candidate.Value) <= candidate.Tolerance),
     });
+
+    /// <summary>
+    /// Whether <paramref name="quantity"/> is a percentage that one of these numbers is of a total these facts hold, such
+    /// as "23% of the live heap". Only the share of a total counts: from any two of a few numbers, most percentages form.
+    /// </summary>
+    public bool HasShare(Quantity quantity) =>
+        quantity is { IsPercentage: true, Bound: Bound.Exact or Bound.About } && quantity.Candidates.Any(candidate =>
+            _totals.Exists(total => total > 0 && _numbers.Exists(n => n <= total && Math.Abs((100 * n / total) - candidate.Value) <= candidate.Tolerance)));
 
     /// <summary>
     /// Whether a text contains <paramref name="name"/> from the start of a name, so "Monitor.Enter" matches a frame of
