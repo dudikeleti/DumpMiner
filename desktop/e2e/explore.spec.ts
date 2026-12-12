@@ -274,7 +274,9 @@ test.describe('the explorer', () => {
 
         await lists.getByRole('link', { name: 'Finalizer queue' }).click();
         heap = await answered(page, 'Heap', 'finalizer');
-        await expect(heap).toContainText(`${plural(finalizer.ready, 'object')} ready for the finalizer thread, ${count(finalizer.registered)} registered.`);
+        const verdict = heap.locator('p.verdict-line');
+        await expect(verdict).toContainText(finalizer.ready === 0 ? 'Nothing waits for the finalizer thread' : `${plural(finalizer.ready, 'object')} wait`);
+        await expect(verdict).toContainText(count(finalizer.registered));
         await expect(heap.locator('table.finalizer-types tbody tr')).toHaveCount(finalizer.types.length);
         await expect(heap.locator('table.finalizer-objects tbody tr')).toHaveCount(firstPage(finalizer.objects?.total ?? 0));
         await expectAccessible(page);

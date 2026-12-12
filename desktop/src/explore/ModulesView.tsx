@@ -47,29 +47,43 @@ function program(report: ModuleReport): { module: LoadedModule | undefined; fold
 /** How many modules a sentence names before it counts them instead. */
 const BESIDE_NAMED = 3;
 
-/** The modules in the program's folder, which ship with it: its own code, or packages it uses. */
-function Beside({ modules }: { modules: readonly LoadedModule[] }) {
-    if (modules.length === 0) {
-        return null;
-    }
+/** Module names NuGet reserves for Microsoft: in a program's folder, such a module is a Microsoft package, not the team's code. */
+const fromMicrosoft = (m: LoadedModule): boolean => /^(System|Microsoft)\./i.test(m.name);
 
-    const names =
-        modules.length > BESIDE_NAMED ? (
-            plural(modules.length, 'other module')
-        ) : (
-            <>
-                {modules.map((m, i) => (
-                    <span key={m.imageBase}>
-                        {i > 0 && (i === modules.length - 1 ? ' and ' : ', ')}
-                        <span className="mono">{m.name}</span>
-                    </span>
-                ))}
-            </>
-        );
+/** Module names in a sentence, up to a few; more are counted. */
+function Named({ modules, noun }: { modules: readonly LoadedModule[]; noun: string }) {
+    return modules.length > BESIDE_NAMED ? (
+        <>{plural(modules.length, noun)}</>
+    ) : (
+        <>
+            {modules.map((m, i) => (
+                <span key={m.imageBase}>
+                    {i > 0 && (i === modules.length - 1 ? ' and ' : ', ')}
+                    <span className="mono">{m.name}</span>
+                </span>
+            ))}
+        </>
+    );
+}
+
+/** The modules in the program's folder, which ship with it: its own code, packages it uses, and Microsoft's packages. */
+function Beside({ modules }: { modules: readonly LoadedModule[] }) {
+    const microsoft = modules.filter(fromMicrosoft);
+    const others = modules.filter((m) => !fromMicrosoft(m));
     return (
         <>
-            {names} {modules.length === 1 ? 'ships' : 'ship'} with it, in the same folder: your own code or {modules.length === 1 ? 'a package' : 'packages'}{' '}
-            your program uses.{' '}
+            {others.length > 0 && (
+                <>
+                    <Named modules={others} noun="other module" /> {others.length === 1 ? 'ships' : 'ship'} with it, in the same folder: your own code or{' '}
+                    {others.length === 1 ? 'a package' : 'packages'} your program uses.{' '}
+                </>
+            )}
+            {microsoft.length > 0 && (
+                <>
+                    <Named modules={microsoft} noun="module" /> in the same folder {microsoft.length === 1 ? 'is a package' : 'are packages'} from Microsoft,
+                    whose names begin with System. or Microsoft.{' '}
+                </>
+            )}
         </>
     );
 }
@@ -90,7 +104,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
     const kind = (m: LoadedModule): string =>
         m === own.module
             ? 'your program'
-            : `${m.inRuntimeList ? '.NET assembly' : 'native DLL'}${own.folder !== null && m.path !== null && folderOf(m.path) === own.folder ? ", in your program's folder" : ''}`;
+            : `${m.inRuntimeList ? '.NET assembly' : 'native DLL'}${own.folder !== null && m.path !== null && folderOf(m.path) === own.folder ? (fromMicrosoft(m) ? ", a Microsoft package in your program's folder" : ", in your program's folder") : ''}`;
     const shown = report.modules.filter((m) => m.name === focus || moduleMatches(m, filter));
     return (
         <>

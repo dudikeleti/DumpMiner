@@ -102,6 +102,18 @@ export function callBefore(instructions: readonly NativeInstruction[], address: 
     return instructions.find((i) => /^call\b/.test(i.text) && toBig(i.address) + BigInt(i.bytes.replace(/\s/g, '').length / 2) === at);
 }
 
+/**
+ * The IL call a native call was made from: in the IL that the native code at the call was made for (from its offset
+ * to the next one the map names), the one call to the same method, or the only call. Undefined when that is not one.
+ */
+export function ilCallIn(il: readonly ILInstruction[], map: readonly ILToNative[], from: number, callee: string | null): ILInstruction | undefined {
+    const next = Math.min(...map.flatMap((m) => (m.kind === 'il' && m.ilOffset !== null && m.ilOffset > from ? [m.ilOffset] : [])));
+    const calls = il.filter((i) => i.offset >= from && i.offset < next && /^(call|callvirt|calli|newobj)$/.test(i.opCode));
+    const name = callee?.endsWith('.ctor') === true ? '.ctor' : callee?.slice(callee.lastIndexOf('.') + 1);
+    const same = name === undefined ? [] : calls.filter((i) => i.operand?.includes(`::${name}(`) === true || i.operand?.includes(`::${name}<`) === true);
+    return same.length === 1 ? same[0] : calls.length === 1 ? calls[0] : undefined;
+}
+
 function Method({ report, address }: { report: MethodReport; address: string }) {
     const expert = useExpert();
     const [show, setShow] = useKept<string>('code.show', 'csharp');
@@ -116,6 +128,10 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     const where = call?.address ?? address;
     const at = fromFrame ? mappingAt(report.ilToNative, where) : undefined;
     const callee = call?.target?.method?.name ?? call?.target?.helper ?? null;
+    const ilCall =
+        call !== undefined && at?.kind === 'il' && report.il !== null
+            ? ilCallIn(report.il.instructions, report.ilToNative, at.ilOffset ?? 0, callee)
+            : undefined;
     const hot = report.code.find((c) => c.kind === 'hot');
     const cold = report.code.find((c) => c.kind === 'cold');
     return (
@@ -157,10 +173,14 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                             to <span className="mono">{shortName(callee)}</span>
                                         </>
                                     )}
-                                    , which returns to <span className="mono">{address}</span>
                                 </>
                             )}
-                            {at === undefined ? '' : `, ${mappingWords(at)}`}
+                            {ilCall !== undefined ? `, ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}
+                            {call !== undefined && (
+                                <>
+                                    ; the call returns to <span className="mono">{address}</span>
+                                </>
+                            )}
                         </dd>
                     </>
                 )}
@@ -181,10 +201,10 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <Tab id="native">Native code</Tab>
                 </TabList>
                 <TabPanel id="csharp">
-                    <CSharp target={method.methodDesc ?? address} />
+                    <CSharp target={method.methodDesc ?? address} method />
                 </TabPanel>
                 <TabPanel id="il">
-                    <IL report={report} here={at?.kind === 'il' ? at.ilOffset : null} />
+                    <IL report={report} here={ilCall?.offset ?? (at?.kind === 'il' ? at.ilOffset : null)} />
                 </TabPanel>
                 <TabPanel id="native">
                     <Native report={report} here={fromFrame ? where : null} />
@@ -271,23 +291,14 @@ function IL({ report, here }: { report: MethodReport; here: number | null }) {
             {il.exceptionClauses.length === 0 ? (
                 <p className="small mute">None: the method has no try block.</p>
             ) : (
-                <ol className="clauses">
-                    {il.exceptionClauses.map((clause, i) => (
-                        <li key={i}>
-                            <b>
-                                {CLAUSE[clause.kind]} {i + 1}
-                            </b>
-                            {clause.catchType !== null && (
-                                <>
-                                    {' '}
-                                    of <span className="mono">{clause.catchType}</span>
-                                </>
-                            )}
-                            : protects {range(clause.tryOffset, clause.tryLength)}, handled at {range(clause.handlerOffset, clause.handlerLength)}
-                            {clause.filterOffset !== null && <>, filtered from {ilLabel(clause.filterOffset)}</>}.
-                        </li>
-                    ))}
-                </ol>
+                <>
+                    <ol className="clauses">
+                        {il.exceptionClauses.map((clause, i) => (
+                            <Clause key={i} clause={clause} number={i + 1} il={il} />
+                        ))}
+                    </ol>
+                    {here !== null && locksAt(il, here) !== null && <p className="small">{locksAt(il, here)}</p>}
+                </>
             )}
             <h4>Local variables</h4>
             {il.locals.length === 0 ? (
@@ -332,7 +343,84 @@ function IL({ report, here }: { report: MethodReport; here: number | null }) {
     );
 }
 
-const range = (offset: number, length: number): string => `${ilLabel(offset)} to ${ilLabel(offset + length - 1)}`;
+type MethodIL = NonNullable<MethodReport['il']>;
+
+/** A local variable by its name in the listing, with its type when the method's locals give it: V_2 (Banking.Account). */
+function localName(il: MethodIL, local: string): string {
+    const type = il.locals.find((l) => `V_${l.index}` === local)?.type.replace(/^(class|valuetype) /, '');
+    return type === undefined ? local : `${local} (${shortName(type)})`;
+}
+
+function Clause({ clause, number, il }: { clause: ExceptionClause; number: number; il: MethodIL }) {
+    const lock = lockOf(il.instructions, clause);
+    return (
+        <li>
+            <b>
+                {CLAUSE[clause.kind]} {number}
+            </b>
+            {clause.catchType !== null && (
+                <>
+                    {' '}
+                    of <span className="mono">{clause.catchType}</span>
+                </>
+            )}
+            : protects {span(il.instructions, clause.tryOffset, clause.tryLength)}, handled at{' '}
+            {span(il.instructions, clause.handlerOffset, clause.handlerLength)}
+            {clause.filterOffset !== null && <>, filtered from {ilLabel(clause.filterOffset)}</>}.
+            {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local)}, taken at ${ilLabel(lock.enter)}.`}
+        </li>
+    );
+}
+
+/** A range of IL from its first instruction to its last, as the listing shows them. */
+function span(il: readonly ILInstruction[], offset: number, length: number): string {
+    const last = il.findLast((i) => i.offset >= offset && i.offset < offset + length)?.offset ?? offset + length - 1;
+    return `${ilLabel(offset)} to ${ilLabel(last)}`;
+}
+
+/** The local variable an instruction loads, as the listing names it: ldloc.2 or ldloc.s V_2 load V_2. */
+const localOf = (i: ILInstruction | undefined): string | undefined =>
+    i === undefined
+        ? undefined
+        : /^ldloc\.\d$/.test(i.opCode)
+          ? `V_${i.opCode.slice(6)}`
+          : /^ldloc(\.s)?$/.test(i.opCode)
+            ? (i.operand ?? undefined)
+            : undefined;
+
+/**
+ * The lock a finally releases when it is a lock statement's: the local whose object it passes to Monitor.Exit, and the
+ * Monitor.Enter that takes it, in the try or just before it. Undefined for any other finally.
+ */
+export function lockOf(il: readonly ILInstruction[], clause: ExceptionClause): { local: string; enter: number } | undefined {
+    if (clause.kind !== 'finally') {
+        return undefined;
+    }
+
+    const end = clause.handlerOffset + clause.handlerLength;
+    const handler = il.filter((i) => i.offset >= clause.handlerOffset && i.offset < end);
+    const exit = handler.findIndex((i) => i.opCode === 'call' && (i.operand ?? '').endsWith('.Monitor::Exit(object)'));
+    const local = localOf(handler[exit - 1]);
+    const enter = il.find(
+        (i) =>
+            i.offset >= clause.tryOffset - 8 &&
+            i.offset < clause.tryOffset + clause.tryLength &&
+            i.opCode === 'call' &&
+            (i.operand ?? '').includes('.Monitor::Enter('),
+    );
+    return local === undefined || enter === undefined ? undefined : { local, enter: enter.offset };
+}
+
+/** What the locks of a method's lock statements are at an IL offset: the ones it holds there, and the one it is taking. */
+function locksAt(il: MethodIL, here: number): string | null {
+    const locks = il.exceptionClauses
+        .flatMap((c) => (c.tryOffset <= here && here < c.tryOffset + c.tryLength ? [lockOf(il.instructions, c)] : []))
+        .filter((l) => l !== undefined);
+    const held = locks.filter((l) => l.enter < here).map((l) => `the lock on ${localName(il, l.local)}, taken at ${ilLabel(l.enter)},`);
+    const taking = locks.filter((l) => l.enter === here).map((l) => `the lock on ${localName(il, l.local)}`);
+    const parts = [...(held.length > 0 ? [`holds ${held.join(' and ')}`] : []), ...(taking.length > 0 ? [`is taking ${taking.join(' and ')}`] : [])];
+    return parts.length === 0 ? null : `At the frame, the method ${parts.join(' and ')}`.replace(/,$/, '') + '.';
+}
 
 function ILRow({ instruction, clauses, here }: { instruction: ILInstruction; clauses: readonly ExceptionClause[]; here: boolean }) {
     return (
@@ -439,21 +527,36 @@ function partName(mapping: ILToNative): string {
     }
 }
 
-function CSharp({ target }: { target: string }) {
+function CSharp({ target, method = false }: { target: string; method?: boolean }) {
     const explorer = useExplorer();
     const query = ask.decompile(target);
     const answer = useAnswer(explorer?.session ?? null, query);
     return (
         <Answered answer={answer} query={query} doing="Decompiling">
-            {(report) => <Decompiled report={report} />}
+            {(report) => <Decompiled report={report} method={method} />}
         </Answered>
     );
 }
 
-function Decompiled({ report }: { report: DecompileReport }) {
+function Decompiled({ report, method }: { report: DecompileReport; method: boolean }) {
+    // With no code, the engine's notes say why more exactly than the reason's general text, so they take its place.
+    const why = report.code === null ? report.notes : [];
+    // A module made at run time has no file to put anywhere.
+    const fileHelps = report.reasonCode === 'image-not-found' && !why.some((note) => note.includes('Reflection.Emit'));
     return (
         <>
-            <Incomplete status={report.status} reasonCode={report.reasonCode} />
+            {why.length === 0 ? (
+                <Incomplete status={report.status} reasonCode={report.reasonCode} />
+            ) : (
+                <div className="banner">
+                    <p>
+                        <b>No C# on this machine.</b>
+                        {method && ' The IL and Native code tabs show the method as the dump holds it.'}
+                    </p>
+                    <p className="small">{why.join(' ')}</p>
+                    {fileHelps && report.item !== null && <FileAdvice module={report.item.module} />}
+                </div>
+            )}
             {report.code !== null && (
                 <>
                     <p className="small mute">
@@ -466,7 +569,7 @@ function Decompiled({ report }: { report: DecompileReport }) {
                     </pre>
                 </>
             )}
-            {report.notes.length > 0 && (
+            {report.code !== null && report.notes.length > 0 && (
                 <ul className="small mute">
                     {report.notes.map((note) => (
                         <li key={note}>{note}</li>
@@ -474,6 +577,26 @@ function Decompiled({ report }: { report: DecompileReport }) {
                 </ul>
             )}
         </>
+    );
+}
+
+/** Where to put a module's file for its C#: the path the dump says it was loaded from, once the modules are read. */
+function FileAdvice({ module }: { module: string }) {
+    const answer = useAnswer(useExplorer()?.session ?? null, ask.modules());
+    const path = answer.status === 'done' ? answer.result.modules.find((m) => m.name === module)?.path : undefined;
+    return (
+        <p className="small">
+            To see the C#, put the same build of <span className="mono">{module}</span>
+            {path == null ? (
+                ' where the dump says it was loaded from'
+            ) : (
+                <>
+                    {' '}
+                    at <span className="mono">{path}</span>
+                </>
+            )}
+            , or in DumpMiner&apos;s symbol cache, and open the dump again.
+        </p>
     );
 }
 

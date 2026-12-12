@@ -67,6 +67,33 @@ export function ExceptionsList({ skip }: { skip: number }) {
     );
 }
 
+type ListedException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
+
+/** An exception the runtime made at start and never threw: one of its preallocated ones, with no stack. */
+const madeAtStart = (item: ListedException): boolean => item.throwSite === null && item.frameCount === 0 && MADE_AT_START.has(item.type);
+
+/** What the listed exceptions add up to: which are being thrown, which were thrown before, which never were. */
+export function exceptionsSummary(items: readonly ListedException[], all: boolean): string {
+    const throwing = items.filter((i) => i.thread !== null);
+    const before = items.filter((i) => i.thread === null && i.throwSite !== null);
+    const atStart = items.filter(madeAtStart);
+    const unknown = items.length - throwing.length - before.length - atStart.length;
+    const is = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`;
+    const threads = [...new Set(throwing.map((i) => i.thread?.managedThreadId))].join(', ');
+    return [
+        all ? '' : `Of the first ${count(items.length)}: `,
+        throwing.length > 0 &&
+            `${is(throwing.length, 'is', 'are')} being thrown${throwing.length <= 3 ? ` (${throwing.map((i) => shortName(i.type)).join(', ')})` : ''}, by ${threads.includes(',') ? 'threads' : 'thread'} ${threads}. `,
+        before.length > 0 && `${is(before.length, 'was', 'were')} thrown before the dump: ${count(before.filter((i) => i.live).length)} still referenced. `,
+        atStart.length > 0 &&
+            `${is(atStart.length, 'was', 'were')} never thrown: the runtime makes ${atStart.length === 1 ? 'it' : 'them'} at start, to have ${atStart.length === 1 ? 'it' : 'them'} ready. `,
+        unknown > 0 && `${is(unknown, 'has', 'have')} no stack in the dump: never thrown, or the dump does not say where. `,
+    ]
+        .filter((part) => part !== false && part !== '')
+        .join('')
+        .trim();
+}
+
 function ExceptionTable({ report }: { report: ExceptionListReport }) {
     const turn = useTurn((skip) => ({ kind: 'exceptions', skip }));
     const { exceptions } = report;
@@ -74,6 +101,9 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {exceptions !== null && exceptions.total === 0 && <p>The heap holds no exception object.</p>}
+            {exceptions !== null && exceptions.items.length > 0 && (
+                <p className="verdict-line">{exceptionsSummary(exceptions.items, exceptions.skip === 0 && exceptions.items.length === exceptions.total)}</p>
+            )}
             {report.types.length > 0 && (
                 <div className="table-wrap">
                     <table className="changes explore-table exception-types">
@@ -85,7 +115,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                     Exceptions
                                 </th>
                                 <th scope="col" className="num">
-                                    Live
+                                    Still referenced
                                 </th>
                             </tr>
                         </thead>
@@ -126,7 +156,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                     <td>
                                         {item.throwSite === null ? (
                                             <span className="mute">
-                                                {item.frameCount === 0 && MADE_AT_START.has(item.type)
+                                                {madeAtStart(item)
                                                     ? 'never thrown: the runtime makes one at start, to have it ready'
                                                     : 'never thrown, or its stack is not in the dump'}
                                             </span>
@@ -143,10 +173,12 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                             <>
                                                 Thread <ThreadLink id={item.thread.managedThreadId} /> is throwing it
                                             </>
+                                        ) : madeAtStart(item) ? (
+                                            'kept by the runtime'
                                         ) : item.live ? (
-                                            'live'
+                                            'still referenced'
                                         ) : (
-                                            'garbage'
+                                            'garbage, not yet freed'
                                         )}
                                     </td>
                                 </tr>
@@ -182,9 +214,9 @@ export function FinalizerList({ skip }: { skip: number }) {
                 The finalizer queue
             </h2>
             <p>
-                Objects whose finalizers are still to run. Ready ones are garbage that the garbage collector queued for the finalizer thread: they stay in
-                memory, with everything they reference, until their finalizers run. Registered ones have a finalizer and are in use, or are garbage that no
-                collection has found yet.
+                A finalizer is cleanup code, such as a ~Type() method or a SafeHandle&apos;s release, that .NET runs on one thread, the finalizer thread, before
+                it frees the object. An object with one is registered when it is made. Once the garbage collector finds it is garbage, it is ready: it stays in
+                memory, with everything it references, until the finalizer thread runs its finalizer.
             </p>
             <Answered answer={answer} query={query} doing="Reading the finalizer queue">
                 {(report) => <FinalizerTable report={report} />}
@@ -194,6 +226,12 @@ export function FinalizerList({ skip }: { skip: number }) {
     );
 }
 
+/** Whether objects wait for the finalizer thread, and what the registered ones are not. */
+export const finalizerVerdict = (ready: number, registered: number): string =>
+    ready === 0
+        ? `Nothing waits for the finalizer thread: no object is ready. ${plural(registered, 'object')} ${registered === 1 ? 'is' : 'are'} registered, which is normal, not a backlog.`
+        : `${plural(ready, 'object')} ${ready === 1 ? 'waits' : 'wait'} for the finalizer thread, with everything ${ready === 1 ? 'it references' : 'they reference'}; ${count(registered)} more ${registered === 1 ? 'is' : 'are'} registered.`;
+
 function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
     const turn = useTurn((skip) => ({ kind: 'finalizer', skip }));
     const { objects } = report;
@@ -201,8 +239,8 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {objects !== null && (
-                <p>
-                    {plural(report.ready, 'object')} ready for the finalizer thread, {count(report.registered)} registered.
+                <p className="verdict-line">
+                    {finalizerVerdict(report.ready, report.registered)}
                     {report.finalizerThread !== null && (
                         <>
                             {' '}
@@ -247,7 +285,9 @@ function FinalizerTable({ report }: { report: FinalizerQueueReport }) {
             {objects !== null && objects.items.length > 0 && (
                 <div className="table-wrap">
                     <table className="changes explore-table finalizer-objects">
-                        <caption className="small mute">Ready ones first, in the order the finalizer thread takes them</caption>
+                        <caption className="small mute">
+                            {report.ready === 0 ? 'Every object registered for finalization' : 'Ready ones first, in the order the finalizer thread takes them'}
+                        </caption>
                         <thead>
                             <tr>
                                 <th scope="col">Object</th>

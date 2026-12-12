@@ -159,7 +159,8 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                 <p>
                     {plural(report.threads, 'live .NET thread')}
                     {report.groups.length < report.threads && `, in ${plural(report.groups.length, 'group')}: the threads of a group have the same stack`}. Each
-                    stack starts with the method the thread is in; the program's own code is marked.
+                    stack starts with the method the thread is in; the program's own code is marked. Press a method to read its code, at the point the thread is
+                    at.
                 </p>
             )}
             {focus !== null && focusGroup < 0 && report.status !== 'failed' && (
