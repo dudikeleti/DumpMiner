@@ -38,6 +38,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private readonly Dictionary<string, ToolDefinition> _tools;
     private readonly ConcurrentDictionary<string, string> _objectFolders = new(StringComparer.Ordinal);
 
+    // The last decompilation, which the next pages of the same target reuse.
+    private Decompilation? _lastDecompile;
+
     public DumpMinerTools(McpServerSettings settings)
     {
         _settings = settings;
@@ -98,6 +101,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
+            Define("get_method", "Show a method's IL and native code",
+                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
+            Define("decompile", "Decompile a method or type into C#",
+                "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.DecompileArguments, McpSchemas.DecompileView, openWorld: online, DecompileAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -788,6 +797,135 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
 
+    private async Task<ToolResult> GetMethodAsync(GetMethodArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string address = AddressOf(arguments.Address);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxInstructions, "maxItems");
+        bool native = arguments.List == MethodList.Native;
+        string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new MethodRequest { Address = address };
+        MethodReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMethod, request, EngineJsonContext.Default.MethodRequest, AnalysisJsonContext.Default.MethodReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        MethodIL? il = null;
+        string? ilNote = report.IL is null ? report.ILNote : "Ask with list il for the IL.";
+        MethodDisassembly? disassembly = null;
+        string? disassemblyNote = report.Disassembly is null ? report.DisassemblyNote : "Ask with list native for the native instructions.";
+        Page? position = null;
+        if (!native && report.IL is { } fullIL)
+        {
+            ILInstruction[] page = [.. fullIL.Instructions.Skip(offset).Take(maxItems)];
+            position = Paging.PageOf(fullIL.Instructions.Count, offset, page.Length, query);
+            il = fullIL with { Instructions = redactor.Instructions(page) };
+            ilNote = null;
+        }
+        else if (native && report.Disassembly is { } code)
+        {
+            NativeInstruction[] page = [.. code.Instructions.Skip(offset).Take(maxItems)];
+            position = Paging.PageOf(code.Instructions.Count, offset, page.Length, query);
+            disassembly = code with { Instructions = page };
+            disassemblyNote = null;
+        }
+
+        var document = new MethodView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Address = report.Address,
+            FoundBy = report.FoundBy,
+            Method = report.Method,
+            Compilation = report.Compilation,
+            Code = report.Code,
+            Page = position,
+            IL = il,
+            ILNote = ilNote,
+            ILToNative = report.ILToNative,
+            Disassembly = disassembly,
+            DisassemblyNote = disassemblyNote,
+            Redactions = redactor.Redactions,
+            Next = position?.NextCursor is not { } cursor ? []
+                : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", maxItems))]
+                : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))],
+        };
+        return Success(document, McpJsonContext.Default.MethodView, redactor);
+    }
+
+    private async Task<ToolResult> DecompileAsync(DecompileArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string target = arguments.Target?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("target is empty.");
+        if (DecompileReport.IsModuleTarget(target))
+        {
+            throw new ArgumentException($"{target} is a module: a module decompiles into a project of files, which this server does not write. Run dumpminer decompile <dump> {target} --project <folder>, or decompile one of its types.");
+        }
+
+        int maxLines = InRange(arguments.MaxLines, 1, Limits.MaxLines, "maxLines");
+        bool withhold = !_settings.IncludeObjectContents;
+        string query = $"decompile\n{arguments.Handle}\n{target}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+
+        // The pages of one target come from one decompilation, so the next page does not decompile it again.
+        DecompileReport report;
+        if (_lastDecompile is { } last && last.Query == query && last.Withheld == withhold)
+        {
+            report = last.Report;
+        }
+        else
+        {
+            var request = new DecompileRequest { Target = target, WithholdStrings = withhold };
+            report = await _dumps.UseAsync(
+                arguments.Handle,
+                (_, engine, budget) => engine.RequestAsync(EngineProtocol.Decompile, request, EngineJsonContext.Default.DecompileRequest, AnalysisJsonContext.Default.DecompileReport, null, budget.Token),
+                cancellationToken).ConfigureAwait(false);
+            _lastDecompile = new Decompilation(query, withhold, report);
+        }
+
+        var redactor = Redactor();
+        redactor.WithheldStrings(report.WithheldStrings);
+        string? code = null;
+        Page? position = null;
+        if (report.Code is { } whole)
+        {
+            string[] lines = whole.TrimEnd('\n').Split('\n');
+            string[] page = [.. lines.Skip(offset).Take(maxLines)];
+            position = Paging.PageOf(lines.Length, offset, page.Length, query);
+            code = string.Join('\n', page);
+        }
+
+        List<NextCall> next = [];
+        if (position?.NextCursor is { } cursor)
+        {
+            next.Add(Next("decompile", arguments.Handle, "More lines follow.", ("target", target), ("cursor", cursor), ("maxLines", maxLines)));
+        }
+
+        if (report.Item?.Method is { MethodDesc: { } methodDesc })
+        {
+            next.Add(Next("get_method", arguments.Handle, "The method's IL, exception clauses and native code.", ("address", methodDesc)));
+        }
+
+        var document = new DecompileView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Item = report.Item,
+            Source = report.Source,
+            Decompiler = report.Decompiler,
+            Page = position,
+            Code = code,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next = next,
+        };
+        return Success(document, McpJsonContext.Default.DecompileView, redactor);
+    }
+
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
@@ -1085,6 +1223,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private async Task<ToolResult> CloseDumpAsync(HandleArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         await _dumps.CloseAsync(arguments.Handle).ConfigureAwait(false);
+        _lastDecompile = null;
         return Success(new ClosedDump { SchemaVersion = AnalysisReport.CurrentSchemaVersion, Handle = arguments.Handle }, McpJsonContext.Default.ClosedDump, Redactor());
     }
 
@@ -1160,6 +1299,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         error = error.Code switch
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
+            ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
             ErrorCode.InternalError when !_settings.IncludeExceptionMessages => Logged(error) with { Message = "DumpMiner failed unexpectedly; the server's log on standard error has the details." },
@@ -1296,6 +1436,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         using var document = JsonDocument.Parse(stream);
         return document.RootElement.Clone();
     }
+
+    private sealed record Decompilation(string Query, bool Withheld, DecompileReport Report);
 }
 
 /// <summary>A tool, as listed to clients, and how to call it.</summary>

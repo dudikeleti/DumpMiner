@@ -346,6 +346,78 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.SavedObjectView),
+            "mcp-method-view" => Serialize(
+                new MethodView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Address = "0x7f3a80586868",
+                    FoundBy = MethodFoundBy.InstructionPointer,
+                    Method = new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" },
+                    Compilation = MethodCompilation.Jit,
+                    Code = [new CodeRegion(CodeRegionKind.Hot, "0x7f3a80586820", 112)],
+                    Page = new Page { Total = 6, Truncated = true, NextCursor = "c4" },
+                    IL = new MethodIL
+                    {
+                        Source = ModuleFileSource.Dump,
+                        Address = "0x7f3a9c0d2250",
+                        SizeBytes = 21,
+                        MaxStack = 2,
+                        InitLocals = true,
+                        LocalSignature = "0x11000007",
+                        MetadataSource = ModuleFileSource.Dump,
+                        Instructions =
+                        [
+                            new ILInstruction(0, "ldarg.0", null, null),
+                            new ILInstruction(1, "ldstr", null, "0x70000123"),
+                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019"),
+                            new ILInstruction(11, "leave.s", "IL_0014", null),
+                        ],
+                        ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null)],
+                        Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false)],
+                    },
+                    ILNote = null,
+                    ILToNative =
+                    [
+                        new ILToNative(null, ILToNativeKind.Prolog, "0x7f3a80586820", "0x7f3a80586830"),
+                        new ILToNative(0, ILToNativeKind.IL, "0x7f3a80586830", "0x7f3a80586868"),
+                        new ILToNative(null, ILToNativeKind.Epilog, "0x7f3a80586868", "0x7f3a80586890"),
+                    ],
+                    Disassembly = null,
+                    DisassemblyNote = "Ask with list native for the native instructions.",
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
+                },
+                McpJsonContext.Default.MethodView),
+            "mcp-decompile-view" => Serialize(
+                new DecompileView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "0x7f3a80586868",
+                    Item = new DecompiledItem(
+                        DecompiledKind.Method,
+                        "Shop.CacheEntry.Refresh",
+                        "Shop.dll",
+                        "0x0600002a",
+                        new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" }),
+                    Source = ModuleFileSource.Dump,
+                    Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
+                    Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+                    Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the code references, so the decompiler knows its types only by the names the module gives them, and code that uses them may read less well."],
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next =
+                    [
+                        Next("decompile", "More lines follow.", ("target", "0x7f3a80586868"), ("cursor", "c5"), ("maxLines", 5)),
+                        Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f3a80a1c3d8")),
+                    ],
+                },
+                McpJsonContext.Default.DecompileView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

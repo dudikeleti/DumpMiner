@@ -29,11 +29,18 @@ ArrayElement.value                       dump-name        # the elements of arra
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
 ArrayElements.truncated                  generated
+CallTarget.address                       dump-name
+CallTarget.cell                          dump-name
+CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
+CallTarget.throughStub                   generated
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+CodeRegion.kind                          generated
+CodeRegion.sizeBytes                     dump-name
+CodeRegion.start                         dump-name
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -44,6 +51,20 @@ CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DecompileView.code                       dump-name        # C# that the decompiler writes from the module's metadata and IL; string literals are withheld like dump-contents
+DecompileView.handle                     generated
+DecompileView.notes                      generated-text
+DecompileView.reasonCode                 generated
+DecompileView.schemaVersion              generated
+DecompileView.source                     generated
+DecompileView.status                     generated
+DecompileView.target                     generated        # the target the caller gave
+DecompiledItem.kind                      generated
+DecompiledItem.metadataToken             dump-name
+DecompiledItem.module                    dump-name
+DecompiledItem.name                      dump-name
+DecompilerInfo.name                      generated
+DecompilerInfo.version                   generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -82,6 +103,13 @@ EvidenceList.handle                      generated
 EvidenceList.schemaVersion               generated
 EvidenceSummary.kind                     generated
 EvidenceSummary.title                    generated-text
+ExceptionClause.catchType                dump-name
+ExceptionClause.filterOffset             dump-name
+ExceptionClause.handlerLength            dump-name
+ExceptionClause.handlerOffset            dump-name
+ExceptionClause.kind                     generated
+ExceptionClause.tryLength                dump-name
+ExceptionClause.tryOffset                dump-name
 ExceptionDetail.address                  dump-name
 ExceptionDetail.frameCount               generated
 ExceptionDetail.frameCountIsLowerBound   generated
@@ -174,6 +202,14 @@ HeapSegment.reservedBytes                dump-name
 HeapSegment.start                        dump-name
 HeapTotals.liveBytes                     generated
 HeapTotals.liveObjects                   generated
+ILInstruction.offset                     dump-name
+ILInstruction.opCode                     dump-name
+ILInstruction.operand                    dump-name        # the names a module's metadata gives; a string literal (ldstr) is withheld like dump-contents
+ILInstruction.token                      dump-name
+ILToNative.end                           dump-name
+ILToNative.ilOffset                      dump-name
+ILToNative.kind                          generated
+ILToNative.start                         dump-name
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -181,6 +217,10 @@ LiveHeapTotals.unscannedThreadStacks     generated
 LiveType.bytes                           generated
 LiveType.count                           generated
 LiveType.type                            dump-name
+LocalVariable.byRef                      dump-name
+LocalVariable.index                      generated
+LocalVariable.pinned                     dump-name
+LocalVariable.type                       dump-name
 LockEntry.kind                           generated
 LockList.handle                          generated
 LockList.reasonCode                      generated
@@ -205,6 +245,29 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+MethodDisassembly.architecture           generated
+MethodDisassembly.source                 generated
+MethodIL.address                         dump-name
+MethodIL.initLocals                      dump-name
+MethodIL.localSignature                  dump-name
+MethodIL.maxStack                        dump-name
+MethodIL.metadataSource                  generated
+MethodIL.sizeBytes                       dump-name
+MethodIL.source                          generated
+MethodRef.metadataToken                  dump-name
+MethodRef.methodDesc                     dump-name
+MethodRef.module                         dump-name
+MethodRef.name                           dump-name
+MethodRef.signature                      dump-name
+MethodView.address                       generated        # the address the caller gave
+MethodView.compilation                   generated
+MethodView.disassemblyNote               generated-text
+MethodView.foundBy                       generated
+MethodView.handle                        generated
+MethodView.ilNote                        generated-text
+MethodView.reasonCode                    generated
+MethodView.schemaVersion                 generated
+MethodView.status                        generated
 ModuleExtraction.dataWrittenByProcess    generated
 ModuleExtraction.error                   generated-text
 ModuleExtraction.isComplete              generated
@@ -216,6 +279,9 @@ ModuleExtraction.source                  generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
+NativeInstruction.address                dump-name
+NativeInstruction.bytes                  dump-name
+NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
 NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated

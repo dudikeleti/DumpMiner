@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": "0x7f3a80586868",
+  "item": {
+    "kind": "method",
+    "name": "Shop.CacheEntry.Refresh",
+    "module": "Shop.dll",
+    "metadataToken": "0x0600002a",
+    "method": {
+      "name": "Shop.CacheEntry.Refresh",
+      "signature": "Shop.CacheEntry.Refresh(Int32)",
+      "module": "Shop.dll",
+      "metadataToken": "0x0600002a",
+      "methodDesc": "0x7f3a80a1c3d8"
+    }
+  },
+  "source": "dump",
+  "decompiler": {
+    "name": "ICSharpCode.Decompiler",
+    "version": "11.3.0.10298"
+  },
+  "page": {
+    "total": 14,
+    "truncated": true,
+    "nextCursor": "c5"
+  },
+  "code": "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+  "notes": [
+    "Neither the dump nor this machine holds the assembly Shop.Pricing, which the code references, so the decompiler knows its types only by the names the module gives them, and code that uses them may read less well."
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "decompile",
+      "arguments": {
+        "handle": "abcd-1",
+        "target": "0x7f3a80586868",
+        "cursor": "c5",
+        "maxLines": 5
+      },
+      "reason": "More lines follow."
+    },
+    {
+      "tool": "get_method",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a80a1c3d8"
+      },
+      "reason": "The method's IL, exception clauses and native code."
+    }
+  ]
+}

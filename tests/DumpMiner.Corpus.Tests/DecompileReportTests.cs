@@ -1,0 +1,179 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Modules;
+using ICSharpCode.Decompiler;
+using ICSharpCode.Decompiler.CSharp;
+using ICSharpCode.Decompiler.Metadata;
+using ICSharpCode.Decompiler.TypeSystem;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>
+/// Decompiling the corpus's deadlock: the frame's method reads as the source wrote it, a type reads as the decompiler
+/// reads it from the module's own file, and the whole module becomes a project that builds.
+/// </summary>
+public sealed class DecompileReportTests
+{
+    private const string ScenarioType = "DumpMiner.Corpus.Scenarios.DeadlockScenario";
+    private const string AppModule = "DumpMiner.Corpus.dll";
+
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_deadlocked_transfer_decompiles_into_its_two_locks(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock", "Only the deadlock scenario runs Ledger.Transfer.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrMethod transfer = Transfer(session);
+
+        DecompileReport report = DecompileReport.Read(session, Hex.Address(transfer.MethodDesc), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Null(report.ReasonCode);
+        DecompiledItem item = Assert.IsType<DecompiledItem>(report.Item);
+        Assert.Equal(DecompiledKind.Method, item.Kind);
+        Assert.Equal(ClrMapping.Method(transfer), item.Method);
+        Assert.Equal(AppModule, item.Module);
+        Assert.NotNull(report.Source);
+        Assert.Null(report.Project);
+        string code = Assert.IsType<string>(report.Code);
+        Assert.Contains("lock (from)", code, StringComparison.Ordinal);
+        Assert.Contains("lock (to)", code, StringComparison.Ordinal);
+        Assert.Contains("allHoldFirstLock.SignalAndWait();", code, StringComparison.Ordinal);
+        Assert.True(code.IndexOf("lock (from)", StringComparison.Ordinal) < code.IndexOf("SignalAndWait", StringComparison.Ordinal));
+        Assert.True(code.IndexOf("SignalAndWait", StringComparison.Ordinal) < code.IndexOf("lock (to)", StringComparison.Ordinal));
+
+        // The frame's address finds the same method.
+        ulong ip = session.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace())
+            .First(f => f.Method?.MethodDesc == transfer.MethodDesc && f.InstructionPointer != 0).InstructionPointer;
+        Assert.Equal(code, DecompileReport.Read(session, Hex.Address(ip), cancellationToken: TestContext.Current.CancellationToken).Code);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_type_reads_as_the_decompiler_reads_it_from_the_module_file(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock" && !corpusCase.IsNetFramework, "The deadlock scenario of .NET.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        string file = AppModuleFile(session);
+
+        DecompileReport report = DecompileReport.Read(session, ScenarioType, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(DecompiledKind.Type, report.Item!.Kind);
+        using var module = new PEFile(file);
+        var decompiler = new CSharpDecompiler(module, new UniversalAssemblyResolver(file, false, module.DetectTargetFrameworkId()), new DecompilerSettings());
+        string expected = decompiler.DecompileTypeAsString(new FullTypeName(ScenarioType)).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(expected, report.Code);
+        Assert.Contains("\"checking\"", report.Code, StringComparison.Ordinal);
+        Assert.Equal(0, report.WithheldStrings);
+
+        DecompileReport withheld = DecompileReport.Read(session, $"{AppModule}!{ScenarioType}", new DecompileOptions { WithholdStrings = true }, TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("\"checking\"", withheld.Code, StringComparison.Ordinal);
+        Assert.True(withheld.WithheldStrings > 0);
+        // A literal stays in quotes; the text of an interpolated string stays inside its $"...".
+        Assert.Equal(withheld.WithheldStrings, CountOf(withheld.Code!, DecompileReport.WithheldString));
+        Assert.Contains("$\"<withheld>{", withheld.Code, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_app_module_becomes_a_project_that_builds(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock" && corpusCase.TargetFramework == "net11.0", "One build is enough: the deadlock scenario on .NET 11.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        string folder = Path.Combine(Path.GetTempPath(), $"dumpminer-decompile-{Guid.NewGuid():N}");
+        try
+        {
+            DecompileReport report = DecompileReport.Read(session, AppModule, new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken);
+
+            Assert.Equal(DecompiledKind.Module, report.Item!.Kind);
+            Assert.Null(report.Code);
+            DecompiledProject project = Assert.IsType<DecompiledProject>(report.Project);
+            Assert.Equal(Path.GetFullPath(folder), project.Folder);
+            Assert.EndsWith(".csproj", project.ProjectFile, StringComparison.Ordinal);
+            Assert.Contains(project.Files, static f => f.EndsWith("/Banking/Ledger.cs", StringComparison.Ordinal) || f.EndsWith("Ledger.cs", StringComparison.Ordinal));
+            Assert.All(project.Files, f => Assert.True(File.Exists(Path.Combine(folder, f)), f));
+            Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule, new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken));
+
+            (int exitCode, string output) = Build(Path.Combine(folder, project.ProjectFile));
+            Assert.True(exitCode == 0, output);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_target_that_is_no_method_type_or_module_is_refused(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock", "One scenario is enough.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Assert.Throws<UnknownMethodException>(() => DecompileReport.Read(session, "0x10", cancellationToken: cancellation));
+        Assert.Throws<UnknownTypeException>(() => DecompileReport.Read(session, "DumpMiner.Corpus.Scenarios.NoSuchType", cancellationToken: cancellation));
+        Assert.Throws<UnknownTypeException>(() => DecompileReport.Read(session, $"NoSuchModule.dll!{ScenarioType}", cancellationToken: cancellation));
+        Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule, cancellationToken: cancellation));
+        Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, "0xnothex", cancellationToken: cancellation));
+    }
+
+    private static ClrMethod Transfer(DumpSession session) =>
+        Assert.IsType<ClrRuntime>(session.Runtime).Threads
+            .SelectMany(static t => t.EnumerateStackTrace())
+            .Select(static f => f.Method)
+            .First(static m => m?.Name == "Transfer" && m.Type.Name?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
+
+    private static string AppModuleFile(DumpSession session)
+    {
+        ClrModule module = Assert.IsType<ClrRuntime>(session.Runtime).EnumerateModules()
+            .First(static m => ModuleExtractor.FileNameOf(m.Name ?? string.Empty) == AppModule);
+        Assert.SkipUnless(File.Exists(module.Name), $"{module.Name} is not on this machine.");
+        return module.Name!;
+    }
+
+    private static int CountOf(string text, string value)
+    {
+        int count = 0;
+        for (int at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    private static (int ExitCode, string Output) Build(string project)
+    {
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } dotnet ? dotnet : "dotnet")
+        {
+            ArgumentList = { "build", project, "-nologo", "-v", "q" },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = Path.GetDirectoryName(project)!,
+        };
+        using Process process = Process.Start(start)!;
+        Task<string> output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
+        {
+            process.Kill(entireProcessTree: true);
+            return (-1, "dotnet build took more than 5 minutes.");
+        }
+
+        return (process.ExitCode, output.Result + errors.Result);
+    }
+}

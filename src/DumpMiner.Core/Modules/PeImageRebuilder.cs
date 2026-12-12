@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
 using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Modules;
 
@@ -58,6 +59,12 @@ internal static class PeImageRebuilder
     private const uint MetadataSignature = 0x424A5342; // "BSJB"
     private const uint ReadyToRunSignature = 0x00525452; // "RTR"
     private const uint ReadyToRunComponentFlag = 0x20;
+
+    /// <summary>The layout of a module's image as the runtime records it; null when it does not.</summary>
+    public static ImageLayout? LayoutOf(ModuleLayout layout) =>
+        (layout & (ModuleLayout.Loaded | ModuleLayout.Mapped)) != 0 ? ImageLayout.Loaded
+        : (layout & ModuleLayout.Flat) != 0 ? ImageLayout.Flat
+        : null;
 
     /// <summary>Rebuilds the PE file loaded at <paramref name="imageBase"/>.</summary>
     /// <param name="read">Reads process memory.</param>
