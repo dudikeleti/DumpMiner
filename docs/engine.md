@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","roots","retained","whatif","memory","census","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","extract","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","roots","retained","whatif","memory","census","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -37,6 +37,7 @@ started with.
 | `open` | `path`, and optionally `dacPath`, `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine has one dump open at a time. |
 | `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`), `timeLimitSeconds` (more than 0; no limit when left out) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. Rules still running when the time limit passes, and the rules after them, are `cancelled` with `reasonCode` `time-limit`. |
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
+| `extract` | `folder` (a full path), `names` (file name parts; all when empty) | The module report of `dumpminer modules --extract <folder> --json`: the modules written as files into `folder`, which must be missing or empty, with one extraction per module ([Extracting modules](modules.md)). A folder that is not empty, is a file or cannot be written to fails with `output-not-writable`, and a relative `folder` with `invalid-arguments`; a module that could not be written complete is listed with its notes. A cancelled request leaves the files it wrote. A host that lets the user pick any folder writes into a new one inside it, as `ModuleExtractor.CreateFolder` makes them. |
 | `threads` | none | The [thread report](../schemas/0.2/thread-report.schema.json) of `dumpminer threads --json`. The engine reads the stacks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `locks` | none | The [lock report](../schemas/0.2/lock-report.schema.json) of `dumpminer locks --json`. The engine reads the locks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine keeps the first count of the live objects on the open dump (see [Shared walks](#shared-walks)) and lists it again with each request's parameters. |
@@ -150,7 +151,7 @@ A request that cannot be served gets a JSON-RPC error. For the codes -32602 and
 | -32700, -32600 | The line is not JSON, or not a JSON-RPC request. No `data`. |
 | -32601 | The engine does not serve the method. No `data`. |
 | -32602 | The parameters are not valid, including unknown properties and an empty `rules` list (`invalid-arguments`). |
-| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
+| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `resource-limit`, `cancelled`, `internal-error`, `output-not-writable` for an `extract` folder that cannot take the modules, or `invalid-arguments` for a second `open`, for a relative `extract` folder, or for `analyze`, `modules`, `extract`, `threads`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
 
 When the engine process ends while requests wait for an answer, `EngineClient`
 fails them with `EngineCrashedException`: the error code `engine-crashed`, the exit

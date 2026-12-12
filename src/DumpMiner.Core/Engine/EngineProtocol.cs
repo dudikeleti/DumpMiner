@@ -30,6 +30,14 @@ public static class EngineProtocol
     /// <summary>Lists the open dump's modules: <see cref="ModulesRequest"/> in, <see cref="Modules.ModuleReport"/> out.</summary>
     public const string Modules = "modules";
 
+    /// <summary>
+    /// Writes the open dump's modules as files, as <c>dumpminer modules --extract</c> does: <see cref="ExtractRequest"/>
+    /// in, <see cref="Modules.ModuleReport"/> out with one extraction per module. The folder must be missing or empty,
+    /// so no file is ever replaced. A module written with missing pages, or not written, is listed with its notes; only
+    /// a folder that cannot be written to fails the request. A cancelled request leaves the files written so far.
+    /// </summary>
+    public const string Extract = "extract";
+
     /// <summary>Reads the open dump's live managed threads grouped by stack: no parameters, <see cref="ThreadReport"/> out.</summary>
     public const string Threads = "threads";
 
@@ -144,7 +152,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -217,6 +225,16 @@ public sealed record ModulesRequest
 {
     /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Extract"/>.</summary>
+public sealed record ExtractRequest
+{
+    /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// <summary>Full path of the folder to write the modules into: missing, which creates it, or empty.</summary>
+    public required string Folder { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Roots"/>.</summary>
@@ -322,6 +340,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
+[JsonSerializable(typeof(ExtractRequest))]
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]

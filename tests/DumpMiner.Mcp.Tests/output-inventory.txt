@@ -103,6 +103,10 @@ ExceptionListView.status                 generated
 ExceptionTypeCount.count                 generated
 ExceptionTypeCount.live                  generated
 ExceptionTypeCount.type                  dump-name
+ExtractedModules.folder                  path             # the new folder inside the one the user gave with --extract-to; its name unless --include-paths
+ExtractedModules.handle                  generated
+ExtractedModules.modulesWithoutImage     dump-name
+ExtractedModules.schemaVersion           generated
 FinalizableObject.address                dump-name
 FinalizableObject.generation             generated
 FinalizableObject.ready                  generated
@@ -201,6 +205,14 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+ModuleExtraction.dataWrittenByProcess    generated
+ModuleExtraction.error                   generated-text
+ModuleExtraction.isComplete              generated
+ModuleExtraction.notes                   generated-text
+ModuleExtraction.outputPath              path             # the file written; its name unless --include-paths
+ModuleExtraction.pagesMissing            generated
+ModuleExtraction.signatureOmitted        generated
+ModuleExtraction.source                  generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated

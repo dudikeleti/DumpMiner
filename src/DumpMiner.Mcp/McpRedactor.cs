@@ -78,6 +78,16 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
 
+    /// <summary>The extraction with its module's path replaced and the file written reduced to its name, unless paths are included.</summary>
+    public ModuleExtraction Extraction(ModuleExtraction extraction) => includePaths ? extraction : extraction with
+    {
+        Module = Module(extraction.Module),
+        OutputPath = extraction.OutputPath is { } path ? Redaction.FileNameOf(path) : null,
+    };
+
+    /// <summary>A folder DumpMiner created, reduced to its name unless paths are included.</summary>
+    public string Folder(string path) => includePaths ? path : Redaction.FileNameOf(path);
+
     /// <summary>
     /// The rule's outcome with a failed rule's exception message withheld, as the AI explanation does: the message is
     /// "&lt;exception type&gt;: &lt;exception message&gt;", and the exception message can quote the dump.
