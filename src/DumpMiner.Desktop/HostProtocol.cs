@@ -20,7 +20,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "3";
+    public const string Version = "5";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -64,7 +64,7 @@ public static class HostProtocol
     /// added, and the result is the engine's document (docs/engine.md).
     /// </summary>
     public static IReadOnlyList<string> EngineMethods { get; } =
-        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
+        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Referrers, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
 
     /// <summary>The request methods a host of this version serves.</summary>
     public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Close, .. EngineMethods];

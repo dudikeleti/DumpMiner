@@ -1,5 +1,15 @@
 import { HostError, type HostClient } from '../host/client';
-import type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport } from '../host/protocol';
+import type {
+    LockReport,
+    ModuleReport,
+    ObjectListReport,
+    ObjectReport,
+    ReferrerReport,
+    RootPathReport,
+    ThreadReport,
+    TypeReport,
+    WhatIfReport,
+} from '../host/protocol';
 
 /**
  * A request of the explorer on the open dump. Each is built by one of the functions of `ask`, so that the same request
@@ -13,6 +23,7 @@ export type Query =
     | { readonly method: 'objects'; readonly type: string; readonly skip: number }
     | { readonly method: 'object'; readonly address: string; readonly elementOffset: number; readonly maxTextLength: number }
     | { readonly method: 'roots'; readonly address: string; readonly maxPaths: number }
+    | { readonly method: 'referrers'; readonly address: string; readonly top: number }
     | { readonly method: 'whatif'; readonly cuts: readonly string[] };
 
 interface Results {
@@ -23,6 +34,7 @@ interface Results {
     objects: ObjectListReport;
     object: ObjectReport;
     roots: RootPathReport;
+    referrers: ReferrerReport;
     whatif: WhatIfReport;
 }
 
@@ -36,6 +48,9 @@ export const TEXT_PREVIEW = 1024;
 
 /** How many roots of an object the object view lists before the user asks for all of them. */
 export const ROOT_PREVIEW = 10;
+
+/** How many of an object's referrers, and of the objects it references, a graph draws before the user asks for more. */
+export const GRAPH_STEP = 20;
 
 type QueryOf<M extends Query['method']> = Extract<Query, { method: M }>;
 
@@ -52,6 +67,7 @@ export const ask = {
         maxTextLength,
     }),
     roots: (address: string, maxPaths = ROOT_PREVIEW): QueryOf<'roots'> => ({ method: 'roots', address, maxPaths }),
+    referrers: (address: string, top = GRAPH_STEP): QueryOf<'referrers'> => ({ method: 'referrers', address, top }),
     whatif: (cuts: readonly string[]): QueryOf<'whatif'> => ({ method: 'whatif', cuts }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
@@ -143,7 +159,7 @@ export class ExploreSession {
         this.#set(id, { status: 'running' });
         try {
             const result = await this.#request(query, controller.signal);
-            if (query.method === 'roots') {
+            if (query.method === 'roots' || query.method === 'referrers') {
                 this.#searchedRoots = true;
             }
 
@@ -181,6 +197,8 @@ export class ExploreSession {
                 );
             case 'roots':
                 return this.#client.roots({ handle, address: query.address, maxPaths: query.maxPaths }, signal);
+            case 'referrers':
+                return this.#client.referrers({ handle, address: query.address, top: query.top }, signal);
             case 'whatif':
                 // Every freed type and owner is listed down to the smallest, since a cut that frees little is an answer too.
                 return this.#client.whatIf({ handle, cuts: [...query.cuts], top: 50, minBytes: 0 }, signal);

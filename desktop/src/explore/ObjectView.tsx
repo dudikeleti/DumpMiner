@@ -9,14 +9,17 @@ import { ask, TEXT_PREVIEW } from './explore-session';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { chainCuts, holderOf, stepGloss } from './chains';
+import { ReferenceGraph } from './graphs/ReferenceGraph';
+import { ViewSwitch } from './graphs/ViewSwitch';
 import { whatIfPlace } from './places';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
 
-/** One object: what it is, its fields, elements or text, and what keeps it alive. */
-export function ObjectView({ address, elementOffset }: { address: string; elementOffset: number }) {
-    const session = useExplorer()?.session ?? null;
+/** One object: what it is, its fields, elements or text, and what keeps it alive; or the objects around it as a graph. */
+export function ObjectView({ address, elementOffset, graph = false }: { address: string; elementOffset: number; graph?: boolean }) {
+    const explorer = useExplorer();
+    const session = explorer?.session ?? null;
     const expert = useExpert();
     const [textLength, setTextLength] = useKept(`object.${address}.text`, TEXT_PREVIEW);
     const query = ask.object(address, elementOffset, textLength);
@@ -28,11 +31,25 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
             <h2 id="object" tabIndex={-1}>
                 {type === null ? 'Object' : <span className="mono">{shortName(type)}</span>} at <span className="mono">{address}</span>
             </h2>
+            {explorer !== null && (
+                <ViewSwitch
+                    graph={graph}
+                    list="Details"
+                    label="Show the object as"
+                    onChange={(drawn) =>
+                        explorer.replace({
+                            tab: 'heap',
+                            heap: drawn ? { kind: 'object', address, elementOffset, graph: true } : { kind: 'object', address, elementOffset },
+                        })
+                    }
+                />
+            )}
             <Answered answer={answer} query={query} doing={`Reading the object at ${address}`}>
                 {(report) => (
                     <>
                         <Incomplete status={report.status} reasonCode={report.reasonCode} />
-                        {report.target !== null && (
+                        {report.target !== null && graph && <ReferenceGraph target={{ ...report, target: report.target }} />}
+                        {report.target !== null && !graph && (
                             <>
                                 <dl className="facts">
                                     <dt>Type</dt>

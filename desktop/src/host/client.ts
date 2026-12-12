@@ -23,6 +23,8 @@ import {
     type OpenResult,
     type RetainedParams,
     type RetainedReport,
+    type ReferrerReport,
+    type ReferrersParams,
     type RootPathReport,
     type RootsParams,
     type RuleCatalog,
@@ -225,6 +227,10 @@ export class HostClient {
     /** The roots that keep one object alive, each with a shortest chain of references to it. */
     roots(params: RootsParams, signal?: AbortSignal): Promise<RootPathReport> {
         return this.#request<RootPathReport>(Methods.roots, params, signal).result;
+    }
+
+    referrers(params: ReferrersParams, signal?: AbortSignal): Promise<ReferrerReport> {
+        return this.#request<ReferrerReport>(Methods.referrers, params, signal).result;
     }
 
     /** What the garbage collector would free if the cut references were gone. */

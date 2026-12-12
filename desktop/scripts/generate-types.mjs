@@ -26,6 +26,7 @@ const documents = {
     'object-list-report': 'ObjectListReport',
     'object-report': 'ObjectReport',
     'root-path-report': 'RootPathReport',
+    'referrer-report': 'ReferrerReport',
     'whatif-report': 'WhatIfReport',
     'module-report': 'ModuleReport',
 };

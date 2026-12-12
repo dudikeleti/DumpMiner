@@ -163,6 +163,18 @@ describe('HeapView', () => {
         expect(text).not.toContain('One root reaches it');
     });
 
+    it('draws the object and what it references as a graph, with the chains from its roots once searched', async () => {
+        const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
+        const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
+        expect(markup).toContain('data-graph="references"');
+        expect(markup).toContain('data-from="object 0x7f3a29c0b088" data-to="object 0x7f3a29c0b0b0" data-label="._buffer"');
+        expect(markup).toContain('data-from="root static-field Shop.Pricing.PriceFeed.PriceChanged"');
+        expect(markup).toContain('data-label="._target"');
+        expect(textOf(markup)).toContain('Show what references it');
+        expect(markup).not.toContain('Find what keeps it alive');
+        expect(markup).not.toContain('LastPrice._flags');
+    });
+
     it('once a search has run, shows the chains of references from each root, with the fixes it could take', async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));

@@ -11,16 +11,17 @@ import type { ModuleReport } from '../generated/module-report';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
 import type { RetainedReport } from '../generated/retained-report';
+import type { ReferrerReport } from '../generated/referrer-report';
 import type { RootPathReport } from '../generated/root-path-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '3';
+export const PROTOCOL_VERSION = '5';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
-export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
+export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, ReferrerReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
 export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
 export type HeldLock = LockReport['locks'][number];
@@ -134,6 +135,18 @@ export interface RootsParams {
     maxSteps?: number;
 }
 
+/** Parameters of the engine's `referrers` method on an open dump. */
+export interface ReferrersParams {
+    handle: string;
+    address: string;
+    /** Only referrers of this type, by full name. */
+    type?: string;
+    /** How many referrers to pass over. */
+    skip?: number;
+    /** How many referrers to list after `skip`; 0 for all. */
+    top?: number;
+}
+
 /** Parameters of the engine's `whatif` method on an open dump. */
 export interface WhatIfParams {
     handle: string;
@@ -210,6 +223,7 @@ export const Methods = {
     objects: 'objects',
     object: 'object',
     roots: 'roots',
+    referrers: 'referrers',
     whatif: 'whatif',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
