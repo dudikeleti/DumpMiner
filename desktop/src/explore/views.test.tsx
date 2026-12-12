@@ -14,7 +14,7 @@ import { setExpert } from '../app/expert';
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisReport, ModuleReport, RootPath } from '../host/protocol';
 import { EvidenceBody } from '../report/Evidence';
-import { ExploreContext, type Explorer } from './context';
+import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
 import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
@@ -324,5 +324,20 @@ describe('the palette', () => {
 
         const read = await explorer([ask.threads()]);
         expect(queryItems(read.session, '12', go).map((i) => i.label)).not.toContain('Thread 12');
+    });
+});
+
+describe('useCurrentPlace', () => {
+    const Where = () => <>{JSON.stringify(useCurrentPlace())}</>;
+
+    it('gives the place on screen, and null outside the views of a dump', () => {
+        expect(
+            renderToStaticMarkup(
+                <PlaceContext value={threadPlace(4)}>
+                    <Where />
+                </PlaceContext>,
+            ),
+        ).toBe(JSON.stringify(threadPlace(4)).replace(/"/g, '&quot;'));
+        expect(renderToStaticMarkup(<Where />)).toBe('null');
     });
 });

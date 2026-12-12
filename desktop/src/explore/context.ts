@@ -18,6 +18,11 @@ export const ExploreContext = createContext<Explorer | null>(null);
 /** The explorer of the dump on screen; null outside one, as in a report rendered on its own. */
 export const useExplorer = (): Explorer | null => useContext(ExploreContext);
 
+export const PlaceContext = createContext<Place | null>(null);
+
+/** The place on screen in the views of a dump, which changes as the user moves; null outside them. */
+export const useCurrentPlace = (): Place | null => useContext(PlaceContext);
+
 const RUNNING = { status: 'running' } as const;
 const GONE = {
     status: 'failed',

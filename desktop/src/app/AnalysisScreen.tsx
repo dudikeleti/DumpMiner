@@ -7,7 +7,7 @@ import type { RuleCatalog, Verdict } from '../host/protocol';
 import { CompareView } from '../compare/CompareView';
 import type { CompareSession } from '../compare/compare-session';
 import { MemoryView } from '../memory/MemoryView';
-import { ExploreContext, type Explorer } from '../explore/context';
+import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
 import { HeapView } from '../explore/HeapView';
 import { ModulesView } from '../explore/ModulesView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
@@ -266,39 +266,41 @@ export function AnalysisScreen({
             )}
             {state.report !== null ? (
                 <ExploreContext value={explorer}>
-                    <Tabs selectedKey={place.tab} onSelectionChange={show}>
-                        <TabList aria-label="Views of this dump" className="views">
-                            <Tab id="report">Report</Tab>
-                            <Tab id="memory">Memory</Tab>
-                            <Tab id="compare">Compare</Tab>
-                            <Tab id="threads">Threads</Tab>
-                            <Tab id="heap">Heap</Tab>
-                            <Tab id="modules">Modules</Tab>
-                        </TabList>
-                        <TabPanel id="report">
-                            <AiContext value={aiContext}>
-                                <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
-                            </AiContext>
-                            <Checks state={state} catalog={catalog} />
-                        </TabPanel>
-                        <TabPanel id="memory">
-                            {memory === null ? (
-                                <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
-                            ) : (
-                                <MemoryView session={memory} />
-                            )}
-                        </TabPanel>
-                        <TabPanel id="compare">
-                            {compare === null ? (
-                                <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
-                            ) : (
-                                <CompareView session={compare} />
-                            )}
-                        </TabPanel>
-                        <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
-                        <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
-                        <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
-                    </Tabs>
+                    <PlaceContext value={place}>
+                        <Tabs selectedKey={place.tab} onSelectionChange={show}>
+                            <TabList aria-label="Views of this dump" className="views">
+                                <Tab id="report">Report</Tab>
+                                <Tab id="memory">Memory</Tab>
+                                <Tab id="compare">Compare</Tab>
+                                <Tab id="threads">Threads</Tab>
+                                <Tab id="heap">Heap</Tab>
+                                <Tab id="modules">Modules</Tab>
+                            </TabList>
+                            <TabPanel id="report">
+                                <AiContext value={aiContext}>
+                                    <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                                </AiContext>
+                                <Checks state={state} catalog={catalog} />
+                            </TabPanel>
+                            <TabPanel id="memory">
+                                {memory === null ? (
+                                    <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
+                                ) : (
+                                    <MemoryView session={memory} />
+                                )}
+                            </TabPanel>
+                            <TabPanel id="compare">
+                                {compare === null ? (
+                                    <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
+                                ) : (
+                                    <CompareView session={compare} />
+                                )}
+                            </TabPanel>
+                            <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
+                            <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
+                            <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
+                        </Tabs>
+                    </PlaceContext>
                 </ExploreContext>
             ) : (
                 <>
