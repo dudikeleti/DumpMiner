@@ -491,5 +491,780 @@
       "start": "0x7f49ac0c4686",
       "end": "0x7f49ac0c468b"
     }
-  ]
+  ],
+  "disassembly": {
+    "architecture": "x64",
+    "source": "dump",
+    "instructions": [
+      {
+        "address": "0x7f49ac0c44f0",
+        "bytes": "55",
+        "text": "push rbp",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c44f1",
+        "bytes": "4881eca0000000",
+        "text": "sub rsp, 0xa0",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c44f8",
+        "bytes": "488dac24a0000000",
+        "text": "lea rbp, [rsp+0xa0]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4500",
+        "bytes": "33c0",
+        "text": "xor eax, eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4502",
+        "bytes": "488945c8",
+        "text": "mov qword ptr [rbp-0x38], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4506",
+        "bytes": "c4413857c0",
+        "text": "vxorps xmm8, xmm8, xmm8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c450b",
+        "bytes": "c5797f45d0",
+        "text": "vmovdqa xmmword ptr [rbp-0x30], xmm8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4510",
+        "bytes": "488945e0",
+        "text": "mov qword ptr [rbp-0x20], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4514",
+        "bytes": "48897df8",
+        "text": "mov qword ptr [rbp-8], rdi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4518",
+        "bytes": "488975f0",
+        "text": "mov qword ptr [rbp-0x10], rsi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c451c",
+        "bytes": "488955e8",
+        "text": "mov qword ptr [rbp-0x18], rdx",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4520",
+        "bytes": "488b45f8",
+        "text": "mov rax, qword ptr [rbp-8]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4524",
+        "bytes": "488945e0",
+        "text": "mov qword ptr [rbp-0x20], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4528",
+        "bytes": "33c0",
+        "text": "xor eax, eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c452a",
+        "bytes": "8945d8",
+        "text": "mov dword ptr [rbp-0x28], eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c452d",
+        "bytes": "488d75d8",
+        "text": "lea rsi, [rbp-0x28]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4531",
+        "bytes": "488b7de0",
+        "text": "mov rdi, qword ptr [rbp-0x20]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4535",
+        "bytes": "ff156da51e00",
+        "text": "call qword ptr [0x7f49ac2aeaa8]",
+        "target": {
+          "address": "0x7f49ac8a8090",
+          "cell": "0x7f49ac2aeaa8",
+          "method": {
+            "name": "System.Threading.Monitor.Enter",
+            "signature": "System.Threading.Monitor.Enter(System.Object, Boolean ByRef)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06003bdd",
+            "methodDesc": "0x7f49ac0a9328"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c453b",
+        "bytes": "488b7de8",
+        "text": "mov rdi, qword ptr [rbp-0x18]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c453f",
+        "bytes": "393f",
+        "text": "cmp dword ptr [rdi], edi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4541",
+        "bytes": "ff1579a51e00",
+        "text": "call qword ptr [0x7f49ac2aeac0]",
+        "target": {
+          "address": "0x7f49ac8a80a8",
+          "cell": "0x7f49ac2aeac0",
+          "method": {
+            "name": "System.Threading.Barrier.SignalAndWait",
+            "signature": "System.Threading.Barrier.SignalAndWait()",
+            "module": "System.Threading.dll",
+            "metadataToken": "0x0600002d",
+            "methodDesc": "0x7f49ac7f7960"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4547",
+        "bytes": "488b45f0",
+        "text": "mov rax, qword ptr [rbp-0x10]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c454b",
+        "bytes": "488945d0",
+        "text": "mov qword ptr [rbp-0x30], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c454f",
+        "bytes": "33c0",
+        "text": "xor eax, eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4551",
+        "bytes": "8945c8",
+        "text": "mov dword ptr [rbp-0x38], eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4554",
+        "bytes": "488d75c8",
+        "text": "lea rsi, [rbp-0x38]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4558",
+        "bytes": "488b7dd0",
+        "text": "mov rdi, qword ptr [rbp-0x30]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c455c",
+        "bytes": "ff1546a51e00",
+        "text": "call qword ptr [0x7f49ac2aeaa8]",
+        "target": {
+          "address": "0x7f49ac8a8090",
+          "cell": "0x7f49ac2aeaa8",
+          "method": {
+            "name": "System.Threading.Monitor.Enter",
+            "signature": "System.Threading.Monitor.Enter(System.Object, Boolean ByRef)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06003bdd",
+            "methodDesc": "0x7f49ac0a9328"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4562",
+        "bytes": "488b7df8",
+        "text": "mov rdi, qword ptr [rbp-8]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4566",
+        "bytes": "393f",
+        "text": "cmp dword ptr [rdi], edi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4568",
+        "bytes": "ff156aa51e00",
+        "text": "call qword ptr [0x7f49ac2aead8]",
+        "target": {
+          "address": "0x7f49ac2aaade",
+          "cell": "0x7f49ac2aead8",
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Account.get_Balance",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Account.get_Balance()",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004c9",
+            "methodDesc": "0x7f49ac7f6da0"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c456e",
+        "bytes": "488945b8",
+        "text": "mov qword ptr [rbp-0x48], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4572",
+        "bytes": "488955c0",
+        "text": "mov qword ptr [rbp-0x40], rdx",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4576",
+        "bytes": "48bfe87015ac497f0000",
+        "text": "mov rdi, 0x7f49ac1570e8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4580",
+        "bytes": "ff152210f9ff",
+        "text": "call qword ptr [0x7f49ac0555a8]",
+        "target": {
+          "address": "0x7f49ac8a0060",
+          "cell": "0x7f49ac0555a8",
+          "method": {
+            "name": "System.Runtime.CompilerServices.StaticsHelpers.GetGCStaticBase",
+            "signature": "System.Runtime.CompilerServices.StaticsHelpers.GetGCStaticBase(System.Runtime.CompilerServices.MethodTable*)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06008053",
+            "methodDesc": "0x7f49ac0a4430"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4586",
+        "bytes": "48b8a8e180a8497f0000",
+        "text": "mov rax, 0x7f49a880e1a8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4590",
+        "bytes": "c5f81000",
+        "text": "vmovups xmm0, xmmword ptr [rax]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4594",
+        "bytes": "c5f8118578ffffff",
+        "text": "vmovups xmmword ptr [rbp-0x88], xmm0",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c459c",
+        "bytes": "488b9578ffffff",
+        "text": "mov rdx, qword ptr [rbp-0x88]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45a3",
+        "bytes": "488b4d80",
+        "text": "mov rcx, qword ptr [rbp-0x80]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45a7",
+        "bytes": "488b7db8",
+        "text": "mov rdi, qword ptr [rbp-0x48]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45ab",
+        "bytes": "488b75c0",
+        "text": "mov rsi, qword ptr [rbp-0x40]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45af",
+        "bytes": "ff153ba51e00",
+        "text": "call qword ptr [0x7f49ac2aeaf0]",
+        "target": {
+          "address": "0x7f49ac2aaaf6",
+          "cell": "0x7f49ac2aeaf0",
+          "method": {
+            "name": "System.Decimal.op_Subtraction",
+            "signature": "System.Decimal.op_Subtraction(System.Decimal, System.Decimal)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06000330",
+            "methodDesc": "0x7f49ac1558e8"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c45b5",
+        "bytes": "488945a8",
+        "text": "mov qword ptr [rbp-0x58], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45b9",
+        "bytes": "488955b0",
+        "text": "mov qword ptr [rbp-0x50], rdx",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45bd",
+        "bytes": "488b75a8",
+        "text": "mov rsi, qword ptr [rbp-0x58]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45c1",
+        "bytes": "488b55b0",
+        "text": "mov rdx, qword ptr [rbp-0x50]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45c5",
+        "bytes": "488b7df8",
+        "text": "mov rdi, qword ptr [rbp-8]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45c9",
+        "bytes": "393f",
+        "text": "cmp dword ptr [rdi], edi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45cb",
+        "bytes": "ff1537a51e00",
+        "text": "call qword ptr [0x7f49ac2aeb08]",
+        "target": {
+          "address": "0x7f49ac2aab0e",
+          "cell": "0x7f49ac2aeb08",
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Account.set_Balance",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Account.set_Balance(System.Decimal)",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004ca",
+            "methodDesc": "0x7f49ac7f6dc0"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c45d1",
+        "bytes": "488b7df0",
+        "text": "mov rdi, qword ptr [rbp-0x10]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45d5",
+        "bytes": "393f",
+        "text": "cmp dword ptr [rdi], edi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45d7",
+        "bytes": "ff15fba41e00",
+        "text": "call qword ptr [0x7f49ac2aead8]",
+        "target": {
+          "address": "0x7f49ac2aaade",
+          "cell": "0x7f49ac2aead8",
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Account.get_Balance",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Account.get_Balance()",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004c9",
+            "methodDesc": "0x7f49ac7f6da0"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c45dd",
+        "bytes": "48894598",
+        "text": "mov qword ptr [rbp-0x68], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45e1",
+        "bytes": "488955a0",
+        "text": "mov qword ptr [rbp-0x60], rdx",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45e5",
+        "bytes": "48bfe87015ac497f0000",
+        "text": "mov rdi, 0x7f49ac1570e8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45ef",
+        "bytes": "ff15b30ff9ff",
+        "text": "call qword ptr [0x7f49ac0555a8]",
+        "target": {
+          "address": "0x7f49ac8a0060",
+          "cell": "0x7f49ac0555a8",
+          "method": {
+            "name": "System.Runtime.CompilerServices.StaticsHelpers.GetGCStaticBase",
+            "signature": "System.Runtime.CompilerServices.StaticsHelpers.GetGCStaticBase(System.Runtime.CompilerServices.MethodTable*)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06008053",
+            "methodDesc": "0x7f49ac0a4430"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c45f5",
+        "bytes": "48b8a8e180a8497f0000",
+        "text": "mov rax, 0x7f49a880e1a8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c45ff",
+        "bytes": "c5f81000",
+        "text": "vmovups xmm0, xmmword ptr [rax]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4603",
+        "bytes": "c5f8118568ffffff",
+        "text": "vmovups xmmword ptr [rbp-0x98], xmm0",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c460b",
+        "bytes": "488b9568ffffff",
+        "text": "mov rdx, qword ptr [rbp-0x98]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4612",
+        "bytes": "488b8d70ffffff",
+        "text": "mov rcx, qword ptr [rbp-0x90]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4619",
+        "bytes": "488b7d98",
+        "text": "mov rdi, qword ptr [rbp-0x68]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c461d",
+        "bytes": "488b75a0",
+        "text": "mov rsi, qword ptr [rbp-0x60]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4621",
+        "bytes": "ff15f9a41e00",
+        "text": "call qword ptr [0x7f49ac2aeb20]",
+        "target": {
+          "address": "0x7f49ac2aab26",
+          "cell": "0x7f49ac2aeb20",
+          "method": {
+            "name": "System.Decimal.op_Addition",
+            "signature": "System.Decimal.op_Addition(System.Decimal, System.Decimal)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x0600032f",
+            "methodDesc": "0x7f49ac1558b8"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4627",
+        "bytes": "48894588",
+        "text": "mov qword ptr [rbp-0x78], rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c462b",
+        "bytes": "48895590",
+        "text": "mov qword ptr [rbp-0x70], rdx",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c462f",
+        "bytes": "488b7588",
+        "text": "mov rsi, qword ptr [rbp-0x78]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4633",
+        "bytes": "488b5590",
+        "text": "mov rdx, qword ptr [rbp-0x70]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4637",
+        "bytes": "488b7df0",
+        "text": "mov rdi, qword ptr [rbp-0x10]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c463b",
+        "bytes": "393f",
+        "text": "cmp dword ptr [rdi], edi",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c463d",
+        "bytes": "ff15c5a41e00",
+        "text": "call qword ptr [0x7f49ac2aeb08]",
+        "target": {
+          "address": "0x7f49ac2aab0e",
+          "cell": "0x7f49ac2aeb08",
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Account.set_Balance",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Account.set_Balance(System.Decimal)",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004ca",
+            "methodDesc": "0x7f49ac7f6dc0"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4643",
+        "bytes": "90",
+        "text": "nop",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4644",
+        "bytes": "e810000000",
+        "text": "call 0x7f49ac0c4659",
+        "target": {
+          "address": "0x7f49ac0c4659",
+          "cell": null,
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier)",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004cc",
+            "methodDesc": "0x7f49ac7f6e90"
+          },
+          "helper": null,
+          "throughStub": false
+        }
+      },
+      {
+        "address": "0x7f49ac0c4649",
+        "bytes": "90",
+        "text": "nop",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c464a",
+        "bytes": "e823000000",
+        "text": "call 0x7f49ac0c4672",
+        "target": {
+          "address": "0x7f49ac0c4672",
+          "cell": null,
+          "method": {
+            "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+            "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier)",
+            "module": "DumpMiner.Corpus.dll",
+            "metadataToken": "0x060004cc",
+            "methodDesc": "0x7f49ac7f6e90"
+          },
+          "helper": null,
+          "throughStub": false
+        }
+      },
+      {
+        "address": "0x7f49ac0c464f",
+        "bytes": "90",
+        "text": "nop",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4650",
+        "bytes": "4881c4a0000000",
+        "text": "add rsp, 0xa0",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4657",
+        "bytes": "5d",
+        "text": "pop rbp",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4658",
+        "bytes": "c3",
+        "text": "ret",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4659",
+        "bytes": "50",
+        "text": "push rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c465a",
+        "bytes": "0fb645c8",
+        "text": "movzx eax, byte ptr [rbp-0x38]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c465e",
+        "bytes": "85c0",
+        "text": "test eax, eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4660",
+        "bytes": "740a",
+        "text": "je short 0x7f49ac0c466c",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4662",
+        "bytes": "488b7dd0",
+        "text": "mov rdi, qword ptr [rbp-0x30]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4666",
+        "bytes": "ff15cc21f9ff",
+        "text": "call qword ptr [0x7f49ac056838]",
+        "target": {
+          "address": "0x7f49ac8a03c0",
+          "cell": "0x7f49ac056838",
+          "method": {
+            "name": "System.Threading.Monitor.Exit",
+            "signature": "System.Threading.Monitor.Exit(System.Object)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06003be3",
+            "methodDesc": "0x7f49ac0a93e8"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c466c",
+        "bytes": "90",
+        "text": "nop",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c466d",
+        "bytes": "4883c408",
+        "text": "add rsp, 8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4671",
+        "bytes": "c3",
+        "text": "ret",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4672",
+        "bytes": "50",
+        "text": "push rax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4673",
+        "bytes": "0fb645d8",
+        "text": "movzx eax, byte ptr [rbp-0x28]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4677",
+        "bytes": "85c0",
+        "text": "test eax, eax",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4679",
+        "bytes": "740a",
+        "text": "je short 0x7f49ac0c4685",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c467b",
+        "bytes": "488b7de0",
+        "text": "mov rdi, qword ptr [rbp-0x20]",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c467f",
+        "bytes": "ff15b321f9ff",
+        "text": "call qword ptr [0x7f49ac056838]",
+        "target": {
+          "address": "0x7f49ac8a03c0",
+          "cell": "0x7f49ac056838",
+          "method": {
+            "name": "System.Threading.Monitor.Exit",
+            "signature": "System.Threading.Monitor.Exit(System.Object)",
+            "module": "System.Private.CoreLib.dll",
+            "metadataToken": "0x06003be3",
+            "methodDesc": "0x7f49ac0a93e8"
+          },
+          "helper": null,
+          "throughStub": true
+        }
+      },
+      {
+        "address": "0x7f49ac0c4685",
+        "bytes": "90",
+        "text": "nop",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c4686",
+        "bytes": "4883c408",
+        "text": "add rsp, 8",
+        "target": null
+      },
+      {
+        "address": "0x7f49ac0c468a",
+        "bytes": "c3",
+        "text": "ret",
+        "target": null
+      }
+    ]
+  },
+  "disassemblyNote": null
 }

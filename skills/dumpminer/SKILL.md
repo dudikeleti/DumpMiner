@@ -76,8 +76,9 @@ without claiming more than the evidence shows.
    the user started the server with `--include-object-contents`. Likewise,
    `get_method(handle, address)` with a frame's `instructionPointer` shows the
    code of that frame's method: its IL, exception clauses, locals, and which
-   native code each IL offset became; its string literals are withheld the
-   same way.
+   native code each IL offset became, or with `list` `native` its x64
+   instructions and the method each call reaches; its string literals are
+   withheld the same way.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

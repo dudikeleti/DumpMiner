@@ -10,7 +10,8 @@ using DumpMiner.Mcp;
 namespace DumpMiner.Tests.Mcp;
 
 /// <summary>
-/// <c>get_method</c> on a frame of the corpus's deadlock: the method the CLI's <c>method</c> command reads, its IL paged,
+/// <c>get_method</c> on a frame of the corpus's deadlock: the method the CLI's <c>method</c> command reads, its IL or native
+/// instructions paged,
 /// string literals withheld unless the server is started with <c>--include-object-contents</c>, and addresses that are
 /// no method.
 /// </summary>
@@ -50,6 +51,44 @@ public sealed class MethodToolTests
         while (cursor is not null);
 
         Assert.Equal(expected.IL.Instructions, instructions);
+    }
+
+    [Fact]
+    public async Task The_native_list_pages_the_instructions_with_what_each_call_reaches()
+    {
+        string dump = Dump();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+        JsonElement threads = await server.CallOkAsync("list_threads", new { handle, maxItems = 200, maxFrames = 200 });
+        string address = threads.GetProperty("groups").EnumerateArray()
+            .SelectMany(static g => g.GetProperty("frames").EnumerateArray())
+            .First(static f => f.GetProperty("name").GetString()!.EndsWith("Ledger.Transfer", StringComparison.Ordinal))
+            .GetProperty("instructionPointer").GetString()!;
+        MethodReport expected;
+        using (DumpSession session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken))
+        {
+            expected = MethodReport.Read(session, ulong.Parse(address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture));
+        }
+
+        List<NativeInstruction> instructions = [];
+        string? cursor = null;
+        do
+        {
+            JsonElement view = await server.CallOkAsync("get_method", cursor is null ? new { handle, address, list = "native", maxItems = 40 } : new { handle, address, list = "native", maxItems = 40, cursor });
+            Assert.Equal(JsonValueKind.Null, view.GetProperty("il").ValueKind);
+            Assert.Equal("Ask with list il for the IL.", view.GetProperty("ilNote").GetString());
+            Assert.Equal(expected.Disassembly!.Instructions.Count, view.GetProperty("page").GetProperty("total").GetInt32());
+            instructions.AddRange(view.GetProperty("disassembly").GetProperty("instructions").EnumerateArray().Select(static i => i.Deserialize(AnalysisJsonContext.Default.NativeInstruction)!));
+            cursor = view.GetProperty("page").TryGetProperty("nextCursor", out JsonElement next) && next.ValueKind == JsonValueKind.String ? next.GetString() : null;
+            if (cursor is not null)
+            {
+                Assert.Equal("native", view.GetProperty("next")[0].GetProperty("arguments").GetProperty("list").GetString());
+            }
+        }
+        while (cursor is not null);
+
+        Assert.Equal(expected.Disassembly.Instructions, instructions);
+        Assert.Contains(instructions, static i => i.Target?.Method?.Name == "System.Threading.Monitor.Enter");
     }
 
     [Fact]

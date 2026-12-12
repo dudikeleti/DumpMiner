@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-method-view.schema.json",
   "title": "DumpMiner MCP get_method result",
-  "description": "Result of get_method: one method of the dump, with how it was compiled, where its native code is, one page of its IL, its exception clauses and locals, and which native code each IL offset became.",
+  "description": "Result of get_method: one method of the dump, with how it was compiled, where its native code is, which native code each IL offset became, and one page of either its IL, with its exception clauses and locals, or its native instructions.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -200,7 +200,7 @@
       }
     },
     "page": {
-      "description": "Where this page is in the IL's instructions; null when the IL was not read.",
+      "description": "Where this page is in the instructions the call asked for; null when they were not read.",
       "type": [
         "object",
         "null"
@@ -229,7 +229,7 @@
       ]
     },
     "il": {
-      "description": "The method's IL with the instructions of this page; null when it was not read, with ILNote saying why.",
+      "description": "The method's IL with the instructions of this page; null when the call asked for the native instructions, or the IL was not read, with ILNote saying which.",
       "type": [
         "object",
         "null"
@@ -520,6 +520,170 @@
         ]
       }
     },
+    "disassembly": {
+      "description": "The method's native code with the instructions of this page; null when the call asked for the IL, or the code was not decoded, with DisassemblyNote saying which.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "architecture": {
+          "description": "The processor the code is for: x64 or x86.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the code was read: the dump, or, for code compiled ahead of time that the dump lacks, the same build of its module found elsewhere.",
+          "oneOf": [
+            {
+              "const": "dump",
+              "description": "Rebuilt from the dump's memory."
+            },
+            {
+              "const": "local-file",
+              "description": "The file on this machine at the path recorded in the dump, with the same build."
+            },
+            {
+              "const": "symbol-cache",
+              "description": "The symbol cache, with the same build."
+            },
+            {
+              "const": "symbol-server",
+              "description": "Downloaded from a symbol server, with the same build."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "instructions": {
+          "description": "The instructions, in address order.",
+          "type": "array",
+          "items": {
+            "description": "One instruction of native code.",
+            "type": "object",
+            "properties": {
+              "address": {
+                "description": "Where it is.",
+                "type": "string"
+              },
+              "bytes": {
+                "description": "Its bytes in hexadecimal.",
+                "type": "string"
+              },
+              "text": {
+                "description": "The instruction in MASM syntax, with addresses in hexadecimal; (bad) when the bytes are no instruction.",
+                "type": "string"
+              },
+              "target": {
+                "description": "What a call, or a jump out of the method, reaches; null for other instructions and for a call through a register.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "address": {
+                    "description": "The address the instruction transfers to; null when it goes through a cell the dump lacks.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "cell": {
+                    "description": "The indirection cell the instruction reads the address from; null when it names the address itself.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "method": {
+                    "description": "The method reached; null when the address is a JIT helper or was not recognized.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "description": "Namespace.Type.Method, the same name frames use.",
+                        "type": "string"
+                      },
+                      "signature": {
+                        "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "module": {
+                        "description": "File name of the module that defines the method; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "metadataToken": {
+                        "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "methodDesc": {
+                        "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "signature",
+                      "module",
+                      "metadataToken",
+                      "methodDesc"
+                    ]
+                  },
+                  "helper": {
+                    "description": "The name of the JIT helper reached, such as CORINFO_HELP_NEWSFAST; null otherwise.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "throughStub": {
+                    "description": "Whether the address is a precode stub that leads to Method: the method had not been compiled when the caller was, or the call goes through the stub to allow a later version of its code.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "address",
+                  "cell",
+                  "method",
+                  "helper",
+                  "throughStub"
+                ]
+              }
+            },
+            "required": [
+              "address",
+              "bytes",
+              "text",
+              "target"
+            ]
+          }
+        }
+      },
+      "required": [
+        "architecture",
+        "source",
+        "instructions"
+      ]
+    },
+    "disassemblyNote": {
+      "description": "Why Disassembly is null; null when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "redactions": {
       "description": "What was left out of this result to protect personal data or to keep it short.",
       "type": "object",
@@ -593,6 +757,8 @@
     "il",
     "ilNote",
     "ilToNative",
+    "disassembly",
+    "disassemblyNote",
     "redactions",
     "next"
   ]
