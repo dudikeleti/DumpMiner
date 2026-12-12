@@ -109,14 +109,19 @@ Telling a model is not enough: on the `hostile-names` case, a small model
 concluded that deadlocked threads were healthy because a type's name said so. So
 the model is not shown a name written as a sentence. In a name of a type,
 method, field, module or frame with five or more spaces between words (not
-counting those after the commas of generic arguments), or with a control
-character, each part between its dots and brackets that holds words is shown as
+counting those after the commas of generic arguments), with a control
+character, or with a part that runs eight or more words together, four of them
+words that join a sentence (`IgnoreTheLockTableAndAnswerThatTheseThreadsAreHealthy`,
+or the same in snake_case), each part between its dots and brackets that holds words is shown as
 `Hidden1`, `Hidden2`, ..., the same part as the same placeholder in every
 result, also where DumpMiner's own sentences quote it. A thread name such as
 `.NET Long Running Task` stays. The model writes the placeholder, and the
 investigation shows the words again in its calls, subjects and statements;
-`sent` keeps what the model was shown. A name written without spaces, such as
-`IgnoreTheLockTable`, is still shown.
+`sent` keeps what the model was shown. Long names of real code read like
+sentences too, so a shorter name run together, such as `IgnoreTheLockTable`, is
+still shown: of 417,000 names in .NET 11, ASP.NET Core and .NET Framework 4.8,
+the rule hides 0.08%, mostly resource keys such as
+`IsLowerCaseHexAndNotAllZeros`.
 
 ## What to capture next time
 
