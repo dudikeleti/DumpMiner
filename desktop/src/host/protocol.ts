@@ -5,13 +5,29 @@ import type { AnalysisReport } from '../generated/analysis-report';
 import type { DiffReport } from '../generated/diff-report';
 import type { DumpInfo } from '../generated/dump-info';
 import type { Explanation } from '../generated/explanation';
+import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
+import type { ModuleReport } from '../generated/module-report';
+import type { ObjectListReport } from '../generated/object-list-report';
+import type { ObjectReport } from '../generated/object-report';
 import type { RetainedReport } from '../generated/retained-report';
+import type { RootPathReport } from '../generated/root-path-report';
+import type { ThreadReport } from '../generated/thread-report';
+import type { TypeReport } from '../generated/type-report';
+import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
 export const PROTOCOL_VERSION = '3';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
+export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
+export type ThreadGroup = ThreadReport['groups'][number];
+export type ThreadFrame = ThreadGroup['frames'][number];
+export type HeldLock = LockReport['locks'][number];
+export type ObjectField = NonNullable<ObjectReport['fields']>[number];
+export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
+export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
+export type LoadedModule = ModuleReport['modules'][number];
 export type Statement = Explanation['statements'][number];
 export type TypeChange = DiffReport['types']['items'][number];
 export type OwnerChange = NonNullable<DiffReport['owners']>['items'][number];
@@ -61,6 +77,71 @@ export interface MemoryParams {
     handle: string;
     /** Whether to walk the heap for the free space between objects. */
     measureFreeSpace?: boolean;
+}
+
+/** Parameters of a request on an open dump that takes nothing else, such as the engine's `threads` and `locks`. */
+export interface HandleParams {
+    handle: string;
+}
+
+/** Parameters of the engine's `modules` method on an open dump. */
+export interface ModulesParams {
+    handle: string;
+    /** Parts of file names to list; all modules when left out. */
+    names?: string[];
+}
+
+/** Parameters of the engine's `types` method on an open dump. */
+export interface TypesParams {
+    handle: string;
+    /** How many types to list, most bytes first; 0 for all. */
+    top?: number;
+    minBytes?: number;
+    /** Text the type's full name contains, ignoring case. */
+    nameContains?: string;
+}
+
+/** Parameters of the engine's `objects` method on an open dump. */
+export interface ObjectsParams {
+    handle: string;
+    /** The type's full name, as the type report names it. */
+    type: string;
+    skip?: number;
+    /** How many objects to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `object` method on an open dump. */
+export interface ObjectParams {
+    handle: string;
+    /** Where the object starts: 0x and hexadecimal digits. */
+    address: string;
+    /** The first array element to read. */
+    elementOffset?: number;
+    /** How many array elements to read; 0 for all. */
+    maxElements?: number;
+    /** How many characters of a string to read; 0 for all. */
+    maxTextLength?: number;
+}
+
+/** Parameters of the engine's `roots` method on an open dump. */
+export interface RootsParams {
+    handle: string;
+    address: string;
+    /** How many roots to list; 0 for all. */
+    maxPaths?: number;
+    /** How many objects of each chain to list; 0 for all. */
+    maxSteps?: number;
+}
+
+/** Parameters of the engine's `whatif` method on an open dump. */
+export interface WhatIfParams {
+    handle: string;
+    /** The references to remove, as root:, field: or owner: text. */
+    cuts: string[];
+    /** How many freed types, and as many owners, to list; 0 for all. */
+    top?: number;
+    minBytes?: number;
 }
 
 /** Parameters of the host's `diff` method; left out, each has the default of `dumpminer diff`. */
@@ -122,6 +203,14 @@ export const Methods = {
     close: 'close',
     retained: 'retained',
     memory: 'memory',
+    modules: 'modules',
+    threads: 'threads',
+    locks: 'locks',
+    types: 'types',
+    objects: 'objects',
+    object: 'object',
+    roots: 'roots',
+    whatif: 'whatif',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
 } as const;

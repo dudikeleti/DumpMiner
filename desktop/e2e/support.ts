@@ -1,0 +1,127 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test as base, type Page } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
+export const corpus = process.env.DUMPMINER_CORPUS;
+export const host = process.env.DUMPMINER_HOST ?? '';
+export const everyDump = process.env.DUMPMINER_E2E_EVERY_DUMP === '1';
+
+/** The corpus cases that have a full dump. */
+export const corpusCases = (): string[] =>
+    corpus === undefined || !existsSync(corpus)
+        ? []
+        : readdirSync(corpus, { withFileTypes: true })
+              .filter((entry) => entry.isDirectory() && existsSync(join(corpus, entry.name, 'dump.dmp')))
+              .map((entry) => entry.name)
+              .sort();
+
+/** A dump of the corpus, by its case. */
+export const corpusDump = (id: string): string => join(corpus ?? '', id, 'dump.dmp');
+
+/** Every test fails if the page wrote an error to the console or threw. */
+export const test = base.extend<{ pageErrors: string[] }>({
+    pageErrors: [
+        async ({ page }, provide) => {
+            const errors: string[] = [];
+            page.on('console', (message) => {
+                if (message.type() === 'error') {
+                    errors.push(`${message.text()} (${message.location().url})`);
+                }
+            });
+            page.on('pageerror', (error) => errors.push(error.message));
+            await provide(errors);
+            expect(errors, 'errors in the page').toEqual([]);
+        },
+        { auto: true },
+    ],
+});
+
+export function expectHost(): void {
+    expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
+}
+
+export async function expectAccessible(page: Page): Promise<void> {
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+}
+
+/** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
+export function cliJson<T>(command: string, ...args: string[]): Promise<T> {
+    return new Promise((resolve, reject) => {
+        execFile(host, [command, ...args, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
+            // A report the tool could only partly measure still comes as JSON; no JSON is an error.
+            if (error !== null && stdout.trim() === '') {
+                reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as T);
+        });
+    });
+}
+
+/**
+ * Loads the page and waits for the open screen, which the page shows once the host it starts has answered. The first
+ * start of a freshly built host can take longer than an assertion's usual 5 s: it did in 2 of 29 Windows CI runs, where
+ * the whole first test otherwise takes under 2.5 s.
+ */
+export async function openPage(page: Page): Promise<void> {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
+}
+
+/** Opens a dump by its path and waits until its analysis ended. */
+export async function analyze(page: Page, dump: string): Promise<void> {
+    await openPage(page);
+    await page.getByLabel('Full path of a dump on this machine').fill(dump);
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+
+    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
+    await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
+}
+
+export const WIDTHS = [1440, 720, 400];
+
+/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
+export async function expectNoOverflow(page: Page, state: string): Promise<void> {
+    const wider = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+            .filter((element) => element.scrollWidth > element.clientWidth + 1)
+            .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
+    );
+    expect(wider, `elements wider than the window: ${state}`).toEqual([]);
+}
+
+export const SCHEMES = ['light', 'dark'] as const;
+
+/** Checks a state of the page with axe in each color scheme, and at every width for sideways scrolling. */
+export async function expectReadsWell(page: Page, state: string, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
+    for (const colorScheme of schemes) {
+        // Without motion, so that no color is measured halfway through its transition to the other scheme.
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await expectAccessible(page);
+        for (const width of WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            await expectNoOverflow(page, `${state}, ${colorScheme}, ${String(width)} px`);
+        }
+    }
+}
+
+/** Tab alone must reach every control on the page. */
+export async function expectKeyboardReachesEverything(page: Page): Promise<void> {
+    const controls = await page
+        .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
+        .evaluateAll((elements) =>
+            elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
+        );
+    const reached: string[] = [];
+    await page.locator('body').focus();
+    for (let i = 0; i < controls.length + 5; i++) {
+        await page.keyboard.press('Tab');
+        reached.push(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.control ?? 'other'));
+    }
+
+    expect(new Set(reached.filter((control) => control !== 'other'))).toEqual(new Set(controls));
+}

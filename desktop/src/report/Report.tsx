@@ -7,6 +7,7 @@ import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
+import { ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
@@ -73,6 +74,7 @@ export function Report({
                     </ul>
                 </section>
             )}
+            {(report.verdict.kind === 'no-findings' || report.verdict.kind === 'inconclusive') && <ExploreLeads />}
             {report.verdict.kind !== 'not-analyzed' && (
                 <div className="cols">
                     <Undecided report={report} />
