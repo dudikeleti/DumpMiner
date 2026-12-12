@@ -4,7 +4,7 @@ import { cliJson, expectReadsWell, SCHEMES } from './support';
 export interface CliThreads {
     status: string;
     threads: number;
-    groups: { title: string; threads: { managedThreadId: number }[] }[];
+    groups: { title: string; stackSignature: string; threads: { managedThreadId: number }[] }[];
 }
 
 export interface CliLocks {
@@ -82,7 +82,11 @@ const rowHeads = (table: Locator): Promise<string[]> => table.locator('tbody > t
 export async function expectThreads(page: Page, cli: CliExplorer): Promise<void> {
     await page.getByRole('tab', { name: 'Threads' }).click();
     const panel = await answered(page, 'Threads', 'threads');
-    await expect(panel.locator('.thread-group .group-title')).toHaveText(cli.threads.groups.map((g) => g.title));
+    const groups = panel.locator('.thread-group');
+    await expect(groups).toHaveCount(cli.threads.groups.length);
+    expect(await groups.evaluateAll((items) => items.map((item) => item.getAttribute('data-signature')))).toEqual(
+        cli.threads.groups.map((g) => g.stackSignature),
+    );
     const locks = panel.locator('section[aria-labelledby="locks"]');
     expect(await waitArrows(locks)).toEqual(cli.locks.locks.map(lockArrow).sort());
     if (cli.locks.locks.length > 0) {
@@ -182,8 +186,10 @@ export async function expectModules(page: Page, cli: CliExplorer): Promise<void>
 export async function expectExplorer(page: Page, cli: CliExplorer, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
     await expectThreads(page, cli);
     // With every group of threads open, the longest the view gets.
-    for (const group of await page.locator('.thread-group details:not([open]) > summary').all()) {
-        await group.click();
+    // Each click opens a group, so the closed ones are found again after it.
+    const closed = page.locator('.thread-group details:not([open]) > summary');
+    while ((await closed.count()) > 0) {
+        await closed.first().click();
     }
 
     await expectReadsWell(page, 'threads', schemes);

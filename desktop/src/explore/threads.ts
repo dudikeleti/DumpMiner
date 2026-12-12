@@ -1,4 +1,5 @@
 import type { HeldLock, ThreadGroup } from '../host/protocol';
+import { isUserFrame, shortName } from '../report/format';
 
 /**
  * The threads that wait for each other in a cycle, and the locks they wait for: each waits for a lock that the next one
@@ -55,4 +56,23 @@ export function groupMatches(group: ThreadGroup, text: string): boolean {
         group.title.toLowerCase().includes(wanted) ||
         group.frames.some((frame) => frame.name.toLowerCase().includes(wanted) || (frame.module?.toLowerCase().includes(wanted) ?? false))
     );
+}
+
+/**
+ * What a group's threads were doing, from the program's own code where the stack has some: "2 threads in
+ * Ledger.Transfer, in a call to Monitor.Enter". The top of the stack comes with it when the headline does not name it,
+ * since it is where a sleeping thread and one waiting for a lock both end up.
+ */
+export function groupHeadline(group: ThreadGroup): { headline: string; top: string | null } {
+    const [, threads, top] = /^(\d+ threads?|Thread \d+) in (.+)$/.exec(group.title) ?? [];
+    const user = group.frames.findIndex(isUserFrame);
+    if (threads === undefined || top === undefined || user < 0) {
+        return { headline: group.title, top: null };
+    }
+
+    const method = shortName(group.frames[user]?.name ?? '');
+    const called = group.frames.slice(0, user).findLast((frame) => frame.kind === 'managed');
+    return called === undefined
+        ? { headline: `${threads} in ${method}`, top: null }
+        : { headline: `${threads} in ${method}, in a call to ${shortName(called.name)}`, top };
 }

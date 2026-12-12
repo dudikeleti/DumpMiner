@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HeldLock, ThreadGroup } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/thread-report.json';
-import { groupMatches, lockCycles } from './threads';
+import { groupHeadline, groupMatches, lockCycles } from './threads';
 
 const thread = (id: number) => ({ managedThreadId: id, osThreadId: 1000 + id });
 
@@ -56,5 +56,21 @@ describe('groupMatches', () => {
 
     it('matches every group when nothing was typed', () => {
         expect(groups.every((g) => groupMatches(g, '  '))).toBe(true);
+    });
+});
+
+describe('groupHeadline', () => {
+    const [native, locked, sleeping] = golden.groups as [ThreadGroup, ThreadGroup, ThreadGroup];
+
+    it("names the program's own method and the call it waits in, with the top of the stack beside it", () => {
+        expect(groupHeadline(locked)).toEqual({
+            headline: '2 threads in Ledger.Transfer, in a call to Monitor.Enter',
+            top: 'System.Threading.WaitSubsystem+ThreadWaitInfo.Wait',
+        });
+        expect(groupHeadline(sleeping).headline).toBe('Thread 1 in Program.Main, in a call to Thread.Sleep');
+    });
+
+    it("keeps the title of a stack with none of the program's own code", () => {
+        expect(groupHeadline(native)).toEqual({ headline: '2 threads in no managed code', top: null });
     });
 });

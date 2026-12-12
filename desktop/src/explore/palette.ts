@@ -1,6 +1,7 @@
 import type { PaletteItem } from '../app/Palette';
 import { shortName } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
+import { groupHeadline } from './threads';
 import { objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 
 /** The explorer's views in the Ctrl K palette. */
@@ -24,7 +25,7 @@ function namedItems(session: ExploreSession, go: (place: Place) => void): Palett
             for (const thread of group.threads) {
                 items.push({
                     id: `thread-${String(thread.managedThreadId)}`,
-                    label: `Thread ${String(thread.managedThreadId)}: ${group.title}`,
+                    label: `Thread ${String(thread.managedThreadId)}: ${groupHeadline(group).headline}`,
                     group: 'Thread',
                     run: () => go(threadPlace(thread.managedThreadId)),
                 });

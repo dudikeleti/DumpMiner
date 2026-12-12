@@ -46,6 +46,36 @@ function program(report: ModuleReport): { module: LoadedModule | undefined; fold
     return { module, folder: module?.path == null ? null : folderOf(module.path) };
 }
 
+/** How many modules a sentence names before it counts them instead. */
+const BESIDE_NAMED = 3;
+
+/** The modules in the program's folder, which ship with it: its own code, or packages it uses. */
+function Beside({ modules }: { modules: readonly LoadedModule[] }) {
+    if (modules.length === 0) {
+        return null;
+    }
+
+    const names =
+        modules.length > BESIDE_NAMED ? (
+            plural(modules.length, 'other module')
+        ) : (
+            <>
+                {modules.map((m, i) => (
+                    <span key={m.imageBase}>
+                        {i > 0 && (i === modules.length - 1 ? ' and ' : ', ')}
+                        <span className="mono">{m.name}</span>
+                    </span>
+                ))}
+            </>
+        );
+    return (
+        <>
+            {names} {modules.length === 1 ? 'ships' : 'ship'} with it, in the same folder: your own code or {modules.length === 1 ? 'a package' : 'packages'}{' '}
+            your program uses.{' '}
+        </>
+    );
+}
+
 function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: string | null; dumpPath: string }) {
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
@@ -58,7 +88,7 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
     const managed = report.modules.filter((m) => m.inRuntimeList).length;
     const native = report.modules.length - managed;
     const own = program(report);
-    const besideIt = own.folder === null ? 0 : report.modules.filter((m) => m !== own.module && m.path !== null && folderOf(m.path) === own.folder).length;
+    const besideIt = own.folder === null ? [] : report.modules.filter((m) => m !== own.module && m.path !== null && folderOf(m.path) === own.folder);
     const kind = (m: LoadedModule): string =>
         m === own.module
             ? 'your program'
@@ -71,13 +101,12 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                 {native > 0 && ` and ${plural(native, 'native DLL')}`}.{' '}
                 {own.module !== undefined && (
                     <>
-                        Your program is <span className="mono">{own.module.name}</span>
-                        {besideIt > 0 && `, and ${plural(besideIt, 'other module')} ${besideIt === 1 ? 'comes' : 'come'} from its folder`}.{' '}
+                        Your program is <span className="mono">{own.module.name}</span>. <Beside modules={besideIt} />
                     </>
                 )}
                 <span className="small mute">
-                    The list holds files in Windows' PE format: .NET assemblies on every system, and native DLLs on Windows. The native libraries of Linux and
-                    macOS are not in it.
+                    The list holds .NET assemblies, and on Windows native DLLs too. The native libraries of Linux and macOS, .so and .dylib files, are not in
+                    it.
                 </span>
             </p>
             {report.modulesWithoutImage.length > 0 && (

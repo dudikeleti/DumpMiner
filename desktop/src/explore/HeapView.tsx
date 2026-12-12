@@ -109,7 +109,7 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
                                             Objects
                                         </th>
                                         <th scope="col" className="num">
-                                            Size
+                                            Own size
                                         </th>
                                     </tr>
                                 </thead>
@@ -179,7 +179,7 @@ function ObjectTable({ report }: { report: ObjectListReport }) {
                                     <tr>
                                         <th scope="col">Address</th>
                                         <th scope="col" className="num">
-                                            Size
+                                            Own size
                                         </th>
                                         <th scope="col">Where on the heap</th>
                                     </tr>
