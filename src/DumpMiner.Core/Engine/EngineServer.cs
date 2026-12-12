@@ -265,6 +265,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Decompile:
                     await _rpc.WriteResultAsync(id, Decompile(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.DecompileRequest), cancellationToken), AnalysisJsonContext.Default.DecompileReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Metadata:
+                    await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -454,6 +457,32 @@ public sealed class EngineServer : IDisposable
         try
         {
             return DecompileReport.Read(SessionOrFail(), request.Target, options, cancellationToken);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private MetadataReport ReadMetadata(MetadataRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target) || request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("target must not be empty, and skip and top must be 0 or more.");
+        }
+
+        var options = new MetadataOptions { Name = request.Name, Skip = request.Skip, Top = request.Top, WithholdStrings = request.WithholdStrings };
+        try
+        {
+            return MetadataReport.Read(SessionOrFail(), request.Target, options, cancellationToken);
         }
         catch (UnknownMethodException ex)
         {

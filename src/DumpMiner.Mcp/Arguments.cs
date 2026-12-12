@@ -207,6 +207,25 @@ internal sealed record DecompileArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_metadata</c>.</summary>
+internal sealed record GetMetadataArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A module, by its file name such as App.dll; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, or by its metadata token (0x02...), optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    public required string Target { get; init; }
+
+    [Description("For a module: only types whose full name contains this text, ignoring case.")]
+    public string? Name { get; init; }
+
+    [Description("Most items to return (1-200, default 20): a module's types, or a type's members.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {

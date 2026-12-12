@@ -385,7 +385,7 @@ public sealed record DecompileView
     public required string Target { get; init; }
 
     /// <summary>What the target was found to be; null when the dump's runtime could not be read.</summary>
-    public required DecompiledItem? Item { get; init; }
+    public required CodeItem? Item { get; init; }
 
     /// <summary>Where the module's image came from; null when it was not found.</summary>
     public required ModuleFileSource? Source { get; init; }
@@ -400,6 +400,58 @@ public sealed record DecompileView
     public required string? Code { get; init; }
 
     /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_metadata</c>: a module of the dump with its references and one page of its types, or a type with
+/// one page of its members.
+/// </summary>
+public sealed record MetadataView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the metadata was not read, such as <c>image-not-found</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The target asked for.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>What the target was found to be, a module or a type; null when the dump's runtime could not be read.</summary>
+    public required CodeItem? Item { get; init; }
+
+    /// <summary>Where the module's image came from; null when it was not found.</summary>
+    public required ModuleFileSource? Source { get; init; }
+
+    /// <summary>The module; null when its image was not found.</summary>
+    public required ModuleMetadata? Module { get; init; }
+
+    /// <summary>The assemblies the module references; null for a type.</summary>
+    public required IReadOnlyList<MetadataAssemblyReference>? References { get; init; }
+
+    /// <summary>Where this page is in the module's types, or in the type's members (fields, methods, properties, events, then nested types).</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The module's types on this page, in metadata order; null for a type.</summary>
+    public required IReadOnlyList<MetadataTypeEntry>? Types { get; init; }
+
+    /// <summary>The type with the members on this page; null for a module.</summary>
+    public required MetadataType? Type { get; init; }
+
+    /// <summary>What the metadata may lack and why.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>

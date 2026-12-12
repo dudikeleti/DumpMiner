@@ -20,8 +20,8 @@ public static class MarkdownDecompileWriter
         writer.WriteLine(report.Item is { } item
             ? $"# {Escape(item.Kind switch
             {
-                DecompiledKind.Method => item.Method?.Signature ?? item.Name,
-                DecompiledKind.Module => item.Module,
+                CodeItemKind.Method => item.Method?.Signature ?? item.Name,
+                CodeItemKind.Module => item.Module,
                 _ => item.Name,
             })}"
             : $"# {Escape(report.Target)} in {Escape(Path.GetFileName(report.Dump.Path))}");
@@ -36,7 +36,7 @@ public static class MarkdownDecompileWriter
 
         if (report.Source is { } source)
         {
-            writer.WriteLine($"- Image: read from {Source(source)}");
+            writer.WriteLine($"- Image: read from {SourceText(source)}");
         }
 
         writer.WriteLine($"- Decompiler: {Escape(report.Decompiler.Name)} {Escape(report.Decompiler.Version)}");
@@ -76,7 +76,8 @@ public static class MarkdownDecompileWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
     }
 
-    private static string Source(ModuleFileSource source) => source switch
+    /// <summary>Where a module image or its metadata came from, in words.</summary>
+    internal static string SourceText(ModuleFileSource source) => source switch
     {
         ModuleFileSource.Dump => "the dump",
         ModuleFileSource.LocalFile => "the module's file on this machine (the dump lacks part of it)",

@@ -81,7 +81,10 @@ without claiming more than the evidence shows.
    withheld the same way. `decompile(handle, target)` with the same address,
    or a type's full name, gives the C# the decompiler makes of it, which is
    easier to read than IL; check what it says against the IL before you rely
-   on a detail, and read its `notes`.
+   on a detail, and read its `notes`. `get_metadata(handle, target)` with a
+   module's file name lists its references and types, and with a type's full
+   name its members with their tokens, C# declarations and attributes, and
+   which methods the runtime compiled.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

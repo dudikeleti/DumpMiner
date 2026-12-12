@@ -78,6 +78,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.DecompileReport"/>.</summary>
     public static PublishedSchema DecompileReport { get; } = new("decompile-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner decompile report", typeof(DecompileReport));
 
+    /// <summary>The schema of <see cref="Analysis.MetadataReport"/>.</summary>
+    public static PublishedSchema MetadataReport { get; } = new("metadata-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner metadata report", typeof(MetadataReport));
+
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
 
@@ -85,7 +88,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, MethodReport, DecompileReport, RootPathReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
