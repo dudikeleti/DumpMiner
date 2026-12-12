@@ -3,10 +3,11 @@
 // public key, so a release signed with a key the app does not trust fails here rather than in every installed app.
 //
 //   node scripts/latest-json.mjs <folder> --version <semver> --url <release download url> --out <file>
-//       [--pubkey <key>] [--require <target>,...]
+//       [--pubkey <key>]... [--require <target>,...]
 //
-// The key defaults to the one in src-tauri/tauri.release.conf.json. --require names the updater targets the folder
-// must have, such as windows-x86_64-nsis.
+// The key defaults to the one in src-tauri/tauri.release.conf.json. Several --pubkey options accept a signature by any
+// of them, as when each system signed with its own throwaway key. --require names the updater targets the folder must
+// have, such as windows-x86_64-nsis.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -30,17 +31,18 @@ const { values, positionals } = parseArgs({
         version: { type: 'string' },
         url: { type: 'string' },
         out: { type: 'string' },
-        pubkey: { type: 'string' },
+        pubkey: { type: 'string', multiple: true },
         require: { type: 'string', default: '' },
     },
 });
 const [folder] = positionals;
 if (folder === undefined || values.version === undefined || values.url === undefined || values.out === undefined) {
-    throw new Error('Usage: latest-json.mjs <folder> --version <semver> --url <release download url> --out <file> [--pubkey <key>] [--require <target>,...]');
+    throw new Error(
+        'Usage: latest-json.mjs <folder> --version <semver> --url <release download url> --out <file> [--pubkey <key>]... [--require <target>,...]',
+    );
 }
 
-const pubkey = values.pubkey || JSON.parse(readFileSync(join(desktop, 'src-tauri', 'tauri.release.conf.json'), 'utf8')).plugins.updater.pubkey;
-const key = publicKey(pubkey);
+const keys = (values.pubkey ?? [JSON.parse(readFileSync(join(desktop, 'src-tauri', 'tauri.release.conf.json'), 'utf8')).plugins.updater.pubkey]).map(publicKey);
 
 const platforms = {};
 const files = readdirSync(folder);
@@ -55,7 +57,7 @@ for (const { target, matches } of targets) {
 
     const [file] = found;
     const signature = readFileSync(join(folder, `${file}.sig`), 'utf8').trim();
-    check(readFileSync(join(folder, file)), signature, key, file);
+    check(readFileSync(join(folder, file)), signature, keys, file);
     platforms[target] = { signature, url: `${values.url.replace(/\/$/, '')}/${encodeURIComponent(file)}` };
 }
 
@@ -88,14 +90,15 @@ function publicKey(encoded) {
 }
 
 /** Checks a minisign signature, as the updater does (minisign-verify): the file's, then the trusted comment's. */
-function check(content, encoded, { id, key }, file) {
+function check(content, encoded, keys, file) {
     const lines = Buffer.from(encoded, 'base64').toString('utf8').trim().split('\n');
     const raw = Buffer.from(lines[1], 'base64');
     const algorithm = raw.subarray(0, 2).toString('latin1');
     if (raw.length !== 74 || (algorithm !== 'ED' && algorithm !== 'Ed')) {
         throw new Error(`${file}.sig is not a minisign signature.`);
     }
-    if (!raw.subarray(2, 10).equals(id)) {
+    const key = keys.find(({ id }) => raw.subarray(2, 10).equals(id))?.key;
+    if (key === undefined) {
         throw new Error(`${file} is signed with another key than the updater's public key.`);
     }
 
