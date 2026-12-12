@@ -73,7 +73,8 @@ The growth of an owner also shows in the owners above it, so a leak shows as a
 **chain** of growing owners: a growing owner whose parent is not growing, its
 top, and the growing owners below it, down to where the objects accumulate. The
 verdict counts chains, not owners, and names the top of the chain that gained the
-most. Owners are sorted like types, and when two gained the same, the one with
+most, before the type that grew the most: the owner is what a fix changes, while
+that type is often only what the owner holds, such as byte arrays. Owners are sorted like types, and when two gained the same, the one with
 fewer steps comes first, so an owner usually comes after those above it;
 `parent` links them.
 

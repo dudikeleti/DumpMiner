@@ -361,19 +361,19 @@ public static class DumpDiff
         string what = owners is null ? "type" : "type or owner";
         if (growingTypes > 0 || chains.Count > 0)
         {
-            // Sorted growing first, so the first type and the first chain are those that gained the most.
-            string typeText = growingTypes == 0
-                ? string.Create(c, $"No type grew, but {Many(chains.Count, "chain")} of owners grew over the {heaps.Length} dumps compared")
-                : string.Create(c, $"{Many(growingTypes, "type")} grew over the {heaps.Length} dumps compared; the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
-            string ownerText = (growingTypes, chains.Count) switch
+            // Sorted growing first, so the first type and the first chain are those that gained the most. The owner comes
+            // first when one grew: what keeps the growth alive is what a fix changes, while the type that grew the most is
+            // often only what the owner holds, such as byte arrays.
+            string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
+            string topChain = chains.Count == 0 ? string.Empty : string.Create(c, $"the top of the one that gained the most, {Describe(chains[0])}, by {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
+            string text = (growingTypes, chains.Count) switch
             {
-                (_, 0) when owners is null => string.Empty,
-                (_, 0) => " No owner grew.",
-                (0, _) => string.Create(c, $"; the top of the one that gained the most, {Describe(chains[0])}, by {Gained(chains[0].BytesDelta, chains[0].CountDelta)}."),
-                _ => string.Create(c, $" {Many(chains.Count, "chain")} of owners grew; the top of the one that gained the most, {Describe(chains[0])}, by {Gained(chains[0].BytesDelta, chains[0].CountDelta)}."),
+                (0, _) => string.Create(c, $"No type grew, but {Many(chains.Count, "chain")} of owners grew over the {heaps.Length} dumps compared; {topChain}"),
+                (_, 0) => string.Create(c, $"{Many(growingTypes, "type")} grew over the {heaps.Length} dumps compared; {topType}{(owners is null ? string.Empty : " No owner grew.")}"),
+                _ => string.Create(c, $"{Many(chains.Count, "chain")} of owners grew over the {heaps.Length} dumps compared; {topChain} {Many(growingTypes, "type")} grew; {topType}"),
             };
             string warmUp = heaps.Length == 2 ? " Two dumps cannot tell growth from warm-up; compare a third dump taken later." : string.Empty;
-            return new DiffVerdict { Kind = DiffVerdictKind.Growth, Text = $"{typeText}{ownerText}{warmUp}{noOwners}{skipped}{processes}" };
+            return new DiffVerdict { Kind = DiffVerdictKind.Growth, Text = $"{text}{warmUp}{noOwners}{skipped}{processes}" };
         }
 
         if (heaps.Length < 2)

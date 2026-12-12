@@ -290,7 +290,7 @@ public sealed class DumpDiffTests
     }
 
     [Fact]
-    public void The_verdict_names_the_owner_that_gained_the_most_after_the_type()
+    public void The_verdict_names_the_owner_that_gained_the_most_before_the_types()
     {
         DiffReport report = Build(
             Owned(Census(1, (Widget, 1000, 1 * MiB)), Top(1001, 1 * MiB)),
@@ -298,7 +298,7 @@ public sealed class DumpDiffTests
             Owned(Census(1, (Widget, 3000, 3 * MiB)), Top(3001, 3 * MiB)));
 
         Assert.Equal(
-            "1 type grew over the 3 dumps compared; the most, App.Widget, by 2.0 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 2,000 objects.",
+            "1 chain of owners grew over the 3 dumps compared; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 2,000 objects. 1 type grew; the most, App.Widget, by 2.0 MiB and 2,000 objects.",
             report.Verdict.Text);
     }
 
