@@ -32,9 +32,13 @@ export function AiSettingsDialog() {
                         </Button>
                     </div>
                     <p>
-                        A language model can explain the report in plain words, next to what it explains, citing the evidence. It only explains: the verdict and
-                        the findings come from the checks and do not change. Before anything is sent, you see exactly what, and nothing is sent unless you press
-                        Send.
+                        A language model explains a finding or the verdict in plain words: what the evidence shows, what the model concludes from it, and what
+                        to check next. Turn it on below, then press Explain this finding or Explain this verdict in a report.
+                    </p>
+                    <p>
+                        The model reads the report, not the dump, so it finds nothing the checks did not, and the verdict and the findings do not change. Each
+                        of its statements must cite the evidence it rests on: one that cites nothing, or names an address, a thread or a link the evidence does
+                        not hold, is marked as rejected. Before anything is sent, you see exactly what, and nothing is sent unless you press Send.
                     </p>
                     <SwitchField
                         className="switch"

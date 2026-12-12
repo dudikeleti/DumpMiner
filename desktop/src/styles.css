@@ -740,6 +740,18 @@ table.changes tr.growing > th {
     outline-offset: 2px;
 }
 
+.tip {
+    max-width: 22rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
 .sos {
     margin: 0.75rem 0;
     padding: 0.5rem 0.75rem;
