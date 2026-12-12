@@ -29,7 +29,9 @@ internal static class ClrMapping
         Name = MethodName(method),
         Signature = method.Signature,
         Module = FileName(method.Type.Module.Name),
-        MetadataToken = method.MetadataToken == 0 ? null : $"0x{method.MetadataToken:x8}",
+        // A method the runtime made, such as an IL stub for a call between managed and native code, has a token with no
+        // row in its module's metadata.
+        MetadataToken = (method.MetadataToken & 0xFFFFFF) == 0 ? null : $"0x{method.MetadataToken:x8}",
         MethodDesc = method.MethodDesc == 0 ? null : Hex.Address(method.MethodDesc),
     };
 
