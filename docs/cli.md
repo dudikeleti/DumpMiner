@@ -130,7 +130,8 @@ not hold is lowered to inconclusive. The rules' verdict stands. Tool results
 follow the MCP server's privacy settings: `--include-paths`,
 `--include-exception-messages` and `--include-object-contents` keep what is
 withheld by default, and `--dry-run` makes the opening calls and shows exactly
-what would be sent first. The model options are `explain`'s, and the dump options
+what would be sent first. `--trace-sources` names your observability MCP
+servers, which the model may then ask about a trace the dump shows. The model options are `explain`'s, and the dump options
 are `analyze`'s but `--dac` and `--time-limit`. [Investigations by a language
 model](investigate.md) describes the steps, the check, the output and the errors.
 
