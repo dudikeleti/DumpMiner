@@ -62,6 +62,28 @@ function analyzeWithCli(dump: string, env: NodeJS.ProcessEnv = {}, options: stri
     return JSON.parse(run.stdout) as CliReport;
 }
 
+/**
+ * Copies a dump and cuts the copy shorter until the command-line tool reports it as not analysed: the file still opens,
+ * but the runtime in it cannot. How much must go depends on where the runtime's own memory lies in the file, which on
+ * Windows differs from one generated corpus to the next.
+ */
+function cutUntilNotAnalysed(source: string, dump: string): CliReport {
+    const size = statSync(source).size;
+    copyFileSync(source, dump);
+    const seen: string[] = [];
+    for (const share of [2, 4, 8, 16, 32, 64]) {
+        truncateSync(dump, Math.floor(size / share));
+        const report = analyzeWithCli(dump);
+        if (report.verdict.kind === 'not-analyzed') {
+            return report;
+        }
+
+        seen.push(`1/${String(share)}: ${report.verdict.kind}`);
+    }
+
+    throw new Error(`No cut of ${source} made a dump that the tool does not analyse: ${seen.join(', ')}.`);
+}
+
 /** The command-line tool's report on the same dump, without holding up the page while the tool runs. */
 function analyzeWithCliAsync(dump: string): Promise<CliReport> {
     return new Promise((resolve, reject) => {
@@ -721,13 +743,8 @@ test.describe('on the corpus', () => {
     });
 
     test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {
-        // Cut in half, the dump still opens, but the runtime in it cannot: the report is the one a missing DAC gives.
-        const source = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
         const dump = testInfo.outputPath('cut-short.dmp');
-        copyFileSync(source, dump);
-        truncateSync(dump, Math.floor(statSync(source).size / 2));
-        const expected = analyzeWithCli(dump);
-        expect(expected.verdict.kind).toBe('not-analyzed');
+        const expected = cutUntilNotAnalysed(join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'), dump);
 
         await analyze(page, dump);
         await expectReport(page, expected);
