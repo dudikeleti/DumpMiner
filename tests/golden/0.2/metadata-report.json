@@ -159,6 +159,6 @@
   "type": null,
   "withheldStrings": 0,
   "notes": [
-    "The process had not loaded 69 of the assemblies the module references, so the decompiler read them on this machine, from the folder of the module\u0027s file or of the same build of the runtime."
+    "The process had not loaded 69 assemblies the module needs, directly or through the assemblies it references, so they were read on this machine, from the folder of the module\u0027s file or of the same build of the runtime."
   ]
 }
