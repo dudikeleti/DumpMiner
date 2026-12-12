@@ -1,8 +1,6 @@
 {
-  "$comment": "Limits on what measure-launch.py reports, by system: a debug build of the shell on GitHub's runners. A time limit applies to the fastest of the runs, a memory limit to their median. Memory limits are the highest median seen in CI plus 15%; time limits, the highest median seen in 4 to 5 CI runs plus 30%, which the fastest run stayed under by at least 21% in 27 CI jobs. macOS launch times vary fourfold between runners, so only its memory is limited.",
+  "$comment": "Limits on what measure-launch.py reports, by system: a debug build of the shell on GitHub's runners. A time limit applies to the fastest of the runs, a memory limit to their median. Memory limits are the highest median seen in CI plus 15%. Linux time limits are the highest median seen in 4 to 5 CI runs plus 30%, which the fastest run stayed under by at least 21% in 27 CI jobs. Launch times on Windows and macOS depend on which machine runs the job, so only their memory is limited: one Windows job built the host over 30% slower than the job before it and launched the same code at least 40% slower on every run.",
   "win32": {
-    "firstPaintMs": 835,
-    "openScreenMs": 1235,
     "idleMemoryMiB": 285
   },
   "linux": {
