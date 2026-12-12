@@ -1,0 +1,160 @@
+import type { Owner, RetainedReport } from '../../host/protocol';
+
+export interface Rect {
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+}
+
+/** A rectangle of the treemap: an owner, the bytes several roots keep alive together, or the owners too small to list. */
+export interface Tile {
+    /** The owner's signature, 'shared' or 'rest'. */
+    readonly key: string;
+    readonly owner: Owner | null;
+    /** The tile it sits in; null at the top. */
+    readonly parent: string | null;
+    readonly bytes: number;
+    readonly depth: number;
+    readonly rect: Rect;
+    /** Whether tiles are drawn inside it. */
+    readonly holds: boolean;
+    /** Whether its name has a strip of its own above the tiles inside it. */
+    readonly header: boolean;
+}
+
+interface Entry {
+    readonly key: string;
+    readonly owner: Owner | null;
+    readonly bytes: number;
+}
+
+/** Height of the strip that names a tile with tiles inside it. */
+export const HEADER = 26;
+/** Space between a tile's edge and the tiles inside it. */
+const INSET = 3;
+/** A tile narrower or lower than this holds no tiles of its own: they could not be told apart. */
+const SMALLEST = 12;
+
+/**
+ * Places areas proportional to the values in the rectangle, as close to squares as the squarified algorithm of Bruls,
+ * Huizing and van Wijk gets them: values largest first, laid in rows along the shorter side, a row ended when adding
+ * the next value would make its worst aspect ratio worse.
+ */
+export function squarify(values: readonly number[], rect: Rect): Rect[] {
+    const out: Rect[] = values.map(() => ({ x: rect.x, y: rect.y, w: 0, h: 0 }));
+    let { x, y, w, h } = rect;
+    let remaining = values.reduce((sum, v) => sum + v, 0);
+    let i = 0;
+    while (i < values.length && remaining > 0 && w > 0 && h > 0) {
+        const short = Math.min(w, h);
+        const scale = (w * h) / remaining;
+        const worst = (sum: number, largest: number, smallest: number): number => {
+            const area = sum * scale;
+            return Math.max((short * short * largest * scale) / (area * area), (area * area) / (short * short * smallest * scale));
+        };
+        const first = values[i] ?? 0;
+        let sum = first;
+        let smallest = first;
+        let ratio = worst(sum, first, smallest);
+        let j = i + 1;
+        for (; j < values.length; j++) {
+            const next = values[j] ?? 0;
+            const better = worst(sum + next, first, Math.min(smallest, next));
+            if (better > ratio) {
+                break;
+            }
+
+            sum += next;
+            smallest = Math.min(smallest, next);
+            ratio = better;
+        }
+
+        const thickness = (sum * scale) / (w >= h ? h : w);
+        let along = 0;
+        for (let k = i; k < j; k++) {
+            const length = sum > 0 ? ((values[k] ?? 0) / sum) * short : 0;
+            out[k] = w >= h ? { x, y: y + along, w: thickness, h: length } : { x: x + along, y, w: length, h: thickness };
+            along += length;
+        }
+
+        if (w >= h) {
+            x += thickness;
+            w -= thickness;
+        } else {
+            y += thickness;
+            h -= thickness;
+        }
+
+        remaining -= sum;
+        i = j;
+    }
+
+    return out;
+}
+
+/**
+ * The tiles of a retained report in a width by height area: at the top the owners a root holds directly (or whose
+ * holder was left out of the list), the bytes only several roots together keep alive, and the rest of the live heap,
+ * which owners too small to list keep alive; inside each owner the owners it keeps alive, beside the room of its own
+ * objects, so that every tile's area is proportional to its bytes within its parent. Parents come before their tiles.
+ */
+export function ownerTiles(report: RetainedReport, width: number, height: number): Tile[] {
+    const heap = report.heap;
+    const owners = report.owners?.items ?? [];
+    if (heap === null || heap.liveBytes <= 0 || width <= 0 || height <= 0) {
+        return [];
+    }
+
+    const listed = new Set(owners.map((o) => o.signature));
+    const below = new Map<string | null, Owner[]>();
+    for (const owner of owners) {
+        const parent = owner.parent !== null && listed.has(owner.parent) ? owner.parent : null;
+        below.set(parent, [...(below.get(parent) ?? []), owner]);
+    }
+
+    const tiles: Tile[] = [];
+    const place = (entries: readonly Entry[], own: number, rect: Rect, parent: string | null, depth: number): void => {
+        const sorted = [...entries, ...(own > 0 ? [{ key: '', owner: null, bytes: own }] : [])].sort((a, b) => b.bytes - a.bytes);
+        squarify(
+            sorted.map((e) => e.bytes),
+            rect,
+        ).forEach((r, i) => {
+            const entry = sorted[i];
+            if (entry === undefined || entry.key === '') {
+                return;
+            }
+
+            const inside = entry.owner === null ? [] : (below.get(entry.owner.signature) ?? []);
+            const roomy = inside.length > 0 && r.w >= 2 * SMALLEST + 2 * INSET && r.h >= HEADER + SMALLEST + 2 * INSET;
+            const header = roomy && r.h >= 2 * HEADER + SMALLEST;
+            tiles.push({ key: entry.key, owner: entry.owner, parent, bytes: entry.bytes, depth, rect: r, holds: roomy, header });
+            if (roomy) {
+                const top = header ? HEADER : INSET;
+                const children = inside.map((o) => ({ key: o.signature, owner: o, bytes: o.retainedBytes }));
+                place(
+                    children,
+                    entry.bytes - children.reduce((sum, c) => sum + c.bytes, 0),
+                    { x: r.x + INSET, y: r.y + top, w: r.w - 2 * INSET, h: r.h - top - INSET },
+                    entry.key,
+                    depth + 1,
+                );
+            }
+        });
+    };
+
+    const top = (below.get(null) ?? []).map((o) => ({ key: o.signature, owner: o, bytes: o.retainedBytes }));
+    const rest = heap.liveBytes - heap.sharedBytes - top.reduce((sum, e) => sum + e.bytes, 0);
+    place(
+        [
+            ...top,
+            ...(heap.sharedBytes > 0 ? [{ key: 'shared', owner: null, bytes: heap.sharedBytes }] : []),
+            ...(rest > 0 ? [{ key: 'rest', owner: null, bytes: rest }] : []),
+        ],
+        0,
+        { x: 0, y: 0, w: width, h: height },
+        null,
+        0,
+    );
+    return tiles;
+}

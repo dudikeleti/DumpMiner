@@ -241,3 +241,167 @@
     border: 1px solid var(--line);
     border-radius: 4px;
 }
+
+/* The memory's parts as one bar. The colors are the validated categorical slots, in a fixed order of the parts, so
+   that neighbours stay apart for color-blind eyes; a share is printed in near-black, or white on the light green. */
+.composition {
+    margin: 0.75rem 0 1rem;
+}
+
+.composition .segments {
+    display: flex;
+    gap: 2px;
+    block-size: 28px;
+}
+
+.composition .segment {
+    flex-basis: 0;
+    min-inline-size: 0;
+    border-radius: 4px;
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    color: #0b0b0b;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.composition .segment-share {
+    padding-inline: 0.35rem;
+    white-space: nowrap;
+}
+
+@container (max-width: 3.25rem) {
+    .composition .segment-share {
+        display: none;
+    }
+}
+
+.composition .slot-1 {
+    background: light-dark(#257de0, #338ced);
+}
+
+.composition .slot-2 {
+    background: light-dark(#f47230, #e76624);
+}
+
+.composition .slot-3 {
+    background: light-dark(#00b894, #00a888);
+}
+
+.composition .slot-4 {
+    background: light-dark(#f2a600, #d28e05);
+}
+
+.composition .slot-5 {
+    background: light-dark(#ee7fac, #e24d8b);
+}
+
+.composition .segment.slot-6 {
+    background: light-dark(#008a17, #0aac23);
+    color: light-dark(#ffffff, #0b0b0b);
+}
+
+.composition .swatch.slot-6 {
+    background: light-dark(#008a17, #0aac23);
+}
+
+.composition .part-other,
+.composition .part-unmeasured {
+    background: var(--idle);
+    color: var(--ink);
+}
+
+.composition .part-unmeasured {
+    background: repeating-linear-gradient(45deg, var(--idle) 0 4px, var(--panel2) 4px 8px);
+}
+
+.composition .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.87rem;
+    color: var(--mute);
+}
+
+.composition .swatch {
+    display: inline-block;
+    inline-size: 0.75rem;
+    block-size: 0.75rem;
+    border-radius: 2px;
+    margin-inline-end: 0.35rem;
+    vertical-align: -0.05rem;
+}
+
+/* What keeps the objects alive as a treemap: one hue, darker the deeper an owner sits; the gray tiles are bytes no
+   listed owner keeps alive. */
+.treemap-figure {
+    margin: 0.75rem 0;
+}
+
+.treemap-figure figcaption {
+    font-weight: 400;
+}
+
+.treemap {
+    position: relative;
+    inline-size: 100%;
+}
+
+.treemap .tile {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 3px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--claim) 45%, var(--bg));
+}
+
+.treemap .depth-0 {
+    background: color-mix(in oklab, var(--claim) 10%, var(--bg));
+}
+
+.treemap .depth-1 {
+    background: color-mix(in oklab, var(--claim) 19%, var(--bg));
+}
+
+.treemap .depth-2 {
+    background: color-mix(in oklab, var(--claim) 28%, var(--bg));
+}
+
+.treemap .depth-3 {
+    background: color-mix(in oklab, var(--claim) 37%, var(--bg));
+}
+
+.treemap .depth-4 {
+    background: color-mix(in oklab, var(--claim) 46%, var(--bg));
+}
+
+.treemap .tile-shared,
+.treemap .tile-rest {
+    background: var(--panel);
+    border: 1px dashed var(--mute);
+}
+
+.treemap .tile-label {
+    padding-inline: 5px;
+    line-height: 24px;
+    font-size: 0.8rem;
+    color: var(--ink);
+}
+
+.treemap .tile-label.one-line,
+.treemap .tile-label > :first-child {
+    white-space: nowrap;
+}
+
+.treemap .tile-size {
+    display: block;
+    white-space: nowrap;
+}
+
+/* On the tinted tiles the muted gray is too faint to read, so sizes keep the ink too. */
+.treemap .go,
+.treemap .mute {
+    color: var(--ink);
+}

@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
-import { expectExplorer, exploreWithCli } from './explorer';
+import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analyze,
     cliJson,
@@ -80,13 +80,18 @@ function analyzeWithCliAsync(dump: string): Promise<CliReport> {
 
 interface CliMemory {
     status: string;
+    totals: { committedBytes: number | null };
     categories: { category: string; bytes: number | null }[];
 }
 
 interface CliRetained {
     status: string;
-    owners: { items: { parent: string | null; root: { name: string | null } }[] } | null;
+    heap: { liveBytes: number; sharedBytes: number } | null;
+    owners: { items: { signature: string; parent: string | null; retainedBytes: number; root: { name: string | null } }[] } | null;
 }
+
+/** The parts of the memory in the order the page's bar draws them. */
+const PARTS = ['managed-heap', 'runtime', 'stacks', 'images', 'native-unclaimed', 'mapped-files'];
 
 interface CliCatalog {
     rules: { id: string; whatToDo: string | null; whenItCanBeWrong: string | null }[];
@@ -210,8 +215,65 @@ async function openMemory(page: Page): Promise<void> {
     await expect(page.getByRole('tabpanel', { name: 'Memory' }).getByRole('status')).toHaveText('Measured.', { timeout: 150_000 });
 }
 
-/** Checks that the memory view shows the command-line tool's composition and the owner that keeps the most alive. */
-async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained): Promise<void> {
+/**
+ * Checks that the memory view draws and lists the command-line tool's composition and owners: the bar's parts with
+ * their bytes, the treemap's tiles with theirs (read well in the given schemes), and the owner that keeps the most alive.
+ */
+async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained, schemes: readonly ('light' | 'dark')[] = ['light']): Promise<void> {
+    const measured = memory.categories.filter((c): c is { category: string; bytes: number } => c.bytes !== null && c.bytes > 0);
+    const sum = measured.reduce((total, c) => total + c.bytes, 0);
+    const committed = memory.totals.committedBytes ?? sum;
+    const known = PARTS.flatMap((part) => measured.filter((c) => c.category === part).map((c) => `${part} ${String(c.bytes)}`));
+    const others = measured.filter((c) => !PARTS.includes(c.category)).reduce((total, c) => total + c.bytes, 0);
+    const blocks = page.locator('[data-graph="composition"] .segment');
+    expect(
+        await blocks.evaluateAll((items) => items.map((item) => `${item.getAttribute('data-category') ?? ''} ${item.getAttribute('data-bytes') ?? ''}`)),
+    ).toEqual(
+        sum === 0 ? [] : [...known, ...(others > 0 ? [`other ${String(others)}`] : []), ...(committed > sum ? [`unmeasured ${String(committed - sum)}`] : [])],
+    );
+    await expectGraphTextFits(page.locator('[data-graph="composition"]'));
+
+    const items = retained.owners?.items ?? [];
+    const switcher = page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' });
+    if (retained.heap !== null && items.length > 0) {
+        // At the top, the owners no listed owner holds, what several roots keep alive together, and the rest of the live heap.
+        const listed = new Set(items.map((o) => o.signature));
+        const top = items.filter((o) => o.parent === null || !listed.has(o.parent));
+        const rest = retained.heap.liveBytes - retained.heap.sharedBytes - top.reduce((total, o) => total + o.retainedBytes, 0);
+        const tiles = page.locator('[data-graph="owners"] .tile');
+        const drawn = await tiles.evaluateAll((all) =>
+            all.map((tile) => ({
+                key: tile.getAttribute('data-key') ?? '',
+                parent: tile.getAttribute('data-parent') ?? '',
+                bytes: Number(tile.getAttribute('data-bytes')),
+            })),
+        );
+        expect(
+            drawn
+                .filter((t) => t.parent === '')
+                .map((t) => `${t.key} ${String(t.bytes)}`)
+                .sort(),
+        ).toEqual(
+            [
+                ...top.map((o) => `${o.signature} ${String(o.retainedBytes)}`),
+                ...(retained.heap.sharedBytes > 0 ? [`shared ${String(retained.heap.sharedBytes)}`] : []),
+                ...(rest > 0 ? [`rest ${String(rest)}`] : []),
+            ].sort(),
+        );
+        // Each owner drawn inside another is inside the owner that holds it, with the bytes it keeps alive.
+        const bySignature = new Map(items.map((o) => [o.signature, o]));
+        for (const tile of drawn.filter((t) => t.parent !== '')) {
+            expect(bySignature.get(tile.key)?.parent).toBe(tile.parent);
+            expect(bySignature.get(tile.key)?.retainedBytes).toBe(tile.bytes);
+        }
+
+        await expectGraphTextFits(page.locator('[data-graph="owners"]'));
+        await expectReadsWell(page, 'memory graphs', schemes);
+        await switcher.getByRole('radio', { name: 'List' }).click();
+    } else {
+        await expect(switcher).toHaveCount(0);
+    }
+
     const parts = page.locator('section[aria-labelledby="composition"] > ul.parts > li.part');
     expect(await parts.evaluateAll((items) => items.map((item) => item.classList[1]))).toEqual(
         memory.categories
@@ -220,7 +282,6 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
             .map((category) => category.category),
     );
 
-    const items = retained.owners?.items ?? [];
     await expect(page.locator('.owner')).toHaveCount(items.length);
     const top = items.find((owner) => owner.parent === null);
     if (top === undefined) {
@@ -549,10 +610,16 @@ test.describe('on the corpus', () => {
         expect(retained.status).toBe('complete');
 
         await openMemory(page);
-        await expectMemory(page, memory, retained);
+        await expectMemory(page, memory, retained, ['light', 'dark']);
         await expect(page.locator('.owner-root')).toHaveText('The static field SessionCache.Sessions');
         await expectMemoryReadsWell(page);
         await expectKeyboardReachesEverything(page);
+
+        // The treemap again, by keyboard too; a tile's name lists the objects of its type.
+        await page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' }).getByRole('radio', { name: 'Graph' }).click();
+        await expectKeyboardReachesEverything(page);
+        await page.locator('[data-graph="owners"] .tile').getByRole('link', { name: 'Sessions.SessionState', exact: true }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('SessionState');
 
         // The report is still there, and going back to the memory view does not measure again.
         await page.getByRole('tab', { name: 'Report' }).click();

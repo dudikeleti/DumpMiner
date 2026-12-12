@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import type { MemoryReport, RetainedReport } from '../host/protocol';
 import goldenMemory from '../../../tests/golden/0.2/memory-report.json';
 import goldenRetained from '../../../tests/golden/0.2/retained-report.json';
+import { ExploreContext, PlaceContext } from '../explore/context';
+import type { Place } from '../explore/places';
 import type { MemorySession, MemoryState } from './memory-session';
 import { Composition, MemoryView, Owners } from './MemoryView';
 
@@ -80,6 +83,55 @@ describe('Composition', () => {
         expect(text).not.toContain('add up to');
         // The note starts with what the reason code says, so the reason is not repeated before it.
         expect(text).toContain(`Not measured: ${note}`);
+    });
+});
+
+/** Renders inside the views of a dump, at a place of the memory view. */
+const explored = (node: ReactNode, place: Place = { tab: 'memory' }): string =>
+    renderToStaticMarkup(
+        <ExploreContext value={{ go: vi.fn(), replace: vi.fn(), session: null, dumpPath: '' }}>
+            <PlaceContext value={place}>{node}</PlaceContext>
+        </ExploreContext>,
+    );
+
+describe('the graphs of the memory view', () => {
+    it('draws the parts as one bar, in a fixed order, with the legend in the same order and the parts listed largest first below', () => {
+        const markup = renderToStaticMarkup(<Composition report={memory()} />);
+        expect([...markup.matchAll(/data-category="([^"]+)"/g)].map((m) => m[1])).toEqual([
+            'managed-heap',
+            'runtime',
+            'stacks',
+            'images',
+            'native-unclaimed',
+            'mapped-files',
+        ]);
+        expect(markup).toContain('aria-label="The parts of the memory: .NET objects (the managed heap), 404.0 KiB (0%); ');
+        expect(markup).toContain('data-bytes="273027072" title="Native memory nothing else accounts for: 260.4 MiB (70%)"');
+        expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
+    });
+
+    it('draws what keeps the objects alive as a treemap in the views of a dump, and lists it on request', () => {
+        const drawn = explored(<Owners report={retained()} />);
+        expect(drawn).toContain('data-graph="owners"');
+        expect([...drawn.matchAll(/data-key="([^"]+)" data-parent="([^"]*)" data-bytes="(\d+)"/g)].map((m) => [m[1], m[2], Number(m[3])])).toEqual([
+            ['092af16a80b750c4', '', 10210660],
+            ['48b922710edcdf2c', '092af16a80b750c4', 10140480],
+            ['a347159348721205', '48b922710edcdf2c', 9720000],
+            ['rest', '', 10285954 - 18518 - 10210660],
+            ['shared', '', 18518],
+        ]);
+        expect(drawn).not.toContain('class="owner"');
+        expect(textOf(drawn)).toContain('The static field AuditTrail.Entries keeps 9.7 MiB alive');
+
+        const listed = explored(<Owners report={retained()} />, { tab: 'memory', owners: 'list' });
+        expect(listed).not.toContain('data-graph="owners"');
+        expect([...listed.matchAll(/<li class="owner"/g)]).toHaveLength(3);
+    });
+
+    it('only lists the owners outside the views of a dump', () => {
+        const markup = renderToStaticMarkup(<Owners report={retained()} />);
+        expect(markup).not.toContain('data-graph="owners"');
+        expect(markup).not.toContain('role="radiogroup"');
     });
 });
 

@@ -18,6 +18,16 @@ export function bytes(value: number): string {
     return unit === 0 ? `${count(value)} bytes` : `${scaled.toFixed(1)} ${units[unit] ?? ''}`;
 }
 
+/** A share in percent; one decimal near 100, so that a part short of the whole never reads as all of it. */
+export function share(part: number, whole: number): string {
+    if (whole <= 0) {
+        return '';
+    }
+
+    const percent = (part / whole) * 100;
+    return percent > 99 && percent < 100 ? `${percent.toFixed(1)}%` : `${String(Math.round(percent))}%`;
+}
+
 export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });

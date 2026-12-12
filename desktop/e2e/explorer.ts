@@ -199,15 +199,25 @@ export async function expectExplorer(page: Page, cli: CliExplorer, schemes: read
     await expectReadsWell(page, 'modules', schemes);
 }
 
-/** Every box and label of the graphs fits its text: its lines together fit inside it and none of them is cut, except the lines clamped on purpose. */
+/**
+ * Every box, label, tile and bar segment of the graphs fits its text: its lines together fit inside it, none of them is
+ * cut or runs past its edge, except the lines clamped on purpose.
+ */
 export async function expectGraphTextFits(scope: Locator): Promise<void> {
-    const cut = await scope.locator('.node, .edge-label').evaluateAll((boxes) =>
+    const cut = await scope.locator('.node, .edge-label, .tile, .segment').evaluateAll((boxes) =>
         boxes.flatMap((box) => {
             const style = getComputedStyle(box);
+            const edge = box.getBoundingClientRect();
             const room = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
             const lines = [...box.children] as HTMLElement[];
             const used = lines.reduce((sum, line) => sum + line.getBoundingClientRect().height, 0);
-            const short = lines.filter((line) => !line.matches('.two-lines, .clamp') && line.scrollHeight > line.clientHeight + 1);
+            const short = lines.filter((line) => {
+                const at = line.getBoundingClientRect();
+                const outside = at.width > 0 && (at.right > edge.right + 0.5 || at.left < edge.left - 0.5);
+                return (
+                    outside || (!line.matches('.two-lines, .clamp') && (line.scrollHeight > line.clientHeight + 1 || line.scrollWidth > line.clientWidth + 1))
+                );
+            });
             return used > room + 0.5 || short.length > 0 ? [box.textContent] : [];
         }),
     );
