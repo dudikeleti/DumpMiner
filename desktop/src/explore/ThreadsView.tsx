@@ -217,7 +217,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
         <li className={focus === null ? 'thread-group' : 'thread-group focused'} data-signature={group.stackSignature}>
             <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
                 <summary>
-                    <span className="group-title">{group.title}</span>
+                    <span className="group-title">{group.title}</span>{' '}
                     {group.threads.some((t) => locks.cycle.has(t.managedThreadId)) ? (
                         <span className="tag">In the deadlock</span>
                     ) : (
