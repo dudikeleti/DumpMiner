@@ -80,7 +80,9 @@ owner below it that gained the most, so a leak of subscribers that each own a
 buffer reads `static field Feed.Changed > System.EventHandler >
 System.Delegate+Wrapper[] > System.EventHandler > Widget > System.Byte[]`: the
 event, the subscribers and their buffers. A chain of more than six steps shows
-its first step and its last four.
+its first step and its last four. The verdict then says how many of the types
+that grew are steps of that chain, since a type that grew is often what the
+chain holds.
 
 Owners are sorted like types, and when two gained the same, the one with
 fewer steps comes first, so an owner usually comes after those above it;

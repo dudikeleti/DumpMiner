@@ -303,6 +303,20 @@ public sealed class DumpDiffTests
     }
 
     [Fact]
+    public void The_verdict_says_which_types_that_grew_are_steps_of_the_chain()
+    {
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB), (Bytes, 1000, 1 * MiB)), Top(2001, 2 * MiB), Child(2000, 2 * MiB)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB), (Bytes, 2000, 2 * MiB)), Top(4001, 4 * MiB), Child(4000, 4 * MiB)),
+            Owned(Census(1, (Widget, 3000, 3 * MiB), (Bytes, 3000, 3 * MiB)), Top(6001, 6 * MiB), Child(6000, 6 * MiB)));
+
+        Assert.Contains(
+            "static field App.Cache.Items > App.Cache > App.Widget, each holding the next, gained 4.0 MiB and 4,000 objects. 2 types grew, 1 of them on that chain; the most, ",
+            report.Verdict.Text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_owner_can_grow_when_no_type_does()
     {
         DiffReport report = Build(

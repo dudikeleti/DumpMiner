@@ -368,15 +368,22 @@ public static class DumpDiff
             string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
             // A chain is named whole, from its root down to where the objects accumulate, so that what holds them (such as
             // the subscribers of an event, which hold the byte arrays) is in the sentence and not only its top or its end.
-            string topChain = ownerChains is null || chains.Count == 0
+            IReadOnlyList<OwnerStep> path = ownerChains is null || chains.Count == 0 ? [] : ownerChains.EndOf(chains[0]).Steps;
+            string topChain = chains.Count == 0
                 ? string.Empty
-                : string.Create(c, $"{(chains.Count == 1 ? string.Empty : "the one that gained the most, ")}{OwnerChains.Describe(chains[0].Root, ownerChains.EndOf(chains[0]).Steps, shown: 6)}, each holding the next, gained {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
+                : string.Create(c, $"{(chains.Count == 1 ? string.Empty : "the one that gained the most, ")}{OwnerChains.Describe(chains[0].Root, path, shown: 6)}, each holding the next, gained {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
             string grew = string.Create(c, $"{Many(chains.Count, "chain")} of references kept more and more objects alive over the {heaps.Length} dumps compared{(chains.Count == 1 ? ":" : ";")} {topChain}");
+
+            // Which of the types that grew are steps of that chain, so that a type is read as what the chain holds.
+            int onChain = types.Count(t => t.Growing && path.Any(s => s.Type == t.Type));
+            string where = onChain == 0 ? string.Empty
+                : onChain == growingTypes ? (growingTypes == 1 ? ", on that chain" : ", all of them on that chain")
+                : string.Create(c, $", {onChain} of them on that chain");
             string text = (growingTypes, chains.Count) switch
             {
                 (0, _) => $"No type grew, but {grew}",
                 (_, 0) => string.Create(c, $"{Many(growingTypes, "type")} grew over the {heaps.Length} dumps compared; {topType}{(owners is null ? string.Empty : " No owner grew.")}"),
-                _ => string.Create(c, $"{grew} {Many(growingTypes, "type")} grew; {topType}"),
+                _ => string.Create(c, $"{grew} {Many(growingTypes, "type")} grew{where}; {topType}"),
             };
             string warmUp = heaps.Length == 2 ? " Two dumps cannot tell growth from warm-up; compare a third dump taken later." : string.Empty;
             return new DiffVerdict { Kind = DiffVerdictKind.Growth, Text = $"{text}{warmUp}{noOwners}{skipped}{processes}" };
