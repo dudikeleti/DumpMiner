@@ -40,8 +40,9 @@ public static class MarkdownMethodWriter
                 MethodCompilation.AheadOfTime => "ahead of time (ReadyToRun or NGen)",
                 _ => "not compiled",
             }}");
-            writer.WriteLine($"- Native code: {(report.Code.Count == 0 ? "none" : string.Join(", ", report.Code.Select(Region)))}");
-            if (report.Disassembly is null && report.DisassemblyNote is { } why)
+            string regions = string.Join(", ", report.Code.Select(Region));
+            writer.WriteLine($"- Native code: {(report.CodeNote is { } codeNote ? $"{regions}{(regions.Length > 0 ? ". " : string.Empty)}{Escape(codeNote)}" : regions)}");
+            if (report.Disassembly is null && report.Code.Count > 0 && report.DisassemblyNote is { } why)
             {
                 writer.WriteLine($"- Native instructions: {Escape(why)}");
             }

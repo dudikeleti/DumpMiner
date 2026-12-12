@@ -38,7 +38,8 @@ public sealed class MethodRefTests
 
             Assert.Equal(ClrMapping.MethodName(method), reference.Name);
             Assert.Equal(ClrMapping.FileName(method.Type.Module.Name), reference.Module);
-            Assert.StartsWith(reference.Name, reference.Signature, StringComparison.Ordinal);
+            // The signature is the runtime's own text, which writes a generic type as Name`1[[...]] where the name has Name<...>.
+            Assert.Contains($".{method.Name}(", reference.Signature, StringComparison.Ordinal);
 
             Assert.NotNull(reference.MethodDesc);
             ClrMethod? resolved = dump.Runtime.GetMethodByHandle(ulong.Parse(reference.MethodDesc.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
@@ -49,6 +50,12 @@ public sealed class MethodRefTests
             int token = int.Parse(reference.MetadataToken.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             Assert.Equal(MethodDefTable, token >>> 24);
             ClrModule module = method.Type.Module;
+            if (module.IsDynamic)
+            {
+                // A module made by Reflection.Emit has no file, and its metadata is not where a module file's would be.
+                return;
+            }
+
             if (!metadataOf.TryGetValue(module.Address, out MetadataReaderProvider? provider))
             {
                 metadataOf[module.Address] = provider = ReadMetadata(dump, module);
@@ -56,7 +63,7 @@ public sealed class MethodRefTests
 
             MetadataReader metadata = provider.GetMetadataReader();
             MethodDefinition definition = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(token & 0xFFFFFF));
-            Assert.Equal(method.Name, metadata.GetString(definition.Name));
+            Assert.Equal(DefinitionName(method.Name!), metadata.GetString(definition.Name));
         });
 
         foreach (MetadataReaderProvider provider in metadataOf.Values)
@@ -64,6 +71,9 @@ public sealed class MethodRefTests
             provider.Dispose();
         }
     }
+
+    // The runtime names an instantiation of a generic method with its type arguments: M[[System.Char, System.Private.CoreLib]].
+    private static string DefinitionName(string name) => name.IndexOf("[[", StringComparison.Ordinal) is var i and >= 0 ? name[..i] : name;
 
     // ClrModule.MetadataReader is internal in ClrMD 4.2, so the test reads the module's metadata from the dump, or from
     // the module's file when the dump holds no image memory, as a Windows heap dump does not.

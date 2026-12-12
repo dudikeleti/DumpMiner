@@ -199,6 +199,13 @@
         ]
       }
     },
+    "codeNote": {
+      "description": "Why Code is empty, or why it does not hold the address asked for; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "page": {
       "description": "Where this page is in the instructions the call asked for; null when they were not read.",
       "type": [
@@ -753,6 +760,7 @@
     "method",
     "compilation",
     "code",
+    "codeNote",
     "page",
     "il",
     "ilNote",
