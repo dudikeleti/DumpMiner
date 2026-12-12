@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, ToggleButton } from 'react-aria-components';
+import { Button, ToggleButton, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { AiSettingsDialog } from '../ai/AiSettingsDialog';
 import { showAiSettings, useAiSettings } from '../ai/settings';
 import { setExpert, useExpert } from './expert';
@@ -124,9 +124,15 @@ export function App() {
                     <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
                         AI notes: {ai.on ? 'on' : 'off'}
                     </Button>
-                    <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
-                        Expert view
-                    </ToggleButton>
+                    <TooltipTrigger delay={400} closeDelay={0}>
+                        <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>
+                            Expert view
+                        </ToggleButton>
+                        <Tooltip className="tip" placement="bottom end" offset={6}>
+                            Adds what you need to check the evidence yourself in a debugger: each check's rule ID, object addresses, OS thread IDs, stack
+                            signatures, every frame, and the SOS command that shows each piece of evidence.
+                        </Tooltip>
+                    </TooltipTrigger>
                 </span>
             </header>
             <AiSettingsDialog />
