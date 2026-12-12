@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
@@ -709,6 +709,21 @@ test.describe('on the corpus', () => {
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp']);
         await expect(panel.getByRole('status')).toHaveText('The list changed since the comparison: compare again to update the result.');
         await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+    });
+
+    test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {
+        // Cut in half, the dump still opens, but the runtime in it cannot: the report is the one a missing DAC gives.
+        const source = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const dump = testInfo.outputPath('cut-short.dmp');
+        copyFileSync(source, dump);
+        truncateSync(dump, Math.floor(statSync(source).size / 2));
+        const expected = analyzeWithCli(dump);
+        expect(expected.verdict.kind).toBe('not-analyzed');
+
+        await analyze(page, dump);
+        await expectReport(page, expected);
+        await expectEveryState(page);
+        await expectKeyboardReachesEverything(page);
     });
 
     test.describe('every dump', () => {
