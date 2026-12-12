@@ -26,6 +26,12 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.ModuleList"/>, the result of <c>list_modules</c>.</summary>
     public static PublishedSchema ModuleList { get; } = new("mcp-module-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_modules result", typeof(ModuleList));
 
+    /// <summary>The schema of <see cref="Mcp.SavedObjectView"/>, the result of <c>save_object</c>.</summary>
+    public static PublishedSchema SavedObjectView { get; } = new("mcp-saved-object", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP save_object result", typeof(SavedObjectView));
+
+    /// <summary>The schema of <see cref="Mcp.ExtractedModules"/>, the result of <c>extract_modules</c>.</summary>
+    public static PublishedSchema ExtractedModules { get; } = new("mcp-extracted-modules", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP extract_modules result", typeof(ExtractedModules));
+
     /// <summary>The schema of <see cref="Mcp.ThreadList"/>, the result of <c>list_threads</c>.</summary>
     public static PublishedSchema ThreadList { get; } = new("mcp-thread-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_threads result", typeof(ThreadList));
 
@@ -37,6 +43,18 @@ public static class McpSchemas
 
     /// <summary>The schema of <see cref="Mcp.ObjectListView"/>, the result of <c>list_objects</c>.</summary>
     public static PublishedSchema ObjectListView { get; } = new("mcp-object-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_objects result", typeof(ObjectListView));
+
+    /// <summary>The schema of <see cref="Mcp.HandleListView"/>, the result of <c>list_handles</c>.</summary>
+    public static PublishedSchema HandleListView { get; } = new("mcp-handle-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_handles result", typeof(HandleListView));
+
+    /// <summary>The schema of <see cref="Mcp.FinalizerQueueView"/>, the result of <c>get_finalizer_queue</c>.</summary>
+    public static PublishedSchema FinalizerQueueView { get; } = new("mcp-finalizer-queue", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_finalizer_queue result", typeof(FinalizerQueueView));
+
+    /// <summary>The schema of <see cref="Mcp.SegmentListView"/>, the result of <c>list_segments</c>.</summary>
+    public static PublishedSchema SegmentListView { get; } = new("mcp-segment-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_segments result", typeof(SegmentListView));
+
+    /// <summary>The schema of <see cref="Mcp.ExceptionListView"/>, the result of <c>list_exceptions</c>.</summary>
+    public static PublishedSchema ExceptionListView { get; } = new("mcp-exception-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_exceptions result", typeof(ExceptionListView));
 
     /// <summary>The schema of <see cref="Mcp.ObjectView"/>, the result of <c>get_object</c>.</summary>
     public static PublishedSchema ObjectView { get; } = new("mcp-object-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_object result", typeof(ObjectView));
@@ -57,5 +75,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, LockList, TypeList, ObjectListView, ObjectView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, SavedObjectView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
 }

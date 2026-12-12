@@ -16,7 +16,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "2";
+    public const string Version = "3";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -29,6 +29,14 @@ public static class EngineProtocol
 
     /// <summary>Lists the open dump's modules: <see cref="ModulesRequest"/> in, <see cref="Modules.ModuleReport"/> out.</summary>
     public const string Modules = "modules";
+
+    /// <summary>
+    /// Writes the open dump's modules as files, as <c>dumpminer modules --extract</c> does: <see cref="ExtractRequest"/>
+    /// in, <see cref="Modules.ModuleReport"/> out with one extraction per module. The folder must be missing or empty,
+    /// so no file is ever replaced. A module written with missing pages, or not written, is listed with its notes; only
+    /// a folder that cannot be written to fails the request. A cancelled request leaves the files written so far.
+    /// </summary>
+    public const string Extract = "extract";
 
     /// <summary>Reads the open dump's live managed threads grouped by stack: no parameters, <see cref="ThreadReport"/> out.</summary>
     public const string Threads = "threads";
@@ -46,11 +54,35 @@ public static class EngineProtocol
     public const string Types = "types";
 
     /// <summary>
-    /// Lists the live objects of one type of the open dump, largest first: <see cref="ObjectListOptions"/> in,
-    /// <see cref="ObjectListReport"/> out. The heap is walked once per type; later requests for the same type list the
-    /// same objects with their own <see cref="ObjectListOptions.Skip"/> and <see cref="ObjectListOptions.Top"/>.
+    /// Lists the live objects of one type of the open dump, or of every type from a size on, largest first:
+    /// <see cref="ObjectListOptions"/> in, <see cref="ObjectListReport"/> out. The heap is walked once per type and size;
+    /// later requests for the same ones list the same objects with their own <see cref="ObjectListOptions.Skip"/> and
+    /// <see cref="ObjectListOptions.Top"/>.
     /// </summary>
     public const string Objects = "objects";
+
+    /// <summary>
+    /// Lists the open dump's GC handles: <see cref="HandleOptions"/> in, <see cref="HandleReport"/> out. The handle table
+    /// is read once per open dump; later requests list it with their own options.
+    /// </summary>
+    public const string Handles = "handles";
+
+    /// <summary>
+    /// Lists the open dump's finalizable objects, those queued for the finalizer thread first:
+    /// <see cref="FinalizerQueueOptions"/> in, <see cref="FinalizerQueueReport"/> out. The queues are read once per open
+    /// dump; later requests list them with their own options.
+    /// </summary>
+    public const string Finalizer = "finalizer";
+
+    /// <summary>The open dump's GC heaps and their segments or regions: no parameters, <see cref="SegmentReport"/> out.</summary>
+    public const string Segments = "segments";
+
+    /// <summary>
+    /// Lists the exception objects on the open dump's heap: <see cref="ExceptionListOptions"/> in,
+    /// <see cref="ExceptionListReport"/> out. The heap is walked once per open dump; later requests list the same
+    /// exceptions with their own options.
+    /// </summary>
+    public const string Exceptions = "exceptions";
 
     /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
@@ -120,7 +152,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -195,6 +227,16 @@ public sealed record ModulesRequest
     public IReadOnlyList<string> Names { get; init; } = [];
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Extract"/>.</summary>
+public sealed record ExtractRequest
+{
+    /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// <summary>Full path of the folder to write the modules into: missing, which creates it, or empty.</summary>
+    public required string Folder { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Roots"/>.</summary>
 public sealed record RootsRequest
 {
@@ -242,6 +284,18 @@ public sealed record ObjectRequest
 
     /// <summary>Most characters of a string read; 0 for all.</summary>
     public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
+
+    /// <summary>
+    /// Whether to measure what the object keeps alive. The first such request measures the whole heap; the engine keeps
+    /// the result until the dump closes, so later objects and retained reports cost little.
+    /// </summary>
+    public bool Retained { get; init; }
+
+    /// <summary>
+    /// Where to save the object, and how: a full path to a file that does not exist. A file that exists or cannot be
+    /// written fails the request with <c>output-not-writable</c>, and nothing is written.
+    /// </summary>
+    public ObjectSave? Save { get; init; }
 }
 
 /// <summary>
@@ -292,8 +346,12 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
+[JsonSerializable(typeof(ExtractRequest))]
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
+[JsonSerializable(typeof(HandleOptions))]
+[JsonSerializable(typeof(FinalizerQueueOptions))]
+[JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

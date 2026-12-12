@@ -65,15 +65,29 @@ without claiming more than the evidence shows.
    and `list_types(handle)` for the types of the live objects, most bytes
    first. Use `nameContains` to find a type, and cite the counts and bytes as
    returned. `list_objects(handle, type)` lists the live objects of one type,
-   largest first, with the addresses that steps 7 and 8 take.
+   largest first, with the addresses that steps 7 and 8 take, and
+   `list_objects(handle, minBytes)` the largest objects of every type.
+   `list_segments` shows how much memory each part of the managed heap has
+   committed, `list_handles` the GC handles (pinned ones keep objects from
+   moving), and `get_finalizer_queue` the objects waiting for their finalizers:
+   many queued ones mean the finalizer thread falls behind or is blocked.
+   `list_exceptions` lists the exception objects on the heap, also those no rule
+   reports; the runtime allocates an `OutOfMemoryException`, a
+   `StackOverflowException` and an `ExecutionEngineException` at startup, so
+   every dump has them, never thrown.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's
    length. Follow a reference with another `get_object` on its `address`. It
    reads what is at the address, which may be an object no longer in use;
-   findings, paths and `list_objects` say what is live. String text and the
-   elements of arrays of numbers, characters and Booleans are withheld unless
-   the user started the server with `--include-object-contents`.
+   findings, paths and `list_objects` say what is live. Its `header` says
+   which thread holds the object's monitor (`lock`) and how many times it
+   entered, and whether `GC.SuppressFinalize` was called; an exception object
+   also has its stack. With `retained: true` it says how many bytes the object
+   alone keeps alive and which object (`dominator`) or root keeps it alive:
+   follow `dominator` the same way to climb to what holds the memory. String
+   text and the elements of arrays of numbers, characters and Booleans are
+   withheld unless the user started the server with `--include-object-contents`.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

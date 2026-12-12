@@ -108,6 +108,56 @@ public sealed class ModuleExtractor
         return names.Count == 0 ? Modules : [.. Modules.Where(m => names.Any(n => m.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))];
     }
 
+    /// <summary>
+    /// Why modules must not be extracted into <paramref name="folder"/>, or null when it is missing or empty. Module
+    /// names come from the dump, so files are only ever created in a folder of their own, never next to the user's.
+    /// </summary>
+    public static string? CannotExtractInto(string folder)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+        try
+        {
+            return File.Exists(folder) ? "it is a file."
+                : Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any() ? "the folder is not empty."
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Creates a new, empty folder inside <paramref name="parent"/> for the modules of the dump at
+    /// <paramref name="dumpPath"/>: <c>&lt;dump name&gt;-modules</c>, or with <c>-2</c>, <c>-3</c> and so on when that
+    /// name is taken.
+    /// </summary>
+    /// <returns>The folder's full path.</returns>
+    /// <exception cref="IOException">The folder cannot be created.</exception>
+    /// <exception cref="UnauthorizedAccessException"><paramref name="parent"/> cannot be written to.</exception>
+    public static string CreateFolder(string parent, string dumpPath) => OutputFolder.Create(parent, dumpPath, "modules");
+
+    /// <summary>The report of <paramref name="modules"/> and what was extracted of them.</summary>
+    public ModuleReport Report(IReadOnlyList<DumpModule> modules, IReadOnlyList<ModuleExtraction> extractions) =>
+        // Lookups for missing pages add symbol notes after the dump was opened.
+        ModuleReport.Create(_session.Summary with { SymbolNotes = _session.SymbolNotes }, modules, ModulesWithoutImage, extractions);
+
+    /// <summary>
+    /// Writes each of <paramref name="modules"/> into <paramref name="directory"/>, one at a time as the caller reads
+    /// the results, so a caller that is cancelled knows how many were written.
+    /// </summary>
+    /// <exception cref="IOException">A file cannot be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The folder cannot be written to.</exception>
+    public IEnumerable<ModuleExtraction> Extract(IEnumerable<DumpModule> modules, string directory, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        foreach (DumpModule module in modules)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return Extract(module, directory);
+        }
+    }
+
     /// <summary>Writes <paramref name="module"/> into <paramref name="directory"/> as a file.</summary>
     /// <param name="module">One of <see cref="Modules"/>.</param>
     /// <param name="directory">Folder to write to; created when missing. An existing file of the same name is not replaced.</param>

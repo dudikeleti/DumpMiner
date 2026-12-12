@@ -17,7 +17,13 @@ dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing referenc
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer types app.dmp                     # the live objects by type, most bytes first
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
-dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
+dumpminer objects app.dmp --min-bytes 85000 # the largest live objects of every type
+dumpminer handles app.dmp                   # the GC handles: strong, pinned, weak, dependent, with their objects
+dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
+dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
+dumpminer exceptions app.dmp                # the exception objects on the heap, thrown, live and garbage
+dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its header, fields, an array's elements or a string's text
+dumpminer object app.dmp 0x7f3a2c01d2e8 --retained  # also what it keeps alive and what keeps it alive
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
@@ -194,7 +200,9 @@ and output, until the input ends. Each open dump is analysed in its own engine
 process, so a dump that crashes the runtime's DAC does not stop the server, and a
 call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
 and exception messages are left out of results unless
-`--include-paths` or `--include-exception-messages` is given. See
+`--include-paths` or `--include-exception-messages` is given. No tool writes
+files unless `--write-files-to <folder>` is given, which offers the tools that
+write files, such as a dump's modules, into that folder. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
 ### `retained <dump>`
@@ -302,19 +310,22 @@ load contexts add up.
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
 
-### `objects <dump> --type <name>`
+### `objects <dump> --type <name>`, `objects <dump> --min-bytes <n>`
 
-Shows the live objects of one type, largest first, then by address: each
-object's address, size and the part of the heap it is in, for `object` and
-`roots`. The type is its full name as `types` lists it, such as
-`System.Byte[]`; objects of that name in several application domains or load
-contexts are listed together, and `(unknown type)` lists the objects whose type
-has no name. The objects are the live objects `types` counts, so they add up to
-the type's count and bytes there. A name no live object has lists none.
+Shows the live objects of one type, or of every type from a size on, largest
+first, then by address: each object's address, type, size and the part of the
+heap it is in, for `object` and `roots`. The type is its full name as `types`
+lists it, such as `System.Byte[]`; objects of that name in several application
+domains or load contexts are listed together, and `(unknown type)` lists the
+objects whose type has no name. The objects of a type are the live objects
+`types` counts, so they add up to the type's count and bytes there. A name no
+live object has lists none. `--min-bytes 85000` lists the objects of the large
+object heap and any other object of that size.
 
 | Option | Meaning |
 |---|---|
-| `--type <name>` | The full name of the type. Required. |
+| `--type <name>` | The full name of the type. Needed unless `--min-bytes` is above 0. |
+| `--min-bytes <n>` | List only objects of at least this many bytes, with their headers. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -324,18 +335,184 @@ the type's count and bytes there. A name no live object has lists none.
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
 
+### `handles <dump>`
+
+Shows the GC handles of the dump, every one counted by kind, then one page of
+them in the order of the runtime's handle table: each handle's address, kind
+and the object it refers to; for a dependent handle, the object it keeps alive
+for as long as its own object lives (none once that object was let go of); for
+a reference-counted handle, its count. Strong and pinned handles keep their
+objects alive, and a pinned one keeps its object from moving; `roots` shows
+which handles keep an object alive. The kinds are `strong`, `pinned`,
+`async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`,
+`sized-ref` and `weak-win-rt`.
+
+| Option | Meaning |
+|---|---|
+| `--kind <kind>` | List only handles of this kind; repeat it for several kinds. |
+| `--type <name>` | List only handles whose object has this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`handle-report.schema.json`](../schemas/0.2/handle-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many handles; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many handles first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `gchandles` lists the same handles.
+
+### `finalizer <dump>`
+
+Shows the objects whose finalizers are still to run: how many the garbage
+collector found unreachable and queued for the finalizer thread, which stay in
+memory with everything they reference until their finalizers run, and how many
+are registered for finalization and not queued, because they are in use or no
+collection of their generation found them yet. An object whose finalizer
+`GC.SuppressFinalize` turned off stays registered. The types come with both
+counts, most objects first, then one page of the objects, the queued ones first
+in the order the finalizer thread takes them. Many queued objects mean the
+finalizer thread falls behind or is blocked: `threads` shows what it is doing,
+and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
+report it.
+
+| Option | Meaning |
+|---|---|
+| `--ready` | List only the objects queued for the finalizer thread. |
+| `--type <name>` | List only the objects of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`finalizer-queue-report.schema.json`](../schemas/0.2/finalizer-queue-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many objects first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `finalizequeue` counts and lists the same objects.
+
+### `segments <dump>`
+
+Shows the memory the garbage collector manages: whether the process ran the
+workstation or the server collector, with how many heaps, and whether the heap
+is made of regions (.NET 7 and later) or of segments; the segments or regions
+added up by kind; and each one's heap, kind, where its objects start and end,
+and the bytes it has allocated, committed and reserved. The kinds are `gen0`,
+`gen1` and `gen2` for the generations of regions, `ephemeral` for the
+segment of generations 0 and 1 before regions, `large` and `pinned` for the
+large and pinned object heaps, and `frozen` for segments the collector never
+frees, such as those of string literals. A segment is named by the address of
+the runtime's description of it, as SOS `eeheap -gc` names it.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/0.2/segment-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1,
+with a `failed` report, when no runtime could be opened (`no-runtime`); a
+minidump lists its segments, which the runtime describes, though not their
+objects.
+
+### `exceptions <dump>`
+
+Shows the exception objects on the heap, also those no rule reports: every one
+counted by type, then one page of them, those threads are throwing first, then
+live ones, then garbage ones, each by address. Each comes with its type,
+message, HRESULT, the thread throwing it, its throw site (the innermost frame of
+the stack it was thrown through), the number of frames of that stack, and the
+address of its inner exception; `object` shows one whole. The runtime allocates
+an `OutOfMemoryException`, a `StackOverflowException` and an
+`ExecutionEngineException` when it starts, so that it can throw them when it
+cannot allocate: every dump lists them, live and never thrown. The first call
+walks the heap.
+
+| Option | Meaning |
+|---|---|
+| `--live` | List only the exceptions that are still in use. |
+| `--type <name>` | List only the exceptions of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`exception-list-report.schema.json`](../schemas/0.2/exception-list-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many exceptions; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many exceptions first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `pe` shows the same type, message, HRESULT, inner exception and
+frames for each. Its instruction pointers are the addresses the runtime
+recorded; the throw site's here is, as ClrMD reads it, one byte lower when the
+runtime recorded a call's return address, so that it is always in the frame's
+own method.
+
+#### Where DumpMiner and SOS differ
+
+The CLI tests compare these lists with SOS, as `dotnet-dump analyze` prints
+them, on every corpus dump of .NET on Linux and Windows. Two differences are
+expected:
+
+- SOS's `dumpheap -live` and `gcroot` miss thread-static roots on .NET 9 and
+  later, so an object only a `[ThreadStatic]` field keeps alive is live to
+  DumpMiner and garbage to SOS.
+- An instruction pointer of an exception's stack can be one byte lower than
+  `pe` prints, as said above.
+
 ### `object <dump> <address>`
 
 Shows one object of the heap: its type, its size, the part of the heap it is in,
-and
+its type's method table, the module that defines the type and the type's
+metadata token (`0x02...`; none for an array), its header, and
 
 - for an object that is neither an array nor a string, its fields, those of its
-  base types included: a number, Boolean, character, enum or pointer as its
-  value (an enum also by its member's name), a reference as the address and
-  type of the object it references, and a struct held inline as its own fields,
-  `field.inner`;
+  base types included, each with its offset from the start of the object and
+  its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
+  as its value (an enum also by its member's name), a reference as the address
+  and type of the object it references, and a struct held inline as its own
+  fields, `field.inner`;
 - for an array, its elements, in storage order;
-- for a string, its text.
+- for a string, its text;
+- for an exception, also its type, message, HRESULT, the stack it was thrown
+  through and its inner exceptions. An exception that was never thrown, such as
+  the three the runtime preallocates, has no stack.
+
+The header is the 32-bit word the runtime keeps in front of the object, as
+`0x` and 8 digits, decoded:
+
+| `header` property | Meaning |
+|---|---|
+| `content` | `empty`, `thin-lock` (a monitor held without a sync block), `hash-code`, or `sync-block` (an index into the runtime's sync block table, whose entry holds the monitor, the hash code or interop data). |
+| `hashCode` | The value `RuntimeHelpers.GetHashCode` returns, when the header or the sync block holds one. |
+| `hashCodeKnown` | `false` when the object has a sync block in a dump of .NET 10 or earlier: such dumps do not describe sync blocks, so a hash code in one cannot be read. |
+| `syncBlockIndex` | The sync block's index, as SOS `syncblk` prints it. |
+| `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
+| `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
+
+With `--retained`, the report also says what the object keeps alive by itself:
+the bytes and the number of objects the garbage collector would free if nothing
+referenced it, and what keeps it alive: the nearest object that every path from a
+root passes through (`dominator`, freeing it frees this object), or, when no
+object does, the root that alone keeps it alive, or `multiple` when several roots
+do. An object no root reaches is `live: false` and retains nothing. This walks
+the whole heap and computes its dominator tree, as [`retained`](#retained-dump)
+does, so it takes as long. Follow `dominator` with `object --retained` to walk
+up to what holds the memory.
+
+`--save <file>` also writes the object to a new file, and the report's `saved`
+says what was written and how many bytes. A string is written as its text, in
+UTF-8 (half of a surrogate pair becomes U+FFFD), and an array of numbers,
+characters or Booleans as its elements, as the process stored them, which saves
+a buffer, an image or a message the program held. Any other object is written as
+the heap stores it: its header word, its method table pointer and the rest of it,
+as many bytes as its size. `--raw` writes strings and arrays that way too. A file
+is never replaced: a file that exists is `output-not-writable`, and so is one
+that cannot be written whole, which is then removed.
+
+```sh
+dumpminer object app.dmp 0x7f3a2c4e1000 --save payload.bin
+```
+
+The CLI tests compare objects with SOS on every corpus dump of .NET: the method
+table, size, type token, module file and each instance field's token and offset
+with `dumpmt` and `dumpobj`, and each held monitor's sync block index, owner's OS
+thread and entry count with `syncblk`. SOS's `dumpobj` prints a thin lock's
+extra entries with the .NET Framework's layout, so it can say 0 where DumpMiner,
+reading the header as the runtime writes it, says 3 acquisitions.
 
 The address is where the object starts, `0x` and hexadecimal digits, as
 `objects`, findings, evidence and other objects' fields give it. An address inside an object,
@@ -351,6 +528,9 @@ does not have to be live: `object` reads what is at the address, and
 | `--max-elements <n>` | Show at most this many elements of an array; 0 shows all. Default: 100. |
 | `--element-offset <n>` | Start at this element of an array. Default: 0. |
 | `--max-text <n>` | Show at most this many characters of a string; 0 shows all. Default: 1024. |
+| `--retained` | Also measure what the object keeps alive and what keeps it alive. Walks the whole heap. |
+| `--save <file>` | Also write the object to this new file: a string's text, an array's elements, or the object as the heap stores it. |
+| `--raw` | With `--save`, write strings and arrays as the heap stores them too. |
 
 The report shows the process's data as it is, strings and arrays included,
 because the person who runs the command reads it; the MCP server withholds them
@@ -362,8 +542,9 @@ never wrote it, as macOS dumps do, reads as zeros, which is what it held.
 It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
 and a report whose status says why when the heap could not be read (for example
 `failed` with `heap-not-in-dump` for a minidump) or another runtime could not be
-opened; and with 2 for `unknown-object` or an address that is not `0x` and 1 to
-16 hexadecimal digits.
+opened; and with 2 for `unknown-object`, an address that is not `0x` and 1 to
+16 hexadecimal digits, or a `--save` file that exists or cannot be written
+(`output-not-writable`).
 
 ### `roots <dump> <address>`
 
@@ -510,9 +691,9 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`, `mcp-lock-list`,
-`mcp-type-list`, `mcp-object-list`, `mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`,
-`mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
+`mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
+`mcp-object-view`, `mcp-saved-object`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 

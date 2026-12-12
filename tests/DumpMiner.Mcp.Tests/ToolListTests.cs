@@ -22,6 +22,10 @@ public sealed class ToolListTests
         ["list_locks"] = McpSchemas.LockList,
         ["list_types"] = McpSchemas.TypeList,
         ["list_objects"] = McpSchemas.ObjectListView,
+        ["list_handles"] = McpSchemas.HandleListView,
+        ["get_finalizer_queue"] = McpSchemas.FinalizerQueueView,
+        ["list_segments"] = McpSchemas.SegmentListView,
+        ["list_exceptions"] = McpSchemas.ExceptionListView,
         ["get_object"] = McpSchemas.ObjectView,
         ["find_roots"] = McpSchemas.RootPathView,
         ["get_memory"] = McpSchemas.MemoryView,
@@ -68,6 +72,12 @@ public sealed class ToolListTests
         // Enums are listed as their wire names.
         JsonElement list = tools.Single(t => t.Name == "get_retained").ProtocolTool.InputSchema.GetProperty("properties").GetProperty("list");
         Assert.Equal(["owners", "roots"], list.GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
+
+        // A caller names a known value of an open enum: the one for a value of a later version is no argument.
+        JsonElement kinds = tools.Single(t => t.Name == "list_handles").ProtocolTool.InputSchema.GetProperty("properties").GetProperty("kinds");
+        Assert.Equal(
+            Enum.GetValues<GCHandleKind>().Where(k => k != GCHandleKind.Unknown).Select(AnalysisJsonContext.Wire),
+            kinds.GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]

@@ -153,8 +153,73 @@ public sealed class ObjectCommandTests
 
         Assert.Equal(CliApp.Success, exitCode);
         Assert.Contains($" at {dictionary.Address}\n", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-        Assert.Contains("| Field | Type | Value |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| Offset | Field | Type | Value |", markdown, StringComparison.Ordinal);
         Assert.Contains(@"| \_count | System.Int32 |", markdown, StringComparison.Ordinal);
+    }
+
+    // The first object of each cited path is live. What dominates an object retains at least what it does, and what
+    // the markdown says is what the JSON holds.
+    [Theory]
+    [InlineData("event-handler-leak.net11.0")]
+    [InlineData("event-handler-leak.net10.0")]
+    public void Retained_says_what_an_object_keeps_alive_and_what_keeps_it_alive(string corpusCase)
+    {
+        string dump = CorpusDump(corpusCase);
+        var (exitCode, json, error) = Run("analyze", dump, "--json");
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error);
+        PathStep last = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[^1];
+
+        ObjectReport report = Read(dump, last.Address, "--retained");
+
+        ObjectRetained retained = report.Retained!;
+        Assert.True(retained.Live);
+        Assert.InRange(retained.Bytes, report.Target!.Size, long.MaxValue);
+        Assert.InRange(retained.Objects, 1, long.MaxValue);
+        Assert.True(retained.Dominator is null != retained.Root is null, "Exactly one of dominator and root says what keeps it alive.");
+        if (retained.Dominator is { } dominator)
+        {
+            Assert.InRange(Read(dump, dominator.Address, "--retained").Retained!.Bytes, retained.Bytes + 1, long.MaxValue);
+        }
+
+        Assert.Null(Read(dump, last.Address).Retained);
+        var (_, markdown, _) = Run("object", dump, last.Address, "--retained");
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $" in {retained.Objects:N0} objects, kept alive "), markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Save_writes_the_object_to_a_new_file_and_never_replaces_one()
+    {
+        string dump = CorpusDump("event-handler-leak.net11.0");
+        var (_, analysis, _) = Run("analyze", dump, "--json");
+        string address = JsonSerializer.Deserialize(analysis, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[^1].Address;
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-cli-save-");
+        try
+        {
+            string file = Path.Combine(folder.FullName, "object.bin");
+
+            ObjectReport report = Read(dump, address, "--save", file);
+            var (markdownExit, markdown, _) = Run("object", dump, address, "--save", Path.Combine(folder.FullName, "again.bin"));
+            var (replaceExit, replace, _) = Run("object", dump, address, "--save", file, "--json");
+            var (rawExit, raw, _) = Run("object", dump, address, "--raw", "--json");
+            var (sameExit, same, _) = Run("object", dump, address, "--save", Path.Combine(folder.FullName, "same.bin"), "--output", Path.Combine(folder.FullName, "same.bin"), "--json");
+
+            Assert.Equal((file, SavedContent.Memory, report.Target!.Size), (report.Saved!.Path, report.Saved.Content, report.Saved.Bytes));
+            Assert.Equal(report.Target.Size, new FileInfo(file).Length);
+            Assert.Null(Read(dump, address).Saved);
+            Assert.Equal(CliApp.Success, markdownExit);
+            Assert.Contains($"- Saved: {report.Target.Size:N0} bytes of its memory as the heap stores it, header word first to ", markdown, StringComparison.Ordinal);
+            Assert.Equal((CliApp.UsageError, ErrorCode.OutputNotWritable), (replaceExit, ErrorIn(replace)));
+            Assert.Equal(report.Target.Size, new FileInfo(file).Length);
+            Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (rawExit, ErrorIn(raw)));
+            Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (sameExit, ErrorIn(same)));
+            Assert.False(File.Exists(Path.Combine(folder.FullName, "same.bin")));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+
+        static ErrorCode ErrorIn(string json) => JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code;
     }
 
     [Theory]

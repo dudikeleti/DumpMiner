@@ -287,10 +287,16 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      # SOS, as dotnet-dump runs it, is the reference for the heap lists. dotnet-dump does not read the macOS corpus.
+      - name: Install dotnet-dump
+        if: runner.os != 'macOS'
+        run: dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "${{ runner.temp }}/tools"
+
       - name: Test the command-line tool on the corpus
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Serve the corpus to an agent over MCP
         run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
@@ -372,7 +378,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules), (Join-Path $out handles), (Join-Path $out finalizer), (Join-Path $out segments), (Join-Path $out exceptions), (Join-Path $out objects) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -428,6 +434,15 @@ jobs:
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
             Invoke-DumpMiner 0 '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
+          # The heap lists on a few dumps, to keep the job short: the command-line tests list them on every dump and
+          # check them against SOS.
+          foreach ($dump in $dumps | Where-Object { $_.Directory.Name -match '^(blocked-finalizer|handled-exception|large-object-cache)\.' }) {
+            $name = $dump.Directory.Name
+            foreach ($command in 'handles', 'finalizer', 'segments', 'exceptions') {
+              Invoke-DumpMiner 0 '' @($command, $dump.FullName, '--offline', '--json', '--output', (Join-Path $out $command "$name.json"))
+            }
+            Invoke-DumpMiner 0 '' @('objects', $dump.FullName, '--offline', '--min-bytes', '85000', '--json', '--output', (Join-Path $out objects "$name.json"))
+          }
           foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
             $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json
             $steps = @($series.steps | ForEach-Object { Join-Path $labels.DirectoryName $_.file })
@@ -444,6 +459,9 @@ jobs:
           Invoke-DumpMiner 1 (Join-Path $out retained "$($mini.Directory.Name).mini.json") @('retained', $mini.FullName, '--json')
           Invoke-DumpMiner 1 (Join-Path $out whatif "$($mini.Directory.Name).mini.json") @('whatif', $mini.FullName, '--cut', 'root:A.B', '--json')
           Invoke-DumpMiner 1 (Join-Path $out types "$($mini.Directory.Name).mini.json") @('types', $mini.FullName, '--json')
+          foreach ($command in 'handles', 'finalizer', 'exceptions') {
+            Invoke-DumpMiner 1 (Join-Path $out $command "$($mini.Directory.Name).mini.json") @($command, $mini.FullName, '--json')
+          }
           Invoke-DumpMiner 1 (Join-Path $out object "$($mini.Directory.Name).mini.json") @('object', $mini.FullName, '0x1000', '--json')
           Invoke-DumpMiner 1 (Join-Path $out roots "$($mini.Directory.Name).mini.json") @('roots', $mini.FullName, '0x1000', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error unknown-object.json) @('object', $dumps[0].FullName, '0x1000', '--offline', '--json')
@@ -464,7 +482,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation, handles, finalizer, segments, exceptions, objects
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}
