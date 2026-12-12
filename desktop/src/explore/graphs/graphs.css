@@ -459,8 +459,20 @@
     margin-block-end: 0.25rem;
 }
 
-/* What changed from the first dump to the last, right above the chart. */
-.growth-chart .change {
+/* A chain over its chart, a step per line: links stacked this close need the height of a target. */
+.chain-steps {
+    margin: 0;
+}
+
+.growth-chart ol.chain-steps > li {
+    padding: 0;
+    line-height: 1.5rem;
+}
+
+/* The value in every dump and what changed from the first to the last, right above the chart. */
+.growth-chart .numbers {
+    display: flex;
+    flex-direction: column;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
 }
@@ -502,4 +514,15 @@
     fill: var(--ink);
     font-size: 12px;
     font-weight: 600;
+}
+
+/*
+ * A graph wider than its column takes the width of the window, less a margin on each side, centred on the column, which the
+ * page centres in the window. Layout sizes it, so it follows the window without waiting for a script.
+ */
+.graph.bleed {
+    --bleed: max(100%, min(var(--graph-width), 100vw - 2rem));
+    inline-size: var(--bleed);
+    max-inline-size: none;
+    margin-inline-start: calc((100% - var(--bleed)) / 2);
 }

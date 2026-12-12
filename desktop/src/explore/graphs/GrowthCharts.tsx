@@ -31,7 +31,7 @@ export function MeasureSwitch({ measure, onChange }: { measure: Measure; onChang
 
 /**
  * One small chart per row over the dumps in the order compared, all from zero to the largest value of any of them, so that
- * a line's height compares across the charts; each says its first and last value and the change.
+ * a line's height compares across the charts; each says its value in every dump and the change in both measures.
  */
 export function GrowthCharts<T extends GrowthRow>({
     label,
@@ -60,22 +60,39 @@ export function GrowthCharts<T extends GrowthRow>({
 }
 
 function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: string; measure: Measure; scale: number; name: ReactNode }) {
-    const values = measure === 'bytes' ? row.bytes : row.counts;
-    const say = (value: number): string => (measure === 'bytes' ? bytes(value) : `${count(value)} ${value === 1 ? 'object' : 'objects'}`);
+    const [values, others] = measure === 'bytes' ? [row.bytes, row.counts] : [row.counts, row.bytes];
+    const sayBytes = (value: number): string => bytes(value);
+    const sayCount = (value: number): string => `${count(value)} ${value === 1 ? 'object' : 'objects'}`;
+    const [say, sayOther] = measure === 'bytes' ? [sayBytes, sayCount] : [sayCount, sayBytes];
     const plot = growthPlot(values, scale);
     const [first, last] = [plot.points.at(0), plot.points.at(-1)];
     const change = first === undefined || last === undefined || first === last ? null : last.value - first.value;
+    // The other measure over the same dumps, so that a chart of bytes still says how many objects came, and the reverse.
+    const [otherFirst, otherLast] = [others[first?.dump ?? -1], others[last?.dump ?? -1]];
+    const otherChange = change === null || otherFirst == null || otherLast == null ? null : otherLast - otherFirst;
+    const signedSay = (value: number, format: (abs: number) => string): string => `${value < 0 ? '−' : '+'}${format(Math.abs(value))}`;
     const said = values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : say(value)}`).join(', ');
+    // Bytes carry their own unit each; a count says "objects" once.
+    const shown =
+        measure === 'bytes'
+            ? values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : bytes(value)}`).join(' · ')
+            : `${values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : count(value)}`).join(' · ')} objects`;
+    // A line that rises a few pixels on the shared scale reads as flat, though the row grew.
+    const unseen = change !== null && change > 0 && first !== undefined && last !== undefined && first.y - last.y < 6;
     return (
         <figure className="growth-chart" data-row={id} data-values={values.map((v) => (v === null ? '' : String(v))).join(',')}>
             <figcaption>
-                <span>{name}</span>
-                {change !== null && first !== undefined && last !== undefined && (
-                    <span className="change small">
-                        {letter(first.dump)} {say(first.value)} to {letter(last.dump)} {say(last.value)}: {change < 0 ? '−' : '+'}
-                        {say(Math.abs(change))}
-                    </span>
-                )}
+                <div>{name}</div>
+                <span className="numbers small">
+                    <span className="values">{shown}</span>
+                    {change !== null && (
+                        <span className="change">
+                            <b>{signedSay(change, say)}</b>
+                            {otherChange !== null && otherChange !== 0 && `, ${signedSay(otherChange, sayOther)}`}
+                        </span>
+                    )}
+                    {unseen && <span className="mute">Too small to see on the scale these charts share.</span>}
+                </span>
             </figcaption>
             <svg width={CHART.width} height={CHART.height} viewBox={`0 0 ${String(CHART.width)} ${String(CHART.height)}`} role="img" aria-label={said}>
                 <line className="grid" x1={CHART.left} x2={CHART.width - CHART.right} y1={CHART.top} y2={CHART.top} />

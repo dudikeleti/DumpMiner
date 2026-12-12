@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, shortName } from '../../report/format';
@@ -172,7 +172,8 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                             : `Reading what ${opening.address} references.`}
                 </p>
             ))}
-            <figure className="graph" data-graph="references">
+            {/* Wider than its column, the graph takes the width of the window (see .graph.bleed), so that a chain of a few objects shows whole. */}
+            <figure className="graph bleed" data-graph="references" style={{ '--graph-width': `${String(graph.width)}px` } as CSSProperties}>
                 {(hidden.left > 0 || hidden.right > 0) && (
                     <div className="graph-ends">
                         {hidden.left > 0 && (

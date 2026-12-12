@@ -40,9 +40,9 @@ export interface PlacedRef {
     readonly label: { readonly x: number; readonly y: number; readonly width: number; readonly align: 'start' | 'end' } | null;
 }
 
-export const NODE_WIDTH = 200;
+export const NODE_WIDTH = 184;
 export const NODE_HEIGHT = 64;
-const GAP = 128;
+const GAP = 112;
 const PITCH = NODE_WIDTH + GAP;
 const ROW = NODE_HEIGHT + 18;
 const LABEL_HEIGHT = 18;
@@ -303,8 +303,8 @@ function route(edge: RefEdge, from: { x: number; y: number; column: number }, to
                 edge.label === null
                     ? null
                     : left
-                      ? { x: x1 + 6, y: y1 - LABEL_HEIGHT - 2, width: GAP - 20, align: 'start' }
-                      : { x: x2 - GAP + 10, y: y2 - LABEL_HEIGHT - 2, width: GAP - 20, align: 'end' },
+                      ? { x: x1 + 4, y: y1 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'start' }
+                      : { x: x2 - GAP + 4, y: y2 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'end' },
         };
     }
 

@@ -139,10 +139,11 @@ describe('the growth charts', () => {
     it('draw each type and owner that grew with its bytes in every dump, and list the rest', () => {
         const markup = explored(<DiffResult report={report()} />);
         expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3165018,6309018,9453018', 'Shop.Auditing.AuditEntry 96000,192000,288000']);
-        expect(charts(markup, 'Owners that grew').slice(0, 2)).toEqual([
-            '092af16a80b750c4 3353500,6715860,10210660',
-            '48b922710edcdf2c 3337200,6682080,10140480',
-        ]);
+        // One chart per chain, its top's values, named from the root down to the chain's end.
+        expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 3353500,6715860,10210660']);
+        expect(textOf(markup)).toContain(
+            'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
+        );
         expect(markup).not.toContain('role="region" aria-label="Types that grew"');
         expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);
         expect(markup).toContain('aria-label="A 3.0 MiB, B 6.0 MiB, C 9.0 MiB"');
@@ -174,11 +175,15 @@ describe('the growth charts', () => {
         expect(growthPlot([0, 0]).points.every((p) => p.y === growthPlot([0, 0]).baseline)).toBe(true);
     });
 
-    it('share one scale across a list, so that heights compare, and say what changed from the first dump to the last', () => {
+    it('share one scale across a list, so that heights compare, and say every value and the change in both measures', () => {
         expect(growthPlot([100, 200], 400).top).toBe(400);
         expect(growthPlot([100, 200], 400).points.at(-1)?.y).toBe(growthPlot([100, 200, 400]).points[1]?.y);
-        const counts = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' });
-        expect(counts).toContain('A 3,015 objects to C 9,015 objects: +6,000 objects');
-        expect(counts).toContain('A 3,000 objects to C 9,000 objects: +6,000 objects');
+        const counts = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' }));
+        expect(counts).toContain('A 3,015 · B 6,015 · C 9,015 objects +6,000 objects , +6.0 MiB');
+        expect(counts).toContain('A 3,000 · B 6,000 · C 9,000 objects +6,000 objects , +187.5 KiB');
+        const sizes = textOf(explored(<DiffResult report={report()} />));
+        expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
+        // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart says the line hides it.
+        expect(sizes.match(/Too small to see on the scale these charts share\./g)).toHaveLength(1);
     });
 });

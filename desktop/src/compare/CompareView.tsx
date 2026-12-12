@@ -11,6 +11,7 @@ import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/Gro
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
+import { ownerChains } from './owner-chains';
 
 /** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
 const isFullPath = (path: string): boolean => /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
@@ -232,8 +233,9 @@ export function DiffResult({ report }: { report: DiffReport }) {
             )}
             {drawn?.graph === true && (
                 <p className="small">
-                    Each chart draws one type or owner in every dump compared. The charts of a list share one scale from zero, so a line&apos;s height compares
-                    across them, and each says what changed from the first dump to the last. A type&apos;s name lists its objects in the dump of this report.
+                    Each chart draws one type, or one chain of references from a root to where the objects pile up, each holding the next, in every dump
+                    compared. The charts of a list share one scale from zero, so a line&apos;s height compares across them, and each gives its value in every
+                    dump and what changed, in bytes and in objects. A type&apos;s name lists its objects in the dump of this report.
                 </p>
             )}
             <h3>Types whose live objects changed</h3>
@@ -252,7 +254,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
                         label="owners"
                         rows={owners.items}
                         dumps={report.dumps.length}
-                        name={drawn?.graph === true ? OwnerChartName : OwnerName}
+                        name={drawn?.graph === true ? ChainChartName : OwnerName}
                         drawn={drawn}
                     />
                     {owners.truncated && (
@@ -286,7 +288,8 @@ function DumpLine({ dump, index }: { dump: DiffDump; index: number }) {
     );
 }
 
-type Change = TypeChange | (OwnerChange & { depth: number });
+/** A type or an owner; an owner drawn as its chain also carries the chain's end. */
+type Change = TypeChange | (OwnerChange & { depth: number; end?: OwnerChange });
 
 /** Owners in report order, each with how deep it sits under the owners of the same list that hold it. */
 function withDepth(items: readonly OwnerChange[]): (OwnerChange & { depth: number })[] {
@@ -310,21 +313,33 @@ function TypeName({ row }: { row: Change }) {
     );
 }
 
-/** An owner over its chart: the type it ends at, then the root that holds it, the whole chain in its tooltip. */
-function OwnerChartName({ row }: { row: Change }) {
-    const owner = row as OwnerChange;
-    const last = owner.steps.at(-1);
-    const chain = [`${rootKind(owner.root.kind)} ${owner.root.name ?? ''}`.trim(), ...owner.steps.map((step) => step.type)].join(' → ');
+/**
+ * A chain over its chart: its root, then every step down to its end, one per line, each type a link to its objects after the
+ * field of the step above that holds it.
+ */
+function ChainChartName({ row }: { row: Change }) {
+    const owner = row as OwnerChange & { end?: OwnerChange };
+    const steps = (owner.end ?? owner).steps;
     return (
-        <span title={chain}>
-            <span className="mono">{last === undefined ? '' : shortName(last.type)}</span>
-            <span className="small mute">
-                {' '}
-                {owner.root.kind === 'multiple' ? 'held by several roots' : `held by the ${rootKind(owner.root.kind)}`}
-                {owner.root.name !== null && ` ${shortName(owner.root.name)}`}
-                {owner.steps.length > 1 && last?.field != null && `, as .${last.field}`}
-            </span>
-        </span>
+        <div className="chain-name">
+            <span className="small">{rootKind(owner.root.kind)}</span>
+            {owner.root.name !== null && (
+                <>
+                    {' '}
+                    <span className="mono" title={owner.root.name}>
+                        {shortName(owner.root.name)}
+                    </span>
+                </>
+            )}
+            <ol className="plain chain-steps" aria-label="Each holding the next">
+                {steps.map((step, index) => (
+                    <li key={index}>
+                        {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
+                        <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
+                    </li>
+                ))}
+            </ol>
+        </div>
     );
 }
 
@@ -392,13 +407,15 @@ function Changes({
     };
     const growing = split(true);
     const others = split(false);
+    // Drawn, the owners of one chain would be as many charts with nearly one line: one chart per chain, named whole.
+    const charted: Change[] = label === 'owners' ? ownerChains(growing as OwnerChange[]).map(({ top, end }) => ({ ...top, depth: 0, end })) : growing;
     const title = label === 'types' ? 'Types' : 'Owners';
     return (
         <>
             {growing.length > 0 && drawn?.graph === true ? (
                 <GrowthCharts
                     label={`${title} that grew`}
-                    rows={growing}
+                    rows={charted}
                     keyOf={(row) => ('signature' in row ? row.signature : row.type)}
                     measure={drawn.measure}
                     name={name}

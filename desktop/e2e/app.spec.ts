@@ -113,7 +113,7 @@ interface CliDiff {
     status: string;
     verdict: { kind: string; text: string };
     types: { items: { type: string; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] };
-    owners: { items: { signature: string; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] } | null;
+    owners: { items: { signature: string; parent: string | null; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] } | null;
 }
 
 /**
@@ -691,7 +691,8 @@ test.describe('on the corpus', () => {
         await expect(panel.getByRole('status')).toHaveText('Compared.', { timeout: 150_000 });
         await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
 
-        // Drawn first: a chart per type and owner that grew, with the tool's bytes in every dump, then its objects.
+        // Drawn first: a chart per type that grew and per chain of owners that grew (its top), with the tool's bytes in every
+        // dump, then its objects; the chain is named down to its end, the widgets that leaked.
         const values = (list: string) =>
             panel
                 .getByRole('list', { name: list })
@@ -700,11 +701,13 @@ test.describe('on the corpus', () => {
         const row = (key: string, numbers: (number | null)[]) => `${key} ${numbers.map((n) => (n === null ? '' : String(n))).join(',')}`;
         const grewTypes = cli.types.items.filter((t) => t.growing);
         const grewOwners = (cli.owners?.items ?? []).filter((o) => o.growing);
+        const chainTops = grewOwners.filter((o) => o.parent === null || !grewOwners.some((p) => p.signature === o.parent));
         expect(await values('Types that grew')).toEqual(grewTypes.map((t) => row(t.type, t.bytes)));
-        expect(await values('Owners that grew')).toEqual(grewOwners.map((o) => row(o.signature, o.bytes)));
+        await expect(panel.getByRole('list', { name: 'Owners that grew' }).locator('.chain-name').first()).toContainText('TileWidget');
+        expect(await values('Owners that grew')).toEqual(chainTops.map((o) => row(o.signature, o.bytes)));
         await choose(panel.getByRole('radiogroup', { name: 'Draw' }), 'Objects');
         await expect.poll(() => values('Types that grew')).toEqual(grewTypes.map((t) => row(t.type, t.counts)));
-        expect(await values('Owners that grew')).toEqual(grewOwners.map((o) => row(o.signature, o.counts)));
+        expect(await values('Owners that grew')).toEqual(chainTops.map((o) => row(o.signature, o.counts)));
         await expectReadsWell(page, 'compare graphs');
         await expectKeyboardReachesEverything(page);
         await choose(panel.getByRole('radiogroup', { name: 'Show what grew as' }), 'Table');
