@@ -514,6 +514,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Method = report.Method,
             Compilation = report.Compilation,
             Code = report.Code,
+            CodeNote = report.CodeNote,
             Page = position,
             IL = il,
             ILNote = report.ILNote,

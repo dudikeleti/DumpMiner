@@ -385,7 +385,10 @@ Shows one managed method of the dump:
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
 `threads` or in a finding's evidence. `foundBy` says which it was. An address
-that is neither is the error `unknown-method`.
+that is neither is the error `unknown-method`. `codeNote` says why `code` is
+empty, or why it does not hold the address given: a frame can run an earlier
+version of the method's code than the one the runtime records, after tiered
+compilation or on-stack replacement compiled the method again.
 
 The IL is read from the dump, at the address the runtime holds for it, so IL a
 profiler replaced while the process ran is what is shown. When the dump lacks

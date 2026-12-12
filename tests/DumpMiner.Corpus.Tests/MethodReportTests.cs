@@ -27,9 +27,10 @@ public sealed class MethodReportTests
         var corpusCase = CorpusCase.Load(id);
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        // A transition frame, such as a call into native code, names a method but its instruction pointer is elsewhere.
         List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
             .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
-            .Where(static f => f.Method is not null && f.InstructionPointer != 0)
+            .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => (f.Method!, f.InstructionPointer))
             .DistinctBy(static f => f.Item1.MethodDesc)];
         Assert.NotEmpty(frames);
@@ -43,8 +44,17 @@ public sealed class MethodReportTests
             Assert.Equal(MethodFoundBy.InstructionPointer, byCode.FoundBy);
             Assert.Equal(byHandle.Method, byCode.Method);
             Assert.Equal(ClrMapping.Method(method), byHandle.Method);
-            Assert.NotEmpty(byHandle.Code);
-            Assert.Contains(byHandle.Code, r => InRegion(r, ip));
+            if (byHandle.Code.Count == 0)
+            {
+                Assert.NotNull(byHandle.CodeNote);
+                Assert.Equal(byHandle.CodeNote, byCode.CodeNote);
+            }
+            else
+            {
+                Assert.Null(byHandle.CodeNote);
+                // A frame can run an earlier version of the code than the one the runtime records.
+                Assert.Equal(byHandle.Code.Any(r => InRegion(r, ip)), byCode.CodeNote is null);
+            }
 
             string? file = method.Type.Module.Name;
             if (method.GetILInfo() is not { Address: not 0 } info || file is null || !File.Exists(file))
@@ -110,7 +120,7 @@ public sealed class MethodReportTests
         Assert.All(il.Instructions, instruction =>
         {
             Assert.DoesNotMatch("^0x", instruction.OpCode);
-            if (instruction.Operand is { } operand && (instruction.OpCode.StartsWith('b') || instruction.OpCode is "leave" or "leave.s" or "switch"))
+            if (instruction.Operand is { } operand && (instruction.OpCode.StartsWith('b') && instruction.OpCode != "box" || instruction.OpCode is "leave" or "leave.s" or "switch"))
             {
                 Assert.All(operand.Trim('(', ')').Split(", "), target => Assert.Contains(target, labels));
             }

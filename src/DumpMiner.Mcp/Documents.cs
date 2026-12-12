@@ -328,6 +328,9 @@ public sealed record MethodView
     /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split.</summary>
     public required IReadOnlyList<CodeRegion> Code { get; init; }
 
+    /// <summary>Why <see cref="Code"/> is empty, or why it does not hold the address asked for; null otherwise.</summary>
+    public required string? CodeNote { get; init; }
+
     /// <summary>Where this page is in the IL's instructions; null when the IL was not read.</summary>
     public required Page? Page { get; init; }
 

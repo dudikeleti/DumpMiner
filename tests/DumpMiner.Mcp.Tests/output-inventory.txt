@@ -187,6 +187,7 @@ MethodRef.module                         dump-name
 MethodRef.name                           dump-name
 MethodRef.signature                      dump-name
 MethodView.address                       generated        # the address the caller gave
+MethodView.codeNote                      generated-text
 MethodView.compilation                   generated
 MethodView.foundBy                       generated
 MethodView.handle                        generated

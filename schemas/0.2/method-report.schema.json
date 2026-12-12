@@ -449,7 +449,7 @@
       "x-dumpminer-open": true
     },
     "code": {
-      "description": "Where the method's native code is: the hot part, then a cold part when the code was split. Empty when it has none.",
+      "description": "Where the method's native code is: the hot part, then a cold part when the code was split. Empty, with CodeNote saying why, when the method has none or the dump does not say where it is.",
       "type": "array",
       "items": {
         "description": "A range of a method's native code.",
@@ -484,6 +484,13 @@
           "sizeBytes"
         ]
       }
+    },
+    "codeNote": {
+      "description": "Why Code is empty, or why it does not hold the address the method was found by: that address is in another version of the method's code. Null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "il": {
       "description": "The method's IL; null when it was not read, with ILNote saying why.",
@@ -789,6 +796,7 @@
     "method",
     "compilation",
     "code",
+    "codeNote",
     "il",
     "ilNote",
     "ilToNative"
