@@ -63,22 +63,28 @@ public sealed class ObjectComparisonTests
             ClrObject[] arrays = [.. objects.Where(o => o.Type!.Name == arrayType).OrderByDescending(o => o.Size).Take(3)];
             foreach ((ClrObject a, ClrObject b) in (ValueTuple<ClrObject, ClrObject>[])[.. arrays.SelectMany((a, i) => arrays.Skip(i + 1).Select(b => (a, b)))])
             {
-                string[] leftValues = Values(a);
-                string[] rightValues = Values(b);
-                int[] differing = [.. Enumerable.Range(0, Math.Max(leftValues.Length, rightValues.Length)).Where(i => i >= leftValues.Length || i >= rightValues.Length || leftValues[i] != rightValues[i])];
+                string?[] leftValues = Values(a);
+                string?[] rightValues = Values(b);
+                int shared = Math.Min(leftValues.Length, rightValues.Length);
+                // An element the dump lacks on either side is not compared: listed, but counted apart from the differences.
+                int[] unreadable = [.. Enumerable.Range(0, shared).Where(i => leftValues[i] is null || rightValues[i] is null)];
+                int[] differing = [.. Enumerable.Range(0, Math.Max(leftValues.Length, rightValues.Length))
+                    .Where(i => i >= shared || (leftValues[i] is { } l && rightValues[i] is { } r && l != r))];
+                int[] listed = [.. differing.Union(unreadable).Order()];
                 ObjectComparison all = Compare(session, a, b, new ComparisonOptions { MaxElements = 0 });
-                Assert.Equal((ComparedContent.Elements, (long)differing.Length, 0L, (int?)null), (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
-                Assert.Equal(differing, all.Elements.Items.Select(i => i.Index));
-                Assert.All(all.Elements.Items, i => Assert.Equal(
-                    (i.Index < leftValues.Length ? leftValues[i.Index] : null, i.Index < rightValues.Length ? rightValues[i.Index] : null),
-                    (i.Left is { } l ? l.Value ?? l.Address ?? "null" : null, i.Right is { } r ? r.Value ?? r.Address ?? "null" : null)));
+                Assert.Equal((ComparedContent.Elements, (long)differing.Length, (long)unreadable.Length, (int?)null), (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
+                Assert.Equal(listed, all.Elements.Items.Select(i => i.Index));
+                Assert.All(all.Elements.Items.Where(i => differing.Contains(i.Index)), i => Assert.Equal(
+                    (i.Index < leftValues.Length ? leftValues[i.Index] : null, i.Index < rightValues.Length ? rightValues[i.Index] : null, (bool?)false),
+                    (i.Left is { } l ? l.Value ?? l.Address ?? "null" : null, i.Right is { } r ? r.Value ?? r.Address ?? "null" : null, i.Equal)));
+                Assert.All(all.Elements.Items.Where(i => unreadable.Contains(i.Index)), i => Assert.Null(i.Equal));
 
                 ObjectComparison page = Compare(session, a, b, new ComparisonOptions { ElementOffset = 1, MaxElements = 5 });
-                int[] fromOne = [.. differing.Where(i => i >= 1)];
+                int[] fromOne = [.. listed.Where(i => i >= 1)];
                 Assert.Equal(fromOne.Take(5), page.Elements!.Items.Select(i => i.Index));
                 Assert.Equal(fromOne.Length > 5 ? fromOne[5] : null, page.Elements.NextElement);
-                comparedElements += Math.Min(leftValues.Length, rightValues.Length);
-                differingInBoth += differing.Count(i => i < Math.Min(leftValues.Length, rightValues.Length));
+                comparedElements += shared - unreadable.Length;
+                differingInBoth += differing.Count(i => i < shared);
             }
         }
 
@@ -100,13 +106,28 @@ public sealed class ObjectComparisonTests
         Assert.Equal((false, ComparedContent.None, false, (long?)null), (none.SameType, none.Compared, none.Equal, none.Differences));
     }
 
-    // An element's value as the object report writes it: a number, or a referenced object's address or "null".
-    private static string[] Values(ClrObject array)
+    // An element's value as the object report writes it: a number, or a referenced object's address or "null"; null when
+    // the dump lacks the element's memory. ClrMD reads a run of elements whole or not at all, so a run it cannot read is
+    // read again one element at a time.
+    private static string?[] Values(ClrObject array)
     {
         ClrArray elements = array.AsArray();
         return array.Type!.Name == "System.Byte[]"
-            ? [.. elements.ReadValues<byte>(0, elements.Length)!.Select(b => b.ToString(System.Globalization.CultureInfo.InvariantCulture))]
-            : [.. Enumerable.Range(0, elements.Length).Select(i => elements.GetObjectValue(i) is { Address: not 0 } o ? $"0x{o.Address:x}" : "null")];
+            ? Read<byte>(elements, b => b.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            : Read<nuint>(elements, p => p == 0 ? "null" : $"0x{p:x}");
+    }
+
+    private static string?[] Read<T>(ClrArray elements, Func<T, string> format)
+        where T : unmanaged
+    {
+        if (elements.Length == 0)
+        {
+            return [];
+        }
+
+        return elements.ReadValues<T>(0, elements.Length) is { } all
+            ? [.. all.Select(format)]
+            : [.. Enumerable.Range(0, elements.Length).Select(i => elements.ReadValues<T>(i, 1) is [var value] ? format(value) : null)];
     }
 
     private static ObjectComparison Compare(DumpSession session, ClrObject left, ClrObject right, ComparisonOptions? options = null)
