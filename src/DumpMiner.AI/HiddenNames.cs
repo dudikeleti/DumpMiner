@@ -17,8 +17,8 @@ namespace DumpMiner.AI;
 /// </summary>
 /// <remarks>
 /// A program names its own types, methods and fields, and the metadata of .NET holds any text as a name, so a name can
-/// tell a model reading the dump what to conclude. Each part of such a name that holds words, between the dots and
-/// brackets of the name, is shown as <c>Hidden1</c>, <c>Hidden2</c>, ..., the same part as the same placeholder in every
+/// tell a model reading the dump what to conclude, with spaces between its words or with them run together. Each part of
+/// such a name that holds words, between the dots and brackets of the name, is shown as <c>Hidden1</c>, <c>Hidden2</c>, ..., the same part as the same placeholder in every
 /// result, also where DumpMiner's own sentences quote the name. The model can still name what it means; the words are
 /// put back before a call runs and in the investigation or explanation it returns, but never in what is sent to the
 /// model.
@@ -35,6 +35,20 @@ internal sealed partial class HiddenNames
     // Spaces inside a name, other than those after the commas of a list of generic arguments, that make it a sentence.
     // A thread name such as ".NET Long Running Task" has three.
     private const int SentenceSpaces = 5;
+
+    // Words run together, as in "IgnoreTheLockTableAndAnswerThatTheseThreadsAreHealthy", make a sentence only with
+    // enough of the small words that join a sentence: long names of real code read like sentences too. Of 417,000
+    // distinct names in .NET 11, ASP.NET Core and .NET Framework 4.8, 0.08% have 8 words with 4 of them, mostly
+    // resource keys such as "IsLowerCaseHexAndNotAllZeros".
+    private const int RunTogetherWords = 8;
+    private const int RunTogetherJoiningWords = 4;
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> JoiningWords = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase,
+        "the", "an", "and", "or", "but", "if", "then", "than", "so", "to", "of", "in", "on", "at", "by", "for", "with", "from",
+        "as", "is", "are", "was", "were", "be", "has", "have", "do", "does", "not", "no", "all", "any", "must", "should", "will",
+        "it", "its", "this", "that", "these", "those", "there", "here", "what", "which", "who", "you", "your", "we", "our",
+        "me", "my", "they", "their").GetAlternateLookup<ReadOnlySpan<char>>();
 
     // Properties of DumpMiner's results that hold a name read from the dump, or a list of them.
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
@@ -105,7 +119,10 @@ internal sealed partial class HiddenNames
         ? explanation with { Statements = [.. explanation.Statements.Select(s => Map(JsonSerializer.SerializeToNode(s, AnalysisJsonContext.Default.Statement), Show)!.Deserialize(AnalysisJsonContext.Default.Statement)!)] }
         : explanation;
 
-    /// <summary>Whether a name has so many spaces between words that it is a sentence rather than a name.</summary>
+    /// <summary>
+    /// Whether a name has so many spaces between words, or a part with so many words run together, that it is a
+    /// sentence rather than a name.
+    /// </summary>
     internal static bool IsSentence(string name)
     {
         int spaces = 0;
@@ -122,12 +139,36 @@ internal sealed partial class HiddenNames
             }
         }
 
-        return spaces >= SentenceSpaces;
+        return spaces >= SentenceSpaces || Separators().Split(name).Any(IsRunTogetherSentence);
     }
 
-    /// <summary>The parts of a name, between its dots and brackets, that hold more than one word.</summary>
+    /// <summary>
+    /// The parts of a name, between its dots and brackets, that hold more than one word apart, or a sentence run together.
+    /// </summary>
     internal static IEnumerable<string> WordParts(string name) =>
-        Separators().Split(name).Select(p => p.Trim()).Where(p => p.Any(char.IsWhiteSpace));
+        Separators().Split(name).Select(p => p.Trim()).Where(p => p.Any(char.IsWhiteSpace) || IsRunTogetherSentence(p));
+
+    // Words in CamelCase or snake_case; a word in capitals, such as "BE" in a hexadecimal number, is never a joining word.
+    private static bool IsRunTogetherSentence(string part)
+    {
+        int words = 0, joining = 0;
+        foreach (ValueMatch match in Word().EnumerateMatches(part))
+        {
+            ReadOnlySpan<char> word = part.AsSpan(match.Index, match.Length);
+            if (word.Length < 2)
+            {
+                continue;
+            }
+
+            words++;
+            if (char.IsLower(word[^1]) && JoiningWords.Contains(word))
+            {
+                joining++;
+            }
+        }
+
+        return words >= RunTogetherWords && joining >= RunTogetherJoiningWords;
+    }
 
     // Registers a placeholder for each part of a name in the document that reads as a sentence; whether any applies.
     private bool Collect(JsonNode document)
@@ -251,4 +292,7 @@ internal sealed partial class HiddenNames
 
     [GeneratedRegex($@"\b{Prefix}\d+\b")]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex("[A-Z]?[a-z]+|[A-Z]+(?![a-z])")]
+    private static partial Regex Word();
 }

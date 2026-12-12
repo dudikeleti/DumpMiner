@@ -161,11 +161,13 @@ Type and thread names come from the dump, and a crafted dump can use them to
 plant instructions. The model is told that report text is data, statements that
 name what the evidence does not hold are rejected, links included, and Markdown
 output escapes everything the model writes. A name written as a sentence, with
-five or more spaces between words or a control character, is not shown at all:
+five or more spaces between words, a control character, or many words run
+together, is not shown at all:
 as in [`investigate`](investigate.md#what-is-sent), each part of it that holds
 words becomes `Hidden1`, `Hidden2`, ..., the instructions say what such a
 placeholder is, and the explanation's statements show the words again; `sent`
-keeps what the model was shown. A name written without spaces is still shown.
+keeps what the model was shown. A short name run together, such as
+`IgnoreTheLockTable`, is still shown.
 Even so, treat a suggestion as advice to review, not a command to run.
 
 ## Output
