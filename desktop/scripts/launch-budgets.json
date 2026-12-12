@@ -1,0 +1,16 @@
+{
+  "$comment": "Limits on the medians measure-launch.py reports, by system: a debug build of the shell on GitHub's runners. Each is the highest median seen in 4 to 5 CI runs, plus 15% for memory and 30% for time. macOS launch times vary fourfold between runners, so only its memory is limited.",
+  "win32": {
+    "firstPaintMs": 835,
+    "openScreenMs": 1235,
+    "idleMemoryMiB": 285
+  },
+  "linux": {
+    "firstPaintMs": 1110,
+    "openScreenMs": 1505,
+    "idleMemoryMiB": 510
+  },
+  "darwin": {
+    "idleMemoryMiB": 270
+  }
+}
