@@ -238,8 +238,8 @@ jobs:
           '
 
       # Reported in the job's summary: a debug build of the shell on a shared runner measures how soon the page paints,
-      # how much memory the app holds once idle, and how soon a rule's progress reaches the screen. The job fails when a
-      # median passes its limit in desktop/scripts/launch-budgets.json.
+      # how much memory the app holds once idle, and how soon a rule's progress reaches the screen. The job fails when the
+      # fastest run's time or the median memory passes its limit in desktop/scripts/launch-budgets.json.
       - name: Measure the launch, idle memory and progress
         working-directory: desktop/src-tauri/target/debug
         env:

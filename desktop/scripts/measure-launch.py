@@ -16,7 +16,9 @@ On Linux, run the script inside the display and D-Bus session the app needs (`db
 ...`), so that starting them is not counted.
 
 Needs psutil. Prints a table, appends it to $GITHUB_STEP_SUMMARY when set, and writes the results as JSON with --out.
-With --budgets, a JSON file of limits by system (sys.platform), it fails when a median passes its system's limit.
+With --budgets, a JSON file of limits by system (sys.platform), it fails when a measure passes its system's limit. A
+time limit applies to the fastest run: a shared runner only ever adds time, so the fastest run is the closest to the
+app's own cost, and a change that slows the app slows every run. A memory limit applies to the median.
 """
 
 import argparse
@@ -35,11 +37,11 @@ MARK = "launch test mark: "
 REPORT = "launch test: "
 MIB = 1024 * 1024
 
-# The medians a budget can limit, with how the table names them.
+# What a budget can limit: how the table names it, its unit, and the measure of the summary the limit applies to.
 BUDGETED = {
-    "firstPaintMs": ("First paint after launch", "ms"),
-    "openScreenMs": ("Open screen ready after launch", "ms"),
-    "idleMemoryMiB": ("Idle memory after one analysis", "MiB"),
+    "firstPaintMs": ("First paint after launch, fastest run", "ms", "fastestFirstPaintMs"),
+    "openScreenMs": ("Open screen ready after launch, fastest run", "ms", "fastestOpenScreenMs"),
+    "idleMemoryMiB": ("Idle memory after one analysis", "MiB", "idleMemoryMiB"),
 }
 
 
@@ -181,8 +183,8 @@ def over_budget(summary: dict, limits: dict[str, float]) -> list[str]:
     """What passed its limit, or was not measured although it has one."""
     problems = []
     for key, limit in limits.items():
-        label, unit = BUDGETED[key]
-        value = summary.get(key)
+        label, unit, measure = BUDGETED[key]
+        value = summary.get(measure)
         if value is None:
             problems.append(f"{label}: not measured, budget {limit:,.0f} {unit}")
         elif value > limit:
@@ -199,7 +201,7 @@ def main() -> int:
     parser.add_argument("--settle", type=float, default=3.0, help="seconds of idleness before the memory is sampled")
     parser.add_argument("--timeout", type=float, default=300.0, help="seconds a run may take")
     parser.add_argument("--out", help="where to write the results as JSON")
-    parser.add_argument("--budgets", help="a JSON file of limits by system; fails when a median passes one")
+    parser.add_argument("--budgets", help="a JSON file of limits by system; fails when a measure passes one")
     arguments = parser.parse_args()
     limits = read_budgets(arguments.budgets) if arguments.budgets else {}
 
@@ -211,8 +213,10 @@ def main() -> int:
         "system": sys.platform,
         "runs": len(runs),
         "firstPaintMs": median([run["firstPaintMs"] for run in runs]),
+        "fastestFirstPaintMs": min(run["firstPaintMs"] for run in runs),
         "firstPaintIsContentfulPaint": all(run["firstPaintIsContentfulPaint"] for run in runs),
         "openScreenMs": median([run["openScreenMs"] for run in runs]),
+        "fastestOpenScreenMs": min(run["openScreenMs"] for run in runs),
         "idleMemoryMiB": median([run["idle"]["totalBytes"] / MIB for run in runs if run["idle"]["totalBytes"] is not None]),
         "idleHostAndEnginesMiB": median([run["idle"]["hostAndEnginesBytes"] / MIB for run in runs]),
         "idleMemoryMeasure": runs[0]["idle"]["measure"],
@@ -224,21 +228,21 @@ def main() -> int:
     def number(value: float | None, unit: str) -> str:
         return "n/a" if value is None else f"{value:,.0f} {unit}"
 
-    def budget(key: str) -> str:
-        return number(limits[key], BUDGETED[key][1]) if key in limits else "none"
+    def budget(key: str, applies_to: str) -> str:
+        return f"{number(limits[key], BUDGETED[key][1])} on the {applies_to}" if key in limits else "none"
 
     problems = over_budget(summary, limits)
     table = "\n".join([
-        f"### Desktop app launch on {sys.platform} (median of {len(runs)} runs after a warm-up launch)",
+        f"### Desktop app launch on {sys.platform} ({len(runs)} runs after a warm-up launch)",
         "",
-        "| Measure | Value | Budget |",
-        "|---|---|---|",
-        f"| First paint after launch{'' if summary['firstPaintIsContentfulPaint'] else ' (open screen: no paint timing in this web view)'} | {number(summary['firstPaintMs'], 'ms')} | {budget('firstPaintMs')} |",
-        f"| Open screen ready after launch | {number(summary['openScreenMs'], 'ms')} | {budget('openScreenMs')} |",
-        f"| Idle memory after one analysis ({summary['idleMemoryMeasure']}) | {number(summary['idleMemoryMiB'], 'MiB')} | {budget('idleMemoryMiB')} |",
-        f"| of which host and engine | {number(summary['idleHostAndEnginesMiB'], 'MiB')} | none |",
-        f"| Progress from the host to the screen, slowest of {summary['progressCount']} | {number(summary['progressPaintMaxMs'], 'ms')} | none |",
-        f"| Progress from the host to the screen, median | {number(summary['progressPaintMedianMs'], 'ms')} | none |",
+        "| Measure | Median | Fastest | Budget |",
+        "|---|---|---|---|",
+        f"| First paint after launch{'' if summary['firstPaintIsContentfulPaint'] else ' (open screen: no paint timing in this web view)'} | {number(summary['firstPaintMs'], 'ms')} | {number(summary['fastestFirstPaintMs'], 'ms')} | {budget('firstPaintMs', 'fastest')} |",
+        f"| Open screen ready after launch | {number(summary['openScreenMs'], 'ms')} | {number(summary['fastestOpenScreenMs'], 'ms')} | {budget('openScreenMs', 'fastest')} |",
+        f"| Idle memory after one analysis ({summary['idleMemoryMeasure']}) | {number(summary['idleMemoryMiB'], 'MiB')} | | {budget('idleMemoryMiB', 'median')} |",
+        f"| of which host and engine | {number(summary['idleHostAndEnginesMiB'], 'MiB')} | | none |",
+        f"| Progress from the host to the screen, slowest of {summary['progressCount']} | {number(summary['progressPaintMaxMs'], 'ms')} | | none |",
+        f"| Progress from the host to the screen, median | {number(summary['progressPaintMedianMs'], 'ms')} | | none |",
         "",
         *([f"Over budget: {problem}." for problem in problems] + [""] if problems else []),
     ])
