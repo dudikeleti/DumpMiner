@@ -32,7 +32,7 @@ import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
-import { blocksAt, CodeView, ilLabel, mappingAt, withParts } from './CodeView';
+import { blocksAt, callBefore, CodeView, ilLabel, mappingAt, withParts } from './CodeView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -462,7 +462,7 @@ describe('CodeView', () => {
         const shown = text(<CodeView target={frame} />);
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
-        expect(shown).toContain('The frameat 0x7f49ac0c4562, in the code for IL_001e');
+        expect(shown).toContain('The framein the call at 0x7f49ac0c455c to Monitor.Enter, which returns to 0x7f49ac0c4562, in the code for IL_0016');
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
     });
@@ -474,7 +474,7 @@ describe('CodeView', () => {
         expect(shown).toContain('97 bytes of IL, read from the dump');
         expect(shown).toContain('finally 1: protects IL_0016 to IL_004b, handled at IL_004c to IL_0055.');
         expect(shown).toContain('V_0 class DumpMiner.Corpus.Scenarios.Banking.Account');
-        expect(shown).toContain('IL_001eThe frameldarg.0try 1, try 2');
+        expect(shown).toContain('IL_0016The frameldloc.2try 1, try 2');
     });
 
     it('marks the native code by the IL it was made for, and names what each call reaches', async () => {
@@ -484,7 +484,7 @@ describe('CodeView', () => {
         expect(shown).toContain('98 x64 instructions');
         expect(shown).toContain('Prolog: sets up the frame0x7f49ac0c44f0push rbp');
         expect(shown).toContain('Monitor.Enter');
-        expect(shown).toContain('0x7f49ac0c4562The frame');
+        expect(shown).toContain('0x7f49ac0c455cThe framecall qword ptr [0x7f49ac2aeaa8]');
     });
 
     it('says why the code is not the one a frame runs, and why its native code is not marked by IL', async () => {
@@ -511,6 +511,8 @@ describe('CodeView', () => {
         expect(blocksAt(clauses, 30)).toBe('try 1, try 2');
         expect(blocksAt(clauses, 86)).toBe('finally 2');
         expect(ilLabel(255)).toBe('IL_00ff');
+        expect(callBefore(method.disassembly?.instructions ?? [], frame)?.address).toBe('0x7f49ac0c455c');
+        expect(callBefore(method.disassembly?.instructions ?? [], '0x7f49ac0c455c')).toBeUndefined();
         const parts = withParts(method.disassembly?.instructions ?? [], method.ilToNative);
         expect(parts.filter((p) => p.part !== undefined).length).toBeGreaterThan(5);
         expect(parts[1]?.part).toBeUndefined();

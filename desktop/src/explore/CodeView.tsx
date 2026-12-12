@@ -93,6 +93,15 @@ export function mappingAt(map: readonly ILToNative[], address: string): ILToNati
     return map.find((m) => toBig(m.start) <= at && at < toBig(m.end));
 }
 
+/**
+ * The call a frame waits in, when its address is where that call returns to, as it is for every frame but a stack's
+ * top one: the instruction before the address is a call that ends there. Undefined otherwise.
+ */
+export function callBefore(instructions: readonly NativeInstruction[], address: string): NativeInstruction | undefined {
+    const at = toBig(address);
+    return instructions.find((i) => /^call\b/.test(i.text) && toBig(i.address) + BigInt(i.bytes.replace(/\s/g, '').length / 2) === at);
+}
+
 function Method({ report, address }: { report: MethodReport; address: string }) {
     const expert = useExpert();
     const [show, setShow] = useKept<string>('code.show', 'csharp');
@@ -102,7 +111,11 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
     }
 
     const fromFrame = report.foundBy === 'instruction-pointer';
-    const at = fromFrame ? mappingAt(report.ilToNative, address) : undefined;
+    const call = fromFrame && report.disassembly !== null ? callBefore(report.disassembly.instructions, address) : undefined;
+    // The instruction the frame is in: the call it waits in, or the one at its address.
+    const where = call?.address ?? address;
+    const at = fromFrame ? mappingAt(report.ilToNative, where) : undefined;
+    const callee = call?.target?.method?.name ?? call?.target?.helper ?? null;
     const hot = report.code.find((c) => c.kind === 'hot');
     const cold = report.code.find((c) => c.kind === 'cold');
     return (
@@ -131,7 +144,22 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <>
                         <dt>The frame</dt>
                         <dd>
-                            at <span className="mono">{address}</span>
+                            {call === undefined ? (
+                                <>
+                                    at <span className="mono">{address}</span>
+                                </>
+                            ) : (
+                                <>
+                                    in the call at <span className="mono">{call.address}</span>
+                                    {callee !== null && (
+                                        <>
+                                            {' '}
+                                            to <span className="mono">{shortName(callee)}</span>
+                                        </>
+                                    )}
+                                    , which returns to <span className="mono">{address}</span>
+                                </>
+                            )}
                             {at === undefined ? '' : `, ${mappingWords(at)}`}
                         </dd>
                     </>
@@ -159,7 +187,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <IL report={report} here={at?.kind === 'il' ? at.ilOffset : null} />
                 </TabPanel>
                 <TabPanel id="native">
-                    <Native report={report} here={fromFrame ? address : null} />
+                    <Native report={report} here={fromFrame ? where : null} />
                 </TabPanel>
             </Tabs>
             {expert && <Sos commands={[`ip2md ${address}`, `dumpil ${method.methodDesc ?? address}`, `u ${method.methodDesc ?? address}`]} />}
