@@ -138,12 +138,16 @@ public sealed partial class AnalysisTests
         var rules = report.Rules.ToDictionary(
             r => r.RuleId,
             r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Where(s => s.Kind != SubjectKind.Trace).Select(s => $"{s.Kind}:{s.Id}"))}]"))));
+                .Select(f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Where(s => !OnlyTheHeapShows(f, s)).Select(s => $"{s.Kind}:{s.Id}"))}]"))));
         var traces = report.Findings
             .SelectMany(f => f.EvidenceIds.Select(id => report.Evidence[id]).OfType<ActivityEvidence>().Select(a => $"{f.Id} {a}"))
             .ToHashSet(StringComparer.Ordinal);
         return (rules, traces);
     }
+
+    // The trace current on a thread, and the synchronization context of a UI thread whose queue DM0006 could not read.
+    private static bool OnlyTheHeapShows(Finding finding, Subject subject) =>
+        subject.Kind == SubjectKind.Trace || (finding.RuleId == "DM0006" && subject.Kind == SubjectKind.Type);
 
     [Theory]
     [MemberData(nameof(Cases))]
