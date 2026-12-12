@@ -333,6 +333,34 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.ObjectView),
+            "mcp-object-comparison" => Serialize(
+                new ObjectComparisonView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Left = new ComparedObject("0x7f3a2c4e1000", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen2),
+                    Right = new ComparedObject("0x7f3a2c4e2018", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen0),
+                    SameType = true,
+                    Compared = ComparedContent.Elements,
+                    Equal = false,
+                    Differences = 1_204,
+                    NotCompared = 0,
+                    Fields = null,
+                    Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
+                    Elements = redactor.Elements(
+                        new ElementComparison(4_096, 4_096, 17,
+                        [
+                            new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
+                            new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
+                        ]),
+                        "System.Byte[]"),
+                    Text = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("compare_objects", "More differing elements follow.", ("left", "0x7f3a2c4e1000"), ("right", "0x7f3a2c4e2018"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ObjectComparisonView),
             "mcp-saved-object" => Serialize(
                 new SavedObjectView
                 {
@@ -613,6 +641,9 @@ public sealed class McpCompatibilityTests
 
     private static MemoryCategoryNode Category(MemoryCategory category, ulong bytes, int? count = null, ulong? freeBytes = null, IReadOnlyList<MemoryCategoryNode>? children = null) =>
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
+
+    private static ArrayElement Byte(int index, string value) =>
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {

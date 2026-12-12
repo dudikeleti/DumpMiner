@@ -32,6 +32,7 @@ public sealed class DocumentCompatibilityTests
         ["memory-report"] = AnalysisJsonContext.Default.MemoryReport,
         ["method-report"] = AnalysisJsonContext.Default.MethodReport,
         ["module-report"] = AnalysisJsonContext.Default.ModuleReport,
+        ["object-comparison"] = AnalysisJsonContext.Default.ObjectComparison,
         ["object-list-report"] = AnalysisJsonContext.Default.ObjectListReport,
         ["object-report"] = AnalysisJsonContext.Default.ObjectReport,
         ["retained-report"] = AnalysisJsonContext.Default.RetainedReport,

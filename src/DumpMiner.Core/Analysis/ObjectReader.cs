@@ -84,11 +84,39 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// <param name="type">The type of the object or struct.</param>
     /// <param name="address">The object's address, or the address of the struct's first field when <paramref name="interior"/>.</param>
     /// <param name="interior">Whether <paramref name="address"/> is a struct held inline rather than an object.</param>
-    public List<ObjectField> Fields(ClrType type, ulong address, bool interior)
+    /// <param name="sizes">
+    /// When set, gets the size in bytes of each field listed, in the same order: a pointer for a reference, the value's
+    /// size for a value, <see cref="EmptyStruct"/> for a struct that has no fields, and 0 for any other struct whose
+    /// fields are not listed.
+    /// </param>
+    public List<ObjectField> Fields(ClrType type, ulong address, bool interior, List<int>? sizes = null)
     {
         List<ObjectField> fields = [];
-        AddFields(fields, type, address, interior, start: address, prefix: string.Empty, depth: 0);
+        AddFields(fields, sizes, type, address, interior, start: address, prefix: string.Empty, depth: 0);
         return fields;
+    }
+
+    /// <summary>The size <see cref="Fields"/> gives a struct that has no fields, such as VoidTaskResult: it holds nothing.</summary>
+    public const int EmptyStruct = -1;
+
+    /// <summary>One element of an array, as <see cref="Elements"/> reads it.</summary>
+    public ArrayElement Element(ClrObject obj, int index) => Elements(obj, new ObjectOptions { ElementOffset = index, MaxElements = 1 }).Items[0];
+
+    /// <summary>
+    /// Where the first of an array's <paramref name="length"/> elements is; 0 when there are none or the runtime does
+    /// not say. Element addresses are counted from it in 64 bits: ClrMD computes an element's offset as an int, which
+    /// overflows 2 GB into an array, and gives a meaningless address when the runtime cannot say where the elements start.
+    /// </summary>
+    public static ulong FirstElement(ClrObject obj, ClrType arrayType, int length)
+    {
+        ulong componentSize = (ulong)arrayType.ComponentSize;
+        if (length <= 0 || componentSize == 0)
+        {
+            return 0;
+        }
+
+        ulong start = arrayType.GetArrayElementAddress(obj.Address, 0);
+        return start > obj.Address && start - obj.Address + (componentSize * (ulong)length) <= obj.Size ? start : 0;
     }
 
     /// <summary>The elements of an array from <see cref="ObjectOptions.ElementOffset"/> on.</summary>
@@ -104,12 +132,10 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         int first = Math.Min(options.ElementOffset, length);
         int end = options.MaxElements == 0 ? length : (int)Math.Min(length, (long)first + options.MaxElements);
 
-        // Element addresses are counted from the first one in 64 bits: ClrMD computes an element's offset as an int,
-        // which overflows 2 GB into an array, and gives a meaningless address when the runtime cannot say where the
-        // elements start. Then every element reads as unreadable.
-        ulong start = length == 0 ? 0 : arrayType.GetArrayElementAddress(array.Address, 0);
+        // When the runtime cannot say where the elements start, every element reads as unreadable.
+        ulong start = FirstElement(obj, arrayType, length);
         ulong componentSize = (ulong)arrayType.ComponentSize;
-        bool located = start > obj.Address && componentSize > 0 && start - obj.Address + (componentSize * (ulong)length) <= obj.Size;
+        bool located = start != 0;
 
         List<ArrayElement> items = new(Math.Min(end - first, MaxInitialElements));
         for (int index = first; index < end; index++)
@@ -156,7 +182,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null };
     }
 
-    private void AddFields(List<ObjectField> fields, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth)
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth)
     {
         // A field can hide a base type's field of the same name; then both say which type declares them. A struct has
         // no base type, so only an object's own fields can.
@@ -177,25 +203,28 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 // before. The referenced object's own type is exact.
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
                 fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Offset = offset, Token = token, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+                sizes?.Add(_memory.PointerSize);
             }
             else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
             {
                 int listed = fields.Count;
                 if (fieldType is not null && depth < MaxStructDepth)
                 {
-                    AddFields(fields, fieldType, at, interior: true, start, name + ".", depth + 1);
+                    AddFields(fields, sizes, fieldType, at, interior: true, start, name + ".", depth + 1);
                 }
 
                 // A struct nested too deep, of a type the dump does not describe, or without fields appears whole.
                 if (fields.Count == listed)
                 {
                     fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    sizes?.Add(fieldType is { Fields.Length: 0 } ? EmptyStruct : 0);
                 }
             }
             else
             {
                 (string? value, string? member) = Value(field.ElementType, fieldType, at);
                 fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null });
+                sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
     }
@@ -225,15 +254,23 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     private (string? Value, string? EnumMember) Value(ClrElementType kind, ClrType? type, ulong address)
     {
-        if (type is not { IsEnum: true } || EnumOf(type) is not { } values)
-        {
-            return (Format(kind, address), null);
-        }
-
-        // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
-        string? value = Format(values.Kind == ClrElementType.Unknown ? kind : values.Kind, address);
-        return (value, value is null ? null : values.Members.GetValueOrDefault(value));
+        string? value = Format(ValueKind(kind, type), address);
+        return (value, value is not null && type is { IsEnum: true } && EnumOf(type) is { } values ? values.Members.GetValueOrDefault(value) : null);
     }
+
+    // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
+    private ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
+        type is { IsEnum: true } && EnumOf(type) is { Kind: not ClrElementType.Unknown } values ? values.Kind : kind;
+
+    private int SizeOf(ClrElementType kind) => kind switch
+    {
+        ClrElementType.Boolean or ClrElementType.Int8 or ClrElementType.UInt8 => 1,
+        ClrElementType.Char or ClrElementType.Int16 or ClrElementType.UInt16 => 2,
+        ClrElementType.Int32 or ClrElementType.UInt32 or ClrElementType.Float => 4,
+        ClrElementType.Int64 or ClrElementType.UInt64 or ClrElementType.Double => 8,
+        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer => _memory.PointerSize,
+        _ => 0,
+    };
 
     private EnumValues? EnumOf(ClrType type)
     {

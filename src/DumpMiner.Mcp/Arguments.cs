@@ -326,6 +326,25 @@ internal sealed record DecompileArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>compare_objects</c>.</summary>
+internal sealed record CompareObjectsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the first object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Left { get; init; }
+
+    [Description("Where the second object starts, in the same dump.")]
+    public required string Right { get; init; }
+
+    [Description("Most differing elements of two arrays to return (1-200, default 20). Every element is compared.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page of differing elements, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {
