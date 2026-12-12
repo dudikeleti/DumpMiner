@@ -58,7 +58,9 @@ internal static class VerdictBuilder
             .ThenByDescending(f => f.Confidence)
             .ThenByDescending(f => f.Severity)
             .First();
-        string others = (findings.Count - 1) switch
+        // Another rule's finding about exactly the lead's subjects, such as one exception seen by two rules, is the same
+        // problem: counting it would send the reader looking for a second one.
+        string others = findings.Count(f => f != best && !SameSubjects(f, best)) switch
         {
             0 => string.Empty,
             1 => " There is 1 other finding.",
@@ -70,6 +72,9 @@ internal static class VerdictBuilder
             ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
             : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. Best lead, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
     }
+
+    private static bool SameSubjects(Finding a, Finding b) =>
+        a.Subjects.Count > 0 && a.Subjects.ToHashSet().SetEquals(b.Subjects);
 
     // A lead reads like a diagnosis unless the verdict says what keeps it from being one.
     private static string WhyNotProven(Finding lead) => lead switch

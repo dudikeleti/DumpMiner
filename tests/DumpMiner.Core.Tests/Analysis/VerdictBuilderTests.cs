@@ -98,6 +98,20 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void Another_rule_s_finding_about_the_same_subjects_is_not_counted_as_another_finding()
+    {
+        Subject thread = new() { Kind = SubjectKind.Thread, Id = "4" };
+        Subject exception = new() { Kind = SubjectKind.HeapObject, Id = "0x7f10" };
+        Subject other = new() { Kind = SubjectKind.Thread, Id = "5" };
+        Finding lead = Finding("F1", FindingRole.Cause, Confidence.High, Severity.Critical) with { Subjects = [thread, exception] };
+        Finding twin = Finding("F2", FindingRole.Symptom, Confidence.High, Severity.High) with { Subjects = [exception, thread] };
+        Finding apart = Finding("F3", FindingRole.Symptom, Confidence.High, Severity.High) with { Subjects = [thread, exception, other] };
+
+        Assert.Equal("Sentence F1.", VerdictBuilder.Build([lead, twin], [], Heap).Text);
+        Assert.Equal("Sentence F1. There is 1 other finding.", VerdictBuilder.Build([lead, twin, apart], [], Heap).Text);
+    }
+
+    [Fact]
     public void An_unproven_cause_is_inconclusive_and_named_as_the_best_lead()
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.Low, Severity.Critical), Finding("F2", FindingRole.Cause, Confidence.Medium, Severity.Medium)], [], Heap);
