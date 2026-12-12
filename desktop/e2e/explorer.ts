@@ -106,15 +106,13 @@ export const lockArrow = (lock: CliLocks['locks'][number]): string =>
 
 /** The locks of the wait-for graphs, each with every thread drawn waiting for it and the holder its arrows point at. */
 export async function waitArrows(locks: Locator): Promise<string[]> {
-    const labels = await locks
-        .locator('figure.graph .edge-label')
-        .evaluateAll((elements) =>
-            elements.map((e) => ({
-                lock: e.getAttribute('data-lock') ?? '',
-                waiters: e.getAttribute('data-waiters') ?? '',
-                holder: e.getAttribute('data-holder') ?? '',
-            })),
-        );
+    const labels = await locks.locator('figure.graph .edge-label').evaluateAll((elements) =>
+        elements.map((e) => ({
+            lock: e.getAttribute('data-lock') ?? '',
+            waiters: e.getAttribute('data-waiters') ?? '',
+            holder: e.getAttribute('data-holder') ?? '',
+        })),
+    );
     const byLock = new Map<string, { waiters: number[]; holders: Set<string> }>();
     for (const label of labels) {
         const entry = byLock.get(label.lock) ?? { waiters: [], holders: new Set<string>() };
