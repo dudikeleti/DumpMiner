@@ -21,8 +21,8 @@ export function MeasureSwitch({ measure, onChange }: { measure: Measure; onChang
             label="Draw"
             value={measure}
             options={[
-                ['bytes', 'Bytes'],
                 ['objects', 'Objects'],
+                ['bytes', 'Bytes'],
             ]}
             onChange={onChange}
         />

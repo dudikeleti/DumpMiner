@@ -136,22 +136,24 @@ describe('DiffResult', () => {
 });
 
 describe('the growth charts', () => {
-    it('draw each type and owner that grew with its bytes in every dump, and list the rest', () => {
+    it('draw each type and chain that grew with its number of objects in every dump, and list the rest', () => {
         const markup = explored(<DiffResult report={report()} />);
-        expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3165018,6309018,9453018', 'Shop.Auditing.AuditEntry 96000,192000,288000']);
-        // One chart per chain, its top's values, named from the root down to the chain's end.
-        expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 3353500,6715860,10210660']);
+        expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
+        // One chart per chain, its top's values, named from the root down to the chain's end, with the types on it that grew.
+        expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 6003,12003,18003']);
+        expect(textOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
         expect(textOf(markup)).toContain(
             'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
         );
         expect(markup).not.toContain('role="region" aria-label="Types that grew"');
         expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);
-        expect(markup).toContain('aria-label="A 3.0 MiB, B 6.0 MiB, C 9.0 MiB"');
+        expect(markup).toContain('aria-label="A 3,015 objects, B 6,015 objects, C 9,015 objects"');
     });
 
-    it('draw the number of objects on request, and list everything as tables on request', () => {
-        const counts = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' });
-        expect(charts(counts, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
+    it('draw the bytes on request, and list everything as tables on request', () => {
+        const sizes = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
+        expect(charts(sizes, 'Types that grew')).toEqual(['System.Byte[] 3165018,6309018,9453018', 'Shop.Auditing.AuditEntry 96000,192000,288000']);
+        expect(charts(sizes, 'Owners that grew')).toEqual(['092af16a80b750c4 3353500,6715860,10210660']);
         const tables = explored(<DiffResult report={report()} />, { tab: 'compare', changes: 'table' });
         expect(charts(tables, 'Types that grew')).toEqual([]);
         expect(rowNames(tables, 'Types that grew')).toHaveLength(2);
@@ -178,10 +180,10 @@ describe('the growth charts', () => {
     it('share one scale across a list, so that heights compare, and say every value and the change in both measures', () => {
         expect(growthPlot([100, 200], 400).top).toBe(400);
         expect(growthPlot([100, 200], 400).points.at(-1)?.y).toBe(growthPlot([100, 200, 400]).points[1]?.y);
-        const counts = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' }));
+        const counts = textOf(explored(<DiffResult report={report()} />));
         expect(counts).toContain('A 3,015 · B 6,015 · C 9,015 objects +6,000 objects , +6.0 MiB');
         expect(counts).toContain('A 3,000 · B 6,000 · C 9,000 objects +6,000 objects , +187.5 KiB');
-        const sizes = textOf(explored(<DiffResult report={report()} />));
+        const sizes = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
         expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
         // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart says the line hides it.
         expect(sizes.match(/Too small to see on the scale these charts share\./g)).toHaveLength(1);

@@ -157,6 +157,19 @@ function Part({ category, total }: { category: MemoryCategory | MemoryCategory['
                     or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
+            {category.category === 'stacks' && (
+                <p className="small mute">
+                    The room each thread sets aside for its calls
+                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. Native threads count too, not only
+                    .NET&apos;s. It grows with the number of threads, not with the data the program keeps.
+                </p>
+            )}
+            {category.category === 'images' && (
+                <p className="small mute">
+                    The code of the program, of .NET and of native libraries, loaded from their files. It grows with what the program loads, not with the data
+                    it keeps.
+                </p>
+            )}
         </li>
     );
 }
