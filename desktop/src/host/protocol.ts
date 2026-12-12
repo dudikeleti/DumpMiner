@@ -129,6 +129,8 @@ export interface ModelList {
     /** The environment variable the host reads the API key from; null when the provider gets no key. */
     apiKeyVariable: string | null;
     apiKeyFound: boolean;
+    /** Where the key was found, as messages name it, such as "the key saved in DumpMiner"; null without one. */
+    apiKeySource: string | null;
     /** Recommended ones first; empty when the provider could not be asked. */
     models: ListedModel[];
     /** Why the provider could not be asked; null when it answered. */

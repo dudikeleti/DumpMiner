@@ -4,6 +4,7 @@ import type { HostClient } from '../host/client';
 import type { ListedModel, ModelList } from '../host/protocol';
 import { bytes } from '../report/format';
 import { startDownload, stopDownload, useDownload } from './download';
+import { useKeyChanges } from './key-window';
 import { DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_MODEL_SIZE, isLocalUrl, modelChoice, setAiSettings, type AiSettings } from './settings';
 
 /** What the host found for the chosen model place; null before it is asked. */
@@ -59,7 +60,9 @@ export function useModelCheck(client: HostClient | null, settings: AiSettings, a
 /** The state of the chosen place, its models to choose from, and what to do when something is missing. */
 export function ModelSetup({ client, settings, onSetKey }: { client: HostClient | null; settings: AiSettings; onSetKey: (() => void) | null }) {
     const [attempt, setAttempt] = useState(0);
-    const check = useModelCheck(client, settings, attempt);
+    // A key saved or removed in the key window is checked at once.
+    const keyChanges = useKeyChanges();
+    const check = useModelCheck(client, settings, attempt + keyChanges);
     const again = () => {
         setAttempt((n) => n + 1);
     };
@@ -102,13 +105,14 @@ export function ModelSetup({ client, settings, onSetKey }: { client: HostClient 
     const { list } = check;
     if (list.error !== null) {
         if (settings.place === 'openai' && !list.apiKeyFound) {
-            return <KeyMissing variable={list.apiKeyVariable ?? 'OPENAI_API_KEY'} onSetKey={onSetKey} onCheck={again} />;
+            return <KeyMissing message={list.error.message} variable={list.apiKeyVariable ?? 'OPENAI_API_KEY'} onSetKey={onSetKey} onCheck={again} />;
         }
 
         return (
             <div className="setup" role="status">
                 <p className="field-error">{list.error.message}</p>
                 {list.error.hint !== null && <p>{list.error.hint}</p>}
+                {list.apiKeySource !== null && <p className="small mute">{`Sent with ${list.apiKeySource}.`}</p>}
                 <div className="setup-actions">
                     {checkAgain}
                     {settings.place === 'openai' && onSetKey !== null && list.apiKeyFound && (
@@ -238,10 +242,10 @@ function OllamaDownload({ client, onDone }: { client: HostClient; onDone: () => 
 }
 
 /** No key: how to give one, in the app where it can, and through the environment everywhere. */
-function KeyMissing({ variable, onSetKey, onCheck }: { variable: string; onSetKey: (() => void) | null; onCheck: () => void }) {
+function KeyMissing({ message, variable, onSetKey, onCheck }: { message: string; variable: string; onSetKey: (() => void) | null; onCheck: () => void }) {
     return (
         <div className="setup" role="status">
-            <p className="field-error">DumpMiner has no OpenAI API key yet.</p>
+            <p className="field-error">{message}</p>
             <p>
                 Create one at platform.openai.com, under API keys.{' '}
                 {onSetKey !== null ? 'Then give it to DumpMiner, which keeps it in this system’s credential store.' : `Then set ${variable} to it.`}
@@ -317,7 +321,7 @@ function answered(settings: AiSettings, list: ModelList): string {
         case 'local':
             return `The server at ${list.endpoint} answers.`;
         case 'openai':
-            return `OpenAI accepted the key in ${list.apiKeyVariable ?? 'OPENAI_API_KEY'}.`;
+            return `OpenAI accepted ${list.apiKeySource ?? 'the key'}.`;
     }
 }
 

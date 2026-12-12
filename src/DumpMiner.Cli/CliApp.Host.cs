@@ -50,8 +50,11 @@ internal sealed partial class CliApp
         command.SetAction(parse =>
         {
             TextWriter log = TextWriter.Synchronized(_error);
+            string? shellToken = _environment(HostProtocol.ShellTokenVariable);
+            Environment.SetEnvironmentVariable(HostProtocol.ShellTokenVariable, null);
             var settings = new HostSettings
             {
+                ShellToken = shellToken,
                 Engine = CurrentEngine(),
                 Log = log.WriteLine,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),

@@ -198,7 +198,10 @@ public sealed class ModelSettingsTests
     {
         ModelEndpoint endpoint = ModelSettings.ResolveEndpoint("openai", null, _ => null);
 
-        Assert.Equal(expected, ModelSettings.ReadApiKey(endpoint, name => name == "OPENAI_API_KEY" ? value : null));
+        ApiKey? key = ModelSettings.ReadApiKey(endpoint, name => name == "OPENAI_API_KEY" ? value : null);
+
+        Assert.Equal(expected, key?.Value);
+        Assert.Equal(expected is null ? null : "the API key in OPENAI_API_KEY", key?.Source);
     }
 
     private static ModelSettings Resolve(string? provider = null, string? model = null, string? endpoint = null, string? apiKeyVariable = null, Dictionary<string, string>? environment = null) =>

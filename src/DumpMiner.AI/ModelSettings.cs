@@ -98,11 +98,11 @@ public sealed record ModelSettings
     }
 
     /// <summary>The API key for <paramref name="endpoint"/>; null when it gets none or the variable is not set.</summary>
-    public static string? ReadApiKey(ModelEndpoint endpoint, Func<string, string?> environment)
+    public static AI.ApiKey? ReadApiKey(ModelEndpoint endpoint, Func<string, string?> environment)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentNullException.ThrowIfNull(environment);
-        return endpoint.ApiKeyVariable is null ? null : Trimmed(environment)(endpoint.ApiKeyVariable);
+        return endpoint.ApiKeyVariable is { } name && Trimmed(environment)(name) is { } value ? AI.ApiKey.FromEnvironment(name, value) : null;
     }
 
     private static Func<string, string?> Trimmed(Func<string, string?> environment) =>

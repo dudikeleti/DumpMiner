@@ -21,6 +21,8 @@ export default defineConfig({
         sourcemap: false,
         // The installers' third-party notices list what the page bundles (scripts/notices.mjs).
         license: { fileName: '.vite/licenses.json' },
+        // The main window's page, and the key window's, which never shows anything from a dump (key.html).
+        rollupOptions: { input: { main: 'index.html', key: 'key.html' } },
     },
     test: {
         include: ['src/**/*.test.{ts,tsx}'],

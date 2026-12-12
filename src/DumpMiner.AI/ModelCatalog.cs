@@ -37,10 +37,10 @@ public static partial class ModelCatalog
 
     /// <summary>Lists the models <paramref name="endpoint"/> has. Failures are reported in the list, not thrown.</summary>
     /// <param name="endpoint">Where the provider is.</param>
-    /// <param name="apiKey">The API key from <see cref="ModelEndpoint.ApiKeyVariable"/>; null when it is not set or not needed.</param>
+    /// <param name="apiKey">The API key for the provider; null when none was found or none is needed.</param>
     /// <param name="cancellationToken">Stops the request.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static async Task<ModelList> ListAsync(ModelEndpoint endpoint, string? apiKey, CancellationToken cancellationToken)
+    public static async Task<ModelList> ListAsync(ModelEndpoint endpoint, ApiKey? apiKey, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ModelSettings.RequireEncryption(endpoint.Endpoint);
@@ -51,6 +51,7 @@ public static partial class ModelCatalog
             IsLocal = endpoint.IsLocal,
             ApiKeyVariable = endpoint.ApiKeyVariable,
             ApiKeyFound = apiKey is not null,
+            ApiKeySource = apiKey?.Source,
         };
         if (endpoint.ApiKeyVariable is not null && apiKey is null && !endpoint.IsLocal)
         {
@@ -64,7 +65,7 @@ public static partial class ModelCatalog
         {
             IReadOnlyList<ListedModel> models = endpoint.Provider == ModelProvider.Ollama
                 ? await ListOllamaAsync(endpoint.Endpoint, cancellationToken).ConfigureAwait(false)
-                : await ListOpenAIAsync(endpoint, apiKey, cancellationToken).ConfigureAwait(false);
+                : await ListOpenAIAsync(endpoint, apiKey?.Value, cancellationToken).ConfigureAwait(false);
             return list with { Models = models };
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && Failure(ex, endpoint, apiKey) is { } error)
@@ -173,10 +174,10 @@ public static partial class ModelCatalog
     private static IReadOnlyList<ListedModel> Ordered(List<ListedModel> models) =>
         [.. models.OrderByDescending(m => m.Recommended).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)];
 
-    private static ErrorDetail? Failure(Exception ex, ModelEndpoint endpoint, string? apiKey)
+    private static ErrorDetail? Failure(Exception ex, ModelEndpoint endpoint, ApiKey? apiKey)
     {
         string where = endpoint.Provider == ModelProvider.Ollama ? $"Ollama at {endpoint.Display}" : endpoint.IsLocal ? $"The server at {endpoint.Display}" : endpoint.Endpoint.Host;
-        string Redacted(string text) => apiKey is { Length: > 0 } ? text.Replace(apiKey, "***", StringComparison.Ordinal) : text;
+        string Redacted(string text) => apiKey is { Value.Length: > 0 } ? text.Replace(apiKey.Value, "***", StringComparison.Ordinal) : text;
         return ex switch
         {
             HttpRequestException { StatusCode: null } or ClientResultException { Status: 0 } or TaskCanceledException => endpoint.Provider == ModelProvider.Ollama
@@ -184,10 +185,9 @@ public static partial class ModelCatalog
                 : endpoint.IsLocal
                     ? Error(ErrorCode.AIUnavailable, $"No server answers at {endpoint.Display}.", "Start the server, or check its address, then check again.")
                     : Error(ErrorCode.AIUnavailable, $"{endpoint.Endpoint.Host} could not be reached.", "Check the internet connection, then check again."),
-            ClientResultException { Status: 401 or 403 } refused => Error(
-                ErrorCode.AIRequestFailed,
-                $"{where} refused the API key in {endpoint.ApiKeyVariable}: {Redacted(refused.Message)}",
-                $"Check the key, set {endpoint.ApiKeyVariable} to a valid one, then start DumpMiner again."),
+            ClientResultException { Status: 401 or 403 } refused => apiKey is null
+                ? Error(ErrorCode.AIRequestFailed, $"{where} wants an API key: {refused.Message}", "Use a server that needs no key, or dumpminer explain with --api-key-env.")
+                : Error(ErrorCode.AIRequestFailed, $"{where} refused {apiKey.Source}: {Redacted(refused.Message)}", apiKey.ReplaceHint),
             HttpRequestException or ClientResultException or OllamaException or IOException or System.Text.Json.JsonException =>
                 Error(ErrorCode.AIRequestFailed, $"{where} failed the request: {Redacted(ex.Message)}", endpoint.Provider == ModelProvider.Ollama ? null : "Check that the address is of an OpenAI-compatible API."),
             _ => null,
@@ -215,8 +215,11 @@ public sealed record ModelList
     /// <summary>The environment variable the API key is read from; null when the provider gets no key.</summary>
     public string? ApiKeyVariable { get; init; }
 
-    /// <summary>Whether <see cref="ApiKeyVariable"/> holds a key. The key itself is never returned.</summary>
+    /// <summary>Whether a key was found for the provider. The key itself is never returned.</summary>
     public bool ApiKeyFound { get; init; }
+
+    /// <summary>Where the key was found, as messages name it, such as "the API key in OPENAI_API_KEY"; null without one.</summary>
+    public string? ApiKeySource { get; init; }
 
     /// <summary>The models to choose from, recommended ones first; empty when the provider could not be asked.</summary>
     public IReadOnlyList<ListedModel> Models { get; init; } = [];

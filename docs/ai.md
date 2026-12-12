@@ -223,21 +223,27 @@ exactly what will be sent, as `--dry-run` does, with the question and the choice
 to include exception messages and file paths, and sends nothing until the user
 does.
 
-The app sends only to a model on this machine or to OpenAI:
+The app sends only to a model on this machine or to OpenAI, and its settings
+list the models each of them really has, to pick from rather than type:
 
 - Ollama, at `OLLAMA_HOST` or `DUMPMINER_AI_ENDPOINT` if either is set in the
-  app's environment, else on its own port. Name another model in the settings.
-- Another server on this machine with an OpenAI-compatible API, at the address
-  the settings name, with no key.
-- OpenAI, with the model the settings name and the key in `OPENAI_API_KEY`.
+  app's environment, else on its own port: the models it has downloaded. When it
+  lacks `qwen3.5:9b`, the model the app was tested with, the settings offer to
+  download it.
+- OpenAI: the chat models it lists for the key, the tested one first. The key is
+  typed in a window of the app and kept in the system's credential store
+  (Windows Credential Manager, the macOS keychain, or a Secret Service keyring
+  such as GNOME Keyring on Linux), or else read from `OPENAI_API_KEY` in the
+  environment the app was started in (on macOS, `launchctl setenv`, since apps
+  started from the Dock do not read your shell's profile). A saved key comes
+  first, and the settings say which key OpenAI accepted or refused.
+- Another server on this machine with an OpenAI-compatible API, under Advanced,
+  at the address the settings name, with no key: the chat models it serves.
 
-The app never asks for a key and never stores one: it reads `OPENAI_API_KEY`
-from the environment it was started in, so set it in your user environment
-(on macOS, `launchctl setenv`, since apps started from the Dock do not read your
-shell's profile) and start the app again. `DUMPMINER_AI_TIMEOUT` sets how long
-it waits for an answer. A server on another machine, or another hosted service,
-is refused, even when the environment names it; use `dumpminer explain` for
-those, since it can name the variable that holds their key.
+`DUMPMINER_AI_TIMEOUT` sets how long the app waits for an answer. A server on
+another machine, or another hosted service, is refused, even when the
+environment names it; use `dumpminer explain` for those, since it can name the
+variable that holds their key.
 
 ## In .NET
 

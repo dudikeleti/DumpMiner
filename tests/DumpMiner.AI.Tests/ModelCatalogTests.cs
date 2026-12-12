@@ -40,10 +40,11 @@ public sealed class ModelCatalogTests
         server.Listed.AddRange(OpenAIList.Select(id => (id, (string[]?)null)));
 
         var endpoint = new ModelEndpoint { Provider = ModelProvider.OpenAI, Endpoint = new Uri(server.Address, "/v1"), ApiKeyVariable = ModelSettings.DefaultApiKeyVariable };
-        ModelList list = await ModelCatalog.ListAsync(endpoint, "sk-test", TestContext.Current.CancellationToken);
+        ModelList list = await ModelCatalog.ListAsync(endpoint, ApiKey.FromEnvironment("OPENAI_API_KEY", "sk-test"), TestContext.Current.CancellationToken);
 
         Assert.Null(list.Error);
         Assert.True(list.ApiKeyFound);
+        Assert.Equal("the API key in OPENAI_API_KEY", list.ApiKeySource);
         Assert.Equal(["gpt-6.2-sol", "gpt-6-luna", "gpt-6-luna-2026-03-01x", "o9-2026-01-01"], list.Models.Select(m => m.Name));
         Assert.Equal([true, false, false, false], list.Models.Select(m => m.Recommended));
         Assert.Equal("Bearer sk-test", Assert.Single(server.Requests).Authorization);
@@ -71,6 +72,7 @@ public sealed class ModelCatalogTests
         ModelList list = await ModelCatalog.ListAsync(endpoint, apiKey: null, TestContext.Current.CancellationToken);
 
         Assert.False(list.ApiKeyFound);
+        Assert.Null(list.ApiKeySource);
         Assert.Equal(ModelSettings.DefaultApiKeyVariable, list.ApiKeyVariable);
         Assert.Empty(list.Models);
         Assert.Equal(ErrorCode.AINotConfigured, list.Error?.Code);
@@ -83,7 +85,7 @@ public sealed class ModelCatalogTests
         await using var server = await FakeModelServer.StartAsync("", status: 401);
         var endpoint = new ModelEndpoint { Provider = ModelProvider.OpenAI, Endpoint = new Uri(server.Address, "/v1"), ApiKeyVariable = "TEST_KEY" };
 
-        ModelList list = await ModelCatalog.ListAsync(endpoint, "sk-test-0123456789", TestContext.Current.CancellationToken);
+        ModelList list = await ModelCatalog.ListAsync(endpoint, ApiKey.FromEnvironment("TEST_KEY", "sk-test-0123456789"), TestContext.Current.CancellationToken);
 
         Assert.True(list.ApiKeyFound);
         Assert.Empty(list.Models);
@@ -91,6 +93,33 @@ public sealed class ModelCatalogTests
         Assert.Contains("refused the API key in TEST_KEY", list.Error?.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("sk-test-0123456789", list.Error?.Message, StringComparison.Ordinal);
         Assert.Contains("start DumpMiner again", list.Error?.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_key_is_named_and_replaced_as_its_source_says()
+    {
+        await using var server = await FakeModelServer.StartAsync("", status: 401);
+        var endpoint = new ModelEndpoint { Provider = ModelProvider.OpenAI, Endpoint = new Uri(server.Address, "/v1"), ApiKeyVariable = "TEST_KEY" };
+        var saved = new ApiKey { Value = "sk-saved-0123456789", Source = "the key saved in the app", ReplaceHint = "Change the key in the settings." };
+
+        ModelList list = await ModelCatalog.ListAsync(endpoint, saved, TestContext.Current.CancellationToken);
+
+        Assert.Equal("the key saved in the app", list.ApiKeySource);
+        Assert.Contains("refused the key saved in the app", list.Error?.Message, StringComparison.Ordinal);
+        Assert.Equal("Change the key in the settings.", list.Error?.Hint);
+        Assert.Equal("the key saved in the app", saved.ToString());
+    }
+
+    [Fact]
+    public async Task A_server_that_wants_a_key_the_app_does_not_send_says_so()
+    {
+        await using var server = await FakeModelServer.StartAsync("", status: 401);
+
+        ModelList list = await ModelCatalog.ListAsync(OpenAICompatible(server.Address), apiKey: null, TestContext.Current.CancellationToken);
+
+        Assert.False(list.ApiKeyFound);
+        Assert.Equal(ErrorCode.AIRequestFailed, list.Error?.Code);
+        Assert.Contains("wants an API key", list.Error?.Message, StringComparison.Ordinal);
     }
 
     [Theory]

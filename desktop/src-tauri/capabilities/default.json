@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the page in the main window may do: start, talk to and stop its host, show the file dialog, learn of dropped files, take the dumps the system asked the app to open, and check for and install an update when the person asks.",
+  "description": "What the page in the main window may do: start, talk to and stop its host, show the file dialog, learn of dropped files, take the dumps the system asked the app to open, check for and install an update when the person asks, open the key window, and give the host the OpenAI key saved in the app without seeing it.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -12,6 +12,8 @@
     "allow-host-stop",
     "allow-opened-paths",
     "allow-update-check",
-    "allow-update-install"
+    "allow-update-install",
+    "allow-key-window-open",
+    "allow-openai-key-load"
   ]
 }

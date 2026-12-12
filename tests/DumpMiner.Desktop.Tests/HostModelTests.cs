@@ -103,4 +103,100 @@ public sealed class HostModelTests
         Assert.Equal("ai-request-failed", error.GetProperty("data").GetProperty("code").GetString());
         Assert.Contains("file does not exist", error.GetProperty("message").GetString(), StringComparison.Ordinal);
     }
+
+    private const string Token = "0123456789abcdef0123456789abcdef";
+
+    // A shell's host, which reaches api.openai.com through a proxy that refuses every connection, so nothing leaves
+    // the machine.
+    private static HostProcess StartShellHost(string? environmentKey = null) => HostProcess.Start(new Dictionary<string, string?>(HostProtocolTests.NoAIEnvironment)
+    {
+        ["OPENAI_API_KEY"] = environmentKey,
+        ["DUMPMINER_SHELL_TOKEN"] = Token,
+        // .NET reads the lowercase names first on Linux and macOS; Windows has no case.
+        ["https_proxy"] = "http://127.0.0.1:9",
+        ["HTTPS_PROXY"] = "http://127.0.0.1:9",
+        ["all_proxy"] = null,
+        ["ALL_PROXY"] = null,
+        ["no_proxy"] = null,
+        ["NO_PROXY"] = null,
+    });
+
+    private static string SavedKeyLine(string token, string? key, string? error = null, long? id = null) =>
+        JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method = "$/shell/apiKey", @params = new { token, key, error } }, Json.Options);
+
+    [Fact]
+    public async Task The_key_the_shell_gives_is_used_instead_of_the_environments_until_it_is_removed()
+    {
+        await using HostProcess host = StartShellHost(environmentKey: Key);
+
+        JsonElement fromEnvironment = await host.ResultAsync("models", new { provider = "openai" });
+        await host.WriteLineAsync(SavedKeyLine(Token, "  sk-saved-0123456789 "));
+        JsonElement saved = await host.ResultAsync("models", new { provider = "openai" });
+        await host.WriteLineAsync(SavedKeyLine(Token, key: null));
+        JsonElement removed = await host.ResultAsync("models", new { provider = "openai" });
+
+        Assert.Equal("the API key in OPENAI_API_KEY", fromEnvironment.GetProperty("apiKeySource").GetString());
+        Assert.True(saved.GetProperty("apiKeyFound").GetBoolean());
+        Assert.Equal("the key saved in DumpMiner", saved.GetProperty("apiKeySource").GetString());
+        Assert.Equal("ai-unavailable", saved.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("the API key in OPENAI_API_KEY", removed.GetProperty("apiKeySource").GetString());
+        Assert.DoesNotContain("sk-saved", string.Join('\n', host.Errors), StringComparison.Ordinal);
+        Assert.Empty(host.Unmatched);
+    }
+
+    [Fact]
+    public async Task Explain_sends_with_the_key_the_shell_gives()
+    {
+        await using HostProcess host = StartShellHost();
+        var parameters = new { handle = "x-1", provider = "openai", model = "m", send = true };
+
+        JsonElement missing = await host.ErrorAsync("explain", parameters);
+        await host.WriteLineAsync(SavedKeyLine(Token, "sk-saved-0123456789"));
+        JsonElement withKey = await host.ErrorAsync("explain", parameters);
+
+        Assert.Equal("ai-not-configured", missing.GetProperty("data").GetProperty("code").GetString());
+        Assert.Equal("DumpMiner has no OpenAI API key yet.", missing.GetProperty("message").GetString());
+        Assert.Equal("Set the OpenAI key in the AI settings.", missing.GetProperty("data").GetProperty("hint").GetString());
+        // The key is found, so the next failure is the missing analysis.
+        Assert.Contains("analyze the dump first", withKey.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_message_without_the_shells_token_changes_nothing_and_gets_no_answer()
+    {
+        await using HostProcess host = StartShellHost();
+
+        await host.WriteLineAsync(SavedKeyLine("not-the-token", "sk-page-0123456789", id: 41));
+        await host.WriteLineAsync(SavedKeyLine(Token[..^1], "sk-page-0123456789"));
+        await host.WriteLineAsync("""{"jsonrpc":"2.0","method":"$/shell/apiKey","params":{"key":"sk-page-0123456789"}}""");
+        JsonElement list = await host.ResultAsync("models", new { provider = "openai" });
+
+        Assert.False(list.GetProperty("apiKeyFound").GetBoolean());
+        Assert.Equal("DumpMiner has no OpenAI API key yet.", list.GetProperty("error").GetProperty("message").GetString());
+        Assert.Empty(host.Unmatched);
+    }
+
+    [Fact]
+    public async Task A_host_no_shell_started_takes_no_key_from_its_input()
+    {
+        await using HostProcess host = HostProcess.Start(HostProtocolTests.NoAIEnvironment);
+
+        await host.WriteLineAsync(SavedKeyLine("", "sk-page-0123456789"));
+        JsonElement list = await host.ResultAsync("models", new { provider = "openai" });
+
+        Assert.False(list.GetProperty("apiKeyFound").GetBoolean());
+        Assert.Equal("OPENAI_API_KEY is not set in DumpMiner's environment.", list.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task A_saved_key_the_shell_could_not_read_is_reported_as_it_says()
+    {
+        await using HostProcess host = StartShellHost();
+
+        await host.WriteLineAsync(SavedKeyLine(Token, key: null, error: "DumpMiner could not read the key saved in the test store: locked."));
+        JsonElement list = await host.ResultAsync("models", new { provider = "openai" });
+
+        Assert.Equal("DumpMiner could not read the key saved in the test store: locked.", list.GetProperty("error").GetProperty("message").GetString());
+        Assert.Contains("OPENAI_API_KEY", list.GetProperty("error").GetProperty("hint").GetString(), StringComparison.Ordinal);
+    }
 }

@@ -81,11 +81,21 @@ Nothing is sent before the user has read a preview of exactly what will be sent,
 with the question and the choice to include exception messages and file paths,
 and the destination: a model on this machine, or OpenAI, which the preview says
 in words takes the text off this machine. What was sent stays one click away
-from the note. The model is Ollama on this machine by default, another server on
-this machine with an OpenAI-compatible API (LM Studio, vLLM, llama.cpp), or
-OpenAI with the `OPENAI_API_KEY` of the app's environment. Another hosted
-service, or a server on another machine, is for the command-line tool, which can
-name the variable that holds its key.
+from the note. The model is Ollama on this machine by default, OpenAI, or, under
+Advanced, another server on this machine with an OpenAI-compatible API (LM
+Studio, vLLM, llama.cpp). Another hosted service, or a server on another machine,
+is for the command-line tool, which can name the variable that holds its key.
+
+The settings ask the chosen place what it has and say so: whether Ollama runs and
+the models it has, the chat models the other server serves, or, for OpenAI,
+whether a key is set and the chat models OpenAI lists for it, or why OpenAI
+refused it. The model is picked from that list, the tested one first, and never
+typed. When Ollama lacks the model DumpMiner was tested with, the settings offer
+to download it, with its size and the download's progress. The OpenAI key is typed
+in a window of its own and kept in the system's credential store: Windows
+Credential Manager, the macOS keychain, or on Linux a Secret Service keyring such
+as GNOME Keyring. The settings and that window say which key the app uses: the
+saved one, or else `OPENAI_API_KEY` from the app's environment, which still works.
 
 ## The host protocol
 
@@ -104,12 +114,14 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`3`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`4`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/0.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
 | `diff` | `handles`: two or more open dumps of one process, oldest first, each once and at most as many as the host keeps open; optionally `owners` (default `true`), `minBytes`, `minCount` and `top`, with the defaults of `dumpminer diff` | The [diff report](../schemas/0.2/diff-report.schema.json) of `dumpminer diff --json`. Each dump's engine measures its heap after that dump's earlier requests, and the engines work at the same time. |
 | `explain` | `handle`; optionally `question` (at most 2,000 characters), `findingIds`, `includeExceptionMessages`, `includePaths`, `provider`, `model`, `endpoint`, with the defaults of `dumpminer explain`, and `send` (default `false`) | The [explanation](../schemas/0.2/explanation.schema.json) of `dumpminer explain --json` of the report that the dump's last `analyze` returned, a stopped or partial one too. Without `send` it is what `--dry-run` writes: what would be sent, with nothing sent. The host sends only to a model on this machine or to https://api.openai.com, and reads API keys and its AI defaults from its own environment, as the command-line tool does; no request carries a key. It needs no engine, so it does not wait for the dump's other requests. A model that cannot answer gives an explanation with the status `failed` and the reason in `error`, not a JSON-RPC error. |
+| `models` | optionally `provider` (`ollama` or `openai`) and `endpoint`, as for `explain` | What the provider has, so the page offers names that exist: `provider`, `endpoint`, `isLocal`, `apiKeyVariable`, `apiKeyFound`, `apiKeySource` (where the key came from, such as `the key saved in DumpMiner`; never the key), and `models`, each with `name`, `sizeBytes` and `recommended`, the models DumpMiner was tested with first. For Ollama these are the models it has that complete text; for an OpenAI-compatible API, the chat models it lists, without embedding, speech, image and dated snapshot models. A provider that cannot be asked, or a key that is missing or refused, is reported in `error`, an error detail with `ai-unavailable`, `ai-not-configured` or `ai-request-failed`, not as a JSON-RPC error. The same destinations as `explain`. |
+| `pullModel` | `model`: only the default Ollama model, `qwen3.5:9b` | `{}` once Ollama has it, after `pullModel/progress` notifications. It downloads into the Ollama of the host's environment; any other model is refused, so a page cannot fill the disk. Cancelled with `$/cancelRequest`; Ollama keeps what it downloaded, so a download asked again resumes. A failure is `ai-unavailable` or `ai-request-failed`, with Ollama's reason. |
 | `close` | `handle` | `{}`. Ends the dump's engine and forgets its report. |
 | `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. |
 
@@ -119,7 +131,21 @@ with its `run` and the `findings` it reported, or, at the end of the rules of on
 cost, the `stageCost` and the `verdict` so far, so the page can show a first
 verdict while the heap rules still run. These properties are parts of the
 analysis report; the notification itself has no published schema, because the
-page and the host ship together.
+page and the host ship together. While `pullModel` runs, the host sends
+`pullModel/progress` notifications with the request's `requestId` and a `step`:
+Ollama's `status`, and for a download the `part` (a layer), `completedBytes` and
+`totalBytes`; the download is the sum of its parts.
+
+The shell adds one message of its own, which the page never sends:
+`$/shell/apiKey`, a notification with `token`, `key` and `error`. It gives the
+host the OpenAI key saved in the app, tells it that none is saved (`key` null), or
+why the saved key could not be read. The shell starts the host with a random
+token in `DUMPMINER_SHELL_TOKEN`, which the host takes out of its environment so
+its engines do not inherit it, and the host takes a key only from a message that
+carries that token; any other such message changes nothing and gets no answer.
+A saved key comes before the environment's `OPENAI_API_KEY`. The shell reads the
+store only when the page is about to ask OpenAI itself (`models`, or `explain`
+with `send`), so a person who never chose OpenAI is never asked to unlock it.
 
 ### Errors
 
@@ -131,7 +157,7 @@ A request that cannot be served gets a JSON-RPC error whose `data`, for -32602 a
 | -32700, -32600 | The line is not JSON, or not a request, or a request with the same `id` is still running. No `data`. |
 | -32601 | The host does not serve the method. No `data`. |
 | -32602 | The parameters are not valid (`invalid-arguments`): unknown properties, a path that is not a full path on this machine, an engine method's own parameter checks, or an `explain` of a dump with no analysis, of a finding the report does not have, or to a model the app does not send to. |
-| -32000 | The request failed: `dump-not-found`, `dac-not-found`, `dump-unreadable`, `unknown-handle`, `unknown-rule`, `unknown-object`, `resource-limit`, `time-limit`, `engine-crashed`, `cancelled` or `internal-error`; for `explain`, `ai-not-configured` when a hosted model has no name or the key is not in the host's environment. |
+| -32000 | The request failed: `dump-not-found`, `dac-not-found`, `dump-unreadable`, `unknown-handle`, `unknown-rule`, `unknown-object`, `resource-limit`, `time-limit`, `engine-crashed`, `cancelled` or `internal-error`; for `explain`, `ai-not-configured` when a hosted model has no name or the host has no key; for `pullModel`, `ai-unavailable` or `ai-request-failed`. |
 
 A request on a dump may work for at most the host's `--call-time-limit`, because
 the DAC can loop on a damaged dump. An analysis cut
@@ -149,18 +175,28 @@ no DAC or other file from the page. The app's content security policy allows
 scripts, styles and fonts only from the app itself and connections only to the
 shell, and the page's permissions are only to start and talk to its host, show
 the file dialog, learn of dropped files, take the paths of dumps the system
-asked the app to open, and check for and install an update
+asked the app to open, check for and install an update, open the key window,
+and have the shell give the host the saved key
 ([`capabilities/default.json`](../desktop/src-tauri/capabilities/default.json)).
 The page cannot say where an update comes from or skip its signature check.
 
 The same goes for AI notes. A script in the page must not be able to send the
 report, or a key, to a server of its choosing, so the host sends only to a model
 on this machine or to api.openai.com over HTTPS, checks the endpoints of its own
-environment the same way, and takes no key from the page: it reads
-`OPENAI_API_KEY` from its environment and sends it only to api.openai.com. A
-script could still have the report sent to OpenAI under the user's key, or posted
-to a server on this machine, so turn AI notes on only for a model you would send
-the report to anyway.
+environment the same way, and takes no key from the page: it sends the key saved
+in the app, or else `OPENAI_API_KEY` from its environment, only to
+api.openai.com. The page never has the saved key either. It is typed in the key
+window, a page of its own ([`key.html`](../desktop/key.html)) that shows nothing
+from a dump, and only that window may read whether a key is saved and how it ends,
+save it or remove it
+([`capabilities/key.json`](../desktop/src-tauri/capabilities/key.json)); the main
+window's page is refused those commands. The shell then gives the key to the
+host with the token the page never learns, so a script in the page can neither
+read the key nor put its own key in its place, which would send what the user
+explains to an account the script's author can read. A script could still have
+the report sent to OpenAI under the user's key, or posted to a server on this
+machine, so turn AI notes on only for a model you would send the report to
+anyway.
 
 ## Building and running the app
 
@@ -196,9 +232,9 @@ content security policy, so check anything the policy affects with a build:
 |---|---|
 | `npm run lint`, `npm run typecheck`, `npm run format:check` | ESLint with type information, TypeScript, Prettier. |
 | `npm test` | Unit tests of the page's host client and state, with a host played by the test, of the report screen on the golden report: the verdict sentence unchanged, the claims, the order from cause to effect, each finding's advice and limits rendered from the catalog's Markdown, and markup in dump text shown as text; and of the memory view on the golden memory and retained reports: the parts in order, what a partial report could not measure, the owner tree, and the measuring order, failures and stops; and of the comparison on the golden diff report (what grew first, what only changed folded, dumps not compared, different processes) of the list of dumps (order by the time each dump records, or the user's, dumps listed against that time, different apps, duplicates, limit, removal, stops, closing); and of the expert view, off at first, then with rule IDs, addresses, OS thread IDs, signatures, SOS commands and every frame; and of AI notes: the settings kept and checked, a preview before every send, only the latest preview kept, a note per target, stops, and a note's statements grouped by kind with its citations resolved and the model's text shown as text. |
-| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, within the time limit and the grace period from one that hangs, and from a dump cut short, which is not analysed and says why, as the command-line tool reports them; a host that ends mid-analysis, which the page reports before it starts another; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's tooltip, rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, and a comparison of three dumps of a growing process, added out of order and put in order by the times they record or by the user, that shows the command-line tool's `diff` verdict and growing types and owners; and an AI note from a model played by the test: turned on in the settings, which say where to ask and that the model reads the report, not the dump, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, with its app and the time the dump was written, axe in light and dark with every rule's advice and limits open, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
-| `dotnet test tests/DumpMiner.Desktop.Tests`, from the repository root | The host through a real `dumpminer host` process: the protocol, and with `DUMPMINER_CORPUS` the command-line tool's analyses, comparisons and explanation previews, a model on this machine played by the test, and stops while it answers, engines that crash or hang, and 53 truncated or corrupted copies of corpus dumps, on which every request the page sends answers with a result or a structured error and the host outlives them all. |
-| `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host. |
+| `npm run e2e` | The built page in Chromium against a real host: path checks, errors, and with `DUMPMINER_CORPUS` the verdict and every check of corpus dumps, also from an engine that crashes mid-analysis, within the time limit and the grace period from one that hangs, and from a dump cut short, which is not analysed and says why, as the command-line tool reports them; a host that ends mid-analysis, which the page reports before it starts another; claims that open their evidence and give focus back, a lead that is not shown as a cause, a memory view that names the owner the command-line tool names, the expert view's tooltip, rule IDs and SOS commands, kept after a restart, the Ctrl K palette going to a view and to evidence, and a comparison of three dumps of a growing process, added out of order and put in order by the times they record or by the user, that shows the command-line tool's `diff` verdict and growing types and owners; and an AI note from a model played by the test: turned on in the settings, which say where to ask and that the model reads the report, not the dump, a preview that is exactly what the model then gets and names OpenAI as leaving this machine, accepted and rejected statements, citations that mark the report and open their evidence, what was sent, a stop while the model answers, and dismissal; the settings' state of each place, Ollama that does not run and OpenAI without a key, with the steps that set one; and the key window, with the shell played by the test: whether a key is saved, how it ends and which key the app uses, a key with spaces refused, a saved key that closes the window, removal, and a store out of reach. With `DUMPMINER_E2E_EVERY_DUMP=1` it also checks every dump of the corpus, as CI does on Linux and Windows: the command-line tool's report, with its app and the time the dump was written, axe in light and dark with every rule's advice and limits open, no sideways scrolling at 1440, 720 and 400 px, every piece of evidence the report cites, opened in its panel and closed again, and the memory view: the command-line tool's `memory` categories and `retained` owners, axe in light and dark with every part open, and no sideways scrolling. Every screen gets an accessibility check (axe), and any error in the page's console fails the test. |
+| `dotnet test tests/DumpMiner.Desktop.Tests`, from the repository root | The host through a real `dumpminer host` process: the protocol, and with `DUMPMINER_CORPUS` the command-line tool's analyses, comparisons and explanation previews, a model on this machine played by the test, and stops while it answers, engines that crash or hang, and 53 truncated or corrupted copies of corpus dumps, on which every request the page sends answers with a result or a structured error and the host outlives them all; the models each place lists, a download of the default Ollama model with its progress and only that model, and the shell's key: used instead of the environment's until it is removed, for `models` and `explain`, taken only with the token, never from a host no shell started, and a store that could not be read reported as the shell says. |
+| `cargo clippy`, `cargo test`, in `src-tauri/` | The shell's relay: lines pass both ways unchanged, the page cannot send more than one line or more than 1 MiB at a time, a new page stops the previous host, and the key goes to the host with the token it was started with. The key store, on a store played by the test: a key saved, read back and removed, what cannot be a key refused, and failures that name the store and not the key. With `DUMPMINER_TEST_KEY_STORE=1`, as CI sets on Windows and macOS, a key also goes through the system's own store; on Linux that needs a Secret Service, such as GNOME Keyring unlocked in a D-Bus session. |
 
 CI also launches the app on Linux, Windows and macOS, built with the
 `smoke-test` feature, which prints what the page shows and exits. The first
@@ -234,7 +270,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","close","modules","threads","locks","types","objects","object","roots","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"4","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","models","pullModel","close","modules","threads","locks","types","objects","object","roots","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```

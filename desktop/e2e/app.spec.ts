@@ -360,6 +360,104 @@ test('the open screen is accessible and checks the path before it opens anything
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
 });
 
+/** The app's shell, as the key window sees it: a store that starts with `saved`, and a record of what was asked. */
+async function openKeyWindow(page: Page, saved: string | null, environmentKey: boolean, storeError: string | null = null): Promise<void> {
+    await page.addInitScript(
+        ({ initial, environment, error }) => {
+            let key = initial;
+            const asked: string[] = [];
+            Object.assign(window, {
+                asked,
+                __TAURI_INTERNALS__: {
+                    metadata: { currentWindow: { label: 'key' }, currentWebview: { windowLabel: 'key', label: 'key' } },
+                    invoke: (command: string, args: { key?: string }) => {
+                        asked.push(command === 'openai_key_save' ? `${command} ${args.key ?? ''}` : command);
+                        switch (command) {
+                            case 'openai_key_state':
+                                return Promise.resolve({
+                                    store: 'the test store',
+                                    savedEnding: key?.slice(-4) ?? null,
+                                    environmentKey: environment,
+                                    error,
+                                });
+                            case 'openai_key_save':
+                                if (/\s/.test((args.key ?? '').trim())) {
+                                    // As the shell refuses it (src-tauri/src/keys.rs).
+                                    return Promise.reject(new Error('An API key has no spaces or line breaks: copy only the key.'));
+                                }
+                                key = (args.key ?? '').trim();
+                                return Promise.resolve(null);
+                            case 'openai_key_remove':
+                                key = null;
+                                return Promise.resolve(null);
+                            case 'plugin:window|close':
+                                return Promise.resolve(null);
+                            default:
+                                return Promise.reject(new Error(`The key window may not ask for ${command}.`));
+                        }
+                    },
+                },
+            });
+        },
+        { initial: saved, environment: environmentKey, error: storeError },
+    );
+    await page.goto('/key.html');
+}
+
+const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
+test('the key window says whether a key is saved, refuses what is not one, and closes once it saved one', async ({ page }) => {
+    await openKeyWindow(page, null, false);
+    await expect(page.getByRole('status')).toHaveText('No key is saved yet.');
+    await expect(page.getByText('DumpMiner keeps it in the test store')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+    await expectAccessible(page);
+
+    const field = page.getByLabel('Key', { exact: true });
+    await expect(field).toHaveAttribute('type', 'password');
+    await field.fill('sk-test 0123');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('An API key has no spaces or line breaks: copy only the key.')).toBeVisible();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    // What was typed is wrong, not the store: the environment is no way out.
+    await expect(page.getByText('set OPENAI_API_KEY in DumpMiner’s environment instead')).toHaveCount(0);
+    await expectAccessible(page);
+
+    await field.fill('  sk-test-0123456789abcd\n');
+    await field.press('Enter');
+    await expect.poll(() => asked(page)).toContain('plugin:window|close');
+    expect(await asked(page)).toEqual(['openai_key_state', 'openai_key_save sk-test 0123', 'openai_key_save   sk-test-0123456789abcd', 'plugin:window|close']);
+});
+
+test('the key window says which key the app uses, and the saved key can be removed', async ({ page }) => {
+    await openKeyWindow(page, 'sk-test-0123456789abcd', true);
+    await expect(page.getByRole('status')).toHaveText(
+        'A key ending in abcd is saved, and DumpMiner uses it. OPENAI_API_KEY is set in DumpMiner’s environment too, but the saved key comes first.',
+    );
+    await expect(page.getByLabel('New key', { exact: true })).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole('button', { name: 'Remove the saved key' }).click();
+    await expect(page.getByRole('status')).toHaveText(
+        'No key is saved here. OPENAI_API_KEY is set in DumpMiner’s environment, and DumpMiner uses that key until you save one here.',
+    );
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect.poll(() => asked(page)).toEqual(['openai_key_state', 'openai_key_remove', 'openai_key_state', 'plugin:window|close']);
+});
+
+test('the key window says when the store is out of reach, and what to do then', async ({ page }) => {
+    const locked = 'DumpMiner could not read the key saved in the test store, which may be locked: unlock it, then try again. (locked)';
+    await openKeyWindow(page, null, false, locked);
+    await expect(page.getByRole('status')).toHaveText(locked);
+    await expect(
+        page.getByText('If the store stays out of reach, set OPENAI_API_KEY in DumpMiner’s environment instead: the AI settings say how.'),
+    ).toBeVisible();
+    await expectAccessible(page);
+});
+
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
     await openPage(page);
@@ -626,9 +724,10 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
         await expectAccessible(page);
 
-        // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the shell's.
+        // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the app's: a page in a browser
+        // can only say how to set the variable.
         await settings.getByText('OpenAI', { exact: true }).click();
-        await expect(settings.getByRole('status')).toContainText('DumpMiner has no OpenAI API key yet.');
+        await expect(settings.getByRole('status')).toContainText("OPENAI_API_KEY is not set in DumpMiner's environment.");
         await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
         await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
         await expectAccessible(page);
