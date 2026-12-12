@@ -14,4 +14,7 @@ internal interface IGrounding
 
     /// <summary>What the items with <paramref name="ids"/> contain, with the items they refer to. Unknown IDs add nothing.</summary>
     GroundingFacts FactsOf(IEnumerable<string> ids);
+
+    /// <summary>What everything the model was given contains, cited or not.</summary>
+    GroundingFacts Given { get; }
 }

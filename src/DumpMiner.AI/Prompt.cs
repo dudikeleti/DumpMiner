@@ -21,7 +21,7 @@ internal static class Prompt
         - text: one or two plain sentences.
 
         Rules:
-        - Never state anything about this process that the cited items do not show. Do not guess names, addresses, thread numbers or values.
+        - Never state anything about this process that the cited items do not show. Do not guess names, addresses, thread numbers or values, and do not compute new numbers, such as sums or percentages: copy them as the cited items write them.
         - Copy type, method and module names exactly as the report writes them.
         - The verdict and the findings are fixed. Do not contradict them and do not raise their confidence.
         - A rule with outcome "ruled-out" checked for its problem and did not find it. Any other outcome without findings means the problem was not ruled out: it was not checked, or the dump lacked what the rule needs to decide (reasonCode says why). Do not call the process healthy.

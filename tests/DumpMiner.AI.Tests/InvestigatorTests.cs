@@ -261,6 +261,19 @@ public sealed class InvestigatorTests
         Assert.Equal([Subject.Thread(12), Subject.Type("Shop.Basket")], conclusion.UncitedSubjects);
     }
 
+    // 64 MB is in the memory and type results, not in F1; 160 MB is the retained result's live and retained bytes added up.
+    [Theory]
+    [InlineData("Threads 4 and 5 are stuck while 64 MB of arrays stay alive.", StatementStatus.Accepted)]
+    [InlineData("Threads 4 and 5 are stuck while 160 MB stays alive.", StatementStatus.Rejected)]
+    public async Task A_number_holds_when_any_result_shows_it_and_not_when_the_model_computes_it(string summary, StatementStatus expected)
+    {
+        var client = Scripted(Concluding($$"""{"kind":"diagnosed","problem":"deadlock","subjects":{"threads":[4]},"text":"{{summary}}","citations":["F1"]}"""));
+
+        Investigation investigation = await Investigate(client, new FakeTools(), Request with { MaxToolCalls = 0 });
+
+        Assert.Equal(expected, investigation.Conclusion?.Summary.Status);
+    }
+
     [Fact]
     public async Task A_name_written_as_a_sentence_is_hidden_from_the_model_and_shown_in_the_investigation()
     {

@@ -1,24 +1,52 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace DumpMiner.AI;
 
-/// <summary>The addresses, threads and texts that a set of cited items contains.</summary>
+/// <summary>The addresses, threads, numbers and texts that a set of cited items contains.</summary>
 internal sealed class GroundingFacts
 {
     private readonly HashSet<string> _addresses = new(StringComparer.Ordinal);
     private readonly HashSet<long> _threads = [];
     private readonly List<string> _texts = [];
+    private readonly List<double> _numbers = [];
+    private readonly List<double> _totals = [];
+
+    // The properties that hold a total a statement may give a share of: "99% of the live heap", "72% of private memory".
+    private static readonly FrozenSet<string> Totals = FrozenSet.Create(
+        StringComparer.Ordinal, "liveBytes", "liveObjects", "privateBytes", "committedBytes", "managedHeapBytes");
 
     /// <summary>Whether <paramref name="address"/>, in the form <see cref="Mentions.Addresses"/> returns, appears.</summary>
     public bool HasAddress(string address) => _addresses.Contains(address);
 
     /// <summary>Whether a managed or OS thread with this number appears.</summary>
     public bool HasThread(long id) => _threads.Contains(id);
+
+    /// <summary>
+    /// Whether a number these facts hold is what <paramref name="quantity"/> states: within the precision it is written
+    /// with, within a tenth when it is approximate, or past its bound. The numbers are the values, the numbers in texts
+    /// with their units, a fraction as a percentage, and how many items each list holds. Any number computed from them,
+    /// such as a sum, is not among them: with enough numbers to choose from, almost any would be.
+    /// </summary>
+    public bool HasNumber(Quantity quantity) => quantity.Candidates.Any(candidate => quantity.Bound switch
+    {
+        Bound.AtLeast => _numbers.Exists(n => n >= candidate.Value - candidate.Tolerance),
+        Bound.AtMost => _numbers.Exists(n => n > 0 && n <= candidate.Value + candidate.Tolerance),
+        _ => _numbers.Exists(n => Math.Abs(n - candidate.Value) <= candidate.Tolerance),
+    });
+
+    /// <summary>
+    /// Whether <paramref name="quantity"/> is a percentage that one of these numbers is of a total these facts hold, such
+    /// as "23% of the live heap". Only the share of a total counts: from any two of a few numbers, most percentages form.
+    /// </summary>
+    public bool HasShare(Quantity quantity) =>
+        quantity is { IsPercentage: true, Bound: Bound.Exact or Bound.About } && quantity.Candidates.Any(candidate =>
+            _totals.Exists(total => total > 0 && _numbers.Exists(n => n <= total && Math.Abs((100 * n / total) - candidate.Value) <= candidate.Tolerance)));
 
     /// <summary>
     /// Whether a text contains <paramref name="name"/> from the start of a name, so "Monitor.Enter" matches a frame of
@@ -65,6 +93,7 @@ internal sealed class GroundingFacts
 
                 break;
             case JsonArray array:
+                _numbers.Add(array.Count);
                 foreach (JsonNode? child in array)
                 {
                     Collect(child, property);
@@ -76,13 +105,28 @@ internal sealed class GroundingFacts
                 _texts.Add(text);
                 _addresses.UnionWith(Mentions.Addresses(text));
                 _threads.UnionWith(Mentions.Threads(text));
+                _numbers.AddRange(Mentions.Numbers(text));
                 break;
-            case JsonValue value when property is "managedThreadId" or "osThreadId" && long.TryParse(value.ToJsonString(), CultureInfo.InvariantCulture, out long id):
-                _threads.Add(id);
-                if (property == "osThreadId")
+            case JsonValue value when value.GetValueKind() == JsonValueKind.Number && double.TryParse(value.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number):
+                _numbers.Add(number);
+                if (property is not null && Totals.Contains(property))
                 {
-                    // Debuggers show OS thread IDs in hexadecimal.
-                    _addresses.Add(string.Create(CultureInfo.InvariantCulture, $"0x{id:x}"));
+                    _totals.Add(number);
+                }
+
+                if (number is > 0 and < 1)
+                {
+                    _numbers.Add(number * 100);
+                }
+
+                if (property is "managedThreadId" or "osThreadId" && long.TryParse(value.ToJsonString(), CultureInfo.InvariantCulture, out long id))
+                {
+                    _threads.Add(id);
+                    if (property == "osThreadId")
+                    {
+                        // Debuggers show OS thread IDs in hexadecimal.
+                        _addresses.Add(string.Create(CultureInfo.InvariantCulture, $"0x{id:x}"));
+                    }
                 }
 
                 break;

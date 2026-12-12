@@ -195,8 +195,8 @@ public enum StatementKind
 public enum StatementStatus
 {
     /// <summary>
-    /// Every citation exists, and every address, thread and link in it, and in facts and inferences every code name,
-    /// appears in what it cites.
+    /// Every citation exists; every address, thread and link in it, and in facts and inferences every code name, appears
+    /// in what it cites; and every count, size and percentage in facts and inferences is in what the model was given.
     /// </summary>
     Accepted,
 
@@ -238,6 +238,12 @@ public enum RejectionCode
 
     /// <summary>The statement contains a web or file link that is not in the items it cites.</summary>
     UngroundedLink,
+
+    /// <summary>
+    /// The statement states a count, size or percentage that is in nothing the model was given, such as a sum, and is not
+    /// the share of a total in the items it cites.
+    /// </summary>
+    UngroundedNumber,
 }
 
 /// <summary>Tokens a model reported for one request.</summary>

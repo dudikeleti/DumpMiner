@@ -43,6 +43,61 @@ internal static partial class Mentions
             .Select(m => m.Value)
             .Where(name => name.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper)));
 
+    /// <summary>
+    /// The counts, sizes and percentages a sentence states, such as "128,000 objects", "about 25 MiB" or "42%". A number
+    /// without a unit counts from 10 up, since smaller ones are mostly prose ("2 locks"); a number in a name, an ID, a
+    /// version, a date, an address, a link or a thread phrase is none of these.
+    /// </summary>
+    public static IEnumerable<Quantity> Quantities(string text)
+    {
+        string stated = ThreadPhrase().Replace(Link().Replace(text, " "), " ");
+        foreach (Match match in StatedNumber().Matches(stated))
+        {
+            string digits = match.Groups["n"].Value;
+            string fraction = match.Groups["f"].Value;
+            double value = Parse(digits, fraction);
+            Suffix suffix = SuffixOf(match.Groups["s"].Value);
+            if (suffix.Kind == SuffixKind.None && fraction.Length == 0 && value < 10)
+            {
+                continue;
+            }
+
+            // A number is as precise as its last digit, and a round one such as "128,000" is rounded to its zeros.
+            string integer = digits.Replace(",", "", StringComparison.Ordinal);
+            double precision = fraction.Length > 0 ? Math.Pow(10, -fraction.Length)
+                : value >= 1000 ? Math.Pow(10, integer.Length - integer.TrimEnd('0').Length)
+                : 1;
+            Bound bound = BoundBefore(stated.AsSpan(0, match.Index));
+            Candidate[] candidates = [.. suffix.Factors.Select(factor =>
+            {
+                double tolerance = precision * factor;
+                return new Candidate(value * factor, bound == Bound.About ? Math.Max(tolerance, value * factor / 10) : tolerance);
+            })];
+            yield return new Quantity(match.Value.Trim(), candidates, bound, suffix.Kind == SuffixKind.Percent);
+        }
+    }
+
+    /// <summary>
+    /// Every number in a text the model was given, with what a unit after it makes of it: "25 MiB" is 25 and its bytes,
+    /// "42%" is 42. Versions and dates count, so a statement may repeat any number it read; digits inside a name, an ID
+    /// or a hexadecimal number do not.
+    /// </summary>
+    public static IEnumerable<double> Numbers(string text)
+    {
+        foreach (Match match in AnyNumber().Matches(text))
+        {
+            double value = Parse(match.Groups["n"].Value, match.Groups["f"].Value);
+            yield return value;
+            if (SuffixOf(match.Groups["s"].Value) is { Kind: SuffixKind.Size or SuffixKind.Multiplier } suffix)
+            {
+                foreach (double factor in suffix.Factors)
+                {
+                    yield return value * factor;
+                }
+            }
+        }
+    }
+
     /// <summary>Finding, evidence and rule IDs such as <c>F1</c>, <c>E12</c> and <c>DM0001</c>.</summary>
     public static IEnumerable<string> Ids(string text) => ReportId().Matches(text).Select(m => m.Value);
 
@@ -56,6 +111,46 @@ internal static partial class Mentions
             buffer[1] = 'x';
             value.ToLowerInvariant(buffer[2..]);
         });
+    }
+
+    private static double Parse(string digits, string fraction) =>
+        double.Parse($"{digits.Replace(",", "", StringComparison.Ordinal)}.{(fraction.Length > 0 ? fraction : "0")}", NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+
+    // What a number after a unit means: a size in bytes is read both as powers of 1000 and of 1024, since "MB" is
+    // written for both.
+    private static Suffix SuffixOf(string suffix) => suffix.ToUpperInvariant() switch
+    {
+        "" or "%" or "PERCENT" => new Suffix(suffix.Length == 0 ? SuffixKind.None : SuffixKind.Percent, [1]),
+        "K" or "THOUSAND" => new Suffix(SuffixKind.Multiplier, [1e3]),
+        "M" or "MILLION" => new Suffix(SuffixKind.Multiplier, [1e6]),
+        "BILLION" => new Suffix(SuffixKind.Multiplier, [1e9]),
+        "B" or "BYTE" or "BYTES" => new Suffix(SuffixKind.Size, [1]),
+        var unit => new Suffix(SuffixKind.Size, [Math.Pow(1000, Power(unit[0])), Math.Pow(1024, Power(unit[0]))]),
+    };
+
+    private static int Power(char prefix) => prefix switch
+    {
+        'K' => 1,
+        'M' => 2,
+        'G' => 3,
+        _ => 4,
+    };
+
+    private static Bound BoundBefore(ReadOnlySpan<char> before)
+    {
+        ReadOnlySpan<char> tail = before[Math.Max(0, before.Length - 24)..];
+        foreach (ValueMatch match in BoundWord().EnumerateMatches(tail))
+        {
+            string word = tail.Slice(match.Index, match.Length).Trim().ToString().ToLowerInvariant();
+            return word switch
+            {
+                "over" or "above" or "exceeding" or "exceeds" or "beyond" or "more than" or "at least" => Bound.AtLeast,
+                "under" or "below" or "less than" or "fewer than" or "up to" or "at most" => Bound.AtMost,
+                _ => Bound.About,
+            };
+        }
+
+        return Bound.Exact;
     }
 
     [GeneratedRegex(@"\b0[xX]([0-9a-fA-F]+)\b")]
@@ -74,4 +169,45 @@ internal static partial class Mentions
 
     [GeneratedRegex(@"\b(?:[EF][1-9]\d*|DM\d{4})\b")]
     private static partial Regex ReportId();
+
+    // A number that stands on its own: not inside a name or ID ("Int32", "O5", "net11.0"), a version, a date or a time,
+    // and not one that a product name before it numbers (".NET 11", "Gen 2"); then, as one token or after one space,
+    // a unit, a percent sign or a multiplier.
+    [GeneratedRegex(@"(?<![\w.,#$/\\:+\-])(?<!(?:\.NET|C\#|HTTP|TLS|Windows|Ubuntu|macOS|[Gg]en|[Gg]eneration|[Vv]ersion|[Ss]tep|[Ll]ine)\s?)(?<n>[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.(?<f>[0-9]+))?(?:\s?(?<s>%|percent\b|[KMGTkmgt]i?[Bb]\b|bytes?\b|B\b|thousand\b|million\b|billion\b|[kKM]\b))?(?![\w%-]|[.,:/][0-9])")]
+    private static partial Regex StatedNumber();
+
+    [GeneratedRegex(@"(?<![\w.,])(?<n>[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.(?<f>[0-9]+))?(?:\s?(?<s>%|percent\b|[KMGTkmgt]i?[Bb]\b|bytes?\b|B\b|thousand\b|million\b|billion\b|[kKM]\b))?")]
+    private static partial Regex AnyNumber();
+
+    [GeneratedRegex(@"(?:~|\u2248|\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|some|close\s+to|over|above|exceeding|exceeds|beyond|more\s+than|at\s+least|under|below|less\s+than|fewer\s+than|up\s+to|at\s+most))\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex BoundWord();
+
+    private enum SuffixKind
+    {
+        None,
+        Percent,
+        Multiplier,
+        Size,
+    }
+
+    private readonly record struct Suffix(SuffixKind Kind, double[] Factors);
+}
+
+/// <summary>A count, size or percentage that a statement states: the values it can mean, and how it bounds them.</summary>
+/// <param name="Text">The number as written, with its unit.</param>
+/// <param name="Candidates">What it can mean, in the units of the data: bytes for a size, the count, the percentage.</param>
+/// <param name="Bound">Whether it is exact, approximate, or a lower or upper bound.</param>
+/// <param name="IsPercentage">Whether it is a percentage, which may also be a share of a total.</param>
+internal sealed record Quantity(string Text, IReadOnlyList<Candidate> Candidates, Bound Bound, bool IsPercentage);
+
+/// <summary>One value a stated number can mean, and how far from it the data may be for the number to hold.</summary>
+internal readonly record struct Candidate(double Value, double Tolerance);
+
+/// <summary>How a statement bounds a number: "128,000", "about 128,000", "over 128,000", "up to 128,000".</summary>
+internal enum Bound
+{
+    Exact,
+    About,
+    AtLeast,
+    AtMost,
 }
