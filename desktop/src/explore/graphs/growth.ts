@@ -21,12 +21,15 @@ export interface GrowthPlot {
     readonly baseline: number;
 }
 
-/** Plots the values of one row of a diff: zero at the bottom, so that growth is never exaggerated by a cut axis. */
-export function growthPlot(values: readonly (number | null)[]): GrowthPlot {
+/**
+ * Plots the values of one row of a diff: zero at the bottom, so that growth is never exaggerated by a cut axis, and at
+ * the top the largest value of the row, or `scale`, the largest of all the charts drawn beside it, so that their heights compare.
+ */
+export function growthPlot(values: readonly (number | null)[], scale?: number): GrowthPlot {
     const { width, height, left, right, top: above, bottom } = CHART;
     const plotWidth = width - left - right;
     const plotHeight = height - above - bottom;
-    const largest = Math.max(0, ...values.map((v) => v ?? 0));
+    const largest = Math.max(0, scale ?? 0, ...values.map((v) => v ?? 0));
     const top = largest > 0 ? largest : 1;
     const xs = values.map((_, i) => left + (values.length > 1 ? (i / (values.length - 1)) * plotWidth : plotWidth / 2));
     const points = values.flatMap((value, dump) =>

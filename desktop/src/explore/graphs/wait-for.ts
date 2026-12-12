@@ -63,14 +63,14 @@ export interface WaitGraph {
 }
 
 export const NODE_WIDTH = 168;
-export const NODE_HEIGHT = 60;
-export const LABEL_WIDTH = 140;
-export const LABEL_HEIGHT = 52;
+export const NODE_HEIGHT = 76;
+export const LABEL_WIDTH = 168;
+export const LABEL_HEIGHT = 70;
 const COLUMN = 200;
 const GAP = 18;
 const ROW = NODE_HEIGHT + 2 * GAP + LABEL_HEIGHT;
 /** How far right of the boxes the line back to the first thread of a cycle runs. */
-const RETURN = 76;
+const RETURN = 100;
 
 const threadKey = (thread: number) => `thread ${String(thread)}`;
 const waitersKey = (lock: HeldLock) => `waiters ${lock.lockObject.address}`;
@@ -147,7 +147,9 @@ export function waitForGraphs(report: Pick<LockReport, 'locks' | 'unknownWaiters
 
 function cycleGraph(order: readonly number[], waitsFor: ReadonlyMap<number, HeldLock>): WaitGraph {
     const nodes = order.map((thread): WaitNode => ({ kind: 'thread', key: threadKey(thread), thread, note: 'in-cycle' }));
-    const x = center(0) - NODE_WIDTH / 2;
+    // One column of boxes from the left edge, with the arrow back on their right: narrow enough for a small window.
+    const x = 0;
+    const middle = NODE_WIDTH / 2;
     const right = x + NODE_WIDTH;
     const last = nodes.length - 1;
     const edges = nodes.flatMap((from, i): PlacedEdge[] => {
@@ -159,10 +161,11 @@ function cycleGraph(order: readonly number[], waitsFor: ReadonlyMap<number, Held
 
         const edge: WaitEdge = { from, to, lock, inCycle: true };
         if (i < last) {
-            return [down(edge, center(0), i * ROW + NODE_HEIGHT, center(0), (i + 1) * ROW)];
+            return [down(edge, middle, i * ROW + NODE_HEIGHT, middle, (i + 1) * ROW)];
         }
 
-        // Back from the last thread to the first, on the right of the boxes.
+        // Back from the last thread to the first, on the right of the boxes, labelled next to the thread that waits, as
+        // the arrows down are.
         const turn = right + RETURN;
         const fromY = i * ROW + NODE_HEIGHT / 2;
         const toY = NODE_HEIGHT / 2;
@@ -171,7 +174,7 @@ function cycleGraph(order: readonly number[], waitsFor: ReadonlyMap<number, Held
                 edge,
                 path: `M${String(right)} ${String(fromY)}H${String(turn)}V${String(toY)}H${String(right)}`,
                 head: arrowLeft(right, toY),
-                label: { x: turn, y: (fromY + toY) / 2 },
+                label: { x: turn, y: fromY },
             },
         ];
     });

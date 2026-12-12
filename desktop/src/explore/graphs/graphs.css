@@ -112,10 +112,15 @@
     align-items: center;
     padding: 0 0.4rem;
     font-size: 0.8rem;
-    /* Each of its two links a target 24 pixels high. */
+    /* Each of its two links a target 24 pixels high, under the words "waits for". */
     line-height: 24px;
     background: var(--bg);
     border: 1px solid var(--line);
+}
+
+.graph .edge-label .waits {
+    line-height: 1.2;
+    color: var(--ink);
 }
 
 .graph .edge-label.cycle {
@@ -445,9 +450,19 @@
 
 .growth-chart figcaption {
     flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.15rem;
     font-size: 0.87rem;
     overflow-wrap: anywhere;
     margin-block-end: 0.25rem;
+}
+
+/* What changed from the first dump to the last, right above the chart. */
+.growth-chart .change {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
 }
 
 .growth-chart svg {

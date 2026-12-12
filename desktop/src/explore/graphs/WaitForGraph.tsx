@@ -12,7 +12,8 @@ export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | '
     return (
         <div className="graphs wait-for">
             <p className="small mute legend">
-                An arrow goes from threads to the thread that holds the lock they wait for; its label is the object locked.
+                An arrow goes from threads to the thread that holds the lock they wait for; its label is the object locked, and each box says which lock its
+                thread holds.
                 {graphs.some((g) => g.kind === 'cycle') && <span className="cause-text"> A red loop is a deadlock.</span>}
             </p>
             {graphs.map((graph) => (
@@ -61,7 +62,7 @@ function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
                             data-threads={threadsOf(item).join(' ')}
                             style={{ insetInlineStart: x, insetBlockStart: y, inlineSize: NODE_WIDTH, blockSize: NODE_HEIGHT }}
                         >
-                            <Node node={item} />
+                            <Node node={item} holds={held(graph, item)} />
                         </div>
                     ))}
                     {graph.edges.map(({ edge, label }) => (
@@ -78,6 +79,7 @@ function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
                                 blockSize: LABEL_HEIGHT,
                             }}
                         >
+                            <span className="waits small">waits for</span>
                             <span className="clamp">
                                 <TypeLink type={edge.lock.lockObject.type} />
                             </span>
@@ -93,21 +95,34 @@ function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
 const NOTES = {
     'in-cycle': 'in the deadlock',
     'in-other-cycle': 'in a deadlock',
-    holds: 'holds the lock',
+    holds: null,
     'waits-unknown': 'waits for a lock not found',
 } as const;
 
-function Node({ node }: { node: WaitNode }) {
+/** The objects of the locks a box's thread holds that threads of its graph wait for: those of the arrows into it. */
+function held(graph: WaitGraph, node: WaitNode): readonly string[] {
+    return [...new Set(graph.edges.filter(({ edge }) => edge.to.key === node.key).map(({ edge }) => edge.lock.lockObject.address))];
+}
+
+function Node({ node, holds }: { node: WaitNode; holds: readonly string[] }) {
     switch (node.kind) {
-        case 'thread':
+        case 'thread': {
+            const note = node.note === null ? null : NOTES[node.note];
             return (
                 <>
                     <span className="node-title">
                         <ThreadLink id={node.thread}>Thread {node.thread}</ThreadLink>
                     </span>
-                    {node.note !== null && <span className="node-sub small">{NOTES[node.note]}</span>}
+                    {holds.length > 0 && (
+                        <span className="node-sub small clamp">
+                            holds <span className="mono">{holds[0]}</span>
+                            {holds.length > 1 && ` and ${String(holds.length - 1)} more`}
+                        </span>
+                    )}
+                    {note !== null && <span className="node-sub small">{note}</span>}
                 </>
             );
+        }
         case 'waiters': {
             const shown = node.threads.length > IDS_SHOWN + 1 ? node.threads.slice(0, IDS_SHOWN) : node.threads;
             return (

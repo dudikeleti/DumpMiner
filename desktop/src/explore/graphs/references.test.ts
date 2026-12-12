@@ -188,12 +188,12 @@ describe('hiddenColumns', () => {
     const xs = [...new Set(graph.nodes.map((n) => n.x))].sort((a, b) => a - b);
 
     it('counts nothing when the whole graph is in view', () => {
-        expect(hiddenColumns(graph, 0, graph.width)).toEqual({ left: 0, right: 0 });
+        expect(hiddenColumns(graph, 0, graph.width)).toEqual({ left: 0, right: 0, roots: false });
     });
 
-    it('counts a column cut by either edge of the view as hidden', () => {
+    it('counts a column cut by either edge of the view as hidden, and says when the roots are out of view', () => {
         const [, second = 0, third = 0] = xs;
-        expect(hiddenColumns(graph, second, third - second + NODE_WIDTH)).toEqual({ left: 1, right: 1 });
-        expect(hiddenColumns(graph, second + 10, third - second + NODE_WIDTH)).toEqual({ left: 2, right: 1 });
+        expect(hiddenColumns(graph, second, third - second + NODE_WIDTH)).toEqual({ left: 1, right: 1, roots: true });
+        expect(hiddenColumns(graph, second + 10, third - second + NODE_WIDTH)).toEqual({ left: 2, right: 1, roots: true });
     });
 });

@@ -173,4 +173,12 @@ describe('the growth charts', () => {
         expect(plot.path.split(' ').map((step) => step[0])).toEqual(['M', 'M', 'L']);
         expect(growthPlot([0, 0]).points.every((p) => p.y === growthPlot([0, 0]).baseline)).toBe(true);
     });
+
+    it('share one scale across a list, so that heights compare, and say what changed from the first dump to the last', () => {
+        expect(growthPlot([100, 200], 400).top).toBe(400);
+        expect(growthPlot([100, 200], 400).points.at(-1)?.y).toBe(growthPlot([100, 200, 400]).points[1]?.y);
+        const counts = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' });
+        expect(counts).toContain('A 3,015 objects to C 9,015 objects: +6,000 objects');
+        expect(counts).toContain('A 3,000 objects to C 9,000 objects: +6,000 objects');
+    });
 });

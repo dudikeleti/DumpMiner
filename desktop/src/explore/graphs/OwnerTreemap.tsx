@@ -48,10 +48,18 @@ function TileBox({ tile, report, width }: { tile: Tile; report: RetainedReport; 
     const live = report.heap?.liveBytes ?? 0;
     const size = `${bytes(tile.bytes)}, ${share(tile.bytes, live)}`;
     const last = tile.owner?.steps.at(-1);
-    const name = last === undefined ? (tile.key === 'shared' ? 'Several roots together' : 'Smaller owners') : shortName(last.type);
+    const typeName = last === undefined ? (tile.key === 'shared' ? 'Several roots together' : 'Smaller owners') : shortName(last.type);
+    // An owner at the top names the root that keeps it, such as a static field: with its type when there is room, else
+    // the type alone, else the root alone.
+    const root = tile.depth === 0 && tile.owner?.root.name != null ? shortName(tile.owner.root.name) : null;
     const { x, y, w, h } = tile.rect;
+    const label =
+        (root === null ? [] : [{ root: `${root}: `, type: true }])
+            .concat([{ root: '', type: true }], root === null ? [] : [{ root, type: false }])
+            .find((l) => fits(`${l.root}${l.type ? typeName : ''}`, w)) ?? null;
+    const name = label === null ? typeName : `${label.root}${label.type ? typeName : ''}`;
     // A tile with tiles inside it but no strip for its name has nowhere to show it.
-    const showName = (tile.header || !tile.holds) && h >= (tile.header ? HEADER : LINE + 2) && fits(name, w);
+    const showName = label !== null && (tile.header || !tile.holds) && h >= (tile.header ? HEADER : LINE + 2);
     const showSize = showName && (tile.header ? fits(`${name}  ${size}`, w) : h >= 2 * LINE + 2 && fits(size, w));
     return (
         <div
@@ -70,7 +78,8 @@ function TileBox({ tile, report, width }: { tile: Tile; report: RetainedReport; 
         >
             {showName && (
                 <div className={tile.header ? 'tile-label one-line' : 'tile-label'}>
-                    {last === undefined ? <span>{name}</span> : <PlaceLink to={typePlace(last.type)}>{name}</PlaceLink>}
+                    {label.root !== '' && <span>{label.root}</span>}
+                    {label.type && (last === undefined ? <span>{typeName}</span> : <PlaceLink to={typePlace(last.type)}>{typeName}</PlaceLink>)}
                     {showSize && (tile.header ? <span className="mute"> {size}</span> : <span className="tile-size mute">{size}</span>)}
                 </div>
             )}

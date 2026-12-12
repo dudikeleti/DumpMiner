@@ -232,8 +232,8 @@ export function DiffResult({ report }: { report: DiffReport }) {
             )}
             {drawn?.graph === true && (
                 <p className="small">
-                    Each chart draws one type or owner in every dump compared, from zero to its own largest value. A type&apos;s name lists its objects in the
-                    dump of this report.
+                    Each chart draws one type or owner in every dump compared. The charts of a list share one scale from zero, so a line&apos;s height compares
+                    across them, and each says what changed from the first dump to the last. A type&apos;s name lists its objects in the dump of this report.
                 </p>
             )}
             <h3>Types whose live objects changed</h3>

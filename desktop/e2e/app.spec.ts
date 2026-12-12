@@ -618,6 +618,8 @@ test.describe('on the corpus', () => {
 
         // The treemap again, by keyboard too; a tile's name lists the objects of its type.
         await choose(page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' }), 'Graph');
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await expect(page.locator('[data-graph="owners"] .tile.depth-0').first()).toContainText('SessionCache.Sessions: ');
         await expectKeyboardReachesEverything(page);
         await page.locator('[data-graph="owners"] .tile').getByRole('link', { name: 'Sessions.SessionState', exact: true }).click();
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('SessionState');
