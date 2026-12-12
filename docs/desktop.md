@@ -297,10 +297,12 @@ the app and the association.
 The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
 the same dump.
 
-A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the `VersionPrefix` in
-[`Directory.Build.props`](../Directory.Build.props), builds the same
-installers with that version, writes `SHA256SUMS`, attests where each file was
-built ([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
+Each run then puts the three systems' files side by side, as a release holds
+them, checks that every installer is there, and writes `latest.json` and
+`SHA256SUMS`. A tag `vX.Y.Z` or `vX.Y.Z-pre`, whose `X.Y.Z` must be the
+`VersionPrefix` in [`Directory.Build.props`](../Directory.Build.props), builds
+the same installers with that version, attests where each file was built
+([artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)),
 and creates a draft release for a maintainer to review and publish. Check a
 download with `gh attestation verify <file> --repo dudikeleti/DumpMiner`.
 
@@ -331,8 +333,9 @@ in the repository's `TAURI_SIGNING_PRIVATE_KEY` and
 [`scripts/latest-json.mjs`](../desktop/scripts/latest-json.mjs) then checks every
 signature against that public key before it writes `latest.json` into the
 release, so a release signed with another key fails rather than reaching apps
-that would refuse it. Pull requests sign with a throwaway key, which checks the
-same steps. On Linux, the workflow then updates an installed app as a person
+that would refuse it. Outside a release, each system signs with a throwaway key
+of its own, and `latest.json` is checked against those keys' public halves, so
+pull requests run the same steps. On Linux, the workflow then updates an installed app as a person
 would ([`scripts/smoke-update.mjs`](../desktop/scripts/smoke-update.mjs)): it
 installs a first version, serves a second one and its `latest.json` from the
 runner, presses "Check for updates" and "Install and restart" in the app through
