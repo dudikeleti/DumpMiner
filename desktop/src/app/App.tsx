@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ToggleButton, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { AiSettingsDialog } from '../ai/AiSettingsDialog';
+import { keyWindow } from '../ai/key-window';
 import { showAiSettings, useAiSettings } from '../ai/settings';
 import { setExpert, useExpert } from './expert';
 import { HostClient } from '../host/client';
@@ -135,7 +136,7 @@ export function App() {
                     </TooltipTrigger>
                 </span>
             </header>
-            <AiSettingsDialog />
+            <AiSettingsDialog client={host.kind === 'ready' ? host.client : null} onSetKey={keyWindow()} />
             {host.kind === 'connecting' && (
                 <main className="screen">
                     <p role="status">Starting DumpMiner…</p>
