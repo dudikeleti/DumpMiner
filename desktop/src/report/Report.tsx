@@ -76,7 +76,7 @@ export function Report({
             {report.verdict.kind !== 'not-analyzed' && (
                 <div className="cols">
                     <Undecided report={report} />
-                    <RuledOut report={report} />
+                    <RuledOut report={report} catalog={catalog} />
                 </div>
             )}
             <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
@@ -356,7 +356,12 @@ function Undecided({ report }: { report: AnalysisReport }) {
     );
 }
 
-function RuledOut({ report }: { report: AnalysisReport }) {
+/** What a check looks for, in a few plain words, so that a check ruled out by a name the reader does not know still says something. */
+function RuleGloss({ rule }: { rule: RuleCatalog['rules'][number] | undefined }) {
+    return rule === undefined ? null : <span className="small">: {ruleGloss(rule.description)}</span>;
+}
+
+function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
     const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
@@ -375,6 +380,7 @@ function RuledOut({ report }: { report: AnalysisReport }) {
                     <li key={run.ruleId}>
                         <b>{run.title}</b>
                         {expert && <span className="small mute mono"> {run.ruleId}</span>}
+                        <RuleGloss rule={catalog.rules.find((r) => r.id === run.ruleId)} />
                         {run.message !== null && <p className="small mute">{run.message}</p>}
                     </li>
                 ))}

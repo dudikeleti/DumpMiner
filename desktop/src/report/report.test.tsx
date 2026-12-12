@@ -4,7 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
-import { when } from './format';
+import { ruleGloss, when } from './format';
 import { Report } from './Report';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -189,6 +189,15 @@ describe('Report', () => {
         expect(text).toContain('Partial: 4 of the 8 checks could not finish or decide.');
         expect(text).toContain('Not ruled out');
         expect(text).toContain('Ruled out 1 of 8 checks');
+    });
+
+    it('says in plain words what each ruled-out check looks for', () => {
+        const report = sample();
+        const rule = catalog.rules.find((r) => r.id === 'DM0005');
+        report.rules = report.rules.map((r) => (r.outcome === 'ruled-out' ? { ...r, ruleId: 'DM0005', title: 'Blocked finalizer' } : r));
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(`Blocked finalizer: ${ruleGloss(rule?.description ?? 'missing')}`);
+        expect(text).toContain('Blocked finalizer: A finalizer thread that is blocked in a finalizer');
     });
 
     it('shows text from the dump as text, never as markup', () => {

@@ -14,7 +14,7 @@ import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert } from './expert';
 import { Palette, type PaletteItem } from './Palette';
-import { fileName, kindLabel, outcomeLabel, sentenceSaysKind } from './labels';
+import { checkLabel, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -227,9 +227,9 @@ function statusText(state: AnalysisState): string {
                 return 'Stopping: the checks that finished are kept.';
             }
 
-            return state.firstVerdict === null ? 'Checking the threads…' : `First verdict: ${kindLabel(state.firstVerdict.kind)}. Checking the heap…`;
+            return state.firstVerdict === null ? 'Checking the threads…' : `First verdict: ${verdictStatus(state.firstVerdict)}. Checking the heap…`;
         case 'done':
-            return state.report === null ? '' : `Done. ${kindLabel(state.report.verdict.kind)}.`;
+            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict)}.`;
         case 'stopped':
             return 'Stopped before the checks started.';
         case 'failed':
@@ -269,7 +269,7 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                 return (
                                     <li key={rule.id} className={run === undefined ? 'pending' : run.outcome} data-rule={rule.id}>
                                         <span className="out">
-                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : outcomeLabel(run.outcome)}
+                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : checkLabel(run.outcome, findings)}
                                         </span>
                                         <span>
                                             {rule.title}
