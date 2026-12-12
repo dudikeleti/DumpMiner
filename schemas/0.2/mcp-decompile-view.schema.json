@@ -121,7 +121,7 @@
           ]
         },
         "method": {
-          "description": "The method; null for a type or a module.",
+          "description": "The method; null for a type, a module, and a method named by its token whose type the runtime never loaded.",
           "type": [
             "object",
             "null"

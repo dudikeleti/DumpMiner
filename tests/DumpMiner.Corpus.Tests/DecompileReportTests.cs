@@ -20,7 +20,6 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class DecompileReportTests
 {
     private const string ScenarioType = "DumpMiner.Corpus.Scenarios.DeadlockScenario";
-    private const string AppModule = "DumpMiner.Corpus.dll";
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -36,10 +35,10 @@ public sealed class DecompileReportTests
         DecompileReport report = DecompileReport.Read(session, Hex.Address(transfer.MethodDesc), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Null(report.ReasonCode);
-        DecompiledItem item = Assert.IsType<DecompiledItem>(report.Item);
-        Assert.Equal(DecompiledKind.Method, item.Kind);
+        CodeItem item = Assert.IsType<CodeItem>(report.Item);
+        Assert.Equal(CodeItemKind.Method, item.Kind);
         Assert.Equal(ClrMapping.Method(transfer), item.Method);
-        Assert.Equal(AppModule, item.Module);
+        Assert.Equal(AppModule(session), item.Module);
         Assert.NotNull(report.Source);
         Assert.Null(report.Project);
         string code = Assert.IsType<string>(report.Code);
@@ -66,7 +65,7 @@ public sealed class DecompileReportTests
 
         DecompileReport report = DecompileReport.Read(session, ScenarioType, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(DecompiledKind.Type, report.Item!.Kind);
+        Assert.Equal(CodeItemKind.Type, report.Item!.Kind);
         using var module = new PEFile(file);
         var decompiler = new CSharpDecompiler(module, new UniversalAssemblyResolver(file, false, module.DetectTargetFrameworkId()), new DecompilerSettings());
         string expected = decompiler.DecompileTypeAsString(new FullTypeName(ScenarioType)).Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -74,7 +73,7 @@ public sealed class DecompileReportTests
         Assert.Contains("\"checking\"", report.Code, StringComparison.Ordinal);
         Assert.Equal(0, report.WithheldStrings);
 
-        DecompileReport withheld = DecompileReport.Read(session, $"{AppModule}!{ScenarioType}", new DecompileOptions { WithholdStrings = true }, TestContext.Current.CancellationToken);
+        DecompileReport withheld = DecompileReport.Read(session, $"{AppModule(session)}!{ScenarioType}", new DecompileOptions { WithholdStrings = true }, TestContext.Current.CancellationToken);
         Assert.DoesNotContain("\"checking\"", withheld.Code, StringComparison.Ordinal);
         Assert.True(withheld.WithheldStrings > 0);
         // A literal stays in quotes; the text of an interpolated string stays inside its $"...".
@@ -92,16 +91,16 @@ public sealed class DecompileReportTests
         string folder = Path.Combine(Path.GetTempPath(), $"dumpminer-decompile-{Guid.NewGuid():N}");
         try
         {
-            DecompileReport report = DecompileReport.Read(session, AppModule, new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken);
+            DecompileReport report = DecompileReport.Read(session, AppModule(session), new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken);
 
-            Assert.Equal(DecompiledKind.Module, report.Item!.Kind);
+            Assert.Equal(CodeItemKind.Module, report.Item!.Kind);
             Assert.Null(report.Code);
             DecompiledProject project = Assert.IsType<DecompiledProject>(report.Project);
             Assert.Equal(Path.GetFullPath(folder), project.Folder);
             Assert.EndsWith(".csproj", project.ProjectFile, StringComparison.Ordinal);
             Assert.Contains(project.Files, static f => f.EndsWith("/Banking/Ledger.cs", StringComparison.Ordinal) || f.EndsWith("Ledger.cs", StringComparison.Ordinal));
             Assert.All(project.Files, f => Assert.True(File.Exists(Path.Combine(folder, f)), f));
-            Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule, new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken));
+            Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule(session), new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken));
 
             (int exitCode, string output) = Build(Path.Combine(folder, project.ProjectFile));
             Assert.True(exitCode == 0, output);
@@ -127,7 +126,7 @@ public sealed class DecompileReportTests
         Assert.Throws<UnknownMethodException>(() => DecompileReport.Read(session, "0x10", cancellationToken: cancellation));
         Assert.Throws<UnknownTypeException>(() => DecompileReport.Read(session, "DumpMiner.Corpus.Scenarios.NoSuchType", cancellationToken: cancellation));
         Assert.Throws<UnknownTypeException>(() => DecompileReport.Read(session, $"NoSuchModule.dll!{ScenarioType}", cancellationToken: cancellation));
-        Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule, cancellationToken: cancellation));
+        Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, AppModule(session), cancellationToken: cancellation));
         Assert.Throws<ArgumentException>(() => DecompileReport.Read(session, "0xnothex", cancellationToken: cancellation));
     }
 
@@ -139,11 +138,17 @@ public sealed class DecompileReportTests
 
     private static string AppModuleFile(DumpSession session)
     {
-        ClrModule module = Assert.IsType<ClrRuntime>(session.Runtime).EnumerateModules()
-            .First(static m => ModuleExtractor.FileNameOf(m.Name ?? string.Empty) == AppModule);
+        ClrModule module = AppModuleOf(session);
         Assert.SkipUnless(File.Exists(module.Name), $"{module.Name} is not on this machine.");
         return module.Name!;
     }
+
+    // The corpus program is DumpMiner.Corpus.dll on .NET and DumpMiner.Corpus.exe on .NET Framework.
+    private static string AppModule(DumpSession session) => ModuleExtractor.FileNameOf(AppModuleOf(session).Name!);
+
+    private static ClrModule AppModuleOf(DumpSession session) =>
+        Assert.IsType<ClrRuntime>(session.Runtime).EnumerateModules()
+            .First(static m => Path.GetFileNameWithoutExtension(ModuleExtractor.FileNameOf(m.Name ?? string.Empty)) == "DumpMiner.Corpus");
 
     private static int CountOf(string text, string value)
     {

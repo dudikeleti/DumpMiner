@@ -20,6 +20,7 @@
       "sizeBytes": 112
     }
   ],
+  "codeNote": null,
   "page": {
     "total": 6,
     "truncated": true,
@@ -100,6 +101,7 @@
       "end": "0x7f3a80586890"
     }
   ],
+  "ilToNativeNote": null,
   "disassembly": null,
   "disassemblyNote": "Ask with list native for the native instructions.",
   "redactions": {

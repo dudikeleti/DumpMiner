@@ -27,6 +27,7 @@ dumpminer object app.dmp 0x7f3a2c01d2e8 --retained  # also what it keeps alive a
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
 dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
 dumpminer decompile app.dmp 0x7f3a80586868  # the C# of that method; a type by its name; a module with --project <folder>
+dumpminer metadata app.dmp App.dll          # a module's references and types; a type's members with App.dll!Namespace.Type
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -73,7 +74,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `decompile`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `decompile`, `metadata`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -571,7 +572,12 @@ Shows one managed method of the dump:
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
 `threads` or in a finding's evidence. `foundBy` says which it was. An address
-that is neither is the error `unknown-method`.
+that is neither is the error `unknown-method`. `codeNote` says why `code` is
+empty, or why it does not hold the address given: a frame can run an earlier
+version of the method's code than the one the runtime records, after tiered
+compilation or on-stack replacement compiled the method again. The IL-to-native
+map is given only when it is of the code in `code`; `ilToNativeNote` says why it
+is empty otherwise.
 
 The IL is read from the dump, at the address the runtime holds for it, so IL a
 profiler replaced while the process ran is what is shown. When the dump lacks
@@ -614,6 +620,9 @@ decompiler library (ICSharpCode.Decompiler):
   it: `Namespace.Type`, `Namespace.Outer+Inner` for a nested type, `Namespace.List`1`
   for a generic one, optionally after its module's file name and `!`, as
   `App.dll!Namespace.Type`, when two modules define the same name;
+- a method or a type by its metadata token after its module's file name and `!`:
+  `App.dll!0x06000123` for a method, `App.dll!0x02000011` for a type, as `metadata`
+  and method references give them;
 - a whole module, by its file name, such as `App.dll`, written as a C# project
   into the folder given with `--project`: a project file, a C# file per type, and
   a `references` folder with the assemblies it builds against that are not part of
@@ -646,6 +655,43 @@ and a report whose status says why when no runtime could be opened, another
 runtime could not be, or the module's image was not found; and with 2 for
 `unknown-method`, `unknown-type`, a module without `--project`, or a type name two
 modules define.
+
+### `metadata <dump> <target>`
+
+Reads a module's metadata, as the module's image in the dump holds it, and says
+what the runtime did with it:
+
+- for a module, by its file name such as `App.dll`: its assembly name, version,
+  MVID, load address and assembly attributes; the assemblies it references, each
+  with whether the process had loaded one of that name; and its types, in
+  metadata order, each with its token, kind, declaration, base type, member
+  counts, and the method table the runtime made for it, or null when it made
+  none. `--name` keeps the types whose full name contains a text, and `--top`
+  limits how many are listed (`types.total` counts them all);
+- for a type, by its full name as `decompile` takes it, optionally after
+  `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
+  interfaces, attributes and layout, and each field (with its constant, or its
+  offset when the layout is explicit), method (with its RVA, its method descriptor
+  when the runtime made one, and whether it was compiled), property, event and
+  nested type, with its token, its declaration in C# and its attributes.
+
+Declarations and attribute arguments are written in C# by the same decompiler
+library as `decompile`, which reads the image and the assemblies it references
+the same way, so `source` and `notes` mean the same. A method is refused: read it
+with `method`, or give its type.
+
+| Option | Meaning |
+|---|---|
+| `--name <text>` | List only the module's types whose full name contains this text, ignoring case. |
+| `--top <n>` | List at most this many of the module's types; 0 lists all. Default: 100. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened, another
+runtime could not be, or the module's image was not found; and with 2 for
+`unknown-type`, a method or an address, or a type name two modules define.
 
 ### `roots <dump> <address>`
 
@@ -838,7 +884,7 @@ program that expects JSON always gets it:
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object` or `roots`: it is inside an object, in free space, or outside the heap. |
 | `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
-| `unknown-type` | No module of the dump defines a type of the name given to `decompile`, or the dump's runtime has no module of the name given. |
+| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained`, `whatif` or `roots` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

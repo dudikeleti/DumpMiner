@@ -23,7 +23,7 @@ internal static class NativeDisassembler
     {
         if (regions.Count == 0)
         {
-            return (null, "The method has no native code: it was not compiled.");
+            return (null, "There is no native code to disassemble.");
         }
 
         Architecture architecture = runtime.DataTarget.DataReader.Architecture;

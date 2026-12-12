@@ -203,6 +203,13 @@
         ]
       }
     },
+    "codeNote": {
+      "description": "Why Code is empty, or why it does not hold the address asked for; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "page": {
       "description": "Where this page is in the instructions the call asked for; null when they were not read.",
       "type": [
@@ -524,6 +531,13 @@
         ]
       }
     },
+    "ilToNativeNote": {
+      "description": "Why ILToNative is empty although Code is not; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "disassembly": {
       "description": "The method's native code with the instructions of this page; null when the call asked for the IL, or the code was not decoded, with DisassemblyNote saying which.",
       "type": [
@@ -757,10 +771,12 @@
     "method",
     "compilation",
     "code",
+    "codeNote",
     "page",
     "il",
     "ilNote",
     "ilToNative",
+    "ilToNativeNote",
     "disassembly",
     "disassemblyNote",
     "redactions",

@@ -46,8 +46,17 @@ public sealed record MethodReport
     /// <summary>How the code that runs was made; null when the method was not read.</summary>
     public required MethodCompilation? Compilation { get; init; }
 
-    /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split. Empty when it has none.</summary>
+    /// <summary>
+    /// Where the method's native code is: the hot part, then a cold part when the code was split. Empty, with
+    /// <see cref="CodeNote"/> saying why, when the method has none or the dump does not say where it is.
+    /// </summary>
     public required IReadOnlyList<CodeRegion> Code { get; init; }
+
+    /// <summary>
+    /// Why <see cref="Code"/> is empty, or why it does not hold the address the method was found by: that address is in
+    /// another version of the method's code. Null otherwise.
+    /// </summary>
+    public required string? CodeNote { get; init; }
 
     /// <summary>The method's IL; null when it was not read, with <see cref="ILNote"/> saying why.</summary>
     public required MethodIL? IL { get; init; }
@@ -57,9 +66,13 @@ public sealed record MethodReport
 
     /// <summary>
     /// Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information.
-    /// Empty when the method has no native code or the runtime kept no map.
+    /// Empty when <see cref="Code"/> is, and, with <see cref="ILToNativeNote"/> saying why, when the runtime kept no map
+    /// of that code.
     /// </summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
+    public required string? ILToNativeNote { get; init; }
 
     /// <summary>The method's native code as instructions, in address order: the hot part, then the cold part; null, with <see cref="DisassemblyNote"/> saying why, when it was not decoded.</summary>
     public required MethodDisassembly? Disassembly { get; init; }
@@ -92,9 +105,11 @@ public sealed record MethodReport
                 Method = null,
                 Compilation = null,
                 Code = [],
+                CodeNote = null,
                 IL = null,
                 ILNote = null,
                 ILToNative = [],
+                ILToNativeNote = null,
                 Disassembly = null,
                 DisassemblyNote = null,
             };
@@ -109,6 +124,12 @@ public sealed record MethodReport
             .. regions.HotSize > 0 ? [(regions.HotStart, (ulong)regions.HotSize)] : Array.Empty<(ulong, ulong)>(),
             .. regions.ColdSize > 0 ? [(regions.ColdStart, (ulong)regions.ColdSize)] : Array.Empty<(ulong, ulong)>(),
         ];
+        // After tiered compilation the runtime can keep the map of another version of the code than the one it records
+        // as current; such a map would point at no instruction of this code.
+        ILToNativeMap[] map = [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start <= r.Size))];
+        string? mapNote = code.Length == 0 || map.Length > 0 ? null
+            : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
+            : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
         return new MethodReport
         {
@@ -127,9 +148,10 @@ public sealed record MethodReport
                 _ => MethodCompilation.NotCompiled,
             },
             Code = [.. code.Select((r, i) => new CodeRegion(i == 0 && regions.HotSize > 0 ? CodeRegionKind.Hot : CodeRegionKind.Cold, Hex.Address(r.Start), r.Size))],
+            CodeNote = CodeNoteFor(method, code, foundBy == MethodFoundBy.InstructionPointer ? address : null),
             IL = il,
             ILNote = ilNote,
-            ILToNative = [.. method.ILOffsetMap.Select(static e => new ILToNative(
+            ILToNative = [.. map.Select(static e => new ILToNative(
                 e.ILOffset >= 0 ? e.ILOffset : null,
                 e.ILOffset switch
                 {
@@ -140,9 +162,26 @@ public sealed record MethodReport
                 },
                 Hex.Address(e.StartAddress),
                 Hex.Address(e.EndAddress)))],
+            ILToNativeNote = mapNote,
             Disassembly = disassembly,
             DisassemblyNote = disassemblyNote,
         };
+    }
+
+    private static string? CodeNoteFor(ClrMethod method, (ulong Start, ulong Size)[] code, ulong? address)
+    {
+        if (code.Length == 0)
+        {
+            return method.CompilationType == MethodCompilationType.None
+                ? "The method has no native code of its own: it had not been compiled when the dump was written, or the JIT compiler only inlined it into its callers."
+                : "The runtime records the method as compiled, but the dump lacks the header of its native code, so where the code is and how long it is are unknown.";
+        }
+
+        // Tiered compilation and on-stack replacement compile a method more than once; the runtime records only the
+        // current version, and a frame can still run an earlier one.
+        return address is { } ip && !code.Any(r => ip >= r.Start && ip - r.Start < r.Size)
+            ? $"{Hex.Address(ip)} is in another version of the method's native code than the current one given here: tiered compilation or on-stack replacement compiled the method more than once, and the runtime records one version."
+            : null;
     }
 
     // ICorDebugInfo::MappingTypes: NO_MAPPING = -1, PROLOG = -2, EPILOG = -3.

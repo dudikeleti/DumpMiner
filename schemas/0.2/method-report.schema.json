@@ -453,7 +453,7 @@
       "x-dumpminer-open": true
     },
     "code": {
-      "description": "Where the method's native code is: the hot part, then a cold part when the code was split. Empty when it has none.",
+      "description": "Where the method's native code is: the hot part, then a cold part when the code was split. Empty, with CodeNote saying why, when the method has none or the dump does not say where it is.",
       "type": "array",
       "items": {
         "description": "A range of a method's native code.",
@@ -488,6 +488,13 @@
           "sizeBytes"
         ]
       }
+    },
+    "codeNote": {
+      "description": "Why Code is empty, or why it does not hold the address the method was found by: that address is in another version of the method's code. Null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "il": {
       "description": "The method's IL; null when it was not read, with ILNote saying why.",
@@ -729,7 +736,7 @@
       ]
     },
     "ilToNative": {
-      "description": "Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information. Empty when the method has no native code or the runtime kept no map.",
+      "description": "Which native code each IL offset became, in the order the runtime lists it, from the runtime's debug information. Empty when Code is, and, with ILToNativeNote saying why, when the runtime kept no map of that code.",
       "type": "array",
       "items": {
         "description": "The native code one IL offset, or a part of the method without one, became.",
@@ -780,6 +787,13 @@
           "end"
         ]
       }
+    },
+    "ilToNativeNote": {
+      "description": "Why ILToNative is empty although Code is not; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "disassembly": {
       "description": "The method's native code as instructions, in address order: the hot part, then the cold part; null, with DisassemblyNote saying why, when it was not decoded.",
@@ -957,9 +971,11 @@
     "method",
     "compilation",
     "code",
+    "codeNote",
     "il",
     "ilNote",
     "ilToNative",
+    "ilToNativeNote",
     "disassembly",
     "disassemblyNote"
   ]

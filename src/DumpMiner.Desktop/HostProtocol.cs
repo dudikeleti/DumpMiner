@@ -83,7 +83,7 @@ public static class HostProtocol
     [
         EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.Handles,
         EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.ReadMethod,
-        EngineProtocol.Decompile, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
+        EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>

@@ -29,6 +29,8 @@ ArrayElement.value                       dump-name        # the elements of arra
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
 ArrayElements.truncated                  generated
+AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
+AttributeUse.type                        dump-name
 CallTarget.address                       dump-name
 CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
@@ -38,6 +40,10 @@ CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+CodeItem.kind                      generated
+CodeItem.metadataToken             dump-name
+CodeItem.module                    dump-name
+CodeItem.name                      dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
@@ -59,10 +65,6 @@ DecompileView.schemaVersion              generated
 DecompileView.source                     generated
 DecompileView.status                     generated
 DecompileView.target                     generated        # the target the caller gave
-DecompiledItem.kind                      generated
-DecompiledItem.metadataToken             dump-name
-DecompiledItem.module                    dump-name
-DecompiledItem.name                      dump-name
 DecompilerInfo.name                      generated
 DecompilerInfo.version                   generated
 DiffDumpView.compared                    generated
@@ -245,6 +247,63 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+MetadataAssemblyReference.culture        dump-name
+MetadataAssemblyReference.loaded         generated
+MetadataAssemblyReference.name           dump-name
+MetadataAssemblyReference.publicKeyToken dump-name
+MetadataAssemblyReference.token          dump-name
+MetadataAssemblyReference.version        dump-name
+MetadataEvent.adder                      dump-name
+MetadataEvent.declaration                dump-name
+MetadataEvent.name                       dump-name
+MetadataEvent.remover                    dump-name
+MetadataEvent.token                      dump-name
+MetadataField.constant                   dump-name        # a string constant is withheld like dump-contents
+MetadataField.declaration                dump-name
+MetadataField.name                       dump-name
+MetadataField.offset                     dump-name
+MetadataField.token                      dump-name
+MetadataLayout.kind                      generated
+MetadataLayout.packing                   dump-name
+MetadataLayout.size                      dump-name
+MetadataMethod.compiled                  generated
+MetadataMethod.declaration               dump-name
+MetadataMethod.methodDesc                dump-name
+MetadataMethod.name                      dump-name
+MetadataMethod.rva                       dump-name
+MetadataMethod.token                     dump-name
+MetadataNestedType.name                  dump-name
+MetadataNestedType.token                 dump-name
+MetadataProperty.declaration             dump-name
+MetadataProperty.getter                  dump-name
+MetadataProperty.name                    dump-name
+MetadataProperty.setter                  dump-name
+MetadataProperty.token                   dump-name
+MetadataType.baseType                    dump-name
+MetadataType.declaration                 dump-name
+MetadataType.interfaces                  dump-name
+MetadataType.kind                        generated
+MetadataType.methodTable                 dump-name
+MetadataType.name                        dump-name
+MetadataType.token                       dump-name
+MetadataTypeEntry.baseType               dump-name
+MetadataTypeEntry.declaration            dump-name
+MetadataTypeEntry.events                 generated
+MetadataTypeEntry.fields                 generated
+MetadataTypeEntry.kind                   generated
+MetadataTypeEntry.methodTable            dump-name
+MetadataTypeEntry.methods                generated
+MetadataTypeEntry.name                   dump-name
+MetadataTypeEntry.nestedTypes            generated
+MetadataTypeEntry.properties             generated
+MetadataTypeEntry.token                  dump-name
+MetadataView.handle                      generated
+MetadataView.notes                       generated-text
+MetadataView.reasonCode                  generated
+MetadataView.schemaVersion               generated
+MetadataView.source                      generated
+MetadataView.status                      generated
+MetadataView.target                      generated        # the target the caller gave
 MethodDisassembly.architecture           generated
 MethodDisassembly.source                 generated
 MethodIL.address                         dump-name
@@ -260,11 +319,13 @@ MethodRef.module                         dump-name
 MethodRef.name                           dump-name
 MethodRef.signature                      dump-name
 MethodView.address                       generated        # the address the caller gave
+MethodView.codeNote                      generated-text
 MethodView.compilation                   generated
 MethodView.disassemblyNote               generated-text
 MethodView.foundBy                       generated
 MethodView.handle                        generated
 MethodView.ilNote                        generated-text
+MethodView.ilToNativeNote                generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
 MethodView.status                        generated
@@ -279,6 +340,11 @@ ModuleExtraction.source                  generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
+ModuleMetadata.assemblyName              dump-name
+ModuleMetadata.imageBase                 dump-name
+ModuleMetadata.mvid                      dump-name
+ModuleMetadata.name                      dump-name
+ModuleMetadata.version                   dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds

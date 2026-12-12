@@ -54,6 +54,7 @@
       "sizeBytes": 411
     }
   ],
+  "codeNote": null,
   "il": {
     "source": "dump",
     "address": "0x7f4a2a3a0be4",
@@ -492,6 +493,7 @@
       "end": "0x7f49ac0c468b"
     }
   ],
+  "ilToNativeNote": null,
   "disassembly": {
     "architecture": "x64",
     "source": "dump",
