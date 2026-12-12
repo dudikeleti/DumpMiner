@@ -63,8 +63,12 @@ function Get-Documents([string] $folder, [string] $filter) {
 # $target is --versioned <schema name>, or --schema <file> with its expected SHA-256.
 function Test-Documents([string[]] $target, [string] $what, [string[]] $documents) {
     if ($documents.Count -eq 0) { throw "There is no $what document to validate." }
-    & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @documents
-    if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    # A hundred at a time: a Windows command line holds at most 32,767 characters.
+    for ($first = 0; $first -lt $documents.Count; $first += 100) {
+        [string[]] $batch = $documents[$first..([Math]::Min($first + 99, $documents.Count - 1))]
+        & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @batch
+        if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    }
 }
 
 foreach ($folder in Get-ChildItem $Output -Directory) {
