@@ -256,14 +256,6 @@ ol.plain li {
     color: var(--cause);
 }
 
-.verdict .kind.inconclusive {
-    color: var(--warn);
-}
-
-.verdict .kind.no-findings {
-    color: var(--ok);
-}
-
 .verdict .sentence {
     font-size: 1.15rem;
     margin: 0.25rem 0 0.5rem;
