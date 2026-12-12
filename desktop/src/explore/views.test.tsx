@@ -487,6 +487,21 @@ describe('CodeView', () => {
         expect(shown).toContain('0x7f49ac0c4562The frame');
     });
 
+    it('says why the code is not the one a frame runs, and why its native code is not marked by IL', async () => {
+        const other = {
+            ...structuredClone(method),
+            codeNote: 'The address is in another version of the method’s code.',
+            ilToNative: [],
+            ilToNativeNote: 'The IL-to-native map describes another version of the code.',
+        };
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: other });
+        session.kept.set('code.show', 'native');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('The address is in another version of the method’s code.');
+        expect(shown).toContain('The IL-to-native map describes another version of the code.');
+        expect(shown).not.toContain('Each part is marked with the IL it was made for.');
+    });
+
     it('finds the part of the code an address is in, and the blocks of an IL offset', () => {
         expect(mappingAt(method.ilToNative, '0x7f49ac0c44f0')?.kind).toBe('prolog');
         expect(mappingAt(method.ilToNative, frame)?.ilOffset).toBe(30);

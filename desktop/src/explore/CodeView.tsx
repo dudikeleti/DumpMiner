@@ -145,6 +145,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     </>
                 )}
             </dl>
+            {report.codeNote !== null && <p className="small banner">{report.codeNote}</p>}
             <Tabs selectedKey={show} onSelectionChange={(key) => setShow(String(key))} className="react-aria-Tabs code-tabs">
                 <TabList aria-label="The method's code" className="react-aria-TabList views">
                     <Tab id="csharp">C#</Tab>
@@ -333,9 +334,10 @@ function Native({ report, here }: { report: MethodReport; here: string | null })
     return (
         <>
             <p>
-                {plural(code.instructions.length, `${code.architecture} instruction`)}, read from {sourceOf(code.source)}. Each part is marked with the IL it
-                was made for; a call names the method it reaches.
+                {plural(code.instructions.length, `${code.architecture} instruction`)}, read from {sourceOf(code.source)}.
+                {report.ilToNative.length > 0 && ' Each part is marked with the IL it was made for.'} A call names the method it reaches.
             </p>
+            {report.ilToNativeNote !== null && <p className="small mute">{report.ilToNativeNote}</p>}
             {report.disassemblyNote !== null && <p className="small mute">{report.disassemblyNote}</p>}
             <div className="table-wrap">
                 <table className="changes explore-table native">
