@@ -1,11 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import goldenInvestigation from '../../../tests/golden/0.2/investigation.json';
+import goldenReport from '../../../tests/golden/0.2/analysis-report.json';
+import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { DEFAULT_SETTINGS, setAiSettings } from '../ai/settings';
 import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
 import { objectPlace, threadPlace, typePlace, type Place } from '../explore/places';
 import { HostError, type HostClient } from '../host/client';
-import type { AskParams, AskProgress, Investigation } from '../host/protocol';
+import type { AnalysisReport, AskParams, AskProgress, Investigation, RuleCatalog } from '../host/protocol';
+import { Report } from '../report/Report';
+import { AskContext } from './context';
 import { askPlace, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention } from './ask-places';
 import { AskPanel } from './AskPanel';
 import { AskSession, EVERYTHING, NOTHING_MORE } from './ask-session';
@@ -236,6 +240,8 @@ describe('Places to ask about', () => {
 
         expect(placeWords(null)).toBe('the whole dump');
         expect(placeWords({ kind: 'type', value: 'Shop.Orders.Cart' })).toBe('the Orders.Cart objects');
+        expect(placeWords({ kind: 'finding', value: 'F1' })).toBe('finding F1');
+        expect(placeWords({ kind: 'finding', value: 'F1' }, () => 'Deadlock')).toBe('the Deadlock finding');
         expect(suggestions(null)).toContain('What is wrong with this process?');
         expect(suggestions(place)).toContain('Why is this object still alive?');
         expect(suggestions({ kind: 'lock', value: OBJECT })).toEqual([`Is the lock on ${OBJECT} part of the problem?`]);
@@ -277,7 +283,7 @@ describe('The Ask AI panel', () => {
         const markup = renderToStaticMarkup(
             <ExploreContext value={explorer}>
                 <PlaceContext value={at}>
-                    <AskPanel session={session} heading={{ current: null }} onClose={() => undefined} onEvidence={() => undefined} />
+                    <AskPanel session={session} report={null} heading={{ current: null }} onClose={() => undefined} onEvidence={() => undefined} />
                 </PlaceContext>
             </ExploreContext>,
         );
@@ -383,5 +389,30 @@ describe('The Ask AI panel', () => {
         expect(text).toContain('This dump cannot tell. What to capture next time:');
         expect(text).toContain('A full dump : To read the stacks.');
         expect(text).toContain('dotnet-dump collect -p <pid> --type Full');
+    });
+});
+
+describe('The report with AI help', () => {
+    afterEach(() => {
+        setAiSettings(DEFAULT_SETTINGS);
+    });
+
+    const report = () => structuredClone(goldenReport) as unknown as AnalysisReport;
+    const render = (ask: boolean) =>
+        textOf(
+            renderToStaticMarkup(
+                <AskContext value={ask ? { about: () => undefined } : null}>
+                    <Report report={report()} catalog={goldenCatalog as unknown as RuleCatalog} />
+                </AskContext>,
+            ),
+        );
+
+    it('offers to explain the verdict and each finding in Ask AI only with AI help on, on the screen of a dump', () => {
+        expect(render(true)).not.toContain('Explain this');
+        setAiSettings({ on: true });
+        const text = render(true);
+        expect(text).toContain('Explain this verdict');
+        expect(text.split('Explain this finding').length - 1).toBe(report().findings.length);
+        expect(render(false)).not.toContain('Explain this');
     });
 });

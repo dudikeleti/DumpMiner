@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
-import { AiContext } from '../ai/context';
-import { PrivacyPreview } from '../ai/PrivacyPreview';
-import { modelChoice, settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
-import type { RuleCatalog, Verdict } from '../host/protocol';
-import { AskPanel } from '../ask/AskPanel';
+import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
+import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
+import { askWith, AskPanel } from '../ask/AskPanel';
+import { AskContext, type AskAbout } from '../ask/context';
+import { EXPLAIN_VERDICT } from '../ask/AskButton';
 import { placeWords, askPlace } from '../ask/ask-places';
 import { CompareView } from '../compare/CompareView';
 import type { CompareSession } from '../compare/compare-session';
@@ -153,9 +153,6 @@ export function AnalysisScreen({
     );
     const report = state.report;
     const ai = useAiSettings();
-    // Once the analysis has ended; the host explains the report it returned.
-    const notes = useMemo(() => (report === null ? null : session.notes()), [session, report]);
-    const aiContext = useMemo(() => (notes === null ? null : { notes, settings: ai }), [notes, ai]);
     // Ask AI: questions about the dump or what the views show, once the analysis has ended.
     const ask = useMemo(() => (report === null ? null : session.ask()), [session, report]);
     const [askOpen, setAskOpen] = useState(false);
@@ -166,6 +163,22 @@ export function AnalysisScreen({
         // Focus goes to the panel that opened, and back to its button when it closes.
         setTimeout(() => (open ? askHeading.current : askToggle.current)?.focus(), 0);
     };
+    // The report's Explain buttons ask in the panel, about the finding or the verdict's lead.
+    const askAbout = (place: InvestigationPlace | null, question: string) => {
+        if (ask === null || settingsProblem(ai) !== null) {
+            showAiSettings(true);
+            return;
+        }
+
+        openAsk(true);
+        askWith(ask, ai, question, place);
+    };
+    const askContext = useMemo<AskAbout>(
+        () => ({ about: askAbout }),
+        // askAbout reads the settings and the session, which the memo's keys cover.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [ask, ai],
+    );
     const items: PaletteItem[] = [
         ...(report === null
             ? []
@@ -191,19 +204,15 @@ export function AnalysisScreen({
                       };
                   }),
               ]),
-        ...(notes !== null && ai.on
+        ...(report !== null && ai.on && report.verdict.kind !== 'not-analyzed'
             ? [
                   {
                       id: 'explain-verdict',
                       label: 'Explain the verdict with AI',
                       group: 'AI',
                       run: () => {
-                          navigation.go({ tab: 'report' });
-                          if (settingsProblem(ai) === null) {
-                              notes.ask({ kind: 'verdict' }, modelChoice(ai));
-                          } else {
-                              showAiSettings(true);
-                          }
+                          const lead = report.verdict.findingIds[0];
+                          askAbout(lead === undefined ? null : { kind: 'finding', value: lead }, EXPLAIN_VERDICT);
                       },
                   },
               ]
@@ -296,9 +305,9 @@ export function AnalysisScreen({
                                     <Tab id="modules">Modules</Tab>
                                 </TabList>
                                 <TabPanel id="report">
-                                    <AiContext value={aiContext}>
+                                    <AskContext value={askContext}>
                                         <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
-                                    </AiContext>
+                                    </AskContext>
                                     <Checks state={state} catalog={catalog} />
                                 </TabPanel>
                                 <TabPanel id="memory">
@@ -322,6 +331,7 @@ export function AnalysisScreen({
                             {askOpen && (
                                 <AskPanel
                                     session={ask}
+                                    report={state.report}
                                     heading={askHeading}
                                     onClose={() => openAsk(false)}
                                     onEvidence={(evidenceId) => {
@@ -347,7 +357,6 @@ export function AnalysisScreen({
                 </>
             )}
             <Palette isOpen={palette} onOpenChange={setPalette} items={items} fromQuery={(query) => queryItems(explore, query, go)} />
-            {notes !== null && <PrivacyPreview notes={notes} />}
         </main>
     );
 }

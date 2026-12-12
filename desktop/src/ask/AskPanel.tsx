@@ -18,13 +18,12 @@ import {
     TextArea,
     TextField,
 } from 'react-aria-components';
-import { destination } from '../ai/MarginNote';
 import { DEFAULT_OLLAMA_MODEL, modelChoice, settingsProblem, showAiSettings, useAiSettings, type AiSettings } from '../ai/settings';
 import { useExpert } from '../app/expert';
 import { useCurrentPlace, useExplorer } from '../explore/context';
-import type { Investigation, InvestigationPlace } from '../host/protocol';
+import type { AnalysisReport, Investigation, InvestigationPlace } from '../host/protocol';
 import { count, plural } from '../report/format';
-import { askPlace, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention, type Statement } from './ask-places';
+import { askPlace, destination, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention, type Statement } from './ask-places';
 import {
     EVERYTHING,
     MAX_QUESTION,
@@ -49,10 +48,13 @@ const nothing = () => () => undefined;
  */
 export function AskPanel({
     session,
+    report,
     heading,
     onClose,
     onEvidence,
 }: {
+    /** The report on screen, which names the findings a question can be about. */
+    report: AnalysisReport | null;
     /** Null when the dump cannot be asked about, as when the host stopped. */
     session: AskSession | null;
     heading: RefObject<HTMLHeadingElement | null>;
@@ -62,6 +64,7 @@ export function AskPanel({
     const state = useSyncExternalStore(session?.subscribe ?? nothing, session?.getSnapshot ?? (() => NO_STATE), session?.getSnapshot ?? (() => NO_STATE));
     const settings = useAiSettings();
     const problem = settings.on ? settingsProblem(settings) : 'Turn on AI help and choose a model first.';
+    const words = (place: InvestigationPlace | null) => placeWords(place, (id) => findingTitle(report, id));
     return (
         <aside className="ask" aria-labelledby="ask-title">
             <div className="ask-head">
@@ -82,6 +85,7 @@ export function AskPanel({
                             exchange={exchange}
                             session={session}
                             read={state.exchanges.flatMap((e) => e.steps)}
+                            words={words}
                             onEvidence={onEvidence}
                         />
                     ))}
@@ -93,11 +97,32 @@ export function AskPanel({
                             <Button onPress={() => showAiSettings(true)}>Set up AI help</Button>
                         </div>
                     )}
-                    <PreviewDialog session={session} draft={state.draft} />
+                    <PreviewDialog session={session} draft={state.draft} words={words} />
                 </>
             )}
         </aside>
     );
+}
+
+/**
+ * Asks a question with the AI settings: as a follow-up when the conversation has their model, else as a new
+ * conversation, first shown before it goes to a service on the internet.
+ */
+export function askWith(session: AskSession, settings: AiSettings, question: string, place: InvestigationPlace | null): void {
+    const model = modelChoice(settings);
+    if (session.follows(model)) {
+        session.followUp(question, place);
+    } else if (settings.place === 'openai') {
+        session.prepare(question, place, model, NOTHING_MORE);
+    } else {
+        session.ask(question, place, model, EVERYTHING);
+    }
+}
+
+/** The title of the check that found a finding of the report. */
+function findingTitle(report: AnalysisReport | null, findingId: string): string | undefined {
+    const finding = report?.findings.find((f) => f.id === findingId);
+    return finding === undefined ? undefined : (report?.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? undefined);
 }
 
 /** Where the question goes, in words, before it is asked. */
@@ -123,14 +148,7 @@ function Composer({ session, state, settings }: { session: AskSession; state: As
     const internet = settings.place === 'openai';
     const busy = state.exchanges.at(-1)?.phase === 'asking';
     const ask = (text: string) => {
-        if (follows) {
-            session.followUp(text, place);
-        } else if (internet) {
-            session.prepare(text, place, model, NOTHING_MORE);
-        } else {
-            session.ask(text, place, model, EVERYTHING);
-        }
-
+        askWith(session, settings, text, place);
         setQuestion('');
     };
     const last = state.exchanges.at(-1);
@@ -223,12 +241,14 @@ function ExchangeView({
     exchange,
     session,
     read,
+    words,
     onEvidence,
 }: {
     exchange: Exchange;
     session: AskSession;
     /** Every result of the conversation, which a statement can cite. */
     read: readonly LiveStep[];
+    words: (place: InvestigationPlace | null) => string;
     onEvidence: (evidenceId: string) => void;
 }) {
     const expert = useExpert();
@@ -238,7 +258,7 @@ function ExchangeView({
     return (
         <article className="exchange" aria-label={`“${exchange.question}”`}>
             <p className="asked">
-                <span className="small mute">About {placeWords(exchange.place)}</span>
+                <span className="small mute">About {words(exchange.place)}</span>
                 <br />
                 <b>{exchange.question}</b>
             </p>
@@ -534,7 +554,7 @@ const CHOICES: readonly { key: keyof Privacy; label: string; description: string
 ];
 
 /** Before the first question of a conversation goes to a service on the internet: where, exactly what, and what else may go. */
-function PreviewDialog({ session, draft }: { session: AskSession; draft: Draft | null }) {
+function PreviewDialog({ session, draft, words }: { session: AskSession; draft: Draft | null; words: (place: InvestigationPlace | null) => string }) {
     const preview = draft?.preview ?? null;
     const ready = draft?.phase === 'preview' && preview !== null;
     return (
@@ -559,7 +579,7 @@ function PreviewDialog({ session, draft }: { session: AskSession; draft: Draft |
                                 </Button>
                             </div>
                             <p>
-                                “{draft.question}” about {placeWords(draft.place)}.
+                                “{draft.question}” about {words(draft.place)}.
                             </p>
                             {preview !== null && (
                                 <div className={preview.model.isLocal ? 'box' : 'banner'} role="note">

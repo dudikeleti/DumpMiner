@@ -39,10 +39,9 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                         </Button>
                     </div>
                     <p>
-                        A language model helps in two places. <b>Ask AI</b>, on a dump&apos;s screen, answers your questions about the dump or about what a view
-                        shows: an object, a type&apos;s objects, a thread or a module. It reads the dump with DumpMiner&apos;s own tools, as you would.{' '}
-                        <b>Explain this finding</b> and <b>Explain this verdict</b>, in a report, say what the checks found in plain words; they read the report
-                        only.
+                        A language model answers your questions in <b>Ask AI</b>, on a dump&apos;s screen: about the whole dump or about what a view shows, such
+                        as an object, a type&apos;s objects, a thread or a module. It reads the dump with DumpMiner&apos;s own tools, as you would.{' '}
+                        <b>Explain this finding</b> and <b>Explain this verdict</b>, in a report, ask Ask AI about them.
                     </p>
                     <p>
                         The verdict and the findings come from the checks and never change. Each statement of the model must cite the results it rests on: one

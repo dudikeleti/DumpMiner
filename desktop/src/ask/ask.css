@@ -164,3 +164,11 @@
     outline: 2px solid var(--claim);
     outline-offset: 2px;
 }
+
+.ask h3 {
+    margin: 0.75rem 0 0.25rem;
+}
+
+.ask p {
+    margin: 0.25rem 0;
+}

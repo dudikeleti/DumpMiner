@@ -26,8 +26,8 @@ export function askPlace(place: Place): InvestigationPlace | null {
     }
 }
 
-/** A place a question is about, in words; null is the whole dump. */
-export function placeWords(place: InvestigationPlace | null): string {
+/** A place a question is about, in words; null is the whole dump. A finding is named by its check's title where `titleOf` knows it. */
+export function placeWords(place: InvestigationPlace | null, titleOf?: (findingId: string) => string | undefined): string {
     if (place === null) {
         return 'the whole dump';
     }
@@ -45,8 +45,10 @@ export function placeWords(place: InvestigationPlace | null): string {
             return `the lock on ${place.value}`;
         case 'method':
             return `the method at ${place.value}`;
-        case 'finding':
-            return `finding ${place.value}`;
+        case 'finding': {
+            const title = titleOf?.(place.value);
+            return title === undefined ? `finding ${place.value}` : `the ${title} finding`;
+        }
         case 'evidence':
             return `evidence ${place.value}`;
     }
@@ -162,5 +164,23 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
             return `Read trace ${text(args.traceId) ?? ''}`.trim();
         default:
             return tool;
+    }
+}
+
+/** Where the model is, in words: whether what is sent leaves this machine. */
+export function destination(model: Investigation['model']): string {
+    const host = hostOf(model.endpoint);
+    if (model.isLocal) {
+        return model.provider === 'ollama' ? 'Ollama on this machine' : `a server on this machine (${host})`;
+    }
+
+    return `${host}, a service on the internet`;
+}
+
+function hostOf(endpoint: string): string {
+    try {
+        return new URL(endpoint).host;
+    } catch {
+        return endpoint;
     }
 }
