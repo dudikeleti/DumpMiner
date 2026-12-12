@@ -216,8 +216,13 @@ processes hold once idle after an analysis (USS, or the footprint on macOS),
 and how long each rule's progress takes from the host to the screen. The page
 prints these measurements on the way, and stays idle after the analysis for
 `DUMPMINER_LAUNCH_TEST_IDLE_MS` so the script can sample its memory. The
-numbers come from a debug build of the shell on a shared runner, so they are
-reported, not enforced.
+numbers come from a debug build of the shell on a shared runner, so the limits
+in [`scripts/launch-budgets.json`](../desktop/scripts/launch-budgets.json) catch
+regressions rather than set targets: each is the highest median seen in CI, plus
+15% for memory and 30% for time, and the job fails when a median passes its
+limit. Idle memory varies by less than 3% between runs on every system, and
+launch times by about 25% on Windows and Linux; on macOS they vary fourfold, so
+there only memory is limited. Progress is reported, not limited.
 
 ## Trying the host
 
