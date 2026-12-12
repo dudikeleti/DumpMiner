@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [master]
+  # Only pull requests into master: a pull request stacked on another one runs once it targets master, which a push
+  # after the retarget starts. A draft runs nothing until it is marked ready for review.
   pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +27,7 @@ env:
 jobs:
   build:
     name: Build and test (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy: &os-matrix
@@ -92,6 +97,7 @@ jobs:
 
   desktop-page:
     name: Desktop app's page
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -129,6 +135,7 @@ jobs:
 
   desktop-app:
     name: Desktop app (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     # A cold build compiles Tauri twice: for the tests and for the app.
     timeout-minutes: 50
@@ -265,6 +272,7 @@ jobs:
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     # Windows runners take from 7 to 18 minutes for the MCP step alone, so the whole job can pass 30 minutes.
     timeout-minutes: 45
@@ -322,6 +330,7 @@ jobs:
   # it on its own corpus.
   desktop-page-corpus:
     name: Desktop page on the corpus (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -362,6 +371,7 @@ jobs:
 
   corpus-runs:
     name: Command-line tool on the corpus (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy: *os-matrix
