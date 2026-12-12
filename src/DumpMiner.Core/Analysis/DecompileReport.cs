@@ -227,7 +227,7 @@ public sealed record DecompileReport
 
             ClrMethod method = runtime.GetMethodByHandle(address) ?? runtime.GetMethodByInstructionPointer(address) ?? throw new UnknownMethodException(address);
             MethodRef reference = ClrMapping.Method(method);
-            if (method.MetadataToken == 0)
+            if ((method.MetadataToken & 0xFFFFFF) == 0)
             {
                 throw new ArgumentException($"{reference.Name} has no metadata token: the runtime made it, so it has no IL to decompile.", nameof(target));
             }
