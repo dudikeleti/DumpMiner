@@ -288,3 +288,43 @@ table.explore-table caption {
 .inner-exceptions li + li {
     margin-block-start: 0.25rem;
 }
+
+.metadata-view details {
+    margin-block: 0.5rem;
+}
+
+.metadata-view details > summary {
+    cursor: pointer;
+    padding-block: 0.25rem;
+}
+
+.metadata-view pre.declaration {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.metadata-view .attributes {
+    display: block;
+}
+
+.metadata-view .attribute {
+    display: block;
+}
+
+.metadata-view ul.members {
+    list-style: none;
+    padding-inline-start: 0;
+}
+
+.metadata-view ul.members > li + li {
+    margin-block-start: 0.5rem;
+}
+
+.metadata-view ul.members code,
+.metadata-view ul.members .go {
+    overflow-wrap: anywhere;
+}
+
+.metadata-view td.nowrap {
+    white-space: nowrap;
+}

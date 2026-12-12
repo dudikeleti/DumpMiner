@@ -11,6 +11,7 @@ import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
 import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
+import type { MetadataReport } from '../generated/metadata-report';
 import type { MethodReport } from '../generated/method-report';
 import type { ModuleReport } from '../generated/module-report';
 import type { ObjectListReport } from '../generated/object-list-report';
@@ -28,6 +29,10 @@ export const PROTOCOL_VERSION = '5';
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
 export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, SegmentReport };
+export type { MetadataReport };
+export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
+export type MetadataType = NonNullable<MetadataReport['type']>;
+export type AttributeUse = MetadataType['attributes'][number];
 export type MethodRef = NonNullable<MethodReport['method']>;
 export type ILInstruction = NonNullable<MethodReport['il']>['instructions'][number];
 export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'][number];
@@ -159,6 +164,19 @@ export interface DecompileParams {
     handle: string;
     /** 0x and a method descriptor or an address in a method's native code, or a type's full name. */
     target: string;
+}
+
+/** Parameters of the engine's `metadata` method on an open dump. */
+export interface MetadataParams {
+    handle: string;
+    /** A module's file name such as `App.dll`, or a type: its full name or its token (`0x02…`), optionally after `Module.dll!`. */
+    target: string;
+    /** Only a module's types whose full name contains this text, ignoring case. */
+    name?: string;
+    /** Matching types of a module to leave out before the first one listed. */
+    skip?: number;
+    /** Most types of a module listed; 0 for all. */
+    top?: number;
 }
 
 /** Parameters of the engine's `handles` method on an open dump. */
@@ -297,6 +315,7 @@ export const Methods = {
     object: 'object',
     method: 'method',
     decompile: 'decompile',
+    metadata: 'metadata',
     roots: 'roots',
     whatif: 'whatif',
     cancelRequest: '$/cancelRequest',

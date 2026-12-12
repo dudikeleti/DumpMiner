@@ -7,6 +7,9 @@ import { bytes, count, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
+import { PlaceLink } from './links';
+import { MetadataView } from './MetadataView';
+import { metadataPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
@@ -16,10 +19,18 @@ export const moduleMatches = (module: LoadedModule, text: string): boolean => {
 };
 
 /** The modules loaded in the dumped process: .NET assemblies and native libraries. */
-export function ModulesView({ module }: { module: string | null }) {
+export function ModulesView({ module, metadata = null }: { module: string | null; metadata?: string | null }) {
     const explorer = useExplorer();
     const query = ask.modules();
     const answer = useAnswer(explorer?.session ?? null, query);
+    if (metadata !== null) {
+        return (
+            <div className="explore modules-view">
+                <MetadataView target={metadata} />
+            </div>
+        );
+    }
+
     return (
         <div className="explore modules-view">
             <section aria-labelledby="modules">
@@ -148,6 +159,11 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                     <th scope="row">
                                         <span className="mono">{m.name}</span>
                                         <span className="small mute mono module-path">{m.path ?? 'no path: loaded from bytes'}</span>
+                                        {m.inRuntimeList && (
+                                            <span className="small">
+                                                <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>
+                                            </span>
+                                        )}
                                     </th>
                                     <td>
                                         {kind(m)}

@@ -34,7 +34,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
 }
 
 /** Keeps a value until it has not changed for a while, as a filter's text while the user types. */
-function useSettled<T>(value: T, ms: number): T {
+export function useSettled<T>(value: T, ms: number): T {
     const [settled, setSettled] = useState(value);
     useEffect(() => {
         const timer = setTimeout(() => setSettled(value), ms);
@@ -44,7 +44,7 @@ function useSettled<T>(value: T, ms: number): T {
 }
 
 /** The answer, or while a new one runs, the last one done, so that a list does not blank out while the user types. */
-function useLastDone<T>(answer: Answer<T>): Answer<T> {
+export function useLastDone<T>(answer: Answer<T>): Answer<T> {
     const [last, setLast] = useState<Answer<T> | null>(null);
     if (answer.status === 'done' && answer !== last) {
         setLast(answer);
