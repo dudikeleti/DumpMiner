@@ -17,6 +17,14 @@ import {
 import { DEFAULT_OLLAMA_MODEL, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
 
 /** The AI notes settings: off or on, and which model. No API key is typed here: the host reads it from its environment. */
+// What to type as the model's name. OpenAI gets no default: it retires its models within a year or two, so a default
+// built into a release would stop working; the example only shows what a model ID looks like.
+const MODEL_HINTS: Record<ModelPlace, string> = {
+    ollama: `Empty for ${DEFAULT_OLLAMA_MODEL}.`,
+    local: 'The name the server lists the model under.',
+    openai: "A model ID from OpenAI's list of models, such as gpt-6.2-sol.",
+};
+
 export function AiSettingsDialog() {
     const isOpen = useAiSettingsOpen();
     const settings = useAiSettings();
@@ -32,9 +40,13 @@ export function AiSettingsDialog() {
                         </Button>
                     </div>
                     <p>
-                        A language model can explain the report in plain words, next to what it explains, citing the evidence. It only explains: the verdict and
-                        the findings come from the checks and do not change. Before anything is sent, you see exactly what, and nothing is sent unless you press
-                        Send.
+                        A language model explains a finding or the verdict in plain words: what the evidence shows, what the model concludes from it, and what
+                        to check next. Turn it on below, then press Explain this finding or Explain this verdict in a report.
+                    </p>
+                    <p>
+                        The model reads the report, not the dump, so it finds nothing the checks did not, and the verdict and the findings do not change. Each
+                        of its statements must cite the evidence it rests on: one that cites nothing, or names an address, a thread or a link the evidence does
+                        not hold, is marked as rejected. Before anything is sent, you see exactly what, and nothing is sent unless you press Send.
                     </p>
                     <SwitchField
                         className="switch"
@@ -83,7 +95,7 @@ export function AiSettingsDialog() {
                             </RadioButton>
                             <Text slot="description" className="small mute">
                                 A summary of the report goes to api.openai.com. DumpMiner reads the API key from OPENAI_API_KEY in the environment it started
-                                with: it never stores the key, and this window never sees it.
+                                with, so start it again after you set the variable. It never stores the key, and this window never sees it.
                             </Text>
                         </RadioField>
                     </RadioGroup>
@@ -96,13 +108,9 @@ export function AiSettingsDialog() {
                         }}
                     >
                         <Label>Model name</Label>
-                        <Input
-                            spellCheck={false}
-                            autoComplete="off"
-                            placeholder={settings.place === 'ollama' ? DEFAULT_OLLAMA_MODEL : 'The name the server knows it by'}
-                        />
+                        <Input spellCheck={false} autoComplete="off" placeholder={settings.place === 'ollama' ? DEFAULT_OLLAMA_MODEL : ''} />
                         <Text slot="description" className="small mute">
-                            {settings.place === 'ollama' ? `Empty for ${DEFAULT_OLLAMA_MODEL}.` : 'Required.'}
+                            {MODEL_HINTS[settings.place]}
                         </Text>
                     </TextField>
                     {settings.place === 'local' && (
