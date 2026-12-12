@@ -189,9 +189,17 @@ public sealed partial class SosAgreementTests
             // into the call unless the runtime already did, so that it is always in the frame's own method.
             ulong printed = Parse(frames[0][1]);
             Assert.InRange(Address(site.InstructionPointer), printed - 1, printed);
-            Assert.StartsWith(WithoutGenericArguments($"{site.Module}!{site.Name}("), WithoutGenericArguments(string.Join(' ', frames[0][2..])), StringComparison.Ordinal);
+            // "Module!Type.Method(...)": the module's file name on Linux and macOS, without its extension on Windows.
+            string printedSite = WithoutGenericArguments(string.Join(' ', frames[0][2..]));
+            int bang = printedSite.IndexOf('!', StringComparison.Ordinal);
+            Assert.True(bang > 0, $"No module in the frame pe printed: {printedSite}");
+            Assert.Equal(WithoutExtension(site.Module), WithoutExtension(printedSite[..bang]));
+            Assert.StartsWith(WithoutGenericArguments($"{site.Name}("), printedSite[(bang + 1)..], StringComparison.Ordinal);
         }
     }
+
+    private static string WithoutExtension(string? module) =>
+        module is not null && (module.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || module.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) ? module[..^4] : module ?? string.Empty;
 
     // Runs the commands in one session, each after a setclrpath, whose line splits the output.
     private static string[] Sos(string sos, string dump, string runtimeDirectory, string[] commands)
