@@ -121,6 +121,28 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         }
     }
 
+    /// <summary>
+    /// The tools on a dump that a host already has open, in the host's own engine, so nothing opens the dump again.
+    /// <c>analyze_dump</c> shows the report the host keeps for the dump, and <c>get_finding</c> and
+    /// <c>get_evidence</c> read it, so the findings and evidence have the IDs the host showed; other calls wait for
+    /// the host's requests on the dump, one at a time. Disposing the tools leaves the dump open.
+    /// </summary>
+    /// <param name="dumps">The host's open dumps.</param>
+    /// <param name="handle">The dump's handle in <paramref name="dumps"/>.</param>
+    /// <param name="dumpName">The dump's file name, without its directory.</param>
+    /// <param name="report">The dump's report as the host shows it; read at each call, so it may change.</param>
+    /// <param name="settings">The privacy settings that every result follows; the engine settings are the host's.</param>
+    public static InvestigationToolHost Over(DumpRegistry dumps, string handle, string dumpName, Func<AnalysisReport?> report, McpServerSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(dumps);
+        ArgumentNullException.ThrowIfNull(handle);
+        ArgumentNullException.ThrowIfNull(dumpName);
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(settings);
+        var tools = new DumpMinerTools(settings, dumps, h => h == handle ? report() : null);
+        return new InvestigationToolHost(tools, handle, dumpName, rules: null);
+    }
+
     /// <inheritdoc/>
     public async Task<ToolObservation> CallAsync(string tool, JsonObject arguments, CancellationToken cancellationToken)
     {

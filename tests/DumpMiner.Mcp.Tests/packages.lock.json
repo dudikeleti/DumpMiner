@@ -243,7 +243,8 @@
         "type": "Project",
         "dependencies": {
           "DumpMiner.AI": "[2.0.0-dev, )",
-          "DumpMiner.Core": "[2.0.0-dev, )"
+          "DumpMiner.Core": "[2.0.0-dev, )",
+          "DumpMiner.Mcp": "[2.0.0-dev, )"
         }
       },
       "dumpminer.evaluation": {

@@ -20,6 +20,7 @@ const documents = {
     'diff-report': 'DiffReport',
     'retained-report': 'RetainedReport',
     explanation: 'Explanation',
+    investigation: 'Investigation',
 };
 
 await mkdir(output, { recursive: true });

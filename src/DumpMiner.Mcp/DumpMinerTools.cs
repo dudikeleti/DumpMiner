@@ -35,10 +35,24 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
     private readonly Dictionary<string, ToolDefinition> _tools;
 
+    // Null when the tools opened their dumps themselves; else the dumps are a host's, which keeps the report its page
+    // shows of each: analyze_dump shows it, and get_finding and get_evidence read it, so their IDs are the page's.
+    private readonly Func<string, AnalysisReport?>? _hostReports;
+
     public DumpMinerTools(McpServerSettings settings)
+        : this(settings, new DumpRegistry(settings.ToRegistrySettings()), hostReports: null)
+    {
+    }
+
+    /// <summary>
+    /// Tools on the dumps in <paramref name="dumps"/>. With <paramref name="hostReports"/>, the dumps are a host's, by
+    /// the host's handles, and the registry stays the host's: disposing the tools leaves it open.
+    /// </summary>
+    public DumpMinerTools(McpServerSettings settings, DumpRegistry dumps, Func<string, AnalysisReport?>? hostReports)
     {
         _settings = settings;
-        _dumps = new DumpRegistry(settings.ToRegistrySettings());
+        _dumps = dumps;
+        _hostReports = hostReports;
 
         // Reading a dump can download its runtime's DAC and module images missing from it into the symbol cache.
         bool online = !settings.Offline;
@@ -136,7 +150,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     }
 
     /// <inheritdoc/>
-    public ValueTask DisposeAsync() => _dumps.DisposeAsync();
+    public ValueTask DisposeAsync() => _hostReports is null ? _dumps.DisposeAsync() : ValueTask.CompletedTask;
 
     private async Task<ToolResult> OpenDumpAsync(OpenDumpArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
@@ -183,7 +197,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> AnalyzeDumpAsync(AnalyzeDumpArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        AnalysisReport report = await AnalyzeAsync(arguments.Handle, new AnalyzeRequest { Rules = arguments.Rules, MaxCost = arguments.MaxCost }, call, cancellationToken).ConfigureAwait(false);
+        AnalysisReport report = arguments is { Rules: null, MaxCost: RuleCost.Heap } && _hostReports?.Invoke(arguments.Handle) is { } shown
+            ? shown
+            : await AnalyzeAsync(arguments.Handle, new AnalyzeRequest { Rules = arguments.Rules, MaxCost = arguments.MaxCost }, call, cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
         var evidence = new OrderedDictionary<string, EvidenceSummary>(StringComparer.Ordinal);
         foreach ((string id, Evidence item) in report.Evidence)
@@ -780,7 +796,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     }
 
     private Task<AnalysisReport> LatestReportAsync(string handle, ToolCall call, CancellationToken cancellationToken) =>
-        _dumps.UseAsync(handle, async (dump, engine, budget) => dump.LatestReport ?? await AnalyzeOnAsync(dump, engine, new AnalyzeRequest(), call, budget, cancellationToken).ConfigureAwait(false), cancellationToken);
+        _hostReports?.Invoke(handle) is { } shown ? Task.FromResult(shown) : _dumps.UseAsync(handle, async (dump, engine, budget) => dump.LatestReport ?? await AnalyzeOnAsync(dump, engine, new AnalyzeRequest(), call, budget, cancellationToken).ConfigureAwait(false), cancellationToken);
 
     private Task<AnalysisReport> AnalyzeAsync(string handle, AnalyzeRequest request, ToolCall call, CancellationToken cancellationToken) =>
         _dumps.UseAsync(handle, (dump, engine, budget) => AnalyzeOnAsync(dump, engine, request, call, budget, cancellationToken), cancellationToken);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HostClient, HostError, HostUnavailableError } from './client';
-import { PROTOCOL_VERSION, type AnalysisProgress } from './protocol';
+import { PROTOCOL_VERSION, type AnalysisProgress, type AskProgress } from './protocol';
 import type { Transport } from './transport';
 
 /** A host played by the test: it records what the page sends and answers by hand. */
@@ -111,8 +111,22 @@ describe('HostClient', () => {
         await Promise.all([client.models({ provider: 'ollama' }), answer('models', list)]);
         await Promise.all([client.explain({ handle: 'h', provider: 'openai', send: false }), answer('explain', {})]);
         await Promise.all([client.explain({ handle: 'h', provider: 'openai', send: true }), answer('explain', {})]);
+        await Promise.all([client.ask({ handle: 'h', question: 'Why?', provider: 'openai' }, () => undefined), answer('ask', {})]);
+        await Promise.all([client.ask({ handle: 'h', question: 'Why?', provider: 'openai', send: true }, () => undefined), answer('ask', {})]);
 
-        expect(shell.order).toEqual(['initialize', 'loadOpenAIKey', 'models', 'models', 'models', 'explain', 'loadOpenAIKey', 'explain']);
+        expect(shell.order).toEqual([
+            'initialize',
+            'loadOpenAIKey',
+            'models',
+            'models',
+            'models',
+            'explain',
+            'loadOpenAIKey',
+            'explain',
+            'ask',
+            'loadOpenAIKey',
+            'ask',
+        ]);
     });
 
     it('initializes first, and refuses and stops a host of another protocol version', async () => {
@@ -179,6 +193,24 @@ describe('HostClient', () => {
         // After the answer, the analysis no longer listens to progress.
         host.write({ jsonrpc: '2.0', method: 'analyze/progress', params: rule });
         expect(progress).toHaveLength(1);
+    });
+
+    it('passes on the steps of its own question only, until the answer', async () => {
+        const host = new FakeHost();
+        const client = await HostClient.connect(host);
+        const progress: AskProgress[] = [];
+
+        const asking = client.ask({ handle: 'h', question: 'Why?', send: true }, (p) => progress.push(p));
+        const request = await host.next('ask');
+        const step = { requestId: request.id, handle: 'h', calling: null, called: null, asking: 1 };
+        host.write({ jsonrpc: '2.0', method: 'ask/progress', params: step });
+        host.write({ jsonrpc: '2.0', method: 'ask/progress', params: { ...step, requestId: 999 } });
+        host.write({ jsonrpc: '2.0', id: request.id, result: { status: 'complete' } });
+
+        expect(request.params).toEqual({ handle: 'h', question: 'Why?', send: true });
+        expect((await asking).status).toBe('complete');
+        host.write({ jsonrpc: '2.0', method: 'ask/progress', params: step });
+        expect(progress).toEqual([step]);
     });
 
     it('sends no cancel for a request that was already answered', async () => {
