@@ -4,7 +4,7 @@ import { HighlightContext, useHighlight } from '../ai/context';
 import { ExplainButton, NoteSlot } from '../ai/MarginNote';
 import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { kindLabel, roleLabel } from '../app/labels';
+import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
 import { Help } from './Help';
@@ -46,9 +46,9 @@ export function Report({
     return (
         <HighlightContext value={highlight}>
             <Summary report={report} />
-            <section className="verdict" aria-labelledby="verdict">
+            <section className="verdict" aria-labelledby="verdict" data-kind={report.verdict.kind}>
                 <h2 id="verdict">Verdict</h2>
-                <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>
+                {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>}
                 <Headline report={report} lead={lead} onOpen={setOpen} />
                 {lead?.message.arguments.some((a) => a.evidenceId !== null) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
@@ -59,14 +59,6 @@ export function Report({
             </section>
             {report.verdict.kind === 'not-analyzed' && <NotAnalyzed report={report} onAgain={onAgain} />}
             {stations.length > 0 && <Chain report={report} catalog={catalog} stations={stations} onOpen={setOpen} />}
-            {report.verdict.kind === 'no-findings' && (
-                <div className="box" role="note">
-                    <p>
-                        <b>No known problem found.</b> That does not mean the app is healthy: only the {plural(report.rules.length, 'problem')} below were
-                        looked for.
-                    </p>
-                </div>
-            )}
             {separate.length > 0 && (
                 <section aria-labelledby="others">
                     <h2 id="others">Other findings</h2>

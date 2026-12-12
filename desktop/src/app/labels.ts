@@ -32,5 +32,11 @@ export const kindLabel = (kind: Verdict['kind']): string => KIND[kind] ?? kind;
 export const outcomeLabel = (outcome: RuleRun['outcome']): string => OUTCOME[outcome] ?? outcome;
 export const roleLabel = (role: Finding['role']): string => ROLE[role] ?? role;
 
+/**
+ * Whether the verdict's sentence opens with its kind, so that a label above it would say the same thing twice. Every
+ * kind does but a diagnosis, whose sentence is the cause itself.
+ */
+export const sentenceSaysKind = (kind: Verdict['kind']): boolean => kind === 'no-findings' || kind === 'inconclusive' || kind === 'not-analyzed';
+
 /** The last part of a path, on any operating system's separators. */
 export const fileName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
