@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
 import { Frames, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
+import { MethodLink } from './CodeView';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
@@ -72,6 +73,7 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                 </dl>
                                 {report.exception !== null && <ExceptionPart exception={report.exception} />}
                                 {report.header !== null && <Header header={report.header} fields={report.fields ?? []} />}
+                                {report.delegate !== null && <Calls report={report} elementOffset={elementOffset} />}
                                 {report.fields !== null && <Fields fields={report.fields} />}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
@@ -138,7 +140,7 @@ export function Value({ item, quote = false }: { item: ObjectField | ArrayElemen
 /** How many characters of a string a field's value quotes. */
 const QUOTED = 60;
 
-function Quoted({ address }: { address: string }) {
+export function Quoted({ address }: { address: string }) {
     const answer = useAnswer(useExplorer()?.session ?? null, ask.object(address));
     const text = answer.status === 'done' ? answer.result.text?.value : undefined;
     if (text === undefined || text === null) {
@@ -256,6 +258,69 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                 />
             )}
         </section>
+    );
+}
+
+/** The methods a delegate calls when it is invoked, each with the object it is called on. */
+function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
+    const explorer = useExplorer();
+    const calls = report.delegate;
+    if (calls === null || report.target === null) {
+        return null;
+    }
+
+    const address = report.target.address;
+    const multicast = calls.invocationCount > 1;
+    return (
+        <section aria-labelledby="calls">
+            <h3 id="calls">What it calls</h3>
+            <p>
+                {multicast
+                    ? `A multicast delegate: invoked, it calls ${plural(calls.invocationCount, 'method')}, in this order.`
+                    : 'Invoked, it calls one method.'}{' '}
+                A method is called on the object after it, the delegate’s Target; a static method has none. Press a method to read its code.
+            </p>
+            <ol className="plain delegate-calls">
+                {calls.invocations.map((call) => (
+                    <li key={call.index}>
+                        <Call call={call} multicast={multicast} />
+                    </li>
+                ))}
+            </ol>
+            {calls.invocationCount > calls.invocations.length && (
+                <Pager
+                    first={elementOffset}
+                    shown={calls.invocations.length}
+                    total={calls.invocationCount}
+                    noun="methods"
+                    hasNext={calls.truncated}
+                    onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
+                />
+            )}
+        </section>
+    );
+}
+
+function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolean }) {
+    return (
+        <>
+            {multicast && <span className="mute">{count(call.index + 1)}. </span>}
+            {call.method === null ? <span className="mute">a method the runtime cannot name</span> : <MethodLink method={call.method} />}
+            {call.target === null ? (
+                <span className="mute">, a static method</span>
+            ) : (
+                <>
+                    {' '}
+                    on <TypeLink type={call.target.type} /> <ObjectLink address={call.target.address} />
+                </>
+            )}
+            {multicast && (
+                <span className="small mute">
+                    {' '}
+                    (held by the delegate <ObjectLink address={call.delegate} />)
+                </span>
+            )}
+        </>
     );
 }
 

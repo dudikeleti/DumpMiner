@@ -17,10 +17,23 @@ import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.js
 import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
 import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
 import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
+import goldenStack from '../../../tests/golden/0.2/stack-report.json';
 import { setExpert } from '../app/expert';
 import { plural } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
-import type { AnalysisReport, LockReport, MethodReport, ModuleReport, ObjectComparison, ObjectField, ObjectReport, RootPath } from '../host/protocol';
+import type {
+    AnalysisReport,
+    LockReport,
+    MethodReport,
+    ModuleReport,
+    ObjectComparison,
+    ObjectField,
+    ObjectReport,
+    RootPath,
+    StackFrame,
+    StackReport,
+    StackRoot,
+} from '../host/protocol';
 import { EvidenceBody } from '../report/Evidence';
 import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
@@ -33,6 +46,7 @@ import { Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { foldWords, heldWords, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
@@ -66,6 +80,7 @@ const GOLDEN: Record<string, unknown> = {
     segments: goldenSegments,
     saveObject: goldenObject,
     compareObjects: goldenComparison,
+    stack: goldenStack,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -114,6 +129,76 @@ describe('ThreadsView', () => {
         expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
         expect(markup).toContain('class="thread-group focused"');
         expect(text(<ThreadsView thread={99} />)).toContain('Thread 99 is not among the live .NET threads of this dump.');
+    });
+
+    it("shows the thread gone to with its own stack: each frame's IL offset and source line, and the objects it keeps alive", async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('Thread 5’s own stack');
+        expect(shown).toContain('Thread 5 (OS thread 0x5f6). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
+        expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088, in rbp-0x30');
+        expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0c100, in register rbx');
+        expect(shown).toContain('1 frame outside your code');
+        expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
+        expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
+        // The other threads of a group go to their own stacks.
+        expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
+    });
+
+    it('says why a frame has no IL offset or source line, and where a frame holds an object', () => {
+        const frame = goldenStack.frames.items[1] as StackFrame;
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' })).toBe(
+            'In the prolog, before the method’s first IL instruction.',
+        );
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' })).toBe('At IL_002a.');
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
+            'At IL_002a; no source line for this instruction, as for code the compiler generated.',
+        );
+        const without = (module: string, sourceNote: StackFrame['sourceNote']): StackFrame => ({ ...frame, module, source: null, sourceNote });
+        expect(
+            sourceNotes([
+                without('Shop.dll', 'pdb-not-found'),
+                without('Shop.dll', 'pdb-not-found'),
+                without('System.Private.CoreLib.dll', 'pdb-not-found'),
+                without('Legacy.dll', 'windows-pdb'),
+            ]),
+        ).toEqual([
+            'The PDBs of Shop.dll and System.Private.CoreLib.dll were not found where they were built, next to the module or in the symbol cache, so their frames have no source line.',
+            'The PDB of Legacy.dll is a Windows PDB, which DumpMiner does not read; portable PDBs are read.',
+        ]);
+        expect(sourceNotes([without('Gen.dll', 'no-pdb')])).toEqual(['Gen.dll has no PDB, so its frames have no source line.']);
+        expect(whereWords(goldenStack.frames.items[0] as StackFrame)).toBe('');
+        const root: StackRoot = {
+            slot: '0x7f3a24ffdc00',
+            register: 'rbp-0x30',
+            target: { address: '0x7f3a29c0b088', type: 'Shop.Banking.Account' },
+            interior: false,
+            pinned: false,
+        };
+        expect(heldWords([root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true }])).toBe(
+            'in rbp-0x30 and rbp-0x28, pointing inside it, as a ref or a span does',
+        );
+        expect(heldWords([{ ...root, slot: null, register: null, pinned: true }])).toBe('in register not named, pinned, as fixed does');
+        expect(foldWords([frame, frame])).toBe('2 frames outside your code, keeping 2 objects alive');
+    });
+
+    it("says when a thread's roots were not read, and that the thread had ended", async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5, isAlive: false, isFinalizer: true },
+            rootsNote: 'exception-dispatch',
+            frames: { ...goldenStack.frames, items: goldenStack.frames.items.map((f) => ({ ...f, roots: null })) },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.',
+        );
+        expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
+        expect(shown).not.toContain('Keeps alive');
     });
 
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
@@ -247,6 +332,38 @@ describe('HeapView', () => {
         const shown = text(<CompareWith address={first?.lockObject.address ?? ''} type="Shop.Banking.Account" />);
         expect(shown).toContain(`Compare it with ${second?.lockObject.address ?? ''}, the other locked Banking.Account`);
         expect(text(<CompareWith address="0x1" type="Shop.Banking.Account" />)).not.toContain('the other locked');
+    });
+
+    it('lists the methods a delegate calls, each with the object it is called on, a page at a time', async () => {
+        const object = {
+            ...goldenObject,
+            delegate: {
+                invocationCount: 3,
+                truncated: true,
+                invocations: [
+                    {
+                        index: 0,
+                        delegate: '0x7f3a29c0e000',
+                        method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                        target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                    },
+                    { index: 1, delegate: '0x7f3a29c0e040', method: null, target: null },
+                ],
+            },
+        } as ObjectReport;
+        const { text, render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const shown = text(<HeapView place={place} />);
+        expect(shown).toContain('What it callsA multicast delegate: invoked, it calls 3 methods, in this order.');
+        expect(shown).toContain('1. Orders.OnSaved on Shop.Orders 0x7f3a29c0b088 (held by the delegate 0x7f3a29c0e000)');
+        expect(shown).toContain('2. a method the runtime cannot name, a static method (held by the delegate 0x7f3a29c0e040)');
+        expect(shown).toContain('Methods 1 to 2 of 3.');
+        expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
+        const single = { ...object, delegate: { invocationCount: 1, truncated: false, invocations: object.delegate?.invocations.slice(0, 1) } } as ObjectReport;
+        const one = (await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: single })).text(<HeapView place={place} />);
+        expect(one).toContain('Invoked, it calls one method.');
+        expect(one).toContain('Orders.OnSaved on Shop.Orders 0x7f3a29c0b088');
+        expect(one).not.toContain('held by the delegate');
     });
 
     it("says that a monitor's Lock is not the one a field of the object refers to", async () => {

@@ -477,6 +477,19 @@ ol.plain li {
     font-style: italic;
 }
 
+.stack-frames > li {
+    padding-block: 0.25rem;
+}
+
+.stack-frames li.user > div,
+.stack-frames li.user .frame-roots {
+    font-weight: normal;
+}
+
+.stack-frames .frame-roots {
+    margin: 0.15rem 0 0 1rem;
+}
+
 .locks li,
 .path-steps li {
     word-break: break-word;

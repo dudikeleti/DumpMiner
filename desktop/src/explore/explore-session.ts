@@ -12,6 +12,7 @@ import type {
     ObjectReport,
     RootPathReport,
     SegmentReport,
+    StackReport,
     ThreadReport,
     TypeReport,
     WhatIfReport,
@@ -24,6 +25,7 @@ import type {
 export type Query =
     | { readonly method: 'threads' }
     | { readonly method: 'locks' }
+    | { readonly method: 'stack'; readonly thread: number; readonly top: number }
     | { readonly method: 'modules' }
     | { readonly method: 'types'; readonly top: number; readonly nameContains: string }
     | { readonly method: 'objects'; readonly type: string; readonly skip: number }
@@ -41,6 +43,7 @@ export type Query =
 interface Results {
     threads: ThreadReport;
     locks: LockReport;
+    stack: StackReport;
     modules: ModuleReport;
     types: TypeReport;
     objects: ObjectListReport;
@@ -64,6 +67,9 @@ export const PAGE = 100;
 /** How many characters of a string the object view reads before the user asks for all of it. */
 export const TEXT_PREVIEW = 1024;
 
+/** How many frames of a thread's stack the threads view lists before the user asks for all of them. */
+export const STACK_PREVIEW = 100;
+
 /** How many roots of an object the object view lists before the user asks for all of them. */
 export const ROOT_PREVIEW = 10;
 
@@ -72,6 +78,7 @@ type QueryOf<M extends Query['method']> = Extract<Query, { method: M }>;
 export const ask = {
     threads: (): QueryOf<'threads'> => ({ method: 'threads' }),
     locks: (): QueryOf<'locks'> => ({ method: 'locks' }),
+    stack: (thread: number, top = STACK_PREVIEW): QueryOf<'stack'> => ({ method: 'stack', thread, top }),
     modules: (): QueryOf<'modules'> => ({ method: 'modules' }),
     types: (top: number, nameContains: string): QueryOf<'types'> => ({ method: 'types', top, nameContains: nameContains.trim() }),
     objects: (type: string, skip: number): QueryOf<'objects'> => ({ method: 'objects', type, skip }),
@@ -222,6 +229,8 @@ export class ExploreSession {
                 return this.#client.threads({ handle }, signal);
             case 'locks':
                 return this.#client.locks({ handle }, signal);
+            case 'stack':
+                return this.#client.stack({ handle, thread: query.thread, top: query.top }, signal);
             case 'modules':
                 return this.#client.modules({ handle }, signal);
             case 'types':

@@ -8,6 +8,7 @@ import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
+import { ThreadStack } from './StackView';
 import { groupHeadline, groupMatches, lockCycles } from './threads';
 
 /** How many thread IDs a group lists before the user asks for the rest. */
@@ -161,7 +162,7 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                     {plural(report.threads, 'live .NET thread')}
                     {report.groups.length < report.threads && `, in ${plural(report.groups.length, 'group')}: the threads of a group have the same stack`}. Each
                     stack starts with the method the thread is in; the program's own code is marked. Press a method to read its code, at the point the thread is
-                    at.
+                    at, or a thread's ID for its own stack: the source line of each frame and the objects each frame keeps alive.
                 </p>
             )}
             {focus !== null && focusGroup < 0 && report.status !== 'failed' && (
@@ -240,7 +241,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                             {t.managedThreadId}
                                         </span>
                                     ) : (
-                                        t.managedThreadId
+                                        <ThreadLink id={t.managedThreadId} />
                                     )}
                                     {expert && <span className="mute mono"> (OS 0x{t.osThreadId.toString(16)})</span>}
                                 </span>
@@ -260,7 +261,11 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                 Stack signature <code>{group.stackSignature}</code>, the same for this stack in another dump of the same code.
                             </p>
                         )}
-                        <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
+                        {focus === null ? (
+                            <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
+                        ) : (
+                            <ThreadStack key={focus} thread={focus} />
+                        )}
                     </div>
                 )}
             </details>

@@ -19,6 +19,7 @@ import type { ObjectReport } from '../generated/object-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
 import type { SegmentReport } from '../generated/segment-report';
+import type { StackReport } from '../generated/stack-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
@@ -28,7 +29,7 @@ export const PROTOCOL_VERSION = '5';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
-export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport };
+export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport, StackReport };
 export type MethodRef = NonNullable<MethodReport['method']>;
 export type ILInstruction = NonNullable<MethodReport['il']>['instructions'][number];
 export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'][number];
@@ -41,6 +42,9 @@ export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][
 export type HeapSegment = SegmentReport['segments'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
+export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
+export type StackRoot = NonNullable<StackFrame['roots']>[number];
+export type DelegateInvocation = NonNullable<ObjectReport['delegate']>['invocations'][number];
 export type HeldLock = LockReport['locks'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
@@ -153,6 +157,16 @@ export interface MethodParams {
     handle: string;
     /** A method descriptor, or any address in the method's native code such as a frame's instruction pointer. */
     address: string;
+}
+
+/** Parameters of the engine's `stack` method on an open dump. */
+export interface StackParams {
+    handle: string;
+    /** The thread's managed ID. */
+    thread: number;
+    skip?: number;
+    /** How many frames to list after `skip`; 0 for all. */
+    top?: number;
 }
 
 /** Parameters of the engine's `decompile` method on an open dump. */
@@ -308,6 +322,7 @@ export const Methods = {
     exceptions: 'exceptions',
     object: 'object',
     compareObjects: 'compare-objects',
+    stack: 'stack',
     method: 'method',
     decompile: 'decompile',
     roots: 'roots',

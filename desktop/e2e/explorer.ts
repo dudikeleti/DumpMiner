@@ -9,7 +9,7 @@ export interface CliThreads {
 
 export interface CliLocks {
     status: string;
-    locks: { lockObject: { address: string; type: string } }[];
+    locks: { lockObject: { address: string; type: string }; owner: { managedThreadId: number } | null }[];
 }
 
 export interface CliTypes {

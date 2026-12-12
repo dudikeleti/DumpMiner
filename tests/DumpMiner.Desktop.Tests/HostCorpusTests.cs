@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
@@ -106,6 +107,12 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.Equal(cli.GetProperty("status").GetString(), code.GetProperty("status").GetString());
         Assert.Equal(cli.GetProperty("code").GetRawText(), code.GetProperty("code").GetRawText());
         Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
+
+        int thread = (await host.ResultAsync("locks", new { handle })).GetProperty("locks")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
+        JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
+        JsonElement cliStack = await RunCliAsync(["stack", dump, "--thread", thread.ToString(CultureInfo.InvariantCulture), "--json", "--offline"]);
+        Assert.True(JsonElement.DeepEquals(cliStack.GetProperty("frames"), stack.GetProperty("frames")));
+        Assert.Equal("unknown-thread", (await host.ErrorAsync("stack", new { handle, thread = 99999 })).GetProperty("data").GetProperty("code").GetString());
         foreach (string list in (string[])["handles", "finalizer", "segments", "exceptions"])
         {
             Assert.Equal("complete", (await host.ResultAsync(list, new { handle })).GetProperty("status").GetString());
