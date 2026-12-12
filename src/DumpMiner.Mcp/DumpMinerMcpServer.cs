@@ -71,10 +71,11 @@ public static class DumpMinerMcpServer
         Annotations = new ToolAnnotations
         {
             Title = tool.Title,
-            // Downloads into the symbol cache, the only thing a tool writes, are a cache, not a change the user sees.
-            ReadOnlyHint = true,
+            // Downloads into the symbol cache are a cache, not a change the user sees; extract_modules writes new files
+            // into a new folder and replaces none.
+            ReadOnlyHint = !tool.WritesFiles,
             DestructiveHint = false,
-            IdempotentHint = true,
+            IdempotentHint = !tool.WritesFiles,
             OpenWorldHint = tool.OpenWorld,
         },
     };

@@ -60,6 +60,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_modules", "List modules",
                 "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
+            .. (settings.WriteFilesTo is null ? (ToolDefinition[])[] :
+            [
+                Define("extract_modules", "Write modules as files",
+                    "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--write-files-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
+                    McpArgumentsContext.Default.ExtractModulesArguments, McpSchemas.ExtractedModules, openWorld: online, ExtractModulesAsync) with { WritesFiles = true },
+            ]),
             Define("list_threads", "List threads",
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
@@ -302,6 +308,64 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 : [],
         };
         return Success(document, McpJsonContext.Default.ModuleList, redactor);
+    }
+
+    private async Task<ToolResult> ExtractModulesAsync(ExtractModulesArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("extract_modules is only offered with --write-files-to.");
+        InRange(arguments.Names.Count, 1, Limits.MaxExtractNames, "the number of names");
+        if (arguments.Names.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("names holds an empty text, which would match every module.");
+        }
+
+        int maxModules = InRange(arguments.MaxModules, 1, Limits.MaxItems, "maxModules");
+        (string folder, ModuleReport report) = await _dumps.UseAsync(
+            arguments.Handle,
+            async (dump, engine, budget) =>
+            {
+                ModuleReport matching = await engine.RequestAsync(EngineProtocol.Modules, new ModulesRequest { Names = arguments.Names }, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token).ConfigureAwait(false);
+                if (matching.Modules.Count == 0)
+                {
+                    throw new ArgumentException(WithoutImage(matching.ModulesWithoutImage, arguments.Names) is [_, ..] emitted
+                        ? $"No module with a PE image matches names: {string.Join(", ", emitted)} have none in the dump, such as modules emitted at run time, so they cannot be extracted."
+                        : "No module's file name contains any of names; list_modules lists them.");
+                }
+
+                if (matching.Modules.Count > maxModules)
+                {
+                    throw new ArgumentException($"{matching.Modules.Count} modules match names, more than maxModules ({maxModules}), so nothing was written. Name the modules more closely (list_modules with nameContains shows which match), or raise maxModules up to {Limits.MaxItems}.");
+                }
+
+                string created;
+                try
+                {
+                    created = ModuleExtractor.CreateFolder(root, dump.Path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
+                }
+
+                var request = new ExtractRequest { Names = arguments.Names, Folder = created };
+                return (created, await engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token).ConfigureAwait(false));
+            },
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new ExtractedModules
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Folder = redactor.Folder(folder),
+            Extractions = [.. report.Extractions.Select(redactor.Extraction)],
+            ModulesWithoutImage = WithoutImage(report.ModulesWithoutImage, arguments.Names),
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.ExtractedModules, redactor);
+
+        static string[] WithoutImage(IReadOnlyList<string> modules, IReadOnlyList<string> names) =>
+            [.. modules.Where(m => names.Any(n => m.Contains(n, StringComparison.OrdinalIgnoreCase)))];
     }
 
     private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
@@ -1165,7 +1229,11 @@ internal sealed record ToolDefinition(
     JsonElement InputSchema,
     JsonElement OutputSchema,
     bool OpenWorld,
-    Func<JsonElement?, ToolCall, CancellationToken, Task<ToolResult>> Invoke);
+    Func<JsonElement?, ToolCall, CancellationToken, Task<ToolResult>> Invoke)
+{
+    /// <summary>Whether the tool writes files the user sees, so that calling it twice writes twice.</summary>
+    public bool WritesFiles { get; init; }
+}
 
 /// <summary>What a tool call can report back while it runs.</summary>
 /// <param name="Progress">Receives progress, total when known, and a message; null when the client asked for none.</param>
