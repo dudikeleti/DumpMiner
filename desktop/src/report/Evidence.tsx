@@ -3,6 +3,7 @@ import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-compone
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
+import { stepGloss } from '../explore/chains';
 import { ObjectLink, ThreadLink } from '../explore/links';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -226,15 +227,19 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         <span className="mono">{evidence.root.name}</span>
                     </p>
                     <ol className="path-steps">
-                        {evidence.steps.map((step, i) => (
-                            <li key={`${step.address}-${String(i)}`}>
-                                {step.field !== null && <span className="mute">.{step.field} → </span>}
-                                <span title={step.type}>
-                                    <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
-                                </span>
-                                {expert && <span className="small mute mono"> {step.address}</span>}
-                            </li>
-                        ))}
+                        {evidence.steps.map((step, i) => {
+                            const gloss = i === 0 ? null : stepGloss(evidence.steps[i - 1]?.type ?? null, step);
+                            return (
+                                <li key={`${step.address}-${String(i)}`}>
+                                    {step.field !== null && <span className="mute">.{step.field} → </span>}
+                                    <span title={step.type}>
+                                        <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
+                                    </span>
+                                    {expert && <span className="small mute mono"> {step.address}</span>}
+                                    {gloss !== null && <span className="small mute">: {gloss}</span>}
+                                </li>
+                            );
+                        })}
                     </ol>
                     {expert && (
                         <>

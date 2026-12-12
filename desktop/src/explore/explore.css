@@ -102,6 +102,15 @@ table.explore-table tr.focused > th {
     border-radius: 3px;
 }
 
+.thread-group .group-where {
+    display: block;
+    color: var(--mute);
+}
+
+.thread-locks li + li {
+    margin-block-start: 0.35rem;
+}
+
 .thread-group.focused > details > summary {
     border-inline-start: 3px solid var(--claim);
 }

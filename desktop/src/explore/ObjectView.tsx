@@ -8,6 +8,7 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
+import { chainCuts, holderOf, stepGloss } from './chains';
 import { whatIfPlace } from './places';
 
 /** The most characters of a string the view asks for at once. */
@@ -39,7 +40,7 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                         <TypeLink type={report.target.type} full />
                                     </dd>
                                     <dt>Size</dt>
-                                    <dd>{bytes(report.target.size)}, with its header, as the garbage collector counts it</dd>
+                                    <dd>{bytes(report.target.size)}: this object alone, with its header, not what it references</dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
                                 </dl>
@@ -311,26 +312,6 @@ function Liveness({ report }: { report: RootPathReport }) {
     );
 }
 
-/** The cuts that would remove a chain's references: its root, when it has a name a cut can take, and each field on it. */
-export function chainCuts(path: RootPath): { cut: string; words: string }[] {
-    const cuts: { cut: string; words: string }[] = [];
-    const { root, steps } = path;
-    if ((root.kind === 'static-field' || root.kind === 'thread-static' || root.kind === 'handle') && root.name !== '') {
-        cuts.push({ cut: `root:${root.name}`, words: `the ${rootKind(root.kind)} ${root.name} let go` });
-    }
-
-    steps.forEach((step, i) => {
-        const holder = steps[i - 1];
-        if (i > 0 && holder !== undefined && step.field !== null && !step.field.startsWith('[')) {
-            const field = `${holder.type}.${step.field}`;
-            if (!cuts.some((c) => c.cut === `field:${field}`)) {
-                cuts.push({ cut: `field:${field}`, words: `every ${shortName(holder.type)} let go of its ${step.field}` });
-            }
-        }
-    });
-    return cuts;
-}
-
 function RootChain({ path }: { path: RootPath }) {
     const expert = useExpert();
     const cuts = chainCuts(path);
@@ -342,14 +323,18 @@ function RootChain({ path }: { path: RootPath }) {
                 <span className="small mute"> · {plural(path.length, 'object')} on the chain</span>
             </p>
             <ol className="path-steps">
-                {path.steps.map((step, i) => (
-                    <li key={`${step.address}-${String(i)}`}>
-                        {step.field !== null && <span className="mute mono">.{step.field} → </span>}
-                        <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
-                        <span className="small mute mono"> {step.address}</span>
-                        {path.omittedAfter === i + 1 && left > 0 && <p className="small mute">… {plural(left, 'object')} left out …</p>}
-                    </li>
-                ))}
+                {path.steps.map((step, i) => {
+                    const gloss = stepGloss(holderOf(path, i), step);
+                    return (
+                        <li key={`${step.address}-${String(i)}`}>
+                            {step.field !== null && <span className="mute mono">.{step.field} → </span>}
+                            <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
+                            <span className="small mute mono"> {step.address}</span>
+                            {gloss !== null && <span className="small mute">: {gloss}</span>}
+                            {path.omittedAfter === i + 1 && left > 0 && <p className="small mute">… {plural(left, 'object')} left out …</p>}
+                        </li>
+                    );
+                })}
             </ol>
             {expert && (
                 <p className="small mute">
@@ -357,7 +342,7 @@ function RootChain({ path }: { path: RootPath }) {
                 </p>
             )}
             {cuts.length > 0 && (
-                <details className="what-if">
+                <details className="what-if" open>
                     <summary>What would a fix free?</summary>
                     <ul className="plain">
                         {cuts.map(({ cut, words }) => (

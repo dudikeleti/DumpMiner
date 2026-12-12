@@ -12,14 +12,14 @@ import goldenWhatIf from '../../../tests/golden/0.2/whatif-report.json';
 import goldenAnalysis from '../../../tests/golden/0.2/analysis-report.json';
 import { setExpert } from '../app/expert';
 import { HostError, type HostClient } from '../host/client';
-import type { AnalysisReport, RootPath } from '../host/protocol';
+import type { AnalysisReport, ModuleReport, RootPath } from '../host/protocol';
 import { EvidenceBody } from '../report/Evidence';
 import { ExploreContext, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
 import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
-import { chainCuts } from './ObjectView';
+import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { ThreadsView } from './ThreadsView';
@@ -72,8 +72,8 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={null} />);
         expect(textOf(markup)).toContain('2 threads wait for a lock. Threads 4, 5 wait for each other in a cycle: a deadlock, so none of them can go on.');
         expect(markup).toContain('<tr class="growing"><th scope="row">');
-        expect(textOf(markup)).toContain('0x7f3a2c01e100 Banking.Account · System.Threading.Lock54');
-        expect(textOf(markup)).toContain('0x7f3a2c01e0a8 Banking.Account · System.Threading.Lock45');
+        expect(textOf(markup)).toContain('0x7f3a2c01e100 Banking.Account · lock statement (Monitor)54');
+        expect(textOf(markup)).toContain('0x7f3a2c01e0a8 Banking.Account · lock statement (Monitor)45');
     });
 
     it('groups the threads by stack, and opens every group when there are few', async () => {
@@ -224,9 +224,25 @@ describe('ModulesView', () => {
     it('counts the assemblies and native modules, and gives the command that saves their files, quoting a path with a space', async () => {
         const { text } = await explorer([ask.modules()], GOLDEN, 'C:\\dumps\\my shop.dmp');
         const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain('2 modules loaded: 2 .NET assemblies and 0 native modules.');
+        expect(shown).toContain("2 modules loaded: 2 .NET assemblies. The list holds files in Windows' PE format");
         expect(shown).toContain('/app/Shop.dll');
         expect(shown).toContain('dumpminer modules "C:\\dumps\\my shop.dmp" --extract <folder>');
+    });
+
+    it("names a module from the program's folder as such", async () => {
+        const report = structuredClone(goldenModules) as unknown as ModuleReport;
+        Object.assign(report.dump, { entryAssembly: 'Shop' });
+        const shop = report.modules.find((m) => m.name === 'Shop.dll');
+        if (shop === undefined) {
+            throw new Error('The golden module report changed: it has no Shop.dll.');
+        }
+
+        report.modules.push({ ...shop, name: 'Shop.Data.dll', path: '/app/Shop.Data.dll', imageBase: '0x7f3aff800000' });
+        const { text } = await explorer([ask.modules()], { ...GOLDEN, modules: report });
+        const shown = text(<ModulesView module={null} />);
+        expect(shown).toContain('Your program is Shop.dll, and 1 other module comes from its folder.');
+        expect(shown).toContain(".NET assembly, in your program's folder");
+        expect(shown).toContain('Shop.dll/app/Shop.dllyour program');
     });
 
     it('marks the module gone to', async () => {

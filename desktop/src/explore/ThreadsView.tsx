@@ -34,14 +34,42 @@ export function ThreadsView({ thread }: { thread: number | null }) {
             <section aria-labelledby="threads">
                 <h2 id="threads">Threads and their stacks</h2>
                 <Answered answer={threads} query={ask.threads()} doing="Reading every thread's stack">
-                    {(report) => <Threads report={report} focus={thread} />}
+                    {(report) => <Threads report={report} focus={thread} locks={locks.status === 'done' ? locks.result : null} />}
                 </Answered>
             </section>
         </div>
     );
 }
 
-const lockKind = (lock: HeldLock): string => (lock.kind === 'sync-block' ? 'lock statement (Monitor)' : 'System.Threading.Lock');
+/**
+ * How a lock is taken. From .NET 11 the lock statement is a System.Threading.Lock behind Monitor, so the engine reports
+ * that kind for both; the object locked tells them apart.
+ */
+const lockKind = (lock: HeldLock): string =>
+    lock.kind === 'threading-lock' && lock.lockObject.type === 'System.Threading.Lock' ? 'System.Threading.Lock' : 'lock statement (Monitor)';
+
+/** What each thread does with the locks: the lock it waits for, with its holder, and the locks it holds. */
+interface LockState {
+    readonly waitsFor: ReadonlyMap<number, HeldLock>;
+    readonly holds: ReadonlyMap<number, readonly HeldLock[]>;
+    readonly cycle: ReadonlySet<number>;
+}
+
+function lockState(report: LockReport | null): LockState {
+    const waitsFor = new Map<number, HeldLock>();
+    const holds = new Map<number, HeldLock[]>();
+    for (const lock of report?.locks ?? []) {
+        for (const waiter of lock.waiters) {
+            waitsFor.set(waiter.managedThreadId, lock);
+        }
+
+        if (lock.owner !== null) {
+            holds.set(lock.owner.managedThreadId, [...(holds.get(lock.owner.managedThreadId) ?? []), lock]);
+        }
+    }
+
+    return { waitsFor, holds, cycle: lockCycles(report?.locks ?? []).threads };
+}
 
 function Locks({ report }: { report: LockReport }) {
     const expert = useExpert();
@@ -109,16 +137,18 @@ function Locks({ report }: { report: LockReport }) {
                 </p>
             )}
             <p className="small mute">
-                Only a C# lock statement (Monitor) and System.Threading.Lock record who holds them. Events, semaphores, tasks and reader-writer locks do not, so
-                a thread that waits for one is not listed here: its stack below shows what it waits in.
+                Only a C# lock statement (Monitor) and System.Threading.Lock record who holds them. A thread waits for one when it is blocked taking it, and
+                which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
+                is not listed here: its stack below shows what it waits in.
             </p>
             {expert && <Sos commands={['syncblk']} />}
         </>
     );
 }
 
-function Threads({ report, focus }: { report: ThreadReport; focus: number | null }) {
+function Threads({ report, focus, locks }: { report: ThreadReport; focus: number | null; locks: LockReport | null }) {
     const expert = useExpert();
+    const state = lockState(locks);
     const [filter, setFilter] = useKept('threads.filter', '');
     const focusGroup = focus === null ? -1 : report.groups.findIndex((g) => g.threads.some((t) => t.managedThreadId === focus));
     const shown = report.groups.map((group, index) => ({ group, index })).filter(({ group, index }) => index === focusGroup || groupMatches(group, filter));
@@ -153,6 +183,7 @@ function Threads({ report, focus }: { report: ThreadReport; focus: number | null
                         group={group}
                         focus={index === focusGroup ? focus : null}
                         startOpen={report.groups.length <= OPEN_GROUPS}
+                        locks={state}
                     />
                 ))}
             </ul>
@@ -161,7 +192,7 @@ function Threads({ report, focus }: { report: ThreadReport; focus: number | null
     );
 }
 
-function Group({ group, focus, startOpen }: { group: ThreadGroup; focus: number | null; startOpen: boolean }) {
+function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: number | null; startOpen: boolean; locks: LockState }) {
     const expert = useExpert();
     const [open, setOpen] = useState(startOpen || focus !== null);
     const [allIds, setAllIds] = useState(false);
@@ -187,6 +218,12 @@ function Group({ group, focus, startOpen }: { group: ThreadGroup; focus: number 
             <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
                 <summary>
                     <span className="group-title">{group.title}</span>
+                    {group.threads.some((t) => locks.cycle.has(t.managedThreadId)) ? (
+                        <span className="tag">In the deadlock</span>
+                    ) : (
+                        group.threads.some((t) => locks.waitsFor.has(t.managedThreadId)) && <span className="tag">Waits for a lock</span>
+                    )}
+                    <span className="group-where small">{whereItStopped(group.frames, group.title)}</span>
                 </summary>
                 {open && (
                     <div className="group-body">
@@ -214,7 +251,7 @@ function Group({ group, focus, startOpen }: { group: ThreadGroup; focus: number 
                                 </>
                             )}
                         </p>
-                        <p className="small mute">{whereItStopped(group.frames, group.title)}</p>
+                        <ThreadLocks threads={group.threads} locks={locks} />
                         {expert && (
                             <p className="small mute">
                                 Stack signature <code>{group.stackSignature}</code>, the same for this stack in another dump of the same code.
@@ -225,5 +262,59 @@ function Group({ group, focus, startOpen }: { group: ThreadGroup; focus: number 
                 )}
             </details>
         </li>
+    );
+}
+
+/** For each thread of a group that waits for or holds a lock: which, and who holds it. */
+function ThreadLocks({ threads, locks }: { threads: ThreadGroup['threads']; locks: LockState }) {
+    const lines = threads.flatMap((t) => {
+        const id = t.managedThreadId;
+        const waits = locks.waitsFor.get(id);
+        const holds = locks.holds.get(id) ?? [];
+        if (waits === undefined && holds.length === 0) {
+            return [];
+        }
+
+        return [
+            <li key={id}>
+                Thread {id}
+                {waits !== undefined && (
+                    <>
+                        {' '}
+                        waits for the lock on <LockObject lock={waits} />
+                        {waits.owner === null ? (
+                            ', whose holder is not known'
+                        ) : (
+                            <>
+                                , held by thread <ThreadLink id={waits.owner.managedThreadId} />
+                            </>
+                        )}
+                    </>
+                )}
+                {waits !== undefined && holds.length > 0 && ', and'}
+                {holds.length > 0 && (
+                    <>
+                        {' '}
+                        holds the lock on{' '}
+                        {holds.map((lock, i) => (
+                            <span key={lock.lockObject.address}>
+                                {i > 0 && ', '}
+                                <LockObject lock={lock} />
+                            </span>
+                        ))}
+                    </>
+                )}
+                .
+            </li>,
+        ];
+    });
+    return lines.length === 0 ? null : <ul className="plain small thread-locks">{lines}</ul>;
+}
+
+function LockObject({ lock }: { lock: HeldLock }) {
+    return (
+        <>
+            <TypeLink type={lock.lockObject.type} /> <ObjectLink address={lock.lockObject.address} />
+        </>
     );
 }

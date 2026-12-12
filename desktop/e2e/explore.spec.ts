@@ -59,7 +59,7 @@ test.describe('the explorer', () => {
         // The object a lock is taken on, its fields, and what keeps it alive.
         const lock = locks.locks[0]?.lockObject.address ?? '';
         const [object, roots] = await Promise.all([cliJson<CliObject>('object', dump, lock), cliJson<CliRoots>('roots', dump, lock)]);
-        await page.getByRole('tabpanel', { name: 'Threads' }).getByRole('link', { name: lock, exact: true }).click();
+        await page.locator('section[aria-labelledby="locks"]').getByRole('link', { name: lock, exact: true }).click();
         const heap = page.getByRole('tabpanel', { name: 'Heap' });
         await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
         await answered(page, 'Heap', 'object');
@@ -104,7 +104,6 @@ test.describe('the explorer', () => {
 
         // What a fix that lets the event go would free.
         const [whatIf] = await Promise.all([cliJson<CliWhatIf>('whatif', dump, '--cut', `root:${root}`, '--top', '50', '--min-bytes', '0')]);
-        await heap.locator('li.root-path').first().getByText('What would a fix free?').click();
         await heap.getByRole('link', { name: `What would be freed if the static field ${root} let go` }).click();
         await answered(page, 'Heap', 'whatif');
         await expect(heap.locator('.cuts li')).toContainText(`root:${root}`);

@@ -27,7 +27,7 @@ export function ExploreLeads() {
                     <PlaceLink to={{ tab: 'memory' }}>Where the memory goes</PlaceLink>, and what keeps the most alive.
                 </li>
                 <li>
-                    <PlaceLink to={tabStart('modules')}>The loaded modules</PlaceLink>: .NET assemblies and native libraries.
+                    <PlaceLink to={tabStart('modules')}>The loaded modules</PlaceLink>: .NET assemblies, and native DLLs on Windows.
                 </li>
             </ul>
         </section>

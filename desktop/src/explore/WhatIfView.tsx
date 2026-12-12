@@ -12,6 +12,9 @@ import { whatIfPlace } from './places';
 
 type WhatIfOwner = NonNullable<WhatIfReport['owners']>['items'][number];
 
+/** How many of the owners left the view lists before the user asks for the rest. */
+const OWNERS_SHOWN = 10;
+
 /** Checks a cut the user typed; null when it is one the engine takes. */
 export function cutProblem(cut: string, cuts: readonly string[]): string | null {
     const text = cut.trim();
@@ -115,7 +118,9 @@ const ownerWords = (owner: WhatIfOwner): string => {
 
 function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[] }) {
     const expert = useExpert();
+    const [allOwners, setAllOwners] = useState(false);
     const { before, after, freed, owners } = report;
+    const top = (owners?.items ?? []).filter((owner) => owner.parent === null);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -167,20 +172,23 @@ function Freed({ report, cuts }: { report: WhatIfReport; cuts: readonly string[]
                     )}
                 </>
             )}
-            {owners !== null && owners.items.length > 0 && (
+            {top.length > 0 && (
                 <>
                     <h3>What would still keep the most alive</h3>
                     <ul className="plain owners-after">
-                        {owners.items
-                            .filter((owner) => owner.parent === null)
-                            .map((owner) => (
-                                <li key={owner.signature}>
-                                    <span className="mono">{ownerWords(owner)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
-                                    {expert && <span className="small mute mono">{owner.signature} </span>}
-                                    <PlaceLink to={whatIfPlace([...cuts, `owner:${owner.signature}`])}>Cut it too</PlaceLink>
-                                </li>
-                            ))}
+                        {(allOwners ? top : top.slice(0, OWNERS_SHOWN)).map((owner) => (
+                            <li key={owner.signature}>
+                                <span className="mono">{ownerWords(owner)}</span> keeps <b>{bytes(owner.retainedBytes)}</b> alive.{' '}
+                                {expert && <span className="small mute mono">{owner.signature} </span>}
+                                <PlaceLink to={whatIfPlace([...cuts, `owner:${owner.signature}`])}>Cut it too</PlaceLink>
+                            </li>
+                        ))}
                     </ul>
+                    {!allOwners && top.length > OWNERS_SHOWN && (
+                        <Button className="react-aria-Button quiet" onPress={() => setAllOwners(true)}>
+                            Show all {count(top.length)}
+                        </Button>
+                    )}
                 </>
             )}
             {expert && <p className="small mute">SOS has no command that measures a heap without some of its references.</p>}

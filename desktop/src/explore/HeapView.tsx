@@ -62,7 +62,8 @@ function Types() {
                 Objects on the heap, by type
             </h2>
             <p>
-                Pick a type to list its objects. Each object counts its own size only; what an object keeps alive through its references is in the Memory tab.
+                Pick a type to list its objects. Each object counts its own size only, so the type with the most bytes is not always the cause: its objects may
+                be the buffers of smaller objects that something keeps alive. To see what keeps an object alive, open it and press Find what keeps it alive.
             </p>
             <SearchField className="filter" value={filter} onChange={setFilter}>
                 <Label>Find types by name</Label>

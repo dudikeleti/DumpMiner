@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Input, Label, SearchField } from 'react-aria-components';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LoadedModule, ModuleReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -36,6 +36,16 @@ export function ModulesView({ module }: { module: string | null }) {
 /** A path for a command line: in double quotes when it has a space. */
 const quoted = (path: string): string => (/\s/.test(path) ? `"${path}"` : path);
 
+/** The folder of a path, Windows' or another system's. */
+const folderOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
+
+/** The program's own module, named by the dump's entry assembly, and the folder it was loaded from. */
+function program(report: ModuleReport): { module: LoadedModule | undefined; folder: string | null } {
+    const entry = report.dump.entryAssembly?.toLowerCase();
+    const module = entry === undefined ? undefined : report.modules.find((m) => m.inRuntimeList && m.name.toLowerCase().replace(/\.(dll|exe)$/, '') === entry);
+    return { module, folder: module?.path == null ? null : folderOf(module.path) };
+}
+
 function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: string | null; dumpPath: string }) {
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
@@ -46,12 +56,29 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
     }, [focus]);
 
     const managed = report.modules.filter((m) => m.inRuntimeList).length;
+    const native = report.modules.length - managed;
+    const own = program(report);
+    const besideIt = own.folder === null ? 0 : report.modules.filter((m) => m !== own.module && m.path !== null && folderOf(m.path) === own.folder).length;
+    const kind = (m: LoadedModule): string =>
+        m === own.module
+            ? 'your program'
+            : `${m.inRuntimeList ? '.NET assembly' : 'native DLL'}${own.folder !== null && m.path !== null && folderOf(m.path) === own.folder ? ", in your program's folder" : ''}`;
     const shown = report.modules.filter((m) => m.name === focus || moduleMatches(m, filter));
     return (
         <>
             <p>
-                {plural(report.modules.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')} and{' '}
-                {plural(report.modules.length - managed, 'native module')}.
+                {plural(report.modules.length, 'module')} loaded: {plural(managed, '.NET assembly', '.NET assemblies')}
+                {native > 0 && ` and ${plural(native, 'native DLL')}`}.{' '}
+                {own.module !== undefined && (
+                    <>
+                        Your program is <span className="mono">{own.module.name}</span>
+                        {besideIt > 0 && `, and ${plural(besideIt, 'other module')} ${besideIt === 1 ? 'comes' : 'come'} from its folder`}.{' '}
+                    </>
+                )}
+                <span className="small mute">
+                    The list holds files in Windows' PE format: .NET assemblies on every system, and native DLLs on Windows. The native libraries of Linux and
+                    macOS are not in it.
+                </span>
             </p>
             {report.modulesWithoutImage.length > 0 && (
                 <p className="small">
@@ -61,6 +88,7 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                     <span className="mono">{report.modulesWithoutImage.join(', ')}</span>.
                 </p>
             )}
+            <ExtractCommand command={`dumpminer modules ${quoted(dumpPath)} --extract <folder>`} />
             <SearchField className="filter" value={filter} onChange={setFilter}>
                 <Label>Find modules by name or path</Label>
                 <Input />
@@ -96,7 +124,7 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                                         <span className="small mute mono module-path">{m.path ?? 'no path: loaded from bytes'}</span>
                                     </th>
                                     <td>
-                                        {m.inRuntimeList ? '.NET assembly' : 'native'}
+                                        {kind(m)}
                                         {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
                                     </td>
                                     <td className="num">{bytes(m.sizeBytes)}</td>
@@ -107,10 +135,30 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                     </table>
                 </div>
             )}
-            <p className="small mute">
-                To save the modules' files from the dump, run the command-line tool: <code>dumpminer modules {quoted(dumpPath)} --extract &lt;folder&gt;</code>
-            </p>
             {expert && <Sos commands={['lm']} />}
         </>
+    );
+}
+
+/** The command-line tool's command that saves the modules' files, ready to paste into a terminal. */
+function ExtractCommand({ command }: { command: string }) {
+    const [copied, setCopied] = useState<boolean | null>(null);
+    return (
+        <p className="small extract">
+            To save the modules' files from the dump, to read their code in a decompiler, run the command-line tool in a terminal, with a new or empty folder
+            for <code>&lt;folder&gt;</code>: <code>{command}</code>{' '}
+            <Button
+                className="react-aria-Button quiet"
+                onPress={() => {
+                    navigator.clipboard.writeText(command).then(
+                        () => setCopied(true),
+                        () => setCopied(false),
+                    );
+                }}
+            >
+                Copy the command
+            </Button>{' '}
+            <span role="status">{copied === true ? 'Copied.' : copied === false ? 'Could not copy: select the command and copy it.' : ''}</span>
+        </p>
     );
 }
