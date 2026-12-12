@@ -22,7 +22,7 @@ import { DEFAULT_OLLAMA_MODEL, setAiSettings, settingsProblem, showAiSettings, u
 const MODEL_HINTS: Record<ModelPlace, string> = {
     ollama: `Empty for ${DEFAULT_OLLAMA_MODEL}.`,
     local: 'The name the server lists the model under.',
-    openai: "A model ID from OpenAI's list of models, such as gpt-6.1-terra.",
+    openai: "A model ID from OpenAI's list of models, such as gpt-6.2-sol.",
 };
 
 export function AiSettingsDialog() {
