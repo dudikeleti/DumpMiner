@@ -259,6 +259,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.ReadMethod:
+                    await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -416,6 +419,19 @@ public sealed class EngineServer : IDisposable
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+    }
+
+    private MethodReport ReadMethod(MethodRequest request)
+    {
+        ulong address = AddressOf(request.Address);
+        try
+        {
+            return MethodReport.Read(SessionOrFail(), address);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message));
         }
     }
 

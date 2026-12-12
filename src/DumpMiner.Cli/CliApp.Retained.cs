@@ -107,6 +107,10 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
             }
+            catch (UnknownMethodException ex)
+            {
+                return Fail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint, json);
+            }
             catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
             {
                 _error.WriteLine(ex);

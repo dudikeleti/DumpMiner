@@ -34,6 +34,9 @@ CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+CodeRegion.kind                          generated
+CodeRegion.sizeBytes                     dump-name
+CodeRegion.start                         dump-name
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -82,6 +85,13 @@ EvidenceList.handle                      generated
 EvidenceList.schemaVersion               generated
 EvidenceSummary.kind                     generated
 EvidenceSummary.title                    generated-text
+ExceptionClause.catchType                dump-name
+ExceptionClause.filterOffset             dump-name
+ExceptionClause.handlerLength            dump-name
+ExceptionClause.handlerOffset            dump-name
+ExceptionClause.kind                     generated
+ExceptionClause.tryLength                dump-name
+ExceptionClause.tryOffset                dump-name
 ExceptionDetail.address                  dump-name
 ExceptionDetail.frameCount               generated
 ExceptionDetail.frameCountIsLowerBound   generated
@@ -121,6 +131,14 @@ HeapObject.size                          dump-name
 HeapObject.type                          dump-name
 HeapTotals.liveBytes                     generated
 HeapTotals.liveObjects                   generated
+ILInstruction.offset                     dump-name
+ILInstruction.opCode                     dump-name
+ILInstruction.operand                    dump-name        # the names a module's metadata gives; a string literal (ldstr) is withheld like dump-contents
+ILInstruction.token                      dump-name
+ILToNative.end                           dump-name
+ILToNative.ilOffset                      dump-name
+ILToNative.kind                          generated
+ILToNative.start                         dump-name
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -128,6 +146,10 @@ LiveHeapTotals.unscannedThreadStacks     generated
 LiveType.bytes                           generated
 LiveType.count                           generated
 LiveType.type                            dump-name
+LocalVariable.byRef                      dump-name
+LocalVariable.index                      generated
+LocalVariable.pinned                     dump-name
+LocalVariable.type                       dump-name
 LockEntry.kind                           generated
 LockList.handle                          generated
 LockList.reasonCode                      generated
@@ -152,6 +174,26 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+MethodIL.address                         dump-name
+MethodIL.initLocals                      dump-name
+MethodIL.localSignature                  dump-name
+MethodIL.maxStack                        dump-name
+MethodIL.metadataSource                  generated
+MethodIL.sizeBytes                       dump-name
+MethodIL.source                          generated
+MethodRef.metadataToken                  dump-name
+MethodRef.methodDesc                     dump-name
+MethodRef.module                         dump-name
+MethodRef.name                           dump-name
+MethodRef.signature                      dump-name
+MethodView.address                       generated        # the address the caller gave
+MethodView.compilation                   generated
+MethodView.foundBy                       generated
+MethodView.handle                        generated
+MethodView.ilNote                        generated-text
+MethodView.reasonCode                    generated
+MethodView.schemaVersion                 generated
+MethodView.status                        generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated

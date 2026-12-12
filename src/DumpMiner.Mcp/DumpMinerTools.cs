@@ -74,6 +74,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
+            Define("get_method", "Show a method's IL and code",
+                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked. IL instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -479,6 +482,50 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
 
+    private async Task<ToolResult> GetMethodAsync(GetMethodArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string address = AddressOf(arguments.Address);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxInstructions, "maxItems");
+        string query = $"get_method\n{arguments.Handle}\n{address}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new MethodRequest { Address = address };
+        MethodReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMethod, request, EngineJsonContext.Default.MethodRequest, AnalysisJsonContext.Default.MethodReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        MethodIL? il = report.IL;
+        Page? position = null;
+        if (il is not null)
+        {
+            ILInstruction[] page = [.. il.Instructions.Skip(offset).Take(maxItems)];
+            position = Paging.PageOf(il.Instructions.Count, offset, page.Length, query);
+            il = il with { Instructions = redactor.Instructions(page) };
+        }
+
+        var document = new MethodView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Address = report.Address,
+            FoundBy = report.FoundBy,
+            Method = report.Method,
+            Compilation = report.Compilation,
+            Code = report.Code,
+            Page = position,
+            IL = il,
+            ILNote = report.ILNote,
+            ILToNative = report.ILToNative,
+            Redactions = redactor.Redactions,
+            Next = position?.NextCursor is { } cursor
+                ? [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
+                : [],
+        };
+        return Success(document, McpJsonContext.Default.MethodView, redactor);
+    }
+
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
@@ -852,6 +899,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
             ErrorCode.UnknownObject => error with { Hint = ObjectReport.AddressHint },
+            ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
             ErrorCode.InternalError when !_settings.IncludeExceptionMessages => Logged(error) with { Message = "DumpMiner failed unexpectedly; the server's log on standard error has the details." },

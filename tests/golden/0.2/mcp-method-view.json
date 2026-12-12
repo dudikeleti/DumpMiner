@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "address": "0x7f3a80586868",
+  "foundBy": "instruction-pointer",
+  "method": {
+    "name": "Shop.CacheEntry.Refresh",
+    "signature": "Shop.CacheEntry.Refresh(Int32)",
+    "module": "Shop.dll",
+    "metadataToken": "0x0600002a",
+    "methodDesc": "0x7f3a80a1c3d8"
+  },
+  "compilation": "jit",
+  "code": [
+    {
+      "kind": "hot",
+      "start": "0x7f3a80586820",
+      "sizeBytes": 112
+    }
+  ],
+  "page": {
+    "total": 6,
+    "truncated": true,
+    "nextCursor": "c4"
+  },
+  "il": {
+    "source": "dump",
+    "address": "0x7f3a9c0d2250",
+    "sizeBytes": 21,
+    "maxStack": 2,
+    "initLocals": true,
+    "localSignature": "0x11000007",
+    "metadataSource": "dump",
+    "instructions": [
+      {
+        "offset": 0,
+        "opCode": "ldarg.0",
+        "operand": null,
+        "token": null
+      },
+      {
+        "offset": 1,
+        "opCode": "ldstr",
+        "operand": null,
+        "token": "0x70000123"
+      },
+      {
+        "offset": 6,
+        "opCode": "call",
+        "operand": "void [System.Console]System.Console::WriteLine(string)",
+        "token": "0x0a000019"
+      },
+      {
+        "offset": 11,
+        "opCode": "leave.s",
+        "operand": "IL_0014",
+        "token": null
+      }
+    ],
+    "exceptionClauses": [
+      {
+        "kind": "catch",
+        "tryOffset": 0,
+        "tryLength": 13,
+        "handlerOffset": 13,
+        "handlerLength": 7,
+        "catchType": "[System.Runtime]System.IO.IOException",
+        "filterOffset": null
+      }
+    ],
+    "locals": [
+      {
+        "index": 0,
+        "type": "class Shop.CacheEntry",
+        "pinned": false,
+        "byRef": false
+      }
+    ]
+  },
+  "ilNote": null,
+  "ilToNative": [
+    {
+      "ilOffset": null,
+      "kind": "prolog",
+      "start": "0x7f3a80586820",
+      "end": "0x7f3a80586830"
+    },
+    {
+      "ilOffset": 0,
+      "kind": "il",
+      "start": "0x7f3a80586830",
+      "end": "0x7f3a80586868"
+    },
+    {
+      "ilOffset": null,
+      "kind": "epilog",
+      "start": "0x7f3a80586868",
+      "end": "0x7f3a80586890"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "get_method",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a80586868",
+        "cursor": "c4",
+        "maxItems": 4
+      },
+      "reason": "More IL instructions follow."
+    }
+  ]
+}

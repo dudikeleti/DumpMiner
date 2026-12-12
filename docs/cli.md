@@ -19,6 +19,7 @@ dumpminer types app.dmp                     # the live objects by type, most byt
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
+dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native code
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -65,7 +66,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -365,6 +366,48 @@ and a report whose status says why when the heap could not be read (for example
 opened; and with 2 for `unknown-object` or an address that is not `0x` and 1 to
 16 hexadecimal digits.
 
+### `method <dump> <address>`
+
+Shows one managed method of the dump:
+
+- the method: its name, signature, module, metadata token and method descriptor;
+- how the code that ran was made: by the JIT compiler, ahead of time (ReadyToRun
+  on .NET, NGen on .NET Framework), or not at all;
+- where its native code is: the hot part, and a cold part when the compiler
+  split it;
+- its IL as IL assembly writes it, with the names of the methods, fields, types
+  and strings its instructions use, the maximum stack depth, whether locals start
+  zeroed, the local variables with their types, and the exception handling
+  clauses (catch, filter, finally, fault) with their protected and handler ranges;
+- which native code each IL offset became, with the prolog, the epilogs and
+  code for no IL offset marked, from the runtime's debug information.
+
+The address is the method descriptor (`methodDesc` of a method reference) or any
+address in the method's native code, such as a frame's `instructionPointer` in
+`threads` or in a finding's evidence. `foundBy` says which it was. An address
+that is neither is the error `unknown-method`.
+
+The IL is read from the dump, at the address the runtime holds for it, so IL a
+profiler replaced while the process ran is what is shown. When the dump lacks
+it, as a Windows heap dump lacks module images, the same build of the module is
+used: the file on this machine, the symbol cache, or a symbol server for files of
+the runtime (see [Dump access](dump-access.md)); `il.source` says which. The
+names come from the module's metadata, read the same way; without it, tokens
+stand for them and `il.metadataSource` is null. A method with no IL, such as an
+abstract method or one the runtime implements, has `il` null and an `ilNote`
+that says why. A string literal is cut after 1,000 characters.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened or another
+runtime could not be; and with 2 for `unknown-method` or an address that is not
+`0x` and 1 to 16 hexadecimal digits.
+
 ### `roots <dump> <address>`
 
 Shows why one object of the heap is alive: each root that reaches it, such as a
@@ -555,6 +598,7 @@ program that expects JSON always gets it:
 | `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object` or `roots`: it is inside an object, in free space, or outside the heap. |
+| `unknown-method` | The address given to `method` is neither a method descriptor nor in a method's native code. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained`, `whatif` or `roots` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

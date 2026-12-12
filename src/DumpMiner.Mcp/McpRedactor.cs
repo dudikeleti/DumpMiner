@@ -60,6 +60,29 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return elements with { Items = [], Truncated = false };
     }
 
+    /// <summary>
+    /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
+    /// hold connection strings and keys. The token stays.
+    /// </summary>
+    public IReadOnlyList<ILInstruction> Instructions(IReadOnlyList<ILInstruction> instructions)
+    {
+        if (includeObjectContents)
+        {
+            return instructions;
+        }
+
+        return [.. instructions.Select(i =>
+        {
+            if (i.OpCode != "ldstr" || i.Operand is null)
+            {
+                return i;
+            }
+
+            _objectContents++;
+            return i with { Operand = null };
+        })];
+    }
+
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with
     {

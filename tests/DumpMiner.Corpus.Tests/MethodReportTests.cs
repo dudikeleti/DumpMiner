@@ -1,0 +1,156 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Modules;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>
+/// The method report of every method on a corpus dump's stacks must hold the IL the module defines, byte for byte, with
+/// the same header, locals and exception clauses as System.Reflection.Metadata reads from the module's file.
+/// </summary>
+public sealed class MethodReportTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_stack_method_reads_with_the_il_of_its_module_file(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
+            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .Where(static f => f.Method is not null && f.InstructionPointer != 0)
+            .Select(static f => (f.Method!, f.InstructionPointer))
+            .DistinctBy(static f => f.Item1.MethodDesc)];
+        Assert.NotEmpty(frames);
+
+        int compared = 0;
+        foreach ((ClrMethod method, ulong ip) in frames)
+        {
+            MethodReport byHandle = MethodReport.Read(session, method.MethodDesc);
+            MethodReport byCode = MethodReport.Read(session, ip);
+            Assert.Equal(MethodFoundBy.MethodDesc, byHandle.FoundBy);
+            Assert.Equal(MethodFoundBy.InstructionPointer, byCode.FoundBy);
+            Assert.Equal(byHandle.Method, byCode.Method);
+            Assert.Equal(ClrMapping.Method(method), byHandle.Method);
+            Assert.NotEmpty(byHandle.Code);
+            Assert.Contains(byHandle.Code, r => InRegion(r, ip));
+
+            string? file = method.Type.Module.Name;
+            if (method.GetILInfo() is not { Address: not 0 } info || file is null || !File.Exists(file))
+            {
+                continue;
+            }
+
+            using var pe = new PEReader(File.OpenRead(file));
+            MetadataReader metadata = pe.GetMetadataReader();
+            int rva = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(method.MetadataToken & 0xFFFFFF)).RelativeVirtualAddress;
+            MethodBodyBlock expected = pe.GetMethodBody(rva);
+            MethodIL il = Assert.IsType<MethodIL>(byHandle.IL, exactMatch: true);
+            Assert.Null(byHandle.ILNote);
+
+            compared++;
+            // A Windows heap dump holds no module images: the IL then comes from the module's file.
+            if (MethodBodyReader.ReadFromDump(session.Target.DataReader.Read, info) is { } bytes)
+            {
+                Assert.Equal(ModuleFileSource.Dump, il.Source);
+                PEMemoryBlock section = pe.GetSectionData(rva);
+                Assert.Equal(section.GetContent(0, bytes.Length), bytes);
+            }
+
+            Assert.Equal(expected.GetILBytes()!.Length, il.SizeBytes);
+            Assert.Equal(expected.MaxStack, il.MaxStack);
+            Assert.Equal(expected.LocalVariablesInitialized, il.InitLocals);
+            Assert.Equal(expected.LocalSignature.IsNil ? null : ILNames.Token(MetadataTokens.GetToken(expected.LocalSignature)), il.LocalSignature);
+            Assert.Equal(
+                expected.ExceptionRegions.Select(static r => (r.Kind.ToString(), r.TryOffset, r.TryLength, r.HandlerOffset, r.HandlerLength)),
+                il.ExceptionClauses.Select(static c => (c.Kind.ToString(), c.TryOffset, c.TryLength, c.HandlerOffset, c.HandlerLength)));
+            Assert.All(il.ExceptionClauses.Where(static c => c.Kind == ExceptionClauseKind.Catch), static c => Assert.DoesNotMatch("^0x", c.CatchType!));
+            if (!expected.LocalSignature.IsNil)
+            {
+                Assert.Equal(metadata.GetStandaloneSignature(expected.LocalSignature).DecodeLocalSignature(new LocalCounter(), null).Length, il.Locals.Count);
+            }
+
+            AssertInstructionsCoverTheCode(il);
+        }
+
+        Assert.True(compared > 0, "No method on the stacks has IL and a module file on this machine to compare it with.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_address_that_is_no_method_is_refused(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        Assert.Throws<UnknownMethodException>(() => MethodReport.Read(session, 0x10));
+    }
+
+    private static bool InRegion(CodeRegion region, ulong address)
+    {
+        ulong start = ulong.Parse(region.Start.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        return address >= start && address < start + region.SizeBytes;
+    }
+
+    /// <summary>Instructions follow each other without gaps, none is unknown, and every branch lands on one.</summary>
+    private static void AssertInstructionsCoverTheCode(MethodIL il)
+    {
+        HashSet<string> labels = [.. il.Instructions.Select(static i => ILDecoder.Label(i.Offset))];
+        Assert.All(il.Instructions, instruction =>
+        {
+            Assert.DoesNotMatch("^0x", instruction.OpCode);
+            if (instruction.Operand is { } operand && (instruction.OpCode.StartsWith('b') || instruction.OpCode is "leave" or "leave.s" or "switch"))
+            {
+                Assert.All(operand.Trim('(', ')').Split(", "), target => Assert.Contains(target, labels));
+            }
+
+            if (instruction.Token is { } token && instruction.OpCode != "ldstr")
+            {
+                Assert.NotEqual(token, instruction.Operand);
+            }
+        });
+        Assert.Equal(0, il.Instructions[0].Offset);
+    }
+
+    private sealed class LocalCounter : ISignatureTypeProvider<int, object?>
+    {
+        public int GetArrayType(int elementType, ArrayShape shape) => 0;
+
+        public int GetByReferenceType(int elementType) => 0;
+
+        public int GetFunctionPointerType(MethodSignature<int> signature) => 0;
+
+        public int GetGenericInstantiation(int genericType, System.Collections.Immutable.ImmutableArray<int> typeArguments) => 0;
+
+        public int GetGenericMethodParameter(object? genericContext, int index) => 0;
+
+        public int GetGenericTypeParameter(object? genericContext, int index) => 0;
+
+        public int GetModifiedType(int modifier, int unmodifiedType, bool isRequired) => 0;
+
+        public int GetPinnedType(int elementType) => 0;
+
+        public int GetPointerType(int elementType) => 0;
+
+        public int GetPrimitiveType(PrimitiveTypeCode typeCode) => 0;
+
+        public int GetSZArrayType(int elementType) => 0;
+
+        public int GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => 0;
+
+        public int GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind) => 0;
+
+        public int GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) => 0;
+    }
+}

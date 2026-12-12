@@ -1,0 +1,599 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-method-view.schema.json",
+  "title": "DumpMiner MCP get_method result",
+  "description": "Result of get_method: one method of the dump, with how it was compiled, where its native code is, one page of its IL, its exception clauses and locals, and which native code each IL offset became.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "Handle of the dump.",
+      "type": "string"
+    },
+    "status": {
+      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when none could.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "reasonCode": {
+      "description": "Why the method was not read, such as no-runtime; null when it was.",
+      "oneOf": [
+        {
+          "const": "cost-limit",
+          "description": "The rule's cost is above the limit the caller set."
+        },
+        {
+          "const": "no-runtime",
+          "description": "No .NET runtime in the dump could be opened."
+        },
+        {
+          "const": "heap-not-in-dump",
+          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+        },
+        {
+          "const": "heap-contents-partial",
+          "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "memory-map-not-in-dump",
+          "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+        },
+        {
+          "const": "memory-not-in-dump",
+          "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+        },
+        {
+          "const": "time-limit",
+          "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
+        },
+        {
+          "const": "engine-crashed",
+          "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "address": {
+      "description": "The address asked for.",
+      "type": "string"
+    },
+    "foundBy": {
+      "description": "What the address was found to be; null when the method was not read.",
+      "oneOf": [
+        {
+          "const": "method-desc",
+          "description": "The method's descriptor."
+        },
+        {
+          "const": "instruction-pointer",
+          "description": "An address in the method's native code."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "method": {
+      "description": "The method; null when it was not read.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "name": {
+          "description": "Namespace.Type.Method, the same name frames use.",
+          "type": "string"
+        },
+        "signature": {
+          "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "File name of the module that defines the method; null when it is not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadataToken": {
+          "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "methodDesc": {
+          "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "signature",
+        "module",
+        "metadataToken",
+        "methodDesc"
+      ]
+    },
+    "compilation": {
+      "description": "How the code that runs was made; null when the method was not read.",
+      "oneOf": [
+        {
+          "const": "jit",
+          "description": "Compiled by the JIT compiler while the process ran."
+        },
+        {
+          "const": "ahead-of-time",
+          "description": "Compiled before the process ran: ReadyToRun code on .NET, an NGen image on .NET Framework."
+        },
+        {
+          "const": "not-compiled",
+          "description": "Not compiled: the method had not run, or its code is not in the dump."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "code": {
+      "description": "Where the method's native code is: the hot part, then a cold part when the code was split.",
+      "type": "array",
+      "items": {
+        "description": "A range of a method's native code.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "Which part of the code it is.",
+            "oneOf": [
+              {
+                "const": "hot",
+                "description": "The code that runs usually; all of it when the code is not split."
+              },
+              {
+                "const": "cold",
+                "description": "Code the compiler moved away because it rarely runs, such as exception handlers."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "start": {
+            "description": "Its first byte.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Its size in bytes.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "start",
+          "sizeBytes"
+        ]
+      }
+    },
+    "page": {
+      "description": "Where this page is in the IL's instructions; null when the IL was not read.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "total": {
+          "description": "Number of items in the whole list.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items follow this page.",
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "description": "Pass as cursor to get the next page; null on the last page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "total",
+        "truncated",
+        "nextCursor"
+      ]
+    },
+    "il": {
+      "description": "The method's IL with the instructions of this page; null when it was not read, with ILNote saying why.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "source": {
+          "description": "Where the IL was read: the dump, or, when the dump lacks that memory, the same build of the module found elsewhere. IL the program replaced while it ran, such as by a profiler, is only in the dump.",
+          "oneOf": [
+            {
+              "const": "dump",
+              "description": "Rebuilt from the dump's memory."
+            },
+            {
+              "const": "local-file",
+              "description": "The file on this machine at the path recorded in the dump, with the same build."
+            },
+            {
+              "const": "symbol-cache",
+              "description": "The symbol cache, with the same build."
+            },
+            {
+              "const": "symbol-server",
+              "description": "Downloaded from a symbol server, with the same build."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "address": {
+          "description": "Where the IL code starts in the process, after its header.",
+          "type": "string"
+        },
+        "sizeBytes": {
+          "description": "The size of the IL code in bytes.",
+          "type": "integer"
+        },
+        "maxStack": {
+          "description": "The most values the method keeps on the evaluation stack.",
+          "type": "integer"
+        },
+        "initLocals": {
+          "description": "Whether the method's local variables start zeroed (localsinit).",
+          "type": "boolean"
+        },
+        "localSignature": {
+          "description": "The metadata token of the signature of the local variables (0x11xxxxxx); null when the method has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metadataSource": {
+          "description": "Where the names in operands, clauses and locals came from; null when the module's metadata could not be read, and they are tokens.",
+          "oneOf": [
+            {
+              "const": "dump",
+              "description": "Rebuilt from the dump's memory."
+            },
+            {
+              "const": "local-file",
+              "description": "The file on this machine at the path recorded in the dump, with the same build."
+            },
+            {
+              "const": "symbol-cache",
+              "description": "The symbol cache, with the same build."
+            },
+            {
+              "const": "symbol-server",
+              "description": "Downloaded from a symbol server, with the same build."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "instructions": {
+          "description": "The instructions, in order.",
+          "type": "array",
+          "items": {
+            "description": "One IL instruction.",
+            "type": "object",
+            "properties": {
+              "offset": {
+                "description": "Its offset in the method's IL.",
+                "type": "integer"
+              },
+              "opCode": {
+                "description": "Its opcode as IL assembly writes it, such as call or ldloc.0.",
+                "type": "string"
+              },
+              "operand": {
+                "description": "Its operand as IL assembly writes it: a branch target (IL_001a), a number, a quoted string, or the member, type or signature a token names; the token itself when the metadata could not be read. Null when it has none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "token": {
+                "description": "The metadata token of the operand (0x0Axxxxxx); null when the operand is not a token.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "offset",
+              "opCode",
+              "operand",
+              "token"
+            ]
+          }
+        },
+        "exceptionClauses": {
+          "description": "The exception handling clauses, innermost first, as the method lists them.",
+          "type": "array",
+          "items": {
+            "description": "An exception handling clause of a method's IL.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "What the handler does.",
+                "oneOf": [
+                  {
+                    "const": "catch",
+                    "description": "Handles exceptions of one type."
+                  },
+                  {
+                    "const": "filter",
+                    "description": "Handles the exceptions its filter accepts."
+                  },
+                  {
+                    "const": "finally",
+                    "description": "Runs whenever the protected block is left."
+                  },
+                  {
+                    "const": "fault",
+                    "description": "Runs when the protected block is left by an exception."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "tryOffset": {
+                "description": "Where the protected block starts.",
+                "type": "integer"
+              },
+              "tryLength": {
+                "description": "The protected block's length in bytes.",
+                "type": "integer"
+              },
+              "handlerOffset": {
+                "description": "Where the handler starts.",
+                "type": "integer"
+              },
+              "handlerLength": {
+                "description": "The handler's length in bytes.",
+                "type": "integer"
+              },
+              "catchType": {
+                "description": "The exception type a catch clause handles; null for other clauses.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "filterOffset": {
+                "description": "Where a filter clause's filter starts; null for other clauses.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "tryOffset",
+              "tryLength",
+              "handlerOffset",
+              "handlerLength",
+              "catchType",
+              "filterOffset"
+            ]
+          }
+        },
+        "locals": {
+          "description": "The local variables, by index; empty when the method has none or their signature could not be read.",
+          "type": "array",
+          "items": {
+            "description": "A local variable of a method.",
+            "type": "object",
+            "properties": {
+              "index": {
+                "description": "Its index, as ldloc takes it.",
+                "type": "integer"
+              },
+              "type": {
+                "description": "Its type, as IL assembly writes it; the signature's bytes in hexadecimal when it could not be read.",
+                "type": "string"
+              },
+              "pinned": {
+                "description": "Whether it pins what it references.",
+                "type": "boolean"
+              },
+              "byRef": {
+                "description": "Whether it is a managed reference (ref).",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "index",
+              "type",
+              "pinned",
+              "byRef"
+            ]
+          }
+        }
+      },
+      "required": [
+        "source",
+        "address",
+        "sizeBytes",
+        "maxStack",
+        "initLocals",
+        "localSignature",
+        "metadataSource",
+        "instructions",
+        "exceptionClauses",
+        "locals"
+      ]
+    },
+    "ilNote": {
+      "description": "Why IL is null; null when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ilToNative": {
+      "description": "Which native code each IL offset became, from the runtime's debug information.",
+      "type": "array",
+      "items": {
+        "description": "The native code one IL offset, or a part of the method without one, became.",
+        "type": "object",
+        "properties": {
+          "ilOffset": {
+            "description": "The IL offset; null for the other kinds.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "What the code is.",
+            "oneOf": [
+              {
+                "const": "il",
+                "description": "Code for the IL at an offset."
+              },
+              {
+                "const": "prolog",
+                "description": "The prolog, which sets up the frame before the first IL instruction runs."
+              },
+              {
+                "const": "epilog",
+                "description": "An epilog, which tears the frame down before the method returns."
+              },
+              {
+                "const": "no-mapping",
+                "description": "Code the compiler made for no IL offset, such as a call to a helper."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "start": {
+            "description": "The code's first byte.",
+            "type": "string"
+          },
+          "end": {
+            "description": "The address just past the code's last byte; equal to when the IL became no code of its own.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ilOffset",
+          "kind",
+          "start",
+          "end"
+        ]
+      }
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data or to keep it short.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        },
+        "objectContents": {
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames",
+        "objectContents"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "status",
+    "reasonCode",
+    "address",
+    "foundBy",
+    "method",
+    "compilation",
+    "code",
+    "page",
+    "il",
+    "ilNote",
+    "ilToNative",
+    "redactions",
+    "next"
+  ]
+}
