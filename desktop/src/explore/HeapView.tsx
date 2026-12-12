@@ -7,6 +7,7 @@ import { bytes, count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, type Answer } from './explore-session';
+import { CompareView } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
@@ -25,6 +26,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'objects' && <Objects type={place.type} skip={place.skip} />}
             {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} />}
             {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
+            {place.kind === 'compare' && <CompareView left={place.left} right={place.right} elementOffset={place.elementOffset} />}
             {place.kind === 'exceptions' && <ExceptionsList skip={place.skip} />}
             {place.kind === 'finalizer' && <FinalizerList skip={place.skip} />}
             {place.kind === 'handles' && <HandlesList skip={place.skip} />}

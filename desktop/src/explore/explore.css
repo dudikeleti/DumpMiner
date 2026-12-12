@@ -288,3 +288,8 @@ table.explore-table caption {
 .inner-exceptions li + li {
     margin-block-start: 0.25rem;
 }
+
+table.explore-table tr.differs > th,
+table.explore-table tr.differs > td {
+    background: var(--warnbg);
+}

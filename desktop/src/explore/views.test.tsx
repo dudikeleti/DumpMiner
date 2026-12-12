@@ -16,9 +16,11 @@ import goldenExceptions from '../../../tests/golden/0.2/exception-list-report.js
 import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.json';
 import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
 import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
+import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
 import { setExpert } from '../app/expert';
+import { plural } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
-import type { AnalysisReport, MethodReport, ModuleReport, RootPath } from '../host/protocol';
+import type { AnalysisReport, MethodReport, ModuleReport, ObjectComparison, RootPath } from '../host/protocol';
 import { EvidenceBody } from '../report/Evidence';
 import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
@@ -27,7 +29,7 @@ import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
-import { codePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, CodeView, ilLabel, mappingAt, withParts } from './CodeView';
@@ -60,6 +62,7 @@ const GOLDEN: Record<string, unknown> = {
     handles: goldenHandles,
     segments: goldenSegments,
     saveObject: goldenObject,
+    compareObjects: goldenComparison,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -209,6 +212,29 @@ describe('HeapView', () => {
         expect(shown).toContain('Full path of a folder on this machine');
         const saved = await session.saveObject('0x7f3a29c0b088', '/srv/saved', false);
         expect(saved.saved?.path).toBe('/srv/saved/0x7f3a29c0b088-PriceWidget.bin');
+    });
+
+    it('compares two objects side by side, the fields that differ first, each marked in words', async () => {
+        const comparison = goldenComparison as unknown as ObjectComparison;
+        const [left, right] = [comparison.left?.address ?? '', comparison.right?.address ?? ''];
+        const { render } = await explorer([ask.compare(left, right)]);
+        const markup = render(<HeapView place={{ kind: 'compare', left, right, elementOffset: 0 }} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('Two objects compared');
+        expect(shown).toContain(`Object${left}${right}`);
+        expect(shown).toContain(`${plural(comparison.differences ?? 0, 'field')} ${comparison.differences === 1 ? 'differs' : 'differ'}.`);
+        expect(markup.match(/<tr class="differs">/g)).toHaveLength(comparison.fields?.filter((f) => f.equal === false).length ?? 0);
+        expect(shown).toContain('differs');
+    });
+
+    it('offers to compare an object with another, and the palette compares two typed addresses', async () => {
+        const go = vi.fn();
+        const { text, session } = await explorer([ask.object('0x7f3a29c0b088')]);
+        expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain('Address of the other object');
+        const [item] = queryItems(session, '0x7F3A29C0B088 0x7f3a29c0b0e0', go);
+        expect(item?.label).toBe('Compare the objects at 0x7f3a29c0b088 and 0x7f3a29c0b0e0');
+        item?.run();
+        expect(go).toHaveBeenCalledWith(comparePlace('0x7f3a29c0b088', '0x7f3a29c0b0e0'));
     });
 
     it('lists the exceptions on the heap, with where each was thrown and the thread throwing it', async () => {

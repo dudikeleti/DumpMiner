@@ -13,6 +13,7 @@ import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
 import type { MethodReport } from '../generated/method-report';
 import type { ModuleReport } from '../generated/module-report';
+import type { ObjectComparison } from '../generated/object-comparison';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
 import type { RetainedReport } from '../generated/retained-report';
@@ -27,7 +28,7 @@ export const PROTOCOL_VERSION = '5';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
-export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, SegmentReport };
+export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport };
 export type MethodRef = NonNullable<MethodReport['method']>;
 export type ILInstruction = NonNullable<MethodReport['il']>['instructions'][number];
 export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'][number];
@@ -177,6 +178,17 @@ export interface FinalizerParams {
     top?: number;
 }
 
+/** Parameters of the engine's `compare-objects` method on an open dump. */
+export interface CompareObjectsParams {
+    handle: string;
+    left: string;
+    right: string;
+    /** The first index of two arrays from which their differing elements are listed. */
+    elementOffset?: number;
+    /** How many differing elements to list; 0 for all. Every element is compared. */
+    maxElements?: number;
+}
+
 /** Parameters of the engine's `exceptions` method on an open dump. */
 export interface ExceptionsParams {
     handle: string;
@@ -295,6 +307,7 @@ export const Methods = {
     segments: 'segments',
     exceptions: 'exceptions',
     object: 'object',
+    compareObjects: 'compare-objects',
     method: 'method',
     decompile: 'decompile',
     roots: 'roots',

@@ -34,6 +34,7 @@ const documents = {
     'finalizer-queue-report': 'FinalizerQueueReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
+    'object-comparison': 'ObjectComparison',
 };
 
 await mkdir(output, { recursive: true });

@@ -2,7 +2,7 @@ import type { PaletteItem } from '../app/Palette';
 import { shortName } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
 import { groupHeadline } from './threads';
-import { codePlace, heapListPlace, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, comparePlace, heapListPlace, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 
 /** The explorer's views in the Ctrl K palette. */
 export function exploreItems(session: ExploreSession | null, go: (place: Place) => void): PaletteItem[] {
@@ -62,14 +62,22 @@ function namedItems(session: ExploreSession, go: (place: Place) => void): Palett
 }
 
 /**
- * Entries made from what the user typed: an address opens the object or the method there, a number shows that thread,
- * and any text looks among the heap's lists and the threads, types and modules read so far. Those wait for a letter, so
- * that the palette opens short.
+ * Entries made from what the user typed: an address opens the object or the method there, two addresses compare their
+ * objects, a number shows that thread, and any text looks among the heap's lists and the threads, types and modules
+ * read so far. Those wait for a letter, so that the palette opens short.
  */
 export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void): PaletteItem[] {
     const text = query.trim();
     if (session === null || text === '') {
         return [];
+    }
+
+    const pair = /^(0x[0-9a-f]+)[\s,]+(0x[0-9a-f]+)$/i.exec(text);
+    if (pair?.[1] !== undefined && pair[2] !== undefined) {
+        const [left, right] = [pair[1].toLowerCase(), pair[2].toLowerCase()];
+        return [
+            { id: `compare-${left}-${right}`, label: `Compare the objects at ${left} and ${right}`, group: 'Object', run: () => go(comparePlace(left, right)) },
+        ];
     }
 
     if (/^0x[0-9a-f]+$/i.test(text)) {

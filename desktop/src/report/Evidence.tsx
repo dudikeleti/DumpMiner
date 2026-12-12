@@ -347,13 +347,13 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
             <ul className="plain locks">
                 {evidence.locks.map((lock) => (
                     <li key={lock.lockObject.address}>
-                        {/* Named with its owner, so that the locks of a cycle, often of one type, read apart. */}
+                        {/* Named with its address and owner, so that the locks of a cycle, often of one type, read apart. */}
                         <p>
                             Lock on{' '}
                             <span title={lock.lockObject.type}>
                                 <ObjectLink address={lock.lockObject.address}>{shortName(lock.lockObject.type)}</ObjectLink>
                             </span>
-                            {expert && <span className="small mute mono"> {lock.lockObject.address}</span>}
+                            <span className="small mute mono"> {lock.lockObject.address}</span>
                             {lock.owner === null ? (
                                 ', held by no live thread'
                             ) : (
