@@ -99,6 +99,10 @@ without claiming more than the evidence shows.
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
    which methods the runtime compiled.
+   `compare_objects(handle, left, right)` says what sets two objects apart:
+   two instances of a leaking type field by field, two arrays element by
+   element, or two strings by length and first difference. Its `next` calls
+   compare what differing reference fields point to.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

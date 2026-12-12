@@ -167,11 +167,8 @@ public static class ObjectFile
             return (0, 0);
         }
 
-        // As ObjectReader does: the first element's address, checked to lie inside the array.
-        ulong start = type.GetArrayElementAddress(obj.Address, 0);
-        return start > obj.Address && start - obj.Address + length <= obj.Size
-            ? (start, length)
-            : throw new InvalidDataException("The runtime does not say where the array's elements start.");
+        ulong start = ObjectReader.FirstElement(obj, type, array.Length);
+        return start != 0 ? (start, length) : throw new InvalidDataException("The runtime does not say where the array's elements start.");
     }
 
     private static long Copy(IDataReader memory, ulong start, ulong length, Stream file, CancellationToken cancellationToken)

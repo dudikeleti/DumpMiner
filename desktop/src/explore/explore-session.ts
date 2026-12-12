@@ -8,6 +8,7 @@ import type {
     MetadataReport,
     MethodReport,
     ModuleReport,
+    ObjectComparison,
     ObjectListReport,
     ObjectReport,
     RootPathReport,
@@ -28,6 +29,7 @@ export type Query =
     | { readonly method: 'types'; readonly top: number; readonly nameContains: string }
     | { readonly method: 'objects'; readonly type: string; readonly skip: number }
     | { readonly method: 'object'; readonly address: string; readonly elementOffset: number; readonly maxTextLength: number; readonly retained: boolean }
+    | { readonly method: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly method: 'roots'; readonly address: string; readonly maxPaths: number }
     | { readonly method: 'whatif'; readonly cuts: readonly string[] }
     | { readonly method: 'method'; readonly address: string }
@@ -45,6 +47,7 @@ interface Results {
     types: TypeReport;
     objects: ObjectListReport;
     object: ObjectReport;
+    compare: ObjectComparison;
     roots: RootPathReport;
     whatif: WhatIfReport;
     method: MethodReport;
@@ -81,6 +84,12 @@ export const ask = {
         elementOffset,
         maxTextLength,
         retained,
+    }),
+    compare: (left: string, right: string, elementOffset = 0): QueryOf<'compare'> => ({
+        method: 'compare',
+        left: left.toLowerCase(),
+        right: right.toLowerCase(),
+        elementOffset,
     }),
     roots: (address: string, maxPaths = ROOT_PREVIEW): QueryOf<'roots'> => ({ method: 'roots', address, maxPaths }),
     whatif: (cuts: readonly string[]): QueryOf<'whatif'> => ({ method: 'whatif', cuts }),
@@ -233,6 +242,11 @@ export class ExploreSession {
                         maxTextLength: query.maxTextLength,
                         ...(query.retained ? { retained: true } : {}),
                     },
+                    signal,
+                );
+            case 'compare':
+                return this.#client.compareObjects(
+                    { handle, left: query.left, right: query.right, elementOffset: query.elementOffset, maxElements: PAGE },
                     signal,
                 );
             case 'roots':

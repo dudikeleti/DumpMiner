@@ -7,6 +7,7 @@ import { bytes, count, hresult, plural, rootKind, shortName } from '../report/fo
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
+import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, holderOf, stepGloss } from './chains';
@@ -84,6 +85,7 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                 )}
                                 <Roots address={address} />
                                 <Retained address={address} elementOffset={elementOffset} textLength={textLength} />
+                                <CompareWith address={address} />
                                 <SaveObject report={report} />
                             </>
                         )}
@@ -106,7 +108,7 @@ function TypeCode({ type, module }: { type: string; module: string | null }) {
 }
 
 /** What a field or an element holds: a link to the object it references, or its value. */
-function Value({ item }: { item: ObjectField | ArrayElement }) {
+export function Value({ item }: { item: ObjectField | ArrayElement }) {
     switch (item.kind) {
         case 'reference':
             return item.address === null ? (

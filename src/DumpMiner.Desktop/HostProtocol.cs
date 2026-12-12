@@ -82,7 +82,7 @@ public static class HostProtocol
     public static IReadOnlyList<string> EngineMethods { get; } =
     [
         EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.Handles,
-        EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.ReadMethod,
+        EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.CompareObjects, EngineProtocol.ReadMethod,
         EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
     ];
 

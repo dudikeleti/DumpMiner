@@ -507,6 +507,35 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task Two_objects_compare_as_the_library_compares_them()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        ulong[] arrays;
+        ObjectComparison expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            arrays = [.. session.Runtime!.Heap.EnumerateObjects().Where(o => o.Type?.Name == "System.Byte[]").OrderByDescending(o => o.Size).Take(2).Select(o => o.Address)];
+            expected = ObjectComparison.Compare(session, arrays[0], arrays[1], new ComparisonOptions { ElementOffset = 1, MaxElements = 4 }, Cancellation);
+        }
+
+        ObjectComparison compared = await Compare(new CompareObjectsRequest { Left = $"0x{arrays[0]:x}", Right = $"0x{arrays[1]:x}", ElementOffset = 1, MaxElements = 4 });
+        var unknown = await Assert.ThrowsAsync<EngineException>(() => Compare(new CompareObjectsRequest { Left = $"0x{arrays[0]:x}", Right = "0x1000" }));
+        var malformed = await Assert.ThrowsAsync<EngineException>(() => Compare(new CompareObjectsRequest { Left = "1000", Right = $"0x{arrays[0]:x}" }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = compared.Tool, Dump = compared.Dump }, AnalysisJsonContext.Default.ObjectComparison),
+            JsonSerializer.Serialize(compared, AnalysisJsonContext.Default.ObjectComparison));
+        Assert.Equal(ErrorCode.UnknownObject, unknown.Error.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, malformed.Error.Code);
+        Assert.Contains("left", malformed.Error.Message, StringComparison.Ordinal);
+
+        Task<ObjectComparison> Compare(CompareObjectsRequest request) =>
+            engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, Cancellation);
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);

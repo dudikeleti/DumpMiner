@@ -85,7 +85,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
-    public async Task The_explorers_engine_methods_read_methods_code_and_heap_lists()
+    public async Task The_explorers_engine_methods_read_methods_code_heap_lists_and_compare_objects()
     {
         string dump = Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
@@ -110,6 +110,14 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         {
             Assert.Equal("complete", (await host.ResultAsync(list, new { handle })).GetProperty("status").GetString());
         }
+
+        string[] accounts = [.. (await host.ResultAsync("objects", new { handle, type = "DumpMiner.Corpus.Scenarios.Banking.Account", top = 2 }))
+            .GetProperty("objects").GetProperty("items").EnumerateArray().Select(o => o.GetProperty("address").GetString()!)];
+        JsonElement same = await host.ResultAsync("compare-objects", new { handle, left = accounts[0], right = accounts[0] });
+        JsonElement pair = await host.ResultAsync("compare-objects", new { handle, left = accounts[0], right = accounts[1] });
+        Assert.True(same.GetProperty("equal").GetBoolean());
+        Assert.True(pair.GetProperty("sameType").GetBoolean());
+        Assert.Equal("fields", pair.GetProperty("compared").GetString());
 
         await host.ResultAsync("close", new { handle });
     }

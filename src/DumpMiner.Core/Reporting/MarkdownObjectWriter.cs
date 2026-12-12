@@ -196,7 +196,7 @@ public static class MarkdownObjectWriter
     };
 
     // "0x7f12 (System.String)", "null", "2 (Running)", "42", "(struct)".
-    private static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType) => kind switch
+    internal static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType) => kind switch
     {
         ObjectValueKind.Reference => address is null ? "null" : $"{address} ({Escape(objectType ?? HeapGraph.UnknownType)})",
         ObjectValueKind.Struct => "(struct)",

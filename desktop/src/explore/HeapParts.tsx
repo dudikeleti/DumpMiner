@@ -29,6 +29,7 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     </li>
                 )}
                 {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
+                {place.kind === 'compare' && <li aria-current="page">Two objects compared</li>}
             </ol>
         </nav>
     );

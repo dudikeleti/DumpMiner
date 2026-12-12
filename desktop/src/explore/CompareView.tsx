@@ -1,0 +1,305 @@
+import { useState } from 'react';
+import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
+import type { ObjectComparison } from '../host/protocol';
+import { bytes, count, plural, shortName } from '../report/format';
+import { Answered, Incomplete } from './Answered';
+import { useAnswer, useExplorer, useKept } from './context';
+import { ask } from './explore-session';
+import { Crumbs, generationText } from './HeapParts';
+import { ObjectLink, TypeLink } from './links';
+import { Value } from './ObjectView';
+import { comparePlace, isAddress } from './places';
+
+type Compared = NonNullable<ObjectComparison['compared']>;
+type Side = NonNullable<ObjectComparison['left']>;
+type FieldPair = NonNullable<ObjectComparison['fields']>[number];
+type ElementPair = NonNullable<ObjectComparison['elements']>['items'][number];
+
+/** Asks for a second object to compare one with: another of its type, to see what sets a leaking one apart. */
+export function CompareWith({ address }: { address: string }) {
+    const explorer = useExplorer();
+    const [other, setOther] = useState('');
+    if (explorer === null) {
+        return null;
+    }
+
+    return (
+        <section aria-labelledby="compare-with">
+            <h3 id="compare-with">Compare it with another object</h3>
+            <p>
+                Compare it with another object, such as another of its type, to see which fields, elements or characters set them apart. Copy the other
+                object&apos;s address from its list or its view.
+            </p>
+            <Form
+                className="path"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    explorer.go(comparePlace(address, other.trim()));
+                }}
+            >
+                <TextField
+                    name="other"
+                    value={other}
+                    onChange={setOther}
+                    isRequired
+                    validate={(value) =>
+                        value.trim() === '' || isAddress(value.trim()) ? null : 'Type an address: 0x and hexadecimal digits, such as 0x7f3a2c01d2e8.'
+                    }
+                >
+                    <Label>Address of the other object</Label>
+                    <div className="row">
+                        <Input spellCheck={false} autoComplete="off" placeholder="0x7f3a2c01d2e8" />
+                        <Button type="submit">Compare</Button>
+                    </div>
+                    <FieldError />
+                </TextField>
+            </Form>
+        </section>
+    );
+}
+
+/** What a difference counts, by what was compared. */
+const UNIT: Readonly<Record<Compared, string>> = { fields: 'field', elements: 'element', text: 'character', none: 'part' };
+
+/** Two objects side by side: their types and sizes, whether they are equal, and the fields, elements or text that differ. */
+export function CompareView({ left, right, elementOffset }: { left: string; right: string; elementOffset: number }) {
+    const session = useExplorer()?.session ?? null;
+    const query = ask.compare(left, right, elementOffset);
+    const answer = useAnswer(session, query);
+    return (
+        <section aria-labelledby="compare">
+            <Crumbs place={{ kind: 'compare', left, right, elementOffset }} type={null} />
+            <h2 id="compare" tabIndex={-1}>
+                Two objects compared
+            </h2>
+            <Answered answer={answer} query={query} doing="Comparing the two objects">
+                {(report) => <Comparison report={report} elementOffset={elementOffset} />}
+            </Answered>
+        </section>
+    );
+}
+
+function Comparison({ report, elementOffset }: { report: ObjectComparison; elementOffset: number }) {
+    const { left, right } = report;
+    return (
+        <>
+            <Incomplete status={report.status} reasonCode={report.reasonCode} />
+            {left !== null && right !== null && (
+                <>
+                    <Sides left={left} right={right} />
+                    <Verdict report={report} left={left} right={right} />
+                    {report.fields !== null && <Fields fields={report.fields} />}
+                    {report.elements !== null && (
+                        <Elements elements={report.elements} left={left.address} right={right.address} elementOffset={elementOffset} />
+                    )}
+                    {report.text !== null && <Text text={report.text} />}
+                </>
+            )}
+        </>
+    );
+}
+
+function Sides({ left, right }: { left: Side; right: Side }) {
+    return (
+        <div className="table-wrap">
+            <table className="changes explore-table sides">
+                <thead>
+                    <tr>
+                        <td />
+                        <th scope="col">First</th>
+                        <th scope="col">Second</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">Object</th>
+                        <td>
+                            <ObjectLink address={left.address} />
+                        </td>
+                        <td>
+                            <ObjectLink address={right.address} />
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Type</th>
+                        <td>
+                            <TypeLink type={left.type} />
+                        </td>
+                        <td>
+                            <TypeLink type={right.type} />
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Own size</th>
+                        <td>{bytes(left.size)}</td>
+                        <td>{bytes(right.size)}</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Where</th>
+                        <td>{generationText(left.generation)}</td>
+                        <td>{generationText(right.generation)}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function Verdict({ report, left, right }: { report: ObjectComparison; left: Side; right: Side }) {
+    const compared = report.compared ?? 'none';
+    const unit = UNIT[compared];
+    const differences = report.differences ?? 0;
+    const notCompared = report.notCompared ?? 0;
+    if (compared === 'none') {
+        return (
+            <p>
+                These objects do not compare: a <span className="mono">{shortName(left.type)}</span> and a <span className="mono">{shortName(right.type)}</span>{' '}
+                hold different kinds of things.
+            </p>
+        );
+    }
+
+    const what = compared === 'fields' ? 'every field' : compared === 'elements' ? 'every element' : 'every character';
+    return (
+        <>
+            {report.sameType === false && <p>They are of different types, so their fields are matched by name.</p>}
+            <p className="verdict-line">
+                {left.address === right.address
+                    ? 'It is the same object.'
+                    : report.equal === true
+                      ? `They are equal: ${what} holds the same bytes.`
+                      : differences === 0
+                        ? `No ${unit} differs among those compared.`
+                        : `${plural(differences, unit)} ${differences === 1 ? 'differs' : 'differ'}.`}
+            </p>
+            {notCompared > 0 && (
+                <p className="small banner">
+                    {plural(notCompared, unit)} could not be compared: the dump lacks their memory, or a field is a struct whose fields are not listed.
+                </p>
+            )}
+        </>
+    );
+}
+
+/** Whether two fields or elements hold the same bytes, in words, since the row's color alone does not say it. */
+const sameness = (equal: boolean | null): string => (equal === null ? 'not compared' : equal ? 'same' : 'differs');
+
+function Fields({ fields }: { fields: readonly FieldPair[] }) {
+    const differing = fields.filter((f) => f.equal !== true);
+    const [all, setAll] = useKept('compare.allFields', false);
+    const shown = all || differing.length === 0 ? fields : differing;
+    return (
+        <section aria-labelledby="compare-fields">
+            <h3 id="compare-fields">Fields</h3>
+            {differing.length > 0 && differing.length < fields.length && (
+                <p className="small mute">
+                    {all ? `Every field, ${count(fields.length)} in all.` : `The ${plural(differing.length, 'field')} that differ, of ${count(fields.length)}.`}{' '}
+                    <Button className="react-aria-Button link" onPress={() => setAll(!all)}>
+                        {all ? 'Show only those that differ' : 'Show every field'}
+                    </Button>
+                </p>
+            )}
+            <div className="table-wrap">
+                <table className="changes explore-table compare-fields">
+                    <thead>
+                        <tr>
+                            <th scope="col">Field</th>
+                            <th scope="col">First</th>
+                            <th scope="col">Second</th>
+                            <th scope="col">Same?</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {shown.map((pair, i) => (
+                            <tr key={`${pair.declaringType ?? ''}.${pair.name}.${String(i)}`} className={pair.equal === false ? 'differs' : undefined}>
+                                <th scope="row" className="mono">
+                                    {pair.name}
+                                    {pair.declaringType !== null && <span className="small mute"> of {shortName(pair.declaringType)}</span>}
+                                </th>
+                                <td>{pair.left === null ? <span className="mute">no such field</span> : <Value item={pair.left} />}</td>
+                                <td>{pair.right === null ? <span className="mute">no such field</span> : <Value item={pair.right} />}</td>
+                                <td>{sameness(pair.equal)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    );
+}
+
+function Elements({
+    elements,
+    left,
+    right,
+    elementOffset,
+}: {
+    elements: NonNullable<ObjectComparison['elements']>;
+    left: string;
+    right: string;
+    elementOffset: number;
+}) {
+    const explorer = useExplorer();
+    const turn = (offset: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'compare', left, right, elementOffset: offset } });
+    return (
+        <section aria-labelledby="compare-elements">
+            <h3 id="compare-elements">Elements</h3>
+            <p>
+                The first array has {plural(elements.leftLength, 'element')}, the second {plural(elements.rightLength, 'element')}.
+                {elementOffset > 0 && ` The elements that differ from index ${count(elementOffset)} on:`}
+            </p>
+            {elements.items.length > 0 && (
+                <div className="table-wrap">
+                    <table className="changes explore-table compare-elements">
+                        <thead>
+                            <tr>
+                                <th scope="col" className="num">
+                                    Index
+                                </th>
+                                <th scope="col">First</th>
+                                <th scope="col">Second</th>
+                                <th scope="col">Same?</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {elements.items.map((pair: ElementPair) => (
+                                <tr key={pair.index} className={pair.equal === false ? 'differs' : undefined}>
+                                    <th scope="row" className="num">
+                                        {count(pair.index)}
+                                    </th>
+                                    <td>{pair.left === null ? <span className="mute">no such element</span> : <Value item={pair.left} />}</td>
+                                    <td>{pair.right === null ? <span className="mute">no such element</span> : <Value item={pair.right} />}</td>
+                                    <td>{sameness(pair.equal)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            <div className="pager">
+                {elementOffset > 0 && (
+                    <Button className="react-aria-Button quiet" onPress={() => turn(0)}>
+                        From the first element
+                    </Button>
+                )}
+                {elements.nextElement !== null && (
+                    <Button className="react-aria-Button quiet" onPress={() => turn(elements.nextElement ?? 0)}>
+                        Next elements that differ
+                    </Button>
+                )}
+            </div>
+        </section>
+    );
+}
+
+function Text({ text }: { text: NonNullable<ObjectComparison['text']> }) {
+    return (
+        <section aria-labelledby="compare-text">
+            <h3 id="compare-text">Text</h3>
+            <p>
+                The first string has {plural(text.leftLength, 'character')}, the second {plural(text.rightLength, 'character')}.{' '}
+                {text.firstDifference === null ? 'No character differs.' : `They first differ at character ${count(text.firstDifference)}, counted from 0.`}
+            </p>
+        </section>
+    );
+}

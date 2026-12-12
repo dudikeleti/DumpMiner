@@ -9,6 +9,7 @@ export type HeapPlace =
     | { readonly kind: 'objects'; readonly type: string; readonly skip: number }
     | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
+    | { readonly kind: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly kind: 'exceptions'; readonly skip: number }
     | { readonly kind: 'finalizer'; readonly skip: number }
     | { readonly kind: 'handles'; readonly skip: number }
@@ -76,6 +77,12 @@ export const metadataPlace = (target: string): Place => ({ tab: 'modules', modul
 
 /** The module a metadata target names: the part before `!`, or the whole of a module's file name. */
 export const moduleOf = (target: string): string => (target.includes('!') ? target.slice(0, target.indexOf('!')) : target);
+
+/** Two objects side by side, what sets them apart first. */
+export const comparePlace = (left: string, right: string): Place => ({
+    tab: 'heap',
+    heap: { kind: 'compare', left: left.toLowerCase(), right: right.toLowerCase(), elementOffset: 0 },
+});
 
 /** A method's code, by its descriptor or an address in its native code, or a type's C#, by its full name. */
 export const codePlace = (target: string): Place => ({ tab: 'code', target: isAddress(target) ? target.toLowerCase() : target });
@@ -158,6 +165,8 @@ export function describePlace(place: Place): string {
                     return `the object at ${place.heap.address}`;
                 case 'whatif':
                     return 'what a fix would free';
+                case 'compare':
+                    return `the objects at ${place.heap.left} and ${place.heap.right}`;
                 case 'exceptions':
                     return 'the exceptions on the heap';
                 case 'finalizer':

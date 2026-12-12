@@ -288,6 +288,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Metadata:
                     await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.CompareObjects:
+                    await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -567,6 +570,25 @@ public sealed class EngineServer : IDisposable
         }
     }
 
+    private ObjectComparison CompareObjects(CompareObjectsRequest request, CancellationToken cancellationToken)
+    {
+        ulong left = AddressOf(request.Left, "left");
+        ulong right = AddressOf(request.Right, "right");
+        if (request.ElementOffset < 0 || request.MaxElements < 0)
+        {
+            throw new JsonRpcParamsException("elementOffset and maxElements must be 0 or more.");
+        }
+
+        try
+        {
+            return ObjectComparison.Compare(SessionOrFail(), left, right, new ComparisonOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements }, cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+    }
+
     // The first request walks the heap and turns its references around; every later object reuses them.
     private RootPathReport FindRoots(RootsRequest request, CancellationToken cancellationToken)
     {
@@ -661,8 +683,8 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private static ulong AddressOf(string text) =>
-        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+    private static ulong AddressOf(string text, string name = "address") =>
+        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"{name} must be {ObjectReport.AddressFormat}.");
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {

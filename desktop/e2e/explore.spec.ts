@@ -51,6 +51,12 @@ interface CliObjectDepth {
     saved: { path: string; bytes: number } | null;
 }
 
+interface CliComparison {
+    compared: string | null;
+    differences: number | null;
+    fields: { equal: boolean | null }[] | null;
+}
+
 interface CliExceptions {
     types: unknown[];
     exceptions: { total: number } | null;
@@ -276,6 +282,35 @@ test.describe('the explorer', () => {
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
+    });
+
+    test('deadlock.net11.0: the two locked accounts compared field by field, as the command-line tool compares them', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const [left, right] = locks.locks.map((lock) => lock.lockObject.address);
+        expect(right).toBeDefined();
+        const [cli] = await Promise.all([cliJson<CliComparison>('compare-objects', dump, left ?? '', right ?? ''), analyze(page, dump)]);
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(left ?? '');
+        await page.getByRole('menuitem', { name: `Open the object at ${left ?? ''}` }).click();
+        let heap = await answered(page, 'Heap', 'object');
+        await heap.getByLabel('Address of the other object').fill(right ?? '');
+        await heap.getByRole('button', { name: 'Compare', exact: true }).click();
+        heap = await answered(page, 'Heap', 'compare');
+        await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
+        expect(cli.compared).toBe('fields');
+        const differing = cli.fields?.filter((f) => f.equal === false).length ?? 0;
+        await expect(heap.locator('p.verdict-line')).toHaveText(
+            differing === 0
+                ? 'They are equal: every field holds the same bytes.'
+                : `${plural(cli.differences ?? 0, 'field')} ${cli.differences === 1 ? 'differs' : 'differ'}.`,
+        );
+        await expect(heap.locator('table.compare-fields tr.differs')).toHaveCount(differing);
+        await expectReadsWell(page, 'two objects compared');
+
+        await page.keyboard.press(backKey);
+        await expect(heap.getByRole('heading', { level: 2 })).toContainText(left ?? '');
     });
 
     test("deadlock.net11.0: the heap's lists of exceptions, objects to finalize, GC handles and segments show what the command-line tool reports", async ({

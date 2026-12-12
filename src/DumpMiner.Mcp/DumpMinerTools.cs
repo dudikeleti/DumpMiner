@@ -110,6 +110,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_metadata", "Show a module's or a type's metadata",
                 "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMetadataArguments, McpSchemas.MetadataView, openWorld: online, GetMetadataAsync),
+            Define("compare_objects", "Compare two objects",
+                "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
+                McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -1016,6 +1019,55 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         start = Math.Max(0, start - list.Count);
         left -= taken.Length;
         return taken;
+    }
+
+    private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string left = AddressOf(arguments.Left);
+        string right = AddressOf(arguments.Right);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
+        ObjectComparison comparison = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        Page? position = comparison.Elements is { } elements
+            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
+            : null;
+        var document = new ObjectComparisonView
+        {
+            SchemaVersion = comparison.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = comparison.Status,
+            ReasonCode = comparison.ReasonCode,
+            Left = comparison.Left,
+            Right = comparison.Right,
+            SameType = comparison.SameType,
+            Compared = comparison.Compared,
+            Equal = comparison.Equal,
+            Differences = comparison.Differences,
+            NotCompared = comparison.NotCompared,
+            Fields = comparison.Fields,
+            Page = position,
+            Elements = comparison.Left is { } first ? redactor.Elements(comparison.Elements, first.Type) : comparison.Elements,
+            Text = comparison.Text,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                // Two references to different objects of one type: what sets those apart is often the reason.
+                .. (comparison.Fields ?? [])
+                    .Where(f => f is { Equal: false, Left: { Kind: ObjectValueKind.Reference, Address: { } }, Right: { Kind: ObjectValueKind.Reference, Address: { } } } && f.Left.ObjectType == f.Right.ObjectType)
+                    .Take(3)
+                    .Select(f => Next("compare_objects", arguments.Handle, $"Compare what {f.Name} references in each.", ("left", f.Left!.Address), ("right", f.Right!.Address))),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ObjectComparisonView, redactor);
     }
 
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)

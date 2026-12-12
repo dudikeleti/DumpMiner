@@ -328,3 +328,8 @@ table.explore-table caption {
 .metadata-view td.nowrap {
     white-space: nowrap;
 }
+
+table.explore-table tr.differs > th,
+table.explore-table tr.differs > td {
+    background: var(--warnbg);
+}

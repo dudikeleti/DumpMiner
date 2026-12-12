@@ -4,6 +4,7 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type CompareObjectsParams,
     type DecompileParams,
     type DecompileReport,
     type DiffParams,
@@ -28,6 +29,7 @@ import {
     type MethodReport,
     type ModuleReport,
     type ModulesParams,
+    type ObjectComparison,
     type ObjectListReport,
     type ObjectReport,
     type ObjectRetainedParams,
@@ -270,6 +272,10 @@ export class HostClient {
     /** The exception objects on the heap, those threads are throwing first. */
     exceptions(params: ExceptionsParams, signal?: AbortSignal): Promise<ExceptionListReport> {
         return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
+    }
+
+    compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {
+        return this.#request<ObjectComparison>(Methods.compareObjects, params, signal).result;
     }
 
     /** Writes the dump's modules into a new folder inside the one the user chose. */
