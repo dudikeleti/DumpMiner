@@ -41,7 +41,7 @@ export interface PlacedRef {
 }
 
 export const NODE_WIDTH = 200;
-export const NODE_HEIGHT = 56;
+export const NODE_HEIGHT = 64;
 const GAP = 128;
 const PITCH = NODE_WIDTH + GAP;
 const ROW = NODE_HEIGHT + 18;

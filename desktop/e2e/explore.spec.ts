@@ -4,6 +4,7 @@ import {
     expectExplorer,
     lockArrow,
     waitArrows,
+    expectGraphTextFits,
     type CliLocks,
     type CliObject,
     type CliObjects,
@@ -221,6 +222,7 @@ test.describe('the explorer', () => {
 
             // Each thread drawn opens its stack.
             const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
+            await expectGraphTextFits(section);
             await expectReadsWell(page, `${id} wait-for graph`);
             await expectKeyboardReachesEverything(page);
             await section
@@ -317,6 +319,7 @@ test.describe('the explorer', () => {
                 }
             }
 
+            await expectGraphTextFits(graph);
             await expectReadsWell(page, `${id} reference graph`);
             await expectKeyboardReachesEverything(page);
 

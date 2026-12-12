@@ -198,3 +198,18 @@ export async function expectExplorer(page: Page, cli: CliExplorer, schemes: read
     await expectModules(page, cli);
     await expectReadsWell(page, 'modules', schemes);
 }
+
+/** Every box and label of the graphs fits its text: its lines together fit inside it and none of them is cut, except the lines clamped on purpose. */
+export async function expectGraphTextFits(scope: Locator): Promise<void> {
+    const cut = await scope.locator('.node, .edge-label').evaluateAll((boxes) =>
+        boxes.flatMap((box) => {
+            const style = getComputedStyle(box);
+            const room = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+            const lines = [...box.children] as HTMLElement[];
+            const used = lines.reduce((sum, line) => sum + line.getBoundingClientRect().height, 0);
+            const short = lines.filter((line) => !line.matches('.two-lines, .clamp') && line.scrollHeight > line.clientHeight + 1);
+            return used > room + 0.5 || short.length > 0 ? [box.textContent] : [];
+        }),
+    );
+    expect(cut).toEqual([]);
+}
