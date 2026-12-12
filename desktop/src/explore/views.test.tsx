@@ -409,7 +409,9 @@ describe('ModulesView', () => {
         report.modules.push({ ...shop, name: 'System.CommandLine.dll', path: '/app/System.CommandLine.dll', imageBase: '0x7f3aff900000' });
         const more = await explorer([ask.modules()], { ...GOLDEN, modules: report });
         const named = more.text(<ModulesView module={null} />);
-        expect(named).toContain('System.CommandLine.dll in the same folder is a package from Microsoft, whose names begin with System. or Microsoft.');
+        expect(named).toContain(
+            "System.CommandLine.dll, in the same folder, is a package from Microsoft: names that begin with System. or Microsoft. are Microsoft's.",
+        );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
         expect(shown).toContain('Shop.dll/app/Shop.dllyour program');

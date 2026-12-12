@@ -80,8 +80,8 @@ function Beside({ modules }: { modules: readonly LoadedModule[] }) {
             )}
             {microsoft.length > 0 && (
                 <>
-                    <Named modules={microsoft} noun="module" /> in the same folder {microsoft.length === 1 ? 'is a package' : 'are packages'} from Microsoft,
-                    whose names begin with System. or Microsoft.{' '}
+                    <Named modules={microsoft} noun="module" />, in the same folder, {microsoft.length === 1 ? 'is a package' : 'are packages'} from Microsoft:
+                    names that begin with System. or Microsoft. are Microsoft&apos;s.{' '}
                 </>
             )}
         </>
