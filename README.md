@@ -4,7 +4,10 @@ DumpMiner turns a .NET memory dump into an explained diagnosis: what went wrong,
 the evidence that shows it, and what to check next.
 
 > [!IMPORTANT]
-> **DumpMiner 2.0 is in early development and is not usable yet.**
+> **DumpMiner 2.0 is a pre-release.** The command-line tool, the MCP server and
+> the desktop app work when built from source, but no release has been
+> published yet, and the JSON formats may still change until version 1.0
+> ([ADR 0015](docs/adr/0015-contract-1-0.md)).
 > The previous WPF application (1.x) is preserved on the
 > [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf) branch and the
 > [`v1-wpf`](https://github.com/dudikeleti/DumpMiner/releases/tag/v1-wpf) tag.
@@ -45,16 +48,42 @@ dump as much as for those who do it every week.
 - **Measured accuracy.** Rules and AI answers are evaluated against a corpus of
   generated dumps whose root cause is known, and the results are published.
 
+## What you can use today
+
+The command-line tool, `dumpminer`, runs without prompts, so scripts, CI jobs and
+AI agents can call it as well as people. The
+[command-line documentation](docs/cli.md) lists every command, option, exit
+code and output format.
+
+| Task | Commands |
+|---|---|
+| Diagnose a dump | `analyze` runs the [rules](docs/rules/README.md) and writes the verdict, the findings and their evidence as Markdown, JSON or SARIF. `rules` lists the rules. |
+| Open a dump | `info` shows the dump's system and .NET runtimes and finds a matching DAC, on this machine or from a symbol server ([Opening dumps](docs/dump-access.md)). |
+| Look inside | `threads` (every thread's stack, grouped), `locks` (who holds and who waits), `types` (live objects by type), `objects` (the objects of one type), `object` (one object's fields, elements or text), `roots` (why an object is alive), `modules` (list the modules, and write them back as files: [Extracting modules](docs/modules.md)). |
+| Find where memory goes | `memory` (the whole process, each byte counted once: [Memory composition](docs/memory.md)), `retained` (what keeps the heap alive, by root and owner: [details](docs/retained-report.md)), `whatif` (what removing some references would free: [details](docs/whatif-report.md)), `diff` (what grew between dumps of one process: [Comparing dumps](docs/diff.md)). |
+| Use AI, optionally | `explain` has a language model, local by default, explain the report; statements the evidence does not support are shown as rejected ([details](docs/ai.md)). `investigate` lets a model investigate with DumpMiner's own tools and lowers a diagnosis their results do not hold ([details](docs/investigate.md)). `mcp` serves the same analysis to AI agents over the Model Context Protocol ([details](docs/mcp.md)). |
+| Measure accuracy | `eval` and `eval-investigate` score the rules and a model's investigations on a labelled dump corpus. `schema` writes the JSON Schema of each output. |
+
+The [desktop app](docs/desktop.md) is for Windows, macOS and Linux. Open a dump,
+watch the rules run, and read the verdict; the words in it that cite evidence
+open that evidence. A Memory tab shows where the process's memory goes and what keeps the
+heap alive, a Compare tab finds what grows across dumps of one process, an
+Expert view adds rule IDs, addresses, full stacks and the matching SOS commands,
+and optional AI notes explain the report next to what they explain.
+
+[AGENTS.md](AGENTS.md) tells AI agents how to diagnose a dump with DumpMiner and
+how to work on this repository.
+
 ## Roadmap
 
-| Phase | Scope |
-|---|---|
-| P0 | Repository foundations, CI, generator for a labelled dump corpus |
-| P1 | Analysis engine, command-line tool, first rules |
-| P2 | MCP server, retained-size (dominator) analysis, dump comparison |
-| P3 | Investigation agent |
-| P4 | Desktop app |
-| P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions |
+| Phase | Scope | Status |
+|---|---|---|
+| P0 | Repository foundations, CI, generator for a labelled dump corpus | Done |
+| P1 | Analysis engine, command-line tool, first rules | Done |
+| P2 | MCP server, retained-size (dominator) analysis, dump comparison | Done |
+| P3 | Investigation agent | In progress |
+| P4 | Desktop app | In progress |
+| P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions | Planned |
 
 The [roadmap](docs/roadmap.md) has the detail for each phase, and the
 [architecture decision records](docs/adr/README.md) explain the choices behind it.
@@ -71,26 +100,8 @@ dotnet run --project src/DumpMiner.Cli -- analyze path/to/dump
 ```
 
 To generate the labelled dump corpus used by the tests, see
-[corpus/README.md](corpus/README.md).
-
-`analyze` writes a report in Markdown, JSON or SARIF. The
-[rule index](docs/rules/README.md) lists the checks it runs. The
-[command-line documentation](docs/cli.md) lists every command, exit code and
-output format.
-`info` opens each .NET runtime in a dump with a matching DAC, from this machine or
-downloaded from a symbol server and cached; see [Opening dumps](docs/dump-access.md).
-`modules` lists the modules in a dump and writes them back as files; see
-[Extracting modules](docs/modules.md).
-`explain` has a language model, local by default, explain the report in plain
-words; every statement must cite the report's evidence, and DumpMiner shows the
-ones it does not support as rejected ([details](docs/ai.md)).
-`investigate` lets a language model investigate a dump with DumpMiner's own
-tools, then checks its conclusion against the results it cites and lowers a
-diagnosis they do not hold; the rules' verdict stands ([details](docs/investigate.md)).
-`mcp` serves the same analysis to AI agents such as Claude Code over the Model
-Context Protocol, with paths and exception messages left out by default
-([details](docs/mcp.md)). [AGENTS.md](AGENTS.md) tells agents how to diagnose a
-dump with DumpMiner and how to work on this repository.
+[corpus/README.md](corpus/README.md). Building and running the desktop app, and
+its installers, are described in [The desktop app](docs/desktop.md#building-and-running-the-app).
 
 ## Contributing
 
