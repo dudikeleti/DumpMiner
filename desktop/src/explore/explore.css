@@ -212,3 +212,62 @@ pre.text {
 .path-steps li + li {
     margin-block-start: 0.35rem;
 }
+
+.code-open {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: end;
+}
+
+.code-open .react-aria-TextField {
+    display: grid;
+    gap: 0.25rem;
+    flex: 1 1 20rem;
+}
+
+.code-title {
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+}
+
+.code-tabs {
+    margin-block-start: 1rem;
+}
+
+pre.code {
+    white-space: pre;
+    overflow: auto;
+    max-block-size: 40rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel);
+    border-radius: 4px;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.87rem;
+    tab-size: 4;
+}
+
+table.explore-table tr.here > th,
+table.explore-table tr.here > td {
+    background: var(--warnbg);
+}
+
+table.explore-table tr.part > th {
+    padding-block-start: 0.75rem;
+    color: var(--mute);
+    font-weight: 600;
+}
+
+table.il td,
+table.native td {
+    overflow-wrap: anywhere;
+}
+
+.clauses li + li,
+.locals li + li {
+    margin-block-start: 0.25rem;
+}
+
+table.il td.small {
+    white-space: nowrap;
+}

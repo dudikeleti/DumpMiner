@@ -4,7 +4,8 @@ import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
 import { stepGloss } from '../explore/chains';
-import { ObjectLink, ThreadLink } from '../explore/links';
+import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { codePlace } from '../explore/places';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -448,7 +449,13 @@ export function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]
                     run.user || expanded ? (
                         run.frames.map((frame, j) => (
                             <li key={`${String(i)}-${String(j)}`} className={run.user ? 'user' : undefined}>
-                                <span className="mono">{frame.name}</span>
+                                {frame.kind === 'managed' ? (
+                                    <PlaceLink to={codePlace(frame.instructionPointer)} mono>
+                                        {frame.name}
+                                    </PlaceLink>
+                                ) : (
+                                    <span className="mono">{frame.name}</span>
+                                )}
                                 {frame.module !== null && <span className="small mute"> {frame.module}</span>}
                                 {expert && <span className="small mute mono"> {frame.instructionPointer}</span>}
                             </li>

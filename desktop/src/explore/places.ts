@@ -17,11 +17,13 @@ export type Place =
     | { readonly tab: 'compare' }
     | { readonly tab: 'threads'; readonly thread: number | null }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
-    | { readonly tab: 'modules'; readonly module: string | null };
+    | { readonly tab: 'modules'; readonly module: string | null }
+    /** A method, by its descriptor or an address in its native code, or a type by its full name; null before one is opened. */
+    | { readonly tab: 'code'; readonly target: string | null };
 
 export type Tab = Place['tab'];
 
-export const TABS: readonly Tab[] = ['report', 'memory', 'compare', 'threads', 'heap', 'modules'];
+export const TABS: readonly Tab[] = ['report', 'memory', 'compare', 'threads', 'heap', 'modules', 'code'];
 
 export const isTab = (key: unknown): key is Tab => TABS.includes(key as Tab);
 
@@ -34,6 +36,8 @@ export function tabStart(tab: Tab): Place {
             return { tab, heap: { kind: 'types' } };
         case 'modules':
             return { tab, module: null };
+        case 'code':
+            return { tab, target: null };
         default:
             return { tab };
     }
@@ -46,6 +50,11 @@ export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
 
 export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });
+
+/** A method's code, by its descriptor or an address in its native code, or a type's C#, by its full name. */
+export const codePlace = (target: string): Place => ({ tab: 'code', target: isAddress(target) ? target.toLowerCase() : target });
+
+export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
 const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -62,6 +71,12 @@ export function describePlace(place: Place): string {
             return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
         case 'modules':
             return place.module === null ? 'the modules' : `module ${place.module}`;
+        case 'code':
+            return place.target === null
+                ? 'the code view'
+                : isAddress(place.target)
+                  ? `the method at ${place.target}`
+                  : `the code of ${shortName(place.target)}`;
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':

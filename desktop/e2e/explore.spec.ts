@@ -13,6 +13,22 @@ import {
 } from './explorer';
 import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
+interface CliMethod {
+    status: string;
+    method: { name: string; signature: string; methodDesc: string | null } | null;
+    il: { instructions: unknown[]; exceptionClauses: unknown[]; locals: unknown[] } | null;
+    disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
+}
+
+interface CliDecompile {
+    status: string;
+    code: string | null;
+}
+
+interface CliThreadFrames {
+    groups: { frames: { name: string; instructionPointer: string }[] }[];
+}
+
 interface CliWhatIf {
     status: string;
     freed: { bytes: number; objects: number; types: { items: { type: string }[] } } | null;
@@ -68,6 +84,57 @@ test.describe('the explorer', () => {
         await answered(page, 'Heap', 'object');
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
         await expectAccessible(page);
+
+        await page.keyboard.press(backKey);
+        await expect(selectedTab(page)).toHaveText('Threads');
+    });
+
+    test("deadlock.net11.0: a frame of a stack opens its method's C#, IL and native code, as the command-line tool reads them", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [threads] = await Promise.all([cliJson<CliThreadFrames>('threads', dump), analyze(page, dump)]);
+        const name = 'DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer';
+        const ip = threads.groups.flatMap((g) => g.frames).find((f) => f.name === name)?.instructionPointer ?? '';
+        const [method, csharp] = await Promise.all([cliJson<CliMethod>('method', dump, ip), cliJson<CliDecompile>('decompile', dump, ip)]);
+
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        await answered(page, 'Threads', 'threads');
+        await page.getByRole('tabpanel', { name: 'Threads' }).getByRole('link', { name, exact: true }).first().click();
+        await expect(selectedTab(page)).toHaveText('Code');
+        const panel = await answered(page, 'Code', 'code');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+
+        // The C# comes first, or why the decompiler could not make it.
+        await expect(panel.getByRole('tab', { name: 'C#' })).toHaveAttribute('aria-selected', 'true');
+        await answered(page, 'Code', 'code');
+        if (csharp.code === null) {
+            await expect(panel.locator('.banner')).toBeVisible();
+        } else {
+            await expect(panel.locator('pre.code')).toHaveText(csharp.code);
+        }
+        await expectReadsWell(page, 'the C# of a method');
+
+        await panel.getByRole('tab', { name: 'IL' }).click();
+        await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);
+        await expect(panel.locator('ol.clauses > li')).toHaveCount(method.il?.exceptionClauses.length ?? 0);
+        await expect(panel.locator('ul.locals > li')).toHaveCount(method.il?.locals.length ?? 0);
+        await expectReadsWell(page, 'the IL of a method');
+
+        await panel.getByRole('tab', { name: 'Native code' }).click();
+        const native = panel.locator('table.native tbody tr:not(.part)');
+        await expect(native).toHaveCount(method.disassembly?.instructions.length ?? 0);
+        await expect(panel.locator('table.native tr.here')).toHaveCount(ip === '' ? 0 : 1);
+        await expectReadsWell(page, 'the native code of a method');
+
+        // A call opens the method it reaches.
+        const called = method.disassembly?.instructions.find((i) => i.target?.method != null)?.target?.method;
+        if (called != null) {
+            await panel.locator('table.native').getByRole('link').first().click();
+            await answered(page, 'Code', 'code');
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(called.signature);
+            await page.keyboard.press(backKey);
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        }
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
