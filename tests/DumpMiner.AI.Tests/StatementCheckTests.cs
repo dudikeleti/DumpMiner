@@ -29,6 +29,7 @@ public sealed class StatementCheckTests
     [InlineData("The stack of thread 4 is more than 1,000 frames deep.", "E1")]
     [InlineData("Gen 0 holds 1 KB on .NET 11, in a 64-bit process, as of 2026-12-11 10:30.", "E5")]
     [InlineData("Thread 4 waits while 64 MB of cache stays alive.", "E1")]
+    [InlineData("Threads 4 and 5 are both in Monitor.Enter, called from Shop.Ledger.Transfer (E1.frames, F1.subjects).", "E1", "F1")]
     public void Grounded_fact_is_accepted(string text, params string[] citations)
     {
         Statement statement = StatementCheck.Check(StatementKind.Fact, text, citations, Context);
@@ -41,6 +42,7 @@ public sealed class StatementCheckTests
     [InlineData("Thread 4 is blocked.", new string[0], RejectionCode.NoCitation)]
     [InlineData("Thread 4 is blocked.", new[] { "E9" }, RejectionCode.UnknownCitation)]
     [InlineData("As E9 shows, thread 4 is blocked.", new[] { "E1" }, RejectionCode.UnknownCitation)]
+    [InlineData("Thread 4 is blocked (E9.frames).", new[] { "E1" }, RejectionCode.UnknownCitation)]
     [InlineData("The lock object is at 0x7f9999.", new[] { "E2" }, RejectionCode.UngroundedAddress)]
     [InlineData("The exception object is at 0x7f5000.", new[] { "F1" }, RejectionCode.UngroundedAddress)]
     [InlineData("Thread 7 waits for the lock.", new[] { "E2" }, RejectionCode.UngroundedThread)]

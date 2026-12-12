@@ -54,7 +54,7 @@ internal static partial class Mentions
     /// <summary>The code names of <paramref name="text"/>, as <see cref="Names"/> finds them, with where each is.</summary>
     public static IEnumerable<(string Name, int Start)> NameSpans(string text) =>
         DottedName().Matches(text)
-            .Where(m => m.Value.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper)))
+            .Where(m => IsCodeName(m.Value))
             .Select(m => (m.Value, m.Index));
 
     /// <summary>The finding and evidence IDs of <paramref name="text"/>, with where each is.</summary>
@@ -65,12 +65,16 @@ internal static partial class Mentions
 
     /// <summary>
     /// Dotted code names such as <c>Shop.Ledger.Transfer</c>, <c>Monitor.Enter</c> or <c>Shop.dll</c>. Abbreviations
-    /// such as "e.g." and all-capital product names such as "ASP.NET" are not code names.
+    /// such as "e.g." and all-capital product names such as "ASP.NET" are not code names, and neither is a path into
+    /// a result such as "O3.evidence.E1.root", which small models write to cite a part of one.
     /// </summary>
     public static IEnumerable<string> Names(string text) =>
         DottedName().Matches(text)
             .Select(m => m.Value)
-            .Where(name => name.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper)));
+            .Where(IsCodeName);
+
+    private static bool IsCodeName(string name) =>
+        !ResultPath().IsMatch(name) && name.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper));
 
     /// <summary>
     /// The counts, sizes and percentages a sentence states, such as "128,000 objects", "about 25 MiB" or "42%". A number
@@ -192,6 +196,10 @@ internal static partial class Mentions
 
     [GeneratedRegex(@"\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s""'<>()\[\]`]+", RegexOptions.IgnoreCase)]
     private static partial Regex Link();
+
+    // An observation, finding or evidence ID followed by the parts of its result, as in "O3.evidence.E1.root".
+    [GeneratedRegex(@"^[OEF][1-9]\d*\.")]
+    private static partial Regex ResultPath();
 
     [GeneratedRegex(@"(?<![\w.`])[A-Za-z_][A-Za-z0-9_]*(?:`\d+)?(?:\.[A-Za-z_][A-Za-z0-9_]*(?:`\d+)?)+")]
     private static partial Regex DottedName();
