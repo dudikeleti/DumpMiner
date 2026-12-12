@@ -108,7 +108,7 @@ public sealed partial class SosAgreementTests
         HashSet<ulong> listed = [.. large.Objects!.Items.Select(o => Address(o.Address))];
         Assert.Subset(listed, Addresses(outputs[3]).ToHashSet());
         Assert.Subset(Addresses(outputs[4]).ToHashSet(), listed);
-        AssertSameMonitors(outputs[5], id.StartsWith("deadlock.", StringComparison.Ordinal) || id.StartsWith("busy-lock.", StringComparison.Ordinal), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
+        AssertSameMonitors(outputs[5], HoldsMonitors(id), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
         int next = 6;
         foreach (ObjectReport obj in objects)
         {
@@ -142,9 +142,15 @@ public sealed partial class SosAgreementTests
             Assert.Equal(uint.Parse(row.Groups["os"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), monitor.Owner?.OSThreadId);
         }
 
-        // The deadlock and busy-lock scenarios hold monitors while the dump is written.
-        Assert.Equal(heldInScenario, rows.Length > 0);
+        if (heldInScenario)
+        {
+            Assert.NotEmpty(rows);
+        }
     }
+
+    // Scenarios that hold monitors while the dump is written, so the comparison is not empty there. Others may hold some
+    // too, such as a finalizer waiting for a lock.
+    private static bool HoldsMonitors(string id) => id.Split('.')[0] is "deadlock" or "busy-lock" or "deadlock-three-way";
 
     // dumpmt: the type's token and the file of its module.
     private static void AssertSameType(ObjectReport report, string output)
