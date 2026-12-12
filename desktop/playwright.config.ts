@@ -30,7 +30,16 @@ export default defineConfig({
             command: 'npm run preview',
             url: 'http://127.0.0.1:4173',
             reuseExistingServer: !process.env.CI,
-            env: { DUMPMINER_HOST_ARGS: hostArgs, DUMPMINER_RELAY_TEST_HOOKS: '1' },
+            // The AI settings of the machine that runs the tests stay out: Ollama at a port nothing listens on, no key.
+            env: {
+                DUMPMINER_HOST_ARGS: hostArgs,
+                DUMPMINER_RELAY_TEST_HOOKS: '1',
+                OLLAMA_HOST: '127.0.0.1:9',
+                OPENAI_API_KEY: '',
+                DUMPMINER_AI_PROVIDER: '',
+                DUMPMINER_AI_MODEL: '',
+                DUMPMINER_AI_ENDPOINT: '',
+            },
         },
         {
             command: 'npm run preview -- --port 4174 --strictPort --bypass-lock',
