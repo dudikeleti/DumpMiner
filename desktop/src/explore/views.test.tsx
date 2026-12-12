@@ -231,7 +231,9 @@ describe('HeapView', () => {
         expect(markup.match(/<tr class="differs">/g)).toHaveLength(comparison.fields?.filter((f) => f.equal === false).length ?? 0);
         expect(shown).toContain('differs');
         expect(shown).toContain(`compared with ${right}`);
-        expect(shown).toContain('another object');
+        expect(shown).toContain('no: two objects');
+        expect(shown).toContain('Same in both: LastPrice._flags');
+        expect(shown).toContain('A reference field differs when the two refer to two objects');
     });
 
     it('offers the other locked object of the same type to compare a locked object with, once the locks are read', async () => {
@@ -295,7 +297,7 @@ describe('HeapView', () => {
         expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
         expect(shown).toContain('System.NullReferenceException11');
         expect(shown).toContain('Object reference not set to an instance of an object.OrderService.ApplyThread 4 is throwing it');
-        expect(shown).toContain('never thrown: the runtime makes one at start, to have it ready');
+        expect(shown).toContain('never thrown: no stack trace recorded; the runtime makes one at start, to have it ready');
         expect(shown).toContain('Exceptions 1 to 2 of 4.');
         expect(shown).toContain('Of the first 2: 1 is being thrown (System.NullReferenceException), by thread 4.');
     });
@@ -534,7 +536,9 @@ describe('CodeView', () => {
         const shown = text(<CodeView target={frame} />);
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
-        expect(shown).toContain('The framein the call at 0x7f49ac0c455c to Monitor.Enter, IL_0019 in the IL; the call returns to 0x7f49ac0c4562');
+        expect(shown).toContain(
+            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562, where the thread goes on when the call returns.',
+        );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
     });
@@ -543,18 +547,28 @@ describe('CodeView', () => {
         const { session, text } = await explorer([ask.method(frame)]);
         session.kept.set('code.show', 'il');
         const shown = text(<CodeView target={frame} />);
-        expect(shown).toContain('97 bytes of IL, read from the dump');
         expect(shown).toContain(
-            'finally 1: protects IL_0016 to IL_004a, handled at IL_004c to IL_0055. A lock statement: it releases the lock on V_2 (Banking.Account), taken at IL_0019.',
+            'IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs. 97 bytes of IL, read from the dump',
         );
         expect(shown).toContain(
-            'finally 2: protects IL_0004 to IL_0055, handled at IL_0056 to IL_005f. A lock statement: it releases the lock on V_0 (Banking.Account), taken at IL_0007.',
+            'finally 1: the try block IL_0016 to IL_004a, inside try 2; the finally block IL_004c to IL_0055. A lock statement: it releases the lock on V_2 (Banking.Account, a copy of argument 1), taken at IL_0019.',
         );
         expect(shown).toContain(
-            'At the frame, the method holds the lock on V_0 (Banking.Account), taken at IL_0007, and is taking the lock on V_2 (Banking.Account).',
+            'finally 2: the try block IL_0004 to IL_0055; the finally block IL_0056 to IL_005f. A lock statement: it releases the lock on V_0 (Banking.Account, a copy of argument 0), taken at IL_0007.',
+        );
+        expect(shown).toContain(
+            'At the frame, the method holds the lock on V_0 (Banking.Account, a copy of argument 0), taken at IL_0007, and is taking the lock on V_2 (Banking.Account, a copy of argument 1).',
         );
         expect(shown).toContain('V_0 class DumpMiner.Corpus.Scenarios.Banking.Account');
         expect(shown).toContain('IL_0019The framecall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)try 1, try 2');
+    });
+
+    it('opens a method on its IL when there is no C# to read, until the user picks a tab', async () => {
+        const failed = { ...structuredClone(goldenDecompile), status: 'failed', reasonCode: 'image-not-found', code: null, notes: ['No file.'] };
+        const { session, text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')], { ...GOLDEN, decompile: failed });
+        expect(text(<CodeView target={frame} />)).toContain('IL is what the C# compiler made of the method');
+        session.kept.set('code.show', 'csharp');
+        expect(text(<CodeView target={frame} />)).toContain('No C# on this machine.');
     });
 
     it('marks the native code by the IL it was made for, and names what each call reaches', async () => {

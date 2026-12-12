@@ -114,6 +114,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 {own.module !== undefined && (
                     <>
                         Your program is <span className="mono">{own.module.name}</span>. <Beside modules={besideIt} />
+                        To read a module&apos;s code, save its file under &quot;Save the modules&apos; files&quot;, below the list.{' '}
                     </>
                 )}
                 <span className="small mute">
@@ -229,7 +230,9 @@ function SaveModules({ shown, total }: { shown: readonly LoadedModule[] | null; 
             <h3 id="save-modules">Save the modules&apos; files</h3>
             <p>
                 To read a module&apos;s code in a decompiler, save its file. DumpMiner rebuilds each file from the dump, or takes the same build from this
-                machine or the symbol server, and writes the files into a new folder named after the dump, inside the folder you choose.
+                machine or from a symbol server (a site, such as Microsoft&apos;s, that serves the files of published builds), and writes the files into a new
+                folder named after the dump, inside the folder you choose. Type a name in &quot;Find modules by name or path&quot; to save only the modules the
+                list then shows.
             </p>
             <FolderChoice
                 action={shown === null ? `Save all ${count(total)} modules` : `Save the ${plural(shown.length, 'module')} shown`}

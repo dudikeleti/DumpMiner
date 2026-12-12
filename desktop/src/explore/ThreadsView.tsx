@@ -94,6 +94,7 @@ function Locks({ report }: { report: LockReport }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
+                    {report.locks.length > 0 && ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive.'}
                 </p>
             )}
             {report.locks.length > 0 && (

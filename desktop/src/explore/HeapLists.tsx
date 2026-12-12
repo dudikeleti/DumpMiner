@@ -157,7 +157,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                         {item.throwSite === null ? (
                                             <span className="mute">
                                                 {madeAtStart(item)
-                                                    ? 'never thrown: the runtime makes one at start, to have it ready'
+                                                    ? 'never thrown: no stack trace recorded; the runtime makes one at start, to have it ready'
                                                     : 'never thrown, or its stack is not in the dump'}
                                             </span>
                                         ) : item.throwSite.kind === 'managed' ? (

@@ -116,7 +116,10 @@ export function ilCallIn(il: readonly ILInstruction[], map: readonly ILToNative[
 
 function Method({ report, address }: { report: MethodReport; address: string }) {
     const expert = useExpert();
-    const [show, setShow] = useKept<string>('code.show', 'csharp');
+    const [chosen, setShow] = useKept<string | null>('code.show', null);
+    // Until the user picks a tab, the method opens on its C#, or on its IL when there is no C# to read.
+    const decompiled = useAnswer(useExplorer()?.session ?? null, ask.decompile(report.method?.methodDesc ?? address));
+    const show = chosen ?? (decompiled.status === 'done' && decompiled.result.code === null ? 'il' : 'csharp');
     const method = report.method;
     if (method === null) {
         return <Incomplete status={report.status === 'complete' ? 'failed' : report.status} reasonCode={report.reasonCode} />;
@@ -163,22 +166,20 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                             {call === undefined ? (
                                 <>
                                     at <span className="mono">{address}</span>
+                                    {at === undefined ? '' : `, ${mappingWords(at)}`}
                                 </>
                             ) : (
                                 <>
-                                    in the call at <span className="mono">{call.address}</span>
+                                    in the call
                                     {callee !== null && (
                                         <>
                                             {' '}
                                             to <span className="mono">{shortName(callee)}</span>
                                         </>
                                     )}
-                                </>
-                            )}
-                            {ilCall !== undefined ? `, ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}
-                            {call !== undefined && (
-                                <>
-                                    ; the call returns to <span className="mono">{address}</span>
+                                    {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
+                                    <span className="mono">{call.address}</span> in the native code. The stack records <span className="mono">{address}</span>,
+                                    where the thread goes on when the call returns.
                                 </>
                             )}
                         </dd>
@@ -283,7 +284,8 @@ function IL({ report, here }: { report: MethodReport; here: number | null }) {
     return (
         <>
             <p>
-                {plural(il.sizeBytes, 'byte')} of IL, read from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
+                IL is what the C# compiler made of the method; .NET compiles it to native code as the program runs. {plural(il.sizeBytes, 'byte')} of IL, read
+                from {sourceOf(il.source)}. At most {plural(il.maxStack, 'value')} on the evaluation stack;
                 {il.initLocals ? ' local variables start at zero.' : ' local variables are not cleared first.'}
             </p>
             {report.ilNote !== null && <p className="small mute">{report.ilNote}</p>}
@@ -345,14 +347,38 @@ function IL({ report, here }: { report: MethodReport; here: number | null }) {
 
 type MethodIL = NonNullable<MethodReport['il']>;
 
-/** A local variable by its name in the listing, with its type when the method's locals give it: V_2 (Banking.Account). */
+/** The local variable an instruction stores to, as the listing names it: stloc.2 or stloc.s V_2 store to V_2. */
+const storedTo = (i: ILInstruction): string | undefined =>
+    /^stloc\.\d$/.test(i.opCode) ? `V_${i.opCode.slice(6)}` : /^stloc(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
+
+/** The argument an instruction loads, by its number or name in the listing: ldarg.1 loads argument 1. */
+const argumentOf = (i: ILInstruction | undefined): string | undefined =>
+    i === undefined ? undefined : /^ldarg\.\d$/.test(i.opCode) ? i.opCode.slice(6) : /^ldarg(\.s)?$/.test(i.opCode) ? (i.operand ?? undefined) : undefined;
+
+/**
+ * A local variable by its name in the listing, with its type when the method's locals give it, and the argument it
+ * copies when the method stores one argument in it and nothing else: V_2 (Banking.Account, a copy of argument 1).
+ */
 function localName(il: MethodIL, local: string): string {
     const type = il.locals.find((l) => `V_${l.index}` === local)?.type.replace(/^(class|valuetype) /, '');
-    return type === undefined ? local : `${local} (${shortName(type)})`;
+    const stores = il.instructions.flatMap((i, k) => (storedTo(i) === local ? [k] : []));
+    const argument = stores.length === 1 ? argumentOf(il.instructions[(stores[0] ?? 0) - 1]) : undefined;
+    const about = [...(type === undefined ? [] : [shortName(type)]), ...(argument === undefined ? [] : [`a copy of argument ${argument}`])];
+    return about.length === 0 ? local : `${local} (${about.join(', ')})`;
+}
+
+/** The number of the innermost other try block that holds a clause's try block, counted from 1; undefined at the top. */
+function outerOf(clauses: readonly ExceptionClause[], clause: ExceptionClause): number | undefined {
+    const end = clause.tryOffset + clause.tryLength;
+    const holders = clauses
+        .map((c, i) => ({ c, number: i + 1 }))
+        .filter(({ c }) => c !== clause && c.tryOffset <= clause.tryOffset && end <= c.tryOffset + c.tryLength && c.tryLength > clause.tryLength);
+    return holders.sort((a, b) => a.c.tryLength - b.c.tryLength)[0]?.number;
 }
 
 function Clause({ clause, number, il }: { clause: ExceptionClause; number: number; il: MethodIL }) {
     const lock = lockOf(il.instructions, clause);
+    const outer = outerOf(il.exceptionClauses, clause);
     return (
         <li>
             <b>
@@ -364,7 +390,8 @@ function Clause({ clause, number, il }: { clause: ExceptionClause; number: numbe
                     of <span className="mono">{clause.catchType}</span>
                 </>
             )}
-            : protects {span(il.instructions, clause.tryOffset, clause.tryLength)}, handled at{' '}
+            : the try block {span(il.instructions, clause.tryOffset, clause.tryLength)}
+            {outer !== undefined && `, inside try ${String(outer)}`}; the {clause.kind === 'filter' ? 'catch' : CLAUSE[clause.kind]} block{' '}
             {span(il.instructions, clause.handlerOffset, clause.handlerLength)}
             {clause.filterOffset !== null && <>, filtered from {ilLabel(clause.filterOffset)}</>}.
             {lock !== undefined && ` A lock statement: it releases the lock on ${localName(il, lock.local)}, taken at ${ilLabel(lock.enter)}.`}
@@ -450,6 +477,7 @@ function Native({ report, here }: { report: MethodReport; here: string | null })
     return (
         <>
             <p>
+                Native code is what the processor ran: .NET compiled it from the IL while the process ran.{' '}
                 {plural(code.instructions.length, `${code.architecture} instruction`)}, read from {sourceOf(code.source)}.
                 {report.ilToNative.length > 0 && ' Each part is marked with the IL it was made for.'} A call names the method it reaches.
             </p>

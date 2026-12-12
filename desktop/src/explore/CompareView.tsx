@@ -204,13 +204,11 @@ function Verdict({ report, left, right }: { report: ObjectComparison; left: Side
 /** Whether two fields or elements hold the same bytes, in words, since the row's color alone does not say it. */
 /** Whether a pair is the same, in words; two references that differ point at two objects, whose contents may still match. */
 const sameness = ({ equal, left, right }: FieldPair | ElementPair): string =>
-    equal === null
-        ? 'not compared'
-        : equal
-          ? 'same'
-          : left?.kind === 'reference' && right?.kind === 'reference' && left.address !== null && right.address !== null
-            ? 'another object'
-            : 'differs';
+    equal === null ? 'not compared' : equal ? 'same' : refersToTwo({ left, right }) ? 'no: two objects' : 'differs';
+
+/** Whether both sides of a pair refer to an object, so that a difference means two objects, not their contents. */
+const refersToTwo = ({ left, right }: Pick<FieldPair | ElementPair, 'left' | 'right'>): boolean =>
+    left?.kind === 'reference' && right?.kind === 'reference' && left.address !== null && right.address !== null;
 
 function Fields({ fields }: { fields: readonly FieldPair[] }) {
     const differing = fields.filter((f) => f.equal !== true);
@@ -252,6 +250,21 @@ function Fields({ fields }: { fields: readonly FieldPair[] }) {
                     </tbody>
                 </table>
             </div>
+            {!all && differing.length > 0 && differing.length < fields.length && (
+                <p className="small">
+                    Same in both:{' '}
+                    {fields
+                        .filter((f) => f.equal === true)
+                        .map((f) => f.name)
+                        .join(', ')}
+                    .
+                </p>
+            )}
+            {shown.some((f) => f.equal === false && refersToTwo(f)) && (
+                <p className="small mute">
+                    A reference field differs when the two refer to two objects, even if those objects hold the same; press each to open it, or compare them.
+                </p>
+            )}
         </section>
     );
 }
