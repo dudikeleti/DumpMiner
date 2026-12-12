@@ -19,7 +19,7 @@ dumpminer types app.dmp                     # the live objects by type, most byt
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
-dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native code
+dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -380,7 +380,11 @@ Shows one managed method of the dump:
   zeroed, the local variables with their types, and the exception handling
   clauses (catch, filter, finally, fault) with their protected and handler ranges;
 - which native code each IL offset became, with the prolog, the epilogs and
-  code for no IL offset marked, from the runtime's debug information.
+  code for no IL offset marked, from the runtime's debug information;
+- its native code as x64 or x86 instructions in MASM syntax, each call or jump
+  out of the method with what it reaches: a method, also when the call goes
+  through a precode or call counting stub (`throughStub`), or a JIT helper. In
+  Markdown, a comment line marks where the code of each IL offset starts.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
@@ -396,6 +400,15 @@ names come from the module's metadata, read the same way; without it, tokens
 stand for them and `il.metadataSource` is null. A method with no IL, such as an
 abstract method or one the runtime implements, has `il` null and an `ilNote`
 that says why. A string literal is cut after 1,000 characters.
+
+The native code is read the same way; `disassembly.source` says where. Code for
+other processors, such as Arm64, is not decoded yet: `disassembly` is null and
+`disassemblyNote` says why, and the IL-to-native map still gives the ranges. A
+call target is named from what the dump holds. A call through a ReadyToRun
+import cell the dump lacks, as heap dumps lack module images, shows the cell
+only. A JIT helper is named only when the runtime names it from the dump; on
+Linux dumps it names none, so calls to helpers such as the allocator and the
+write barrier show their address only.
 
 | Option | Meaning |
 |---|---|

@@ -74,8 +74,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
-            Define("get_method", "Show a method's IL and code",
-                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked. IL instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
+            Define("get_method", "Show a method's IL and native code",
+                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
@@ -486,7 +486,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         string address = AddressOf(arguments.Address);
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxInstructions, "maxItems");
-        string query = $"get_method\n{arguments.Handle}\n{address}";
+        bool native = arguments.List == MethodList.Native;
+        string query = $"get_method\n{arguments.Handle}\n{address}\n{(native ? "native" : "il")}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
         var request = new MethodRequest { Address = address };
         MethodReport report = await _dumps.UseAsync(
@@ -494,13 +495,24 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadMethod, request, EngineJsonContext.Default.MethodRequest, AnalysisJsonContext.Default.MethodReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
-        MethodIL? il = report.IL;
+        MethodIL? il = null;
+        string? ilNote = report.IL is null ? report.ILNote : "Ask with list il for the IL.";
+        MethodDisassembly? disassembly = null;
+        string? disassemblyNote = report.Disassembly is null ? report.DisassemblyNote : "Ask with list native for the native instructions.";
         Page? position = null;
-        if (il is not null)
+        if (!native && report.IL is { } fullIL)
         {
-            ILInstruction[] page = [.. il.Instructions.Skip(offset).Take(maxItems)];
-            position = Paging.PageOf(il.Instructions.Count, offset, page.Length, query);
-            il = il with { Instructions = redactor.Instructions(page) };
+            ILInstruction[] page = [.. fullIL.Instructions.Skip(offset).Take(maxItems)];
+            position = Paging.PageOf(fullIL.Instructions.Count, offset, page.Length, query);
+            il = fullIL with { Instructions = redactor.Instructions(page) };
+            ilNote = null;
+        }
+        else if (native && report.Disassembly is { } code)
+        {
+            NativeInstruction[] page = [.. code.Instructions.Skip(offset).Take(maxItems)];
+            position = Paging.PageOf(code.Instructions.Count, offset, page.Length, query);
+            disassembly = code with { Instructions = page };
+            disassemblyNote = null;
         }
 
         var document = new MethodView
@@ -516,12 +528,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Code = report.Code,
             Page = position,
             IL = il,
-            ILNote = report.ILNote,
+            ILNote = ilNote,
             ILToNative = report.ILToNative,
+            Disassembly = disassembly,
+            DisassemblyNote = disassemblyNote,
             Redactions = redactor.Redactions,
-            Next = position?.NextCursor is { } cursor
-                ? [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
-                : [],
+            Next = position?.NextCursor is not { } cursor ? []
+                : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", maxItems))]
+                : [Next("get_method", arguments.Handle, "More IL instructions follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))],
         };
         return Success(document, McpJsonContext.Default.MethodView, redactor);
     }

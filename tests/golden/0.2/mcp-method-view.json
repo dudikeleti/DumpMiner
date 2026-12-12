@@ -100,6 +100,8 @@
       "end": "0x7f3a80586890"
     }
   ],
+  "disassembly": null,
+  "disassemblyNote": "Ask with list native for the native instructions.",
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

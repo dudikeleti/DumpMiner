@@ -170,11 +170,25 @@ internal sealed record GetMethodArguments
     [Description("The method's descriptor (methodDesc of a method reference), or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits.")]
     public required string Address { get; init; }
 
-    [Description("Most IL instructions to return (1-1000, default 200).")]
+    [Description("il, the default, returns the method's IL with exception clauses and locals; native returns its native instructions with what each call reaches.")]
+    public MethodList List { get; init; } = MethodList.IL;
+
+    [Description("Most instructions to return (1-1000, default 200).")]
     public int MaxItems { get; init; } = Limits.DefaultInstructions;
 
-    [Description("nextCursor of the previous page of IL instructions, to get the next one.")]
+    [Description("nextCursor of the previous page, to get the next one.")]
     public string? Cursor { get; init; }
+}
+
+/// <summary>The instructions that <c>get_method</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodList>))]
+internal enum MethodList
+{
+    /// <summary>The IL, with its exception clauses and local variables.</summary>
+    IL,
+
+    /// <summary>The native instructions, with what each call or jump out of the method reaches.</summary>
+    Native,
 }
 
 /// <summary>Arguments of <c>find_roots</c>.</summary>

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
@@ -89,6 +90,90 @@ public sealed class MethodReportTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Every_stack_method_disassembles_into_its_whole_code(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        ClrMethod[] methods = [.. runtime.Threads
+            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .Where(static f => f.Method is not null && f.InstructionPointer != 0)
+            .Select(static f => f.Method!)
+            .DistinctBy(static m => m.MethodDesc)];
+        Assert.NotEmpty(methods);
+        bool decodable = session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86;
+
+        int decoded = 0;
+        foreach (ClrMethod method in methods)
+        {
+            MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (!decodable)
+            {
+                Assert.Null(report.Disassembly);
+                Assert.Contains("not disassembled yet", report.DisassemblyNote, StringComparison.Ordinal);
+                continue;
+            }
+
+            if (report.Disassembly is not { } code)
+            {
+                // Only code the dump lacks, with no same build of its module at hand, goes undecoded.
+                Assert.StartsWith("The dump lacks the method's native code", report.DisassemblyNote, StringComparison.Ordinal);
+                continue;
+            }
+
+            decoded++;
+            Assert.Null(report.DisassemblyNote);
+            Assert.DoesNotContain(code.Instructions, static i => i.Text == "(bad)");
+            int next = 0;
+            foreach (CodeRegion region in report.Code)
+            {
+                ulong address = Address(region.Start);
+                ulong end = address + region.SizeBytes;
+                for (; address < end; next++)
+                {
+                    NativeInstruction instruction = code.Instructions[next];
+                    Assert.Equal(Hex.Address(address), instruction.Address);
+                    address += (ulong)(instruction.Bytes.Length / 2);
+                }
+
+                Assert.Equal(end, address);
+            }
+
+            Assert.Equal(code.Instructions.Count, next);
+            HashSet<string> starts = [.. code.Instructions.Select(static i => i.Address)];
+            Assert.All(report.ILToNative.Where(static e => e.Start != e.End), e => Assert.Contains(e.Start, starts));
+        }
+
+        Assert.True(!decodable || decoded > 0, "No method on the stacks was disassembled.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_deadlocked_transfer_names_the_locks_and_the_barrier_it_calls(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock" && !corpusCase.IsNetFramework, "Only the .NET deadlock scenario runs Ledger.Transfer.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        Assert.SkipUnless(session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86, "Native code of this processor is not disassembled yet.");
+        ClrMethod transfer = runtime.Threads
+            .SelectMany(static t => t.EnumerateStackTrace())
+            .Select(static f => f.Method)
+            .First(static m => m?.Name == "Transfer" && m.Type.Name?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
+
+        MethodReport report = MethodReport.Read(session, transfer.MethodDesc);
+
+        List<string?> called = [.. Assert.IsType<MethodDisassembly>(report.Disassembly, exactMatch: true).Instructions
+            .Where(i => i.Text.StartsWith("call ", StringComparison.Ordinal) && i.Target?.Method?.Name != report.Method!.Name)
+            .Select(static i => i.Target?.Method?.Name)];
+        // lock (from) { lock (to) { ... } }, waiting at the barrier between the two; a finally leaves each lock.
+        Assert.Equal(2, called.Count(static n => n == "System.Threading.Monitor.Enter"));
+        Assert.Equal(2, called.Count(static n => n == "System.Threading.Monitor.Exit"));
+        Assert.Contains("System.Threading.Barrier.SignalAndWait", called);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void An_address_that_is_no_method_is_refused(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -99,9 +184,11 @@ public sealed class MethodReportTests
 
     private static bool InRegion(CodeRegion region, ulong address)
     {
-        ulong start = ulong.Parse(region.Start.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        ulong start = Address(region.Start);
         return address >= start && address < start + region.SizeBytes;
     }
+
+    private static ulong Address(string hex) => ulong.Parse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     /// <summary>Instructions follow each other without gaps, none is unknown, and every branch lands on one.</summary>
     private static void AssertInstructionsCoverTheCode(MethodIL il)

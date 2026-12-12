@@ -11,7 +11,7 @@ namespace DumpMiner.Reporting;
 
 /// <summary>
 /// Writes a method report as Markdown, for people: the method and its code, then its local variables, IL, exception
-/// clauses and IL-to-native map.
+/// clauses, IL-to-native map and native instructions.
 /// </summary>
 public static class MarkdownMethodWriter
 {
@@ -41,6 +41,10 @@ public static class MarkdownMethodWriter
                 _ => "not compiled",
             }}");
             writer.WriteLine($"- Native code: {(report.Code.Count == 0 ? "none" : string.Join(", ", report.Code.Select(Region)))}");
+            if (report.Disassembly is null && report.DisassemblyNote is { } why)
+            {
+                writer.WriteLine($"- Native instructions: {Escape(why)}");
+            }
         }
 
         if (report.IL is { } il)
@@ -74,8 +78,79 @@ public static class MarkdownMethodWriter
             }
         }
 
+        if (report.Disassembly is { } disassembly)
+        {
+            WriteDisassembly(report, disassembly, writer);
+        }
+
         writer.WriteLine();
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
+    }
+
+    /// <summary>
+    /// Writes the native instructions with the IL offset each range of them came from, as a comment line where the range
+    /// starts, and what each call or jump out of the method reaches, as a comment after it.
+    /// </summary>
+    private static void WriteDisassembly(MethodReport report, MethodDisassembly disassembly, TextWriter writer)
+    {
+        Dictionary<string, string> starts = report.ILToNative
+            .Where(static e => e.Start != e.End)
+            .GroupBy(static e => e.Start, StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => string.Join(", ", g.Select(static e => e.ILOffset is { } offset ? ILDecoder.Label(offset) : Words(e.Kind))), StringComparer.Ordinal);
+        foreach (CodeRegion region in report.Code.Where(static r => r.Kind == CodeRegionKind.Cold))
+        {
+            starts[region.Start] = starts.TryGetValue(region.Start, out string? label) ? $"cold part, {label}" : "cold part";
+        }
+
+        int bytesWidth = disassembly.Instructions.Count == 0 ? 0 : disassembly.Instructions.Max(static i => i.Bytes.Length);
+        int textWidth = disassembly.Instructions.Count == 0 ? 0 : disassembly.Instructions.Where(static i => i.Target is not null).Select(static i => i.Text.Length).DefaultIfEmpty(0).Max();
+        var listing = new StringBuilder();
+        foreach (NativeInstruction instruction in disassembly.Instructions)
+        {
+            if (starts.TryGetValue(instruction.Address, out string? label))
+            {
+                listing.Append("; ").Append(label).Append('\n');
+            }
+
+            listing.Append(instruction.Address).Append("  ").Append(instruction.Bytes.PadRight(bytesWidth)).Append("  ");
+            if (instruction.Target is { } target)
+            {
+                listing.Append(instruction.Text.PadRight(textWidth)).Append("  ; ").Append(Reached(target));
+            }
+            else
+            {
+                listing.Append(instruction.Text);
+            }
+
+            listing.Append('\n');
+        }
+
+        string text = Visible(listing.ToString().TrimEnd('\n'));
+        string fence = Fence(text);
+        writer.WriteLine();
+        writer.WriteLine($"## Native code ({disassembly.Architecture})");
+        writer.WriteLine();
+        if (disassembly.Source != ModuleFileSource.Dump)
+        {
+            writer.WriteLine($"Read from {Source(disassembly.Source)}.");
+            writer.WriteLine();
+        }
+
+        writer.WriteLine(fence);
+        writer.WriteLine(text);
+        writer.WriteLine(fence);
+    }
+
+    private static string Reached(CallTarget target)
+    {
+        string via = target.ThroughStub ? " (through a stub)" : string.Empty;
+        return target switch
+        {
+            { Method: { } method } => $"{method.Signature ?? method.Name}{via}",
+            { Helper: { } helper } => $"JIT helper {helper}{via}",
+            { Address: null, Cell: { } cell } => $"through {cell}, which the dump lacks",
+            _ => "not a method DumpMiner can name",
+        };
     }
 
     private static void WriteLocals(MethodIL il, TextWriter writer)

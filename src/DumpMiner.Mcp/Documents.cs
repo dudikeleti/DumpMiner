@@ -296,8 +296,9 @@ public sealed record ObjectListView
 }
 
 /// <summary>
-/// Result of <c>get_method</c>: one method of the dump, with how it was compiled, where its native code is, one page of
-/// its IL, its exception clauses and locals, and which native code each IL offset became.
+/// Result of <c>get_method</c>: one method of the dump, with how it was compiled, where its native code is, which native
+/// code each IL offset became, and one page of either its IL, with its exception clauses and locals, or its native
+/// instructions.
 /// </summary>
 public sealed record MethodView
 {
@@ -328,10 +329,13 @@ public sealed record MethodView
     /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split.</summary>
     public required IReadOnlyList<CodeRegion> Code { get; init; }
 
-    /// <summary>Where this page is in the IL's instructions; null when the IL was not read.</summary>
+    /// <summary>Where this page is in the instructions the call asked for; null when they were not read.</summary>
     public required Page? Page { get; init; }
 
-    /// <summary>The method's IL with the instructions of this page; null when it was not read, with <see cref="ILNote"/> saying why.</summary>
+    /// <summary>
+    /// The method's IL with the instructions of this page; null when the call asked for the native instructions, or the IL
+    /// was not read, with <see cref="ILNote"/> saying which.
+    /// </summary>
     public required MethodIL? IL { get; init; }
 
     /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
@@ -339,6 +343,15 @@ public sealed record MethodView
 
     /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>
+    /// The method's native code with the instructions of this page; null when the call asked for the IL, or the code was
+    /// not decoded, with <see cref="DisassemblyNote"/> saying which.
+    /// </summary>
+    public required MethodDisassembly? Disassembly { get; init; }
+
+    /// <summary>Why <see cref="Disassembly"/> is null; null when it is not.</summary>
+    public required string? DisassemblyNote { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

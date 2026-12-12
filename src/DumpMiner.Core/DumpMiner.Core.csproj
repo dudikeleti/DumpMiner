@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Iced" />
     <PackageReference Include="Microsoft.Diagnostics.Runtime" />
   </ItemGroup>
 

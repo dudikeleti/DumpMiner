@@ -263,6 +263,8 @@ public sealed class McpCompatibilityTests
                         new ILToNative(0, ILToNativeKind.IL, "0x7f3a80586830", "0x7f3a80586868"),
                         new ILToNative(null, ILToNativeKind.Epilog, "0x7f3a80586868", "0x7f3a80586890"),
                     ],
+                    Disassembly = null,
+                    DisassemblyNote = "Ask with list native for the native instructions.",
                     Redactions = redactor.Redactions with { ObjectContents = 1 },
                     Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
                 },

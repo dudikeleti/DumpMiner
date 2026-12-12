@@ -29,6 +29,10 @@ ArrayElement.value                       dump-name        # the elements of arra
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
 ArrayElements.truncated                  generated
+CallTarget.address                       dump-name
+CallTarget.cell                          dump-name
+CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
+CallTarget.throughStub                   generated
 CausalLink.from                          generated
 CausalLink.relation                      generated
 CausalLink.to                            generated
@@ -174,6 +178,8 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+MethodDisassembly.architecture           generated
+MethodDisassembly.source                 generated
 MethodIL.address                         dump-name
 MethodIL.initLocals                      dump-name
 MethodIL.localSignature                  dump-name
@@ -188,6 +194,7 @@ MethodRef.name                           dump-name
 MethodRef.signature                      dump-name
 MethodView.address                       generated        # the address the caller gave
 MethodView.compilation                   generated
+MethodView.disassemblyNote               generated-text
 MethodView.foundBy                       generated
 MethodView.handle                        generated
 MethodView.ilNote                        generated-text
@@ -197,6 +204,9 @@ MethodView.status                        generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
+NativeInstruction.address                dump-name
+NativeInstruction.bytes                  dump-name
+NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds
 NextCall.arguments                       dump-name        # the agent's own arguments, and names from the dump, such as the root a what_if hint cuts
 NextCall.reason                          generated-text
 NextCall.tool                            generated
