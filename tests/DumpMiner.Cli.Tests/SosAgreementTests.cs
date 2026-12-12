@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
@@ -262,8 +263,9 @@ public sealed partial class SosAgreementTests
         Assert.Equal(exception.Type, Field("Exception type"));
         Assert.Equal(exception.Message ?? "<none>", Field("Message"));
         Assert.Equal(unchecked((uint)exception.HResult), uint.Parse(Field("HResult"), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+        // "<none>", or "System.IO.IOException, Use printexception 00007FA3302EBE50 to see more."
         string inner = Field("InnerException");
-        Assert.Equal(inner.StartsWith('<') ? null : Parse(inner.Split(' ')[0]), exception.InnerException is { } address ? Address(address) : (ulong?)null);
+        Assert.Equal(inner.StartsWith('<') ? null : Parse(InnerAddress().Match(inner).Groups[1].Value), exception.InnerException is { } address ? Address(address) : (ulong?)null);
         Assert.Equal(frames.Length, exception.FrameCount);
         Assert.Equal(frames.Length > 0, exception.ThrowSite is not null);
         if (exception.ThrowSite is { } site)
@@ -272,14 +274,15 @@ public sealed partial class SosAgreementTests
             // into the call unless the runtime already did, so that it is always in the frame's own method.
             ulong printed = Parse(frames[0][1]);
             Assert.InRange(Address(site.InstructionPointer), printed - 1, printed);
-            Assert.StartsWith($"{site.Module}!{site.Name}(", string.Join(' ', frames[0][2..]), StringComparison.Ordinal);
+            Assert.StartsWith(WithoutGenericArguments($"{site.Module}!{site.Name}("), WithoutGenericArguments(string.Join(' ', frames[0][2..])), StringComparison.Ordinal);
         }
     }
 
     // Runs the commands in one session, each after a setclrpath, whose line splits the output.
     private static string[] Sos(string sos, string dump, string runtimeDirectory, string[] commands)
     {
-        string separator = $"setclrpath {runtimeDirectory}";
+        // Quoted: on Windows the runtime is under C:\Program Files, and dotnet-dump splits a command at spaces.
+        string separator = $"setclrpath \"{runtimeDirectory}\"";
         var start = new ProcessStartInfo(sos) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (string argument in (string[])["analyze", dump, "--command", separator, .. commands.SelectMany(c => (string[])["--command", c, "--command", separator]), "--command", "exit"])
         {
@@ -297,6 +300,46 @@ public sealed partial class SosAgreementTests
         // The text before the first marker, then one part per command and the empty one after the last.
         Assert.True(parts.Length == commands.Length + 2, $"dotnet-dump printed {parts.Length - 2} of {commands.Length} outputs:\n{output}");
         return parts[1..^1];
+    }
+
+    // SOS writes a generic type's arguments as `1[[System.Int32, System.Private.CoreLib]], ClrMD as <System.Int32>: both
+    // are dropped. A '<' after a letter, digit or '_' opens ClrMD's arguments; any other starts a compiler-generated name,
+    // such as +<SendAsync>d__4.
+    private static string WithoutGenericArguments(string name)
+    {
+        var text = new StringBuilder(name.Length);
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c == '`')
+            {
+                while (i + 1 < name.Length && char.IsAsciiDigit(name[i + 1]))
+                {
+                    i++;
+                }
+            }
+            else if ((c == '[' && i + 1 < name.Length && name[i + 1] == '[') || (c == '<' && i > 0 && (char.IsAsciiLetterOrDigit(name[i - 1]) || name[i - 1] == '_')))
+            {
+                char close = c == '[' ? ']' : '>';
+                for (int depth = 0; i < name.Length; i++)
+                {
+                    if (name[i] == c)
+                    {
+                        depth++;
+                    }
+                    else if (name[i] == close && --depth == 0)
+                    {
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                text.Append(c);
+            }
+        }
+
+        return text.ToString();
     }
 
     private static T Read<T>(JsonTypeInfo<T> type, params string[] args)
@@ -318,6 +361,9 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex("^[0-9a-fA-F]{6,16}$")]
     private static partial Regex HexAddress();
+
+    [GeneratedRegex("([0-9a-fA-F]{6,16}) to see more")]
+    private static partial Regex InnerAddress();
 
     [GeneratedRegex(@"Ready for finalization ([\d,]+) objects")]
     private static partial Regex ReadyLine();
