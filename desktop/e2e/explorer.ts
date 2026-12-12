@@ -151,8 +151,10 @@ export async function expectModules(page: Page, cli: CliExplorer): Promise<void>
 export async function expectExplorer(page: Page, cli: CliExplorer, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
     await expectThreads(page, cli);
     // With every group of threads open, the longest the view gets.
-    for (const group of await page.locator('.thread-group details:not([open]) > summary').all()) {
-        await group.click();
+    // Each click opens a group, so the closed ones are found again after it.
+    const closed = page.locator('.thread-group details:not([open]) > summary');
+    while ((await closed.count()) > 0) {
+        await closed.first().click();
     }
 
     await expectReadsWell(page, 'threads', schemes);
