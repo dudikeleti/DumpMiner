@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-openai-key-remove"
+description = "Enables the openai_key_remove command without any pre-configured scope."
+commands.allow = ["openai_key_remove"]
+
+[[permission]]
+identifier = "deny-openai-key-remove"
+description = "Denies the openai_key_remove command without any pre-configured scope."
+commands.deny = ["openai_key_remove"]
