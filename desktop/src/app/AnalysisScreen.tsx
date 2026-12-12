@@ -14,7 +14,7 @@ import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert } from './expert';
 import { Palette, type PaletteItem } from './Palette';
-import { fileName, kindLabel, outcomeLabel } from './labels';
+import { fileName, kindLabel, outcomeLabel, sentenceSaysKind } from './labels';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -240,7 +240,7 @@ function statusText(state: AnalysisState): string {
 function VerdictText({ verdict }: { verdict: Verdict }) {
     return (
         <>
-            <p className={`kind ${verdict.kind}`}>{kindLabel(verdict.kind)}</p>
+            {!sentenceSaysKind(verdict.kind) && <p className={`kind ${verdict.kind}`}>{kindLabel(verdict.kind)}</p>}
             <p className="sentence">{verdict.text}</p>
         </>
     );

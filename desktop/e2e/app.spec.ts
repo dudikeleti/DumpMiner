@@ -210,7 +210,9 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
-    await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    await expect(verdict).toHaveAttribute('data-kind', expected.verdict.kind);
+    // Only a diagnosis gets a label above its sentence: every other verdict's sentence opens with its kind.
+    await expect(verdict.locator('.kind')).toHaveCount(expected.verdict.kind === 'diagnosed' ? 1 : 0);
     // The summary names the app and says when the dump was written where the dump records them, as the tool's report does.
     const summary = (await page.locator('.summary').textContent()) ?? '';
     expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
@@ -462,6 +464,8 @@ test.describe('on the corpus', () => {
         const toggle = page.getByRole('button', { name: 'Expert view' });
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
         await expect(page.locator('.checks li .mono')).toHaveCount(0);
+        await toggle.hover();
+        await expect(page.getByRole('tooltip')).toContainText("each check's rule ID, object addresses, OS thread IDs");
 
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -538,6 +542,8 @@ test.describe('on the corpus', () => {
 
             await page.getByRole('button', { name: 'AI notes: off' }).click();
             const settings = page.getByRole('dialog', { name: 'AI notes' });
+            await expect(settings).toContainText('press Explain this finding or Explain this verdict in a report');
+            await expect(settings).toContainText('reads the report, not the dump, so it finds nothing the checks did not');
             await settings.getByText('Explain with a language model').click();
             await settings.getByText('Another server on this machine').click();
             await settings.getByLabel('Model name').fill('test-model');
@@ -606,6 +612,8 @@ test.describe('on the corpus', () => {
         await settings.getByText('Explain with a language model').click();
         await settings.getByText('OpenAI', { exact: true }).click();
         await expect(settings.getByRole('alert')).toHaveText('Name the model.');
+        // The field says what to type, and only the alert says what is missing.
+        await expect(settings.getByLabel('Model name')).toHaveAccessibleDescription("A model ID from OpenAI's list of models, such as gpt-6.2-sol.");
         await settings.getByLabel('Model name').fill('gpt-test');
         await expect(settings.getByRole('alert')).toHaveCount(0);
         await settings.getByRole('button', { name: 'Done' }).click();
