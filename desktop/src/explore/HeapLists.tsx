@@ -39,6 +39,12 @@ function useTurn(place: (skip: number) => HeapPlace): (skip: number) => void {
     return (skip) => explorer?.replace({ tab: 'heap', heap: place(skip) });
 }
 
+/**
+ * Exceptions the runtime makes when it starts, to have them ready when it has no memory or stack left to make one:
+ * an object of these types that was never thrown is most likely one of those.
+ */
+const MADE_AT_START = new Set(['System.OutOfMemoryException', 'System.StackOverflowException', 'System.ExecutionEngineException']);
+
 /** The exception objects on the heap, live or garbage, with where each was thrown. */
 export function ExceptionsList({ skip }: { skip: number }) {
     const session = useExplorer()?.session ?? null;
@@ -119,7 +125,11 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                     <td>{item.message ?? <span className="mute">none</span>}</td>
                                     <td>
                                         {item.throwSite === null ? (
-                                            <span className="mute">never thrown, or its stack is not in the dump</span>
+                                            <span className="mute">
+                                                {item.frameCount === 0 && MADE_AT_START.has(item.type)
+                                                    ? 'never thrown: the runtime makes one at start, to have it ready'
+                                                    : 'never thrown, or its stack is not in the dump'}
+                                            </span>
                                         ) : item.throwSite.kind === 'managed' ? (
                                             <PlaceLink to={codePlace(item.throwSite.instructionPointer)} mono>
                                                 {shortName(item.throwSite.name)}

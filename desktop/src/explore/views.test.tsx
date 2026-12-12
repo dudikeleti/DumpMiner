@@ -245,7 +245,7 @@ describe('HeapView', () => {
         expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
         expect(shown).toContain('System.NullReferenceException11');
         expect(shown).toContain('Object reference not set to an instance of an object.OrderService.ApplyThread 4 is throwing it');
-        expect(shown).toContain('never thrown, or its stack is not in the dump');
+        expect(shown).toContain('never thrown: the runtime makes one at start, to have it ready');
         expect(shown).toContain('Exceptions 1 to 2 of 4.');
     });
 
