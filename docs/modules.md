@@ -91,7 +91,10 @@ module loaded from a byte array keeps its signature when the dump holds it.
 ## Output folder
 
 `--extract` writes only into a new or empty folder: module names come from the
-dump, so files are created, never replaced. A name that is not valid on every
+dump, so files are created, never replaced. The MCP server's `extract_modules`
+tool, offered only when the server runs with `--write-files-to <folder>`, and the
+engine's `extract` method write the same files; the tool writes each call into a
+new folder inside that folder ([Serving AI agents over MCP](mcp.md#tools)). A name that is not valid on every
 operating system is made valid. Two modules with the same file name get the
 second one's address in its name. When a runtime maps the same file twice, it is
 written once.

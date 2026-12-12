@@ -78,6 +78,19 @@ internal sealed record ListModulesArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>extract_modules</c>.</summary>
+internal sealed record ExtractModulesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Extract the modules whose file name contains one of these texts, ignoring case, such as MyApp.dll (1-20 texts); list_modules lists the names.")]
+    public required IReadOnlyList<string> Names { get; init; }
+
+    [Description("Most modules one call writes (1-200, default 20). When names match more, the call is refused before anything is written.")]
+    public int MaxModules { get; init; } = Limits.DefaultItems;
+}
+
 /// <summary>Arguments of <c>list_threads</c>.</summary>
 internal sealed record ListThreadsArguments
 {
@@ -254,6 +267,19 @@ internal sealed record GetObjectArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>save_object</c>.</summary>
+internal sealed record SaveObjectArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Address { get; init; }
+
+    [Description("Write the object as the heap stores it (header word, method table pointer and the rest of it) also for a string or an array, instead of a string's text as UTF-8 or the elements of an array of numbers, characters or Booleans (default false).")]
+    public bool Raw { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {
@@ -376,6 +402,9 @@ internal static class Limits
     public const int DefaultFrames = 30;
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;
+
+    /// <summary>Most name texts of one <c>extract_modules</c> call.</summary>
+    public const int MaxExtractNames = 20;
     public const int MaxTextLength = 65_536;
 
     /// <summary>Most steps of a chain that <c>find_roots</c> returns.</summary>

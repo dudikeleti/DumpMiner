@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "folder": "app-modules",
+  "extractions": [
+    {
+      "module": {
+        "name": "Shop.dll",
+        "path": "<path>",
+        "imageBase": "0x7f3a40000000",
+        "sizeBytes": 65536,
+        "inLoaderList": true,
+        "inRuntimeList": true
+      },
+      "outputPath": "Shop.dll",
+      "source": "dump",
+      "pagesMissing": 0,
+      "error": null,
+      "isComplete": true,
+      "signatureOmitted": false,
+      "dataWrittenByProcess": false,
+      "notes": []
+    },
+    {
+      "module": {
+        "name": "Shop.Data.dll",
+        "path": "<path>",
+        "imageBase": "0x7f3a40100000",
+        "sizeBytes": 131072,
+        "inLoaderList": true,
+        "inRuntimeList": true
+      },
+      "outputPath": "Shop.Data.dll",
+      "source": "dump",
+      "pagesMissing": 2,
+      "error": null,
+      "isComplete": false,
+      "signatureOmitted": false,
+      "dataWrittenByProcess": false,
+      "notes": [
+        "The dump lacks 2 of the module's 32 pages.",
+        "No file of the same build was found.",
+        "The missing pages were written as zeros."
+      ]
+    }
+  ],
+  "modulesWithoutImage": [
+    "Shop.Plugins.Generated"
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": []
+}

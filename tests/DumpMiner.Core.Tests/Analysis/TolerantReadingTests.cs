@@ -22,7 +22,7 @@ public sealed class TolerantReadingTests
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
         nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
-        nameof(SegmentKind), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
+        nameof(SavedContent), nameof(SegmentKind), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

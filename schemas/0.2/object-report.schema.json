@@ -807,6 +807,46 @@
         "root"
       ]
     },
+    "saved": {
+      "description": "The file the object was saved to, when asked; null otherwise.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "path": {
+          "description": "The file written.",
+          "type": "string"
+        },
+        "content": {
+          "description": "What the file holds.",
+          "oneOf": [
+            {
+              "const": "text",
+              "description": "A string's text, as UTF-8 without a byte order mark; half of a surrogate pair becomes U+FFFD."
+            },
+            {
+              "const": "elements",
+              "description": "The elements of an array of numbers, characters or Booleans, as the process stored them (little-endian on every platform .NET runs on)."
+            },
+            {
+              "const": "memory",
+              "description": "The object as the heap stores it: its header word, its method table pointer and the rest of it, as many bytes as its size."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "bytes": {
+          "description": "The file's size in bytes.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "content",
+        "bytes"
+      ]
+    },
     "fields": {
       "description": "The fields of an object that is neither an array nor a string, those of its base types included; null otherwise. The fields of a struct the object holds inline follow as field.inner.",
       "type": [
@@ -1060,6 +1100,7 @@
     "header",
     "exception",
     "retained",
+    "saved",
     "fields",
     "elements",
     "text"

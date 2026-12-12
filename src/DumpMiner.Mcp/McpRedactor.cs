@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Collections.Frozen;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -20,11 +19,6 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     private int _exceptionMessages;
     private int _frames;
     private int _objectContents;
-
-    /// <summary>The element types, as dumps name them, of the arrays whose elements <see cref="Elements"/> withholds.</summary>
-    private static readonly FrozenSet<string> PrimitiveTypes = FrozenSet.Create(StringComparer.Ordinal,
-        "System.Boolean", "System.Char", "System.SByte", "System.Byte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32",
-        "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.IntPtr", "System.UIntPtr");
 
     /// <summary>What this instance left out so far.</summary>
     public Redactions Redactions => new() { Paths = !includePaths, ExceptionMessages = _exceptionMessages, Frames = _frames, ObjectContents = _objectContents };
@@ -51,7 +45,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public ArrayElements? Elements(ArrayElements? elements)
     {
-        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !PrimitiveTypes.Contains(elements.ElementType ?? string.Empty))
+        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !ObjectFile.PrimitiveElementTypes.Contains(elements.ElementType ?? string.Empty))
         {
             return elements;
         }
@@ -77,6 +71,19 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
+
+    /// <summary>The extraction with its module's path replaced and the file written reduced to its name, unless paths are included.</summary>
+    public ModuleExtraction Extraction(ModuleExtraction extraction) => includePaths ? extraction : extraction with
+    {
+        Module = Module(extraction.Module),
+        OutputPath = extraction.OutputPath is { } path ? Redaction.FileNameOf(path) : null,
+    };
+
+    /// <summary>The saved file reduced to its name, unless paths are included.</summary>
+    public SavedObject Saved(SavedObject saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
+
+    /// <summary>A folder DumpMiner created, reduced to its name unless paths are included.</summary>
+    public string Folder(string path) => includePaths ? path : Redaction.FileNameOf(path);
 
     /// <summary>
     /// The rule's outcome with a failed rule's exception message withheld, as the AI explanation does: the message is

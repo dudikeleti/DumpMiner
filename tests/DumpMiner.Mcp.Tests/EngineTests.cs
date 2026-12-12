@@ -8,6 +8,8 @@ using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 using DumpMiner.Memory;
+using DumpMiner.Modules;
+using DumpMiner.Symbols;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -373,6 +375,79 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task An_extract_request_writes_what_the_library_writes_and_only_into_a_missing_or_empty_folder()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string[] names = ["DumpMiner.Corpus", "System.Private.CoreLib.dll"];
+        DirectoryInfo root = Directory.CreateTempSubdirectory("dumpminer-engine-extract-");
+        try
+        {
+            string engineFolder = Path.Combine(root.FullName, "engine");
+            string libraryFolder = Path.Combine(root.FullName, "library");
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+
+            ModuleReport actual = await Extract(engine, new ExtractRequest { Names = names, Folder = engineFolder });
+            string[] written = [.. Directory.EnumerateFiles(engineFolder).Order(StringComparer.Ordinal)];
+            var notEmpty = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { Names = names, Folder = engineFolder }));
+            var relative = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { Folder = "modules" }));
+
+            ModuleReport expected;
+            using (var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true } }, Cancellation))
+            {
+                var extractor = new ModuleExtractor(session);
+                IReadOnlyList<DumpModule> selected = extractor.Select(names);
+                expected = extractor.Report(selected, [.. extractor.Extract(selected, libraryFolder, Cancellation)]);
+            }
+
+            Assert.Equal(2, actual.Extractions.Count);
+            Assert.Equal(
+                JsonSerializer.Serialize(expected with { Dump = actual.Dump }, AnalysisJsonContext.Default.ModuleReport).Replace(JsonEncodedText.Encode(libraryFolder).Value, JsonEncodedText.Encode(engineFolder).Value, StringComparison.Ordinal),
+                JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.ModuleReport));
+            Assert.All(expected.Extractions, e => Assert.Equal(File.ReadAllBytes(e.OutputPath!), File.ReadAllBytes(Path.Combine(engineFolder, Path.GetFileName(e.OutputPath!)))));
+            Assert.Equal(ErrorCode.OutputNotWritable, notEmpty.Error.Code);
+            Assert.Equal(written, Directory.EnumerateFiles(engineFolder).Order(StringComparer.Ordinal));
+            Assert.Equal(ErrorCode.InvalidArguments, relative.Error.Code);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_object_is_saved_only_to_a_new_file_named_by_its_full_path()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-engine-save-");
+        try
+        {
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+            string address;
+            using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+            {
+                address = $"0x{session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.IsString == true && o.AsString(1) is not null).Address:x}";
+            }
+
+            string file = Path.Combine(folder.FullName, "text.txt");
+            ObjectReport saved = await ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file } });
+            var replace = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file, Raw = true } }));
+            var relative = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = "text.txt" } }));
+
+            Assert.Equal((file, SavedContent.Text), (saved.Saved!.Path, saved.Saved.Content));
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.OutputNotWritable, replace.Error.Code);
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.InvalidArguments, relative.Error.Code);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -501,6 +576,9 @@ public sealed class EngineTests
 
     private static Task<TypeReport> Types(EngineClient engine, TypeOptions options) =>
         engine.RequestAsync(EngineProtocol.Types, options, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, Cancellation);
+
+    private static Task<ModuleReport> Extract(EngineClient engine, ExtractRequest request) =>
+        engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, null, Cancellation);
 
     private static Task<DumpInfo> Open(EngineClient engine, string path) =>
         engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);

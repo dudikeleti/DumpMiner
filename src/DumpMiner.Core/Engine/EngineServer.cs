@@ -249,6 +249,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Modules:
                     await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Extract:
+                    await _rpc.WriteResultAsync(id, ExtractModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExtractRequest), cancellationToken), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Threads:
                     await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
@@ -464,7 +467,12 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
-        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained };
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained, Save = request.Save };
         try
         {
             // The dominator tree is kept for the next object, so a host that walks from object to object measures once.
@@ -473,6 +481,10 @@ public sealed class EngineServer : IDisposable
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
         }
     }
 
@@ -655,9 +667,33 @@ public sealed class EngineServer : IDisposable
 
     private ModuleReport ListModules(ModulesRequest request)
     {
+        var extractor = new ModuleExtractor(SessionOrFail());
+        return extractor.Report(extractor.Select(request.Names), []);
+    }
+
+    private ModuleReport ExtractModules(ExtractRequest request, CancellationToken cancellationToken)
+    {
         DumpSession session = SessionOrFail();
+        if (!Path.IsPathFullyQualified(request.Folder))
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "folder must be a full path: the engine's working folder is not the host's."));
+        }
+
+        if (ModuleExtractor.CannotExtractInto(request.Folder) is { } problem)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Refusing to extract into {request.Folder}: {problem}", "Choose a new or empty folder."));
+        }
+
         var extractor = new ModuleExtractor(session);
-        return ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, extractor.Select(request.Names), extractor.ModulesWithoutImage, []);
+        IReadOnlyList<DumpModule> selected = extractor.Select(request.Names);
+        try
+        {
+            return extractor.Report(selected, [.. extractor.Extract(selected, request.Folder, cancellationToken)]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Cannot write to {request.Folder}: {ex.Message}"));
+        }
     }
 
     private DumpSession SessionOrFail() =>
