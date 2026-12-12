@@ -79,7 +79,10 @@ without claiming more than the evidence shows.
    references and its `signature`, computed like the signature of a finding's
    object path. `live` false means no root reaches it: it is garbage, not what
    keeps memory in use, unless `unscannedThreadStacks` is more than 0 and one of
-   those threads held it.
+   those threads held it. To see everything that references it, not only the
+   shortest chains, call `find_referrers(handle, address)`: the roots that hold
+   it directly and the objects that do, counted by type, each with the field or
+   array element that holds it.
 9. To find out who holds the memory, call `get_retained(handle)`: the owners
    that retain the most bytes, each a root and the chain of types below it.
    Owners nest, so do not add up an owner and the owners below it. Before you

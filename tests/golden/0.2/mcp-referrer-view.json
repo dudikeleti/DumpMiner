@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": {
+    "address": "0x7f3a2c01d2e8",
+    "type": "System.String",
+    "size": 42,
+    "generation": "gen0"
+  },
+  "live": true,
+  "unscannedThreadStacks": 0,
+  "roots": [
+    {
+      "kind": "stack",
+      "name": "local in thread 1"
+    }
+  ],
+  "total": 3,
+  "byType": [
+    {
+      "type": "Shop.Sessions.SessionState",
+      "count": 2
+    },
+    {
+      "type": "System.Collections.Generic.Dictionary<System.String, Shop.Sessions.SessionState>+Entry[]",
+      "count": 1
+    }
+  ],
+  "type": null,
+  "page": {
+    "total": 3,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "referrers": [
+    {
+      "address": "0x7f3a2c01d310",
+      "type": "Shop.Sessions.SessionState",
+      "size": 32,
+      "generation": "gen0",
+      "kind": "field",
+      "field": "Id",
+      "index": null,
+      "slots": 1
+    },
+    {
+      "address": "0x7f3a2c01d348",
+      "type": "Shop.Sessions.SessionState",
+      "size": 32,
+      "generation": "gen0",
+      "kind": "field",
+      "field": "Owner.Name",
+      "index": null,
+      "slots": 2
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "find_referrers",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a2c01d2e8",
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More referrers follow."
+    }
+  ]
+}

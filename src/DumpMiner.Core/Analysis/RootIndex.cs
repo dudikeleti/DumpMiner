@@ -69,6 +69,28 @@ public sealed class RootIndex : IDisposable
     }
 
     /// <summary>
+    /// What references the object that starts at <paramref name="address"/>, checking the address before the heap is
+    /// walked, for a single search.
+    /// </summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
+    /// <param name="options">Which referrers to list.</param>
+    /// <param name="cancellationToken">Cancels the walk and the search.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="NotSupportedException">The heap has more live objects or references than an index can number.</exception>
+    /// <exception cref="IOException">The temporary folder has no room for the index.</exception>
+    public static ReferrerReport FindReferrers(DumpSession session, ulong address, ReferrerOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ReferrerOptions.Validate(options);
+        ThrowIfNoObjectAt(session, address);
+        using RootIndex index = Build(session, cancellationToken);
+        return index.Referrers(address, options, cancellationToken);
+    }
+
+    /// <summary>
     /// Fails fast, before an index is built, when the dump's heap can be read and no object of it starts at
     /// <paramref name="address"/>.
     /// </summary>
@@ -135,6 +157,89 @@ public sealed class RootIndex : IDisposable
                 toward[met] = 0;
             }
         }
+    }
+
+    /// <summary>What references the object that starts at <paramref name="address"/>.</summary>
+    /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
+    /// <param name="options">Which referrers to list.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public ReferrerReport Referrers(ulong address, ReferrerOptions options, CancellationToken cancellationToken = default)
+    {
+        ReferrerOptions.Validate(options);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_index is not { } index)
+        {
+            return ReferrerReport(target: null, live: null, roots: null, referrers: null);
+        }
+
+        (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(index.ClrHeap, address) ?? throw new UnknownObjectException(address);
+        HeapObject target = ObjectReader.Describe(obj, type, segment);
+        int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
+        if (node < 0)
+        {
+            return ReferrerReport(target, live: false, roots: null, referrers: null);
+        }
+
+        // An object that references the target twice has two edges to it; each referrer is counted once.
+        SortedSet<int> rootNodes = [];
+        SortedSet<int> objectNodes = [];
+        ReadOnlySpan<int> offsets = index.Referrers.Offsets;
+        ReadOnlySpan<int> sources = index.Referrers.Targets;
+        for (int edge = offsets[node]; edge < offsets[node + 1]; edge++)
+        {
+            int referrer = sources[edge];
+            if (referrer == ReferenceGraph.VirtualRoot)
+            {
+                continue;
+            }
+
+            if (referrer < index.FirstObject)
+            {
+                rootNodes.Add(referrer);
+            }
+            else
+            {
+                objectNodes.Add(referrer);
+            }
+        }
+
+        PathRoot[] roots = [.. rootNodes
+            .Select(index.Root)
+            .Select(r => new PathRoot { Kind = r.Kind, Name = r.Name })
+            .OrderBy(r => r.Kind)
+            .ThenBy(r => r.Name, StringComparer.Ordinal)];
+
+        // Nodes are in address order, so the referrers of each type stay in address order.
+        var referrers = new List<(ulong Address, string Type)>(objectNodes.Count);
+        foreach (int referrer in objectNodes)
+        {
+            if ((referrers.Count & 0x3FFF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            ulong referrerAddress = ReferenceGraph.AddressOf(index.Heap.Marks, index.FirstObject, referrer);
+            referrers.Add((referrerAddress, index.ClrHeap.GetObjectType(referrerAddress)?.Name ?? HeapGraph.UnknownType));
+        }
+
+        ReferrerTypeCount[] byType = [.. referrers
+            .CountBy(r => r.Type, StringComparer.Ordinal)
+            .Select(c => new ReferrerTypeCount(c.Key, c.Value))
+            .OrderByDescending(c => c.Count)
+            .ThenBy(c => c.Type, StringComparer.Ordinal)];
+        Dictionary<string, int> rank = byType.Select((c, i) => (c.Type, i)).ToDictionary(c => c.Type, c => c.i, StringComparer.Ordinal);
+        (ulong Address, string Type)[] matching = [.. referrers
+            .Where(r => options.Type is null || string.Equals(r.Type, options.Type, StringComparison.Ordinal))
+            .OrderBy(r => rank[r.Type])
+            .ThenBy(r => r.Address)];
+        IEnumerable<(ulong Address, string Type)> page = matching.Skip(options.Skip);
+        Referrer[] items = [.. (options.Top == 0 ? page : page.Take(options.Top)).Select(r => DescribeReferrer(index.ClrHeap, r.Address, r.Type, address))];
+        var list = new ReferrerList(referrers.Count, byType, options.Type, matching.Length, options.Skip, options.Skip + items.Length < matching.Length, items);
+        return ReferrerReport(target, live: true, roots, list);
     }
 
     /// <inheritdoc/>
@@ -246,6 +351,115 @@ public sealed class RootIndex : IDisposable
         IReadOnlyList<PathStep> toObject = index.Heap.DescribePath(root, chain.AsSpan(length - nearObject - 1).ToArray(), title: string.Empty).Steps;
         return new RootPath { Root = pathRoot, Length = length, Steps = [.. fromRoot, .. toObject.Skip(1)], OmittedAfter = nearRoot, Signature = signature };
     }
+
+    // How the referrer holds the target: the first reference to it decides the kind, field and index; all count as slots.
+    private static Referrer DescribeReferrer(ClrHeap heap, ulong address, string typeName, ulong target)
+    {
+        ClrObject obj = heap.GetObject(address);
+        ClrSegment? segment = heap.GetSegmentByAddress(address);
+        ReferenceKind kind = obj.Type?.IsArray == true ? ReferenceKind.Element : ReferenceKind.Field;
+        string? field = null;
+        int? index = null;
+        int slots = 0;
+        if (obj.Type is { } type)
+        {
+            foreach (ClrReference reference in obj.EnumerateReferencesWithFields(carefully: true, considerDependantHandles: true))
+            {
+                if (reference.Object.Address != target)
+                {
+                    continue;
+                }
+
+                if (slots++ > 0)
+                {
+                    continue;
+                }
+
+                (kind, field, index) = reference switch
+                {
+                    { IsDependentHandle: true } => (ReferenceKind.DependentHandle, null, null),
+                    { IsArrayElement: true } => Element(obj, type, reference),
+                    _ => (ReferenceKind.Field, FieldPath(reference), (int?)null),
+                };
+            }
+        }
+
+        return new Referrer
+        {
+            Address = Hex.Address(address),
+            Type = typeName,
+            Size = checked((long)obj.Size),
+            Generation = segment is null ? null : ObjectReader.Generation(segment, address),
+            Kind = kind,
+            Field = field,
+            Index = index,
+            Slots = Math.Max(1, slots),
+        };
+    }
+
+    // A field of a struct held inline is named outer.inner, through every struct on the way.
+    private static string? FieldPath(ClrReference reference) =>
+        reference.Field is { } outer ? string.Join('.', [HeapGraph.FieldName(outer.Name), .. InnerFields(reference)]) : null;
+
+    private static List<string> InnerFields(ClrReference reference)
+    {
+        List<string> names = [];
+        for (ClrReference? inner = reference.InnerField; inner is { Field: { } field } next; inner = next.InnerField)
+        {
+            names.Add(HeapGraph.FieldName(field.Name));
+        }
+
+        return names;
+    }
+
+    // ClrMD counts a reference's offset from the end of the method table pointer, as field offsets are counted, and
+    // takes that pointer's size from its own process. It names no field for an array's struct element: the field is
+    // found from the offset within the element.
+    private static (ReferenceKind, string?, int?) Element(ClrObject obj, ClrType type, ClrReference reference)
+    {
+        ulong slot = obj.Address + (ulong)IntPtr.Size + (ulong)reference.Offset;
+        ulong first = type.GetArrayElementAddress(obj.Address, 0);
+        if (type.ComponentSize <= 0 || first == 0 || slot < first)
+        {
+            return (ReferenceKind.Element, null, null);
+        }
+
+        ulong offset = slot - first;
+        int index = (int)(offset / (ulong)type.ComponentSize);
+        string? field = type.ComponentType is { IsValueType: true } element ? StructField(element, (int)(offset % (ulong)type.ComponentSize)) : null;
+        return (ReferenceKind.Element, field, index);
+    }
+
+    // The field of a struct at an offset from the struct's start, through every struct on the way.
+    private static string? StructField(ClrType type, int offset)
+    {
+        foreach (ClrInstanceField field in type.Fields)
+        {
+            if (offset < field.Offset || offset >= field.Offset + Math.Max(field.Size, 1))
+            {
+                continue;
+            }
+
+            string name = HeapGraph.FieldName(field.Name);
+            return field is { ElementType: ClrElementType.Struct, Type: { } inner } && StructField(inner, offset - field.Offset) is { } rest ? $"{name}.{rest}" : name;
+        }
+
+        return null;
+    }
+
+    private ReferrerReport ReferrerReport(HeapObject? target, bool? live, IReadOnlyList<PathRoot>? roots, ReferrerList? referrers) => new()
+    {
+        SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+        Tool = ToolInfo.Current,
+        Dump = _dump,
+        Status = RetainedAnalysis.StatusOf(_dump, measured: _reason is null),
+        ReasonCode = _reason,
+        Target = target,
+        Live = live,
+        UnscannedThreadStacks = _index?.Heap.UnscannedThreads.Count,
+        Roots = roots,
+        Referrers = referrers,
+    };
 
     private RootPathReport Report(HeapObject? target, bool? live, RootPaths? roots) => new()
     {

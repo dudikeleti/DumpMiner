@@ -77,6 +77,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
+            Define("find_referrers", "Find what references an object",
+                "Find what references one object of an open dump, by address: the roots that reference it directly (a static or thread-static field, a GC handle, a thread's stack, the finalization queue), and the live objects that reference it, counted by type, each with the field or array element that holds it. With type, list only the referrers of that type, as byType names it. Only references between live objects are indexed, so an object that no root reaches has no referrers listed. It shares the walk of find_roots: the first of either walks the whole heap, which takes a while on a large dump. Paged.",
+                McpArgumentsContext.Default.FindReferrersArguments, McpSchemas.ReferrerView, openWorld: online, FindReferrersAsync),
             Define("get_memory", "Show where the process's memory goes",
                 "Show where the memory of an open dump's process goes: the managed heap by generation (large and pinned object heaps, frozen objects, committed but unused space, the GC's own structures), the runtime's own heaps (type data, JIT-compiled code, stubs), thread stacks, executable images, mapped files, and native memory nothing accounts for, with committed, private and resident totals as far as the dump tells them. Use it first when a process uses too much memory, to tell a managed problem (then get_retained) from a native one (then rule DM0200 of analyze_dump). A dump that lacks the description of the address space, the process's private memory or the runtime gives a partial result that says what is missing. Measuring free space walks the managed heap, which takes seconds on a large dump; freeSpace false skips it.",
                 McpArgumentsContext.Default.GetMemoryArguments, McpSchemas.MemoryView, openWorld: online, GetMemoryAsync),
@@ -512,6 +515,42 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 : [],
         };
         return Success(document, McpJsonContext.Default.RootPathView, redactor);
+    }
+
+    private async Task<ToolResult> FindReferrersAsync(FindReferrersArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string address = AddressOf(arguments.Address);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = string.Create(CultureInfo.InvariantCulture, $"find_referrers\n{arguments.Handle}\n{address}\n{arguments.Type}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new ReferrersRequest { Address = address, Type = arguments.Type, Skip = offset, Top = maxItems };
+        ReferrerReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Referrers, request, EngineJsonContext.Default.ReferrersRequest, AnalysisJsonContext.Default.ReferrerReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        Page? position = report.Referrers is { } referrers ? Paging.PageOf(referrers.Matching, offset, referrers.Items.Count, query) : null;
+        var redactor = Redactor();
+        var document = new ReferrerView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Live = report.Live,
+            UnscannedThreadStacks = report.UnscannedThreadStacks,
+            Roots = report.Roots,
+            Total = report.Referrers?.Total,
+            ByType = report.Referrers?.ByType,
+            Type = arguments.Type,
+            Page = position,
+            Referrers = report.Referrers?.Items ?? [],
+            Redactions = redactor.Redactions,
+            Next = position?.NextCursor is { } cursor
+                ? [Next("find_referrers", arguments.Handle, "More referrers follow.", ("address", address), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                : [],
+        };
+        return Success(document, McpJsonContext.Default.ReferrerView, redactor);
     }
 
     private async Task<ToolResult> GetMemoryAsync(GetMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)

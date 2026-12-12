@@ -264,6 +264,27 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             AssertSameRootsAsCli(dump, address, rootPage, found);
         }
 
+        // Who references the objects at the end and in the middle of the first cited paths, two referrers a page.
+        foreach (string address in pathEnds.Distinct().Take(2))
+        {
+            var referrers = new List<Referrer>();
+            JsonElement referrerPage;
+            cursor = null;
+            do
+            {
+                referrerPage = await Call("find_referrers", McpSchemas.ReferrerView.Name, cursor is null ? new { handle, address, maxItems = 2 } : new { handle, address, maxItems = 2, cursor });
+                referrers.AddRange(referrerPage.GetProperty("referrers").Deserialize(AnalysisJsonContext.Default.IReadOnlyListReferrer)!);
+                cursor = referrerPage.GetProperty("page").GetProperty("nextCursor").GetString();
+                if (referrers.Count == 2 && cursor is not null)
+                {
+                    // A cursor only continues the query it came from, and the type is part of it.
+                    Assert.Equal("invalid-arguments", await server.CallFailingAsync("find_referrers", new { handle, address, type = "Shop.Other", maxItems = 2, cursor }));
+                }
+            }
+            while (cursor is not null);
+            AssertSameReferrersAsCli(dump, address, referrerPage, referrers);
+        }
+
         // Who holds the memory: the owners and the roots of 64 KiB or more, from one measurement of the heap, a few
         // a page so that most dumps take more than one.
         var owners = new List<RetainedOwner>();
@@ -499,6 +520,22 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(
             JsonSerializer.Serialize(report.Roots.Items, AnalysisJsonContext.Default.IReadOnlyListRootPath),
             JsonSerializer.Serialize<IReadOnlyList<RootPath>>(paths, AnalysisJsonContext.Default.IReadOnlyListRootPath));
+    }
+
+    // find_referrers lists what the CLI's referrers command lists, page by page.
+    private static void AssertSameReferrersAsCli(string dump, string address, JsonElement lastPage, List<Referrer> referrers)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["referrers", dump, address, "--json", "--top", "0"], output, error, TestContext.Current.CancellationToken);
+        Assert.Equal(CliApp.Success, exitCode);
+        ReferrerReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ReferrerReport)!;
+
+        Assert.Equal(report.Target, lastPage.GetProperty("target").Deserialize(AnalysisJsonContext.Default.HeapObject));
+        Assert.Equal(report.Roots, lastPage.GetProperty("roots").Deserialize(AnalysisJsonContext.Default.IReadOnlyListPathRoot));
+        Assert.Equal(report.Referrers!.ByType, lastPage.GetProperty("byType").Deserialize(AnalysisJsonContext.Default.IReadOnlyListReferrerTypeCount));
+        Assert.Equal((report.Referrers.Total, report.Referrers.Matching), (lastPage.GetProperty("total").GetInt32(), lastPage.GetProperty("page").GetProperty("total").GetInt32()));
+        Assert.Equal(report.Referrers.Items, referrers);
     }
 
     // get_retained pages the report of the CLI's retained command, measured once with every item listed.

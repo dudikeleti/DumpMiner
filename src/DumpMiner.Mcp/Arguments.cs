@@ -180,6 +180,25 @@ internal sealed record FindRootsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>find_referrers</c>.</summary>
+internal sealed record FindReferrersArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Address { get; init; }
+
+    [Description("List only the referrers of this type, by its full name as byType gives it.")]
+    public string? Type { get; init; }
+
+    [Description("Most referrers to return (1-200, default 50).")]
+    public int MaxItems { get; init; } = ReferrerOptions.DefaultTop;
+
+    [Description("nextCursor of the previous page of referrers, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>get_memory</c>.</summary>
 internal sealed record GetMemoryArguments
 {

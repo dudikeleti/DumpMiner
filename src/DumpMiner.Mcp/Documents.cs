@@ -335,6 +335,55 @@ public sealed record ObjectView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>The result of <c>find_referrers</c>: the roots that reference an object directly, and one page of the live objects that reference it.</summary>
+public sealed record ReferrerView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the references were not searched, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object; null when the references were not searched.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>Whether a root reaches the object. Only references between live objects are indexed, so a garbage object has no referrers listed. Null when the references were not searched.</summary>
+    public required bool? Live { get; init; }
+
+    /// <summary>Threads whose stacks could not be read, so an object only their locals hold reads as not live; null when the references were not searched.</summary>
+    public required int? UnscannedThreadStacks { get; init; }
+
+    /// <summary>The roots that reference the object directly; null when the references were not searched or the object is not live.</summary>
+    public required IReadOnlyList<PathRoot>? Roots { get; init; }
+
+    /// <summary>Number of distinct live objects that reference the object; null when the references were not searched or the object is not live.</summary>
+    public required int? Total { get; init; }
+
+    /// <summary>How many referrers are of each type, most first; null when the references were not searched or the object is not live.</summary>
+    public required IReadOnlyList<ReferrerTypeCount>? ByType { get; init; }
+
+    /// <summary>The type the referrers on this page are limited to; null for every type.</summary>
+    public required string? Type { get; init; }
+
+    /// <summary>Where this page is in the matching referrers; null when the references were not searched or the object is not live.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The referrers on this page, in the order of <see cref="ByType"/>, then by address, each with how it holds the object.</summary>
+    public required IReadOnlyList<Referrer> Referrers { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>The result of <c>find_roots</c>: one page of the roots that keep an object alive, each with a shortest chain.</summary>
 public sealed record RootPathView
 {

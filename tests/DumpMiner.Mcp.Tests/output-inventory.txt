@@ -211,6 +211,24 @@ Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
 Redactions.paths                         generated
+Referrer.address                         dump-name
+Referrer.field                           dump-name
+Referrer.generation                      generated
+Referrer.index                           dump-name
+Referrer.kind                            generated
+Referrer.size                            dump-name
+Referrer.slots                           generated
+Referrer.type                            dump-name
+ReferrerTypeCount.count                  generated
+ReferrerTypeCount.type                   dump-name
+ReferrerView.handle                      generated
+ReferrerView.live                        generated
+ReferrerView.reasonCode                  generated
+ReferrerView.schemaVersion               generated
+ReferrerView.status                      generated
+ReferrerView.total                       generated
+ReferrerView.type                        dump-name        # the type the caller asked for, as byType names it
+ReferrerView.unscannedThreadStacks       generated
 RetainedHeap.liveBytes                   generated
 RetainedHeap.liveObjects                 generated
 RetainedHeap.rootCount                   generated
