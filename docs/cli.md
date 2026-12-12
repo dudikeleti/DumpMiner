@@ -20,6 +20,7 @@ dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
 dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
+dumpminer decompile app.dmp 0x7f3a80586868  # the C# of that method; a type by its name; a module with --project <folder>
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -66,7 +67,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `decompile`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -421,6 +422,50 @@ and a report whose status says why when no runtime could be opened or another
 runtime could not be; and with 2 for `unknown-method` or an address that is not
 `0x` and 1 to 16 hexadecimal digits.
 
+### `decompile <dump> <target>`
+
+Decompiles code of the dump into C#, with the [ILSpy](https://github.com/icsharpcode/ILSpy)
+decompiler library (ICSharpCode.Decompiler):
+
+- a method, by its method descriptor (`methodDesc` of a method reference) or any
+  address in its native code, such as a frame's `instructionPointer` in `threads`;
+- a type with its members and nested types, by its full name as reflection writes
+  it: `Namespace.Type`, `Namespace.Outer+Inner` for a nested type, `Namespace.List`1`
+  for a generic one, optionally after its module's file name and `!`, as
+  `App.dll!Namespace.Type`, when two modules define the same name;
+- a whole module, by its file name, such as `App.dll`, written as a C# project
+  into the folder given with `--project`: a project file, a C# file per type, and
+  a `references` folder with the assemblies it builds against that are not part of
+  the .NET runtime.
+
+The image is the module as the dump holds it. When the dump lacks pages of it,
+as a heap dump lacks the pages of module images, the same build of the module
+is used: the file on this machine, the symbol cache, or a symbol server for files
+of the runtime (see [Dump access](dump-access.md)); `source` says which. A module
+generated at run time with Reflection.Emit has no image to decompile: the report
+says so with the reason `image-not-found`.
+
+The decompiler resolves the assemblies the code references from the dump first,
+then from this machine: the folder of the module's file, and the same build of the
+runtime. `notes` says which it read on this machine and which neither holds; the
+code then names their types as the module refers to them, and may read less well.
+The C# is what the decompiler makes of the IL: names of local variables, and
+constructs the compiler lowered (such as `async` methods, iterators, and pattern
+matching), can differ from the source.
+
+| Option | Meaning |
+|---|---|
+| `--project <folder>` | Write the module the target names as a project into this new or empty folder. A folder that holds anything is the error `output-not-writable`, before the dump is read. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`decompile-report.schema.json`](../schemas/0.2/decompile-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened, another
+runtime could not be, or the module's image was not found; and with 2 for
+`unknown-method`, `unknown-type`, a module without `--project`, or a type name two
+modules define.
+
 ### `roots <dump> <address>`
 
 Shows why one object of the heap is alive: each root that reaches it, such as a
@@ -608,10 +653,11 @@ program that expects JSON always gets it:
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `corpus-not-found` | The corpus folder given to `eval` does not exist. |
 | `corpus-invalid` | The corpus folder has no `labels.json` or `series.json`, or one cannot be read. |
-| `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
+| `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` or `--project` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object` or `roots`: it is inside an object, in free space, or outside the heap. |
-| `unknown-method` | The address given to `method` is neither a method descriptor nor in a method's native code. |
+| `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
+| `unknown-type` | No module of the dump defines a type of the name given to `decompile`, or the dump's runtime has no module of the name given. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained`, `whatif` or `roots` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

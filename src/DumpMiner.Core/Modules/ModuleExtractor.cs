@@ -58,9 +58,7 @@ public sealed class ModuleExtractor
                     continue;
                 }
 
-                ImageLayout? layout = (module.Layout & (ModuleLayout.Loaded | ModuleLayout.Mapped)) != 0 ? ImageLayout.Loaded
-                    : (module.Layout & ModuleLayout.Flat) != 0 ? ImageLayout.Flat
-                    : null;
+                ImageLayout? layout = PeImageRebuilder.LayoutOf(module.Layout);
                 byBase[module.ImageBase] = byBase.TryGetValue(module.ImageBase, out Candidate? listed)
                     ? listed with { Module = listed.Module with { InRuntimeList = true }, Layout = layout }
                     : new Candidate(

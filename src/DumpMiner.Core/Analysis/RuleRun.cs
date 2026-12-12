@@ -148,4 +148,10 @@ public enum OutcomeReason
     /// damaged dump. The rule that was running is failed; the rules after it never started.
     /// </summary>
     EngineCrashed,
+
+    /// <summary>
+    /// Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for
+    /// a module generated at run time or a heap dump analysed away from the machine that wrote it.
+    /// </summary>
+    ImageNotFound,
 }

@@ -20,12 +20,14 @@ public sealed class DocumentCompatibilityTests
     private static readonly Dictionary<string, JsonTypeInfo> Documents = new(StringComparer.Ordinal)
     {
         ["diff-report"] = AnalysisJsonContext.Default.DiffReport,
+        ["decompile-report"] = AnalysisJsonContext.Default.DecompileReport,
         ["dump-info"] = AnalysisJsonContext.Default.DumpInfo,
         ["error-report"] = AnalysisJsonContext.Default.ErrorReport,
         ["explanation"] = AnalysisJsonContext.Default.Explanation,
         ["investigation"] = AnalysisJsonContext.Default.Investigation,
         ["lock-report"] = AnalysisJsonContext.Default.LockReport,
         ["memory-report"] = AnalysisJsonContext.Default.MemoryReport,
+        ["method-report"] = AnalysisJsonContext.Default.MethodReport,
         ["module-report"] = AnalysisJsonContext.Default.ModuleReport,
         ["object-list-report"] = AnalysisJsonContext.Default.ObjectListReport,
         ["object-report"] = AnalysisJsonContext.Default.ObjectReport,

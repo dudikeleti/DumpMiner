@@ -360,6 +360,49 @@ public sealed record MethodView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>decompile</c>: one page of the C# of a method or type of the dump.</summary>
+public sealed record DecompileView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why nothing was decompiled, such as <c>image-not-found</c>; null when the code was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The target asked for.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>What the target was found to be; null when the dump's runtime could not be read.</summary>
+    public required DecompiledItem? Item { get; init; }
+
+    /// <summary>Where the module's image came from; null when it was not found.</summary>
+    public required ModuleFileSource? Source { get; init; }
+
+    /// <summary>The decompiler and its version.</summary>
+    public required DecompilerInfo Decompiler { get; init; }
+
+    /// <summary>Where this page is in the lines of the code; null when nothing was decompiled.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The lines of this page, joined by <c>\n</c>; null when nothing was decompiled.</summary>
+    public required string? Code { get; init; }
+
+    /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>
 /// Result of <c>get_object</c>: one object of the dump's heap, with its fields, one page of an array's elements, or a
 /// string's text.

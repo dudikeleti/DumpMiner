@@ -6,6 +6,8 @@
   </PropertyGroup>
 
   <ItemGroup Label="Product">
+    <!-- C# decompiler (ILSpy's engine), for the code of a dump's modules. -->
+    <PackageVersion Include="ICSharpCode.Decompiler" Version="11.3.0.10298" />
     <!-- x86 and x64 decoder and formatter, for the native code of methods. -->
     <PackageVersion Include="Iced" Version="1.22.0" />
     <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />

@@ -191,6 +191,22 @@ internal enum MethodList
     Native,
 }
 
+/// <summary>Arguments of <c>decompile</c>.</summary>
+internal sealed record DecompileArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A method, by its descriptor (methodDesc of a method reference) or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    public required string Target { get; init; }
+
+    [Description("Most lines of C# to return (1-2000, default 400).")]
+    public int MaxLines { get; init; } = Limits.DefaultLines;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>find_roots</c>.</summary>
 internal sealed record FindRootsArguments
 {
@@ -312,6 +328,8 @@ internal static class Limits
     public const int MaxItems = 200;
     public const int DefaultInstructions = 200;
     public const int MaxInstructions = 1000;
+    public const int DefaultLines = 400;
+    public const int MaxLines = 2000;
     public const int DefaultFrames = 30;
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;
