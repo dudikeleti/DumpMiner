@@ -447,10 +447,13 @@ function Decompiled({ report }: { report: DecompileReport }) {
     );
 }
 
+/** A type's C#, by its full name, after the file name of the module that defines it and a ! when the target gives one. */
 function TypeCode({ type }: { type: string }) {
+    const bang = type.indexOf('!');
     return (
         <>
-            <h3 className="mono code-title">{type}</h3>
+            <h3 className="mono code-title">{type.slice(bang + 1)}</h3>
+            {bang > 0 && <p className="small mute">In {type.slice(0, bang)}</p>}
             <CSharp target={type} />
         </>
     );

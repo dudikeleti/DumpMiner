@@ -109,6 +109,7 @@ export class ExploreSession {
     readonly #answers = new Map<string, Answer<unknown>>();
     readonly #running = new Map<string, AbortController>();
     #searchedRoots = false;
+    #measuredRetained = false;
     #closed = false;
 
     /** What the views were left with, such as the text of a filter, which they show again when the user comes back. */
@@ -137,6 +138,14 @@ export class ExploreSession {
      */
     get searchedRoots(): boolean {
         return this.#searchedRoots;
+    }
+
+    /**
+     * Whether an object's retained size was measured: the engine then has the heap's dominator tree, so further
+     * measurements are quick and the object view measures without being asked.
+     */
+    get measuredRetained(): boolean {
+        return this.#measuredRetained;
     }
 
     /** Asks a query unless it was asked already. */
@@ -179,6 +188,8 @@ export class ExploreSession {
             const result = await this.#request(query, controller.signal);
             if (query.method === 'roots') {
                 this.#searchedRoots = true;
+            } else if (query.method === 'object' && query.retained) {
+                this.#measuredRetained = true;
             }
 
             this.#set(id, { status: 'done', result });

@@ -271,3 +271,20 @@ table.native td {
 table.il td.small {
     white-space: nowrap;
 }
+
+.heap-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0 0 0.5rem;
+}
+
+table.explore-table caption {
+    caption-side: top;
+    text-align: start;
+    padding-block-end: 0.25rem;
+}
+
+.inner-exceptions li + li {
+    margin-block-start: 0.25rem;
+}

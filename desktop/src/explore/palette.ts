@@ -2,7 +2,7 @@ import type { PaletteItem } from '../app/Palette';
 import { shortName } from '../report/format';
 import { ask, type ExploreSession } from './explore-session';
 import { groupHeadline } from './threads';
-import { objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, heapListPlace, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 
 /** The explorer's views in the Ctrl K palette. */
 export function exploreItems(session: ExploreSession | null, go: (place: Place) => void): PaletteItem[] {
@@ -13,7 +13,18 @@ export function exploreItems(session: ExploreSession | null, go: (place: Place) 
               { id: 'view-heap', label: 'Heap: the objects by type', group: 'View', run: () => go(tabStart('heap')) },
               { id: 'view-modules', label: 'Modules: the loaded assemblies and native modules', group: 'View', run: () => go(tabStart('modules')) },
               { id: 'view-whatif', label: 'What a fix would free', group: 'View', run: () => go(whatIfPlace([])) },
+              { id: 'view-code', label: "Code: a method's C#, IL and native code", group: 'View', run: () => go(tabStart('code')) },
           ];
+}
+
+/** The heap's lists besides its types, which wait for a letter so that the palette opens short. */
+function heapListItems(go: (place: Place) => void): PaletteItem[] {
+    return [
+        { id: 'list-exceptions', label: 'Exceptions on the heap', group: 'Heap', run: () => go(heapListPlace('exceptions')) },
+        { id: 'list-finalizer', label: 'Finalizer queue: objects whose finalizers are still to run', group: 'Heap', run: () => go(heapListPlace('finalizer')) },
+        { id: 'list-handles', label: 'GC handles', group: 'Heap', run: () => go(heapListPlace('handles')) },
+        { id: 'list-segments', label: "The heap's segments", group: 'Heap', run: () => go(heapListPlace('segments')) },
+    ];
 }
 
 /** The threads, types and modules the views have read, so that a few letters of a name go there. */
@@ -51,8 +62,9 @@ function namedItems(session: ExploreSession, go: (place: Place) => void): Palett
 }
 
 /**
- * Entries made from what the user typed: an address opens the object there, a number shows that thread, and any text
- * looks among the threads, types and modules read so far. Those wait for a letter, so that the palette opens short.
+ * Entries made from what the user typed: an address opens the object or the method there, a number shows that thread,
+ * and any text looks among the heap's lists and the threads, types and modules read so far. Those wait for a letter, so
+ * that the palette opens short.
  */
 export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void): PaletteItem[] {
     const text = query.trim();
@@ -62,10 +74,13 @@ export function queryItems(session: ExploreSession | null, query: string, go: (p
 
     if (/^0x[0-9a-f]+$/i.test(text)) {
         const address = text.toLowerCase();
-        return [{ id: `object-${address}`, label: `Open the object at ${address}`, group: 'Object', run: () => go(objectPlace(address)) }];
+        return [
+            { id: `object-${address}`, label: `Open the object at ${address}`, group: 'Object', run: () => go(objectPlace(address)) },
+            { id: `code-${address}`, label: `Open the method whose code is at ${address}`, group: 'Code', run: () => go(codePlace(address)) },
+        ];
     }
 
-    const named = namedItems(session, go);
+    const named = [...heapListItems(go), ...namedItems(session, go)];
     if (/^\d+$/.test(text) && session.answer(ask.threads())?.status !== 'done') {
         const id = Number(text);
         return [{ id: `thread-${text}`, label: `Thread ${text}`, group: 'Thread', run: () => go(threadPlace(id)) }, ...named];

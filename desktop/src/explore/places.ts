@@ -1,11 +1,27 @@
 import { shortName } from '../report/format';
 
-/** Where in the heap view the user is: a type's objects, one object, or what cutting references would free. */
+/**
+ * Where in the heap view the user is: a type's objects, one object, what cutting references would free, or one of the
+ * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, and the heap's segments.
+ */
 export type HeapPlace =
     | { readonly kind: 'types' }
     | { readonly kind: 'objects'; readonly type: string; readonly skip: number }
     | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number }
-    | { readonly kind: 'whatif'; readonly cuts: readonly string[] };
+    | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
+    | { readonly kind: 'exceptions'; readonly skip: number }
+    | { readonly kind: 'finalizer'; readonly skip: number }
+    | { readonly kind: 'handles'; readonly skip: number }
+    | { readonly kind: 'segments' };
+
+/** The heap's lists, which the heap view leads to from each of them. */
+export type HeapList = Extract<HeapPlace['kind'], 'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments'>;
+
+/** Where a list of the heap starts. */
+export const heapListPlace = (list: HeapList): Place => ({
+    tab: 'heap',
+    heap: list === 'types' || list === 'segments' ? { kind: list } : { kind: list, skip: 0 },
+});
 
 /**
  * A place in the views of one dump, which back and forward return to. Every address, type, thread and module the page
@@ -56,6 +72,45 @@ export const codePlace = (target: string): Place => ({ tab: 'code', target: isAd
 
 export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
+/**
+ * A type's definition as the decompiler names it, from its name as the dump does: `Cache<System.String>+Entry<Item>`
+ * is `Cache`1+Entry`1`. Null for an array, whose type has no source.
+ */
+export function typeDefinition(type: string): string | null {
+    let name = '';
+    let depth = 0;
+    let args = 0;
+    for (const c of type) {
+        if (c === '<') {
+            depth++;
+            if (depth === 1) {
+                args = 1;
+            }
+        } else if (c === '>') {
+            depth--;
+            if (depth === 0) {
+                name += `\`${String(args)}`;
+            }
+        } else if (depth === 0) {
+            if (c === '[') {
+                return null;
+            }
+
+            name += c;
+        } else if (depth === 1 && c === ',') {
+            args++;
+        }
+    }
+
+    return depth === 0 && name !== '' ? name : null;
+}
+
+/** The C# of a type, by its name as the dump writes it; null for a type without source, such as an array. */
+export function typeCodePlace(type: string): Place | null {
+    const definition = typeDefinition(type);
+    return definition === null ? null : codePlace(definition);
+}
+
 const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A place in words, as back and forward name where they go. */
@@ -76,7 +131,7 @@ export function describePlace(place: Place): string {
                 ? 'the code view'
                 : isAddress(place.target)
                   ? `the method at ${place.target}`
-                  : `the code of ${shortName(place.target)}`;
+                  : `the code of ${shortName(place.target.slice(place.target.indexOf('!') + 1))}`;
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':
@@ -87,6 +142,14 @@ export function describePlace(place: Place): string {
                     return `the object at ${place.heap.address}`;
                 case 'whatif':
                     return 'what a fix would free';
+                case 'exceptions':
+                    return 'the exceptions on the heap';
+                case 'finalizer':
+                    return 'the finalizer queue';
+                case 'handles':
+                    return 'the GC handles';
+                case 'segments':
+                    return "the heap's segments";
             }
     }
 }

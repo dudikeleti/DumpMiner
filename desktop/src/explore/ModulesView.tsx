@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Label, SearchField } from 'react-aria-components';
+import { useEffect, useRef } from 'react';
+import { Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LoadedModule, ModuleReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -7,6 +7,7 @@ import { bytes, count, plural } from '../report/format';
 import { Answered } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
+import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
 export const moduleMatches = (module: LoadedModule, text: string): boolean => {
@@ -26,15 +27,12 @@ export function ModulesView({ module }: { module: string | null }) {
                     Modules
                 </h2>
                 <Answered answer={answer} query={query} doing="Reading the modules">
-                    {(report) => <Modules report={report} focus={module} dumpPath={explorer?.dumpPath ?? ''} />}
+                    {(report) => <Modules report={report} focus={module} />}
                 </Answered>
             </section>
         </div>
     );
 }
-
-/** A path for a command line: in double quotes when it has a space. */
-const quoted = (path: string): string => (/\s/.test(path) ? `"${path}"` : path);
 
 /** The folder of a path, Windows' or another system's. */
 const folderOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')));
@@ -76,7 +74,7 @@ function Beside({ modules }: { modules: readonly LoadedModule[] }) {
     );
 }
 
-function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: string | null; dumpPath: string }) {
+function Modules({ report, focus }: { report: ModuleReport; focus: string | null }) {
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
     const focused = useRef<HTMLTableRowElement>(null);
@@ -117,7 +115,6 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                     <span className="mono">{report.modulesWithoutImage.join(', ')}</span>.
                 </p>
             )}
-            <ExtractCommand command={`dumpminer modules ${quoted(dumpPath)} --extract <folder>`} />
             <SearchField className="filter" value={filter} onChange={setFilter}>
                 <Label>Find modules by name or path</Label>
                 <Input />
@@ -165,29 +162,109 @@ function Modules({ report, focus, dumpPath }: { report: ModuleReport; focus: str
                 </div>
             )}
             {expert && <Sos commands={['lm']} />}
+            <SaveModules shown={filter.trim() === '' ? null : shown} total={report.modules.length} />
         </>
     );
 }
 
-/** The command-line tool's command that saves the modules' files, ready to paste into a terminal. */
-function ExtractCommand({ command }: { command: string }) {
-    const [copied, setCopied] = useState<boolean | null>(null);
+const SOURCE: Readonly<Record<NonNullable<Extraction['source']>, string>> = {
+    dump: "rebuilt from the dump's memory",
+    'local-file': 'the same build, from the path the dump names on this machine',
+    'symbol-cache': 'the same build, from the symbol cache',
+    'symbol-server': 'the same build, downloaded from a symbol server',
+};
+
+type Extraction = ModuleReport['extractions'][number];
+
+/** What is wrong with a saved module's file, in words; empty when nothing is. */
+function caveats(extraction: Extraction): string[] {
+    const notes: string[] = [];
+    if (extraction.error !== null) {
+        notes.push(extraction.error);
+    }
+
+    if (extraction.pagesMissing > 0) {
+        notes.push(`${plural(extraction.pagesMissing, 'page')} that the dump does not hold ${extraction.pagesMissing === 1 ? 'is' : 'are'} zeros`);
+    }
+
+    if (extraction.dataWrittenByProcess === true) {
+        notes.push('its data sections hold the values the process wrote, not those of the original file');
+    }
+
+    if (extraction.signatureOmitted) {
+        notes.push('it lacks the signature of the original file');
+    }
+
+    return notes;
+}
+
+/**
+ * Saves the modules' files, all of them or those the filter shows, into a new folder for the dump inside a folder the
+ * user chooses, so that a decompiler can read their code.
+ */
+function SaveModules({ shown, total }: { shown: readonly LoadedModule[] | null; total: number }) {
+    const session = useExplorer()?.session ?? null;
+    const names = shown?.map((m) => m.name) ?? [];
+    const [saving, save] = useSave((folder) => (session === null ? Promise.reject(new Error('No dump is open.')) : session.saveModules(folder, names)));
+    if (session === null || shown?.length === 0) {
+        return null;
+    }
+
     return (
-        <p className="small extract">
-            To save the modules' files from the dump, to read their code in a decompiler, run the command-line tool in a terminal, with a new or empty folder
-            for <code>&lt;folder&gt;</code>: <code>{command}</code>{' '}
-            <Button
-                className="react-aria-Button quiet"
-                onPress={() => {
-                    navigator.clipboard.writeText(command).then(
-                        () => setCopied(true),
-                        () => setCopied(false),
-                    );
-                }}
-            >
-                Copy the command
-            </Button>{' '}
-            <span role="status">{copied === true ? 'Copied.' : copied === false ? 'Could not copy: select the command and copy it.' : ''}</span>
-        </p>
+        <section aria-labelledby="save-modules">
+            <h3 id="save-modules">Save the modules&apos; files</h3>
+            <p>
+                To read a module&apos;s code in a decompiler, save its file. DumpMiner rebuilds each file from the dump, or takes the same build from this
+                machine or the symbol server, and writes the files into a new folder named after the dump, inside the folder you choose.
+            </p>
+            <FolderChoice
+                action={shown === null ? `Save all ${count(total)} modules` : `Save the ${plural(shown.length, 'module')} shown`}
+                title="Save the modules in a folder"
+                isDisabled={saving.status === 'saving'}
+                onFolder={save}
+            />
+            <SaveOutcome saving={saving}>{(result) => <Saved extractions={result.extractions} />}</SaveOutcome>
+        </section>
+    );
+}
+
+function Saved({ extractions }: { extractions: readonly Extraction[] }) {
+    const written = extractions.filter((e) => e.outputPath !== null);
+    const folder = written[0]?.outputPath == null ? null : folderOf(written[0].outputPath);
+    return (
+        <>
+            <p>
+                Wrote {count(written.length)} of {plural(extractions.length, 'module')}
+                {folder !== null && (
+                    <>
+                        {' '}
+                        into <span className="mono">{folder}</span>
+                    </>
+                )}
+                .
+            </p>
+            <div className="table-wrap">
+                <table className="changes explore-table saved-modules">
+                    <thead>
+                        <tr>
+                            <th scope="col">Module</th>
+                            <th scope="col">Where the file came from</th>
+                            <th scope="col">Caveats</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {extractions.map((e) => (
+                            <tr key={e.module.imageBase}>
+                                <th scope="row" className="mono">
+                                    {e.module.name}
+                                </th>
+                                <td>{e.source === null ? <span className="mute">not written</span> : SOURCE[e.source]}</td>
+                                <td>{caveats(e).join('; ') || <span className="mute">none</span>}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
     );
 }

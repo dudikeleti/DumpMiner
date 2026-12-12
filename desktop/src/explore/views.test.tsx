@@ -12,6 +12,10 @@ import goldenWhatIf from '../../../tests/golden/0.2/whatif-report.json';
 import goldenAnalysis from '../../../tests/golden/0.2/analysis-report.json';
 import goldenMethod from '../../../tests/golden/0.2/method-report.json';
 import goldenDecompile from '../../../tests/golden/0.2/decompile-report.json';
+import goldenExceptions from '../../../tests/golden/0.2/exception-list-report.json';
+import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.json';
+import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
+import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
 import { setExpert } from '../app/expert';
 import { HostError, type HostClient } from '../host/client';
 import type { AnalysisReport, MethodReport, ModuleReport, RootPath } from '../host/protocol';
@@ -23,7 +27,7 @@ import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
-import { objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, CodeView, ilLabel, mappingAt, withParts } from './CodeView';
@@ -51,6 +55,11 @@ const GOLDEN: Record<string, unknown> = {
     modules: goldenModules,
     method: goldenMethod,
     decompile: goldenDecompile,
+    exceptions: goldenExceptions,
+    finalizer: goldenFinalizer,
+    handles: goldenHandles,
+    segments: goldenSegments,
+    saveObject: goldenObject,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -166,6 +175,61 @@ describe('HeapView', () => {
         expect(text).toContain('What would be freed if every System.EventHandler<System.Decimal> let go of its _target');
     });
 
+    it("names the type's module and the way to its C#, which thread holds its lock, and in the expert view its method table and offsets", async () => {
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const shown = text(<HeapView place={place} />);
+        expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C#ModuleShop.Pricing.dll');
+        expect(shown).toContain('Lock and hash codeThread 7 holds its lock. The lock is the System.Threading.Lock at 0x7f3a29c0b0e0.');
+        expect(shown).not.toContain('Method table');
+        setExpert(true);
+        const expert = text(<HeapView place={place} />);
+        expect(expert).toContain('Method table0x7f3a3a206e18Type token0x02000014');
+        expect(expert).toContain('Header word 0x08000003: the index of its sync block, sync block 3.');
+        expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
+        expect(expert).toContain('syncblk 3');
+        expect(expert).toContain('_buffer0x8');
+    });
+
+    it('waits to be asked before it measures what an object keeps alive, then names the object that holds it', async () => {
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const before = await explorer([ask.object('0x7f3a29c0b088')]);
+        expect(before.text(<HeapView place={place} />)).toContain('Measure what it keeps alive');
+        const { text, session } = await explorer([ask.object('0x7f3a29c0b088'), ask.object('0x7f3a29c0b088', 0, undefined, true)]);
+        expect(session.measuredRetained).toBe(true);
+        const shown = text(<HeapView place={place} />);
+        expect(shown).toContain('If nothing referenced it, the garbage collector would free 1.1 KiB in 2 objects');
+        expect(shown).toContain('passes through the Pricing.PriceBoard at 0x7f3a29c0a010: freeing that object frees this one too.');
+    });
+
+    it("saves an object's memory into a folder typed in a browser, and says what it wrote", async () => {
+        const { render, session } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const shown = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
+        expect(shown).toContain('The file holds the object as the heap stores it');
+        expect(shown).toContain('Full path of a folder on this machine');
+        const saved = await session.saveObject('0x7f3a29c0b088', '/srv/saved', false);
+        expect(saved.saved?.path).toBe('/srv/saved/0x7f3a29c0b088-PriceWidget.bin');
+    });
+
+    it('lists the exceptions on the heap, with where each was thrown and the thread throwing it', async () => {
+        const { render } = await explorer([ask.exceptions(0)]);
+        const markup = render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('Objects by typeExceptionsFinalizer queueGC handlesSegments');
+        expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
+        expect(shown).toContain('System.NullReferenceException11');
+        expect(shown).toContain('Object reference not set to an instance of an object.OrderService.ApplyThread 4 is throwing it');
+        expect(shown).toContain('never thrown, or its stack is not in the dump');
+        expect(shown).toContain('Exceptions 1 to 2 of 4.');
+    });
+
+    it('lists the finalizer queue, the handles and the segments', async () => {
+        const { text } = await explorer([ask.finalizer(0), ask.handles(0), ask.segments()]);
+        expect(text(<HeapView place={{ kind: 'finalizer', skip: 0 }} />)).toMatch(/ready for the finalizer thread, [\d,]+ registered\./);
+        expect(text(<HeapView place={{ kind: 'handles', skip: 0 }} />)).toContain('keeps its object alive');
+        expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
+    });
+
     it('measures what a fix would free, and names what each cut matched', async () => {
         const cuts = ['owner:092af16a80b750c4'];
         const { render } = await explorer([ask.whatif(cuts)]);
@@ -229,12 +293,14 @@ describe('cutProblem', () => {
 });
 
 describe('ModulesView', () => {
-    it('counts the assemblies and native modules, and gives the command that saves their files, quoting a path with a space', async () => {
-        const { text } = await explorer([ask.modules()], GOLDEN, 'C:\\dumps\\my shop.dmp');
+    it('counts the assemblies and native modules, and offers to save their files in a folder typed in a browser', async () => {
+        const { text } = await explorer([ask.modules()]);
         const shown = text(<ModulesView module={null} />);
         expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
         expect(shown).toContain('/app/Shop.dll');
-        expect(shown).toContain('dumpminer modules "C:\\dumps\\my shop.dmp" --extract <folder>');
+        expect(shown).toContain("Save the modules' filesTo read a module's code in a decompiler, save its file.");
+        expect(shown).toContain('Full path of a folder on this machine');
+        expect(shown).toContain('Save all 2 modules');
     });
 
     it("names a module from the program's folder as such", async () => {
@@ -303,7 +369,7 @@ describe('the palette', () => {
     it('offers its views, and once the user types, the threads, types and modules read so far', async () => {
         const go = vi.fn<(place: Place) => void>();
         const { session } = await explorer([ask.threads(), ask.types(100, ''), ask.modules()]);
-        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View']);
+        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View', 'View']);
         expect(queryItems(session, ' ', go)).toEqual([]);
         const items = [...exploreItems(session, go), ...queryItems(session, 's', go)];
         expect(items.map((i) => i.label)).toEqual(
@@ -320,15 +386,17 @@ describe('the palette', () => {
         expect(go.mock.calls.map(([place]) => place)).toEqual([threadPlace(4), typePlace('System.String'), whatIfPlace([])]);
     });
 
-    it('opens the object at a typed address, and a typed thread number until the threads are read', async () => {
+    it('opens the object or the method at a typed address, and a typed thread number until the threads are read', async () => {
         const go = vi.fn();
         const { session } = await explorer([]);
-        const [object] = queryItems(session, ' 0x7F3A29C0B088 ', go);
+        const [object, method] = queryItems(session, ' 0x7F3A29C0B088 ', go);
         expect(object?.label).toBe('Open the object at 0x7f3a29c0b088');
+        expect(method?.label).toBe('Open the method whose code is at 0x7f3a29c0b088');
         object?.run();
-        expect(go).toHaveBeenCalledWith(objectPlace('0x7f3a29c0b088'));
-        expect(queryItems(session, '12', go).map((i) => i.label)).toEqual(['Thread 12']);
-        expect(queryItems(session, 'Cache', go)).toEqual([]);
+        method?.run();
+        expect(go.mock.calls).toEqual([[objectPlace('0x7f3a29c0b088')], [codePlace('0x7f3a29c0b088')]]);
+        expect(queryItems(session, '12', go).map((i) => i.label)[0]).toBe('Thread 12');
+        expect(queryItems(session, 'Cache', go).map((i) => i.id)).toEqual(['list-exceptions', 'list-finalizer', 'list-handles', 'list-segments']);
 
         const read = await explorer([ask.threads()]);
         expect(queryItems(read.session, '12', go).map((i) => i.label)).not.toContain('Thread 12');
@@ -353,6 +421,15 @@ describe('useCurrentPlace', () => {
 describe('CodeView', () => {
     const frame = '0x7f49ac0c4562';
     const method = goldenMethod as MethodReport;
+
+    it("shows a type's C#, naming apart the module the object view found it in", async () => {
+        const target = 'Shop.Pricing.dll!Shop.Pricing.PriceWidget';
+        const { render } = await explorer([ask.decompile(target)]);
+        const markup = render(<CodeView target={target} />);
+        expect(markup).toContain('<h3 class="mono code-title">Shop.Pricing.PriceWidget</h3><p class="small mute">In Shop.Pricing.dll</p>');
+        expect(textOf(markup)).toContain('Made by ICSharpCode.Decompiler');
+        expect(describePlace(codePlace(target))).toBe('the code of Pricing.PriceWidget');
+    });
 
     it("shows a frame's method, where in it the frame is, and its C# first", async () => {
         const { text } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')]);

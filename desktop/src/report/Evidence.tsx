@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
+import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, shortName } from './format';
 import { stepGloss } from '../explore/chains';
 import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { codePlace } from '../explore/places';
@@ -400,7 +400,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
             <p className="small mute">
-                HRESULT 0x{(ex.hResult >>> 0).toString(16)}
+                HRESULT {hresult(ex.hResult)}
                 {expert && (
                     <>
                         , object <span className="mono">{ex.address}</span>

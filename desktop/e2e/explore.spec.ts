@@ -1,4 +1,8 @@
 import { expect, type Page } from '@playwright/test';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bytes, count, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -28,6 +32,37 @@ interface CliDecompile {
 interface CliThreadFrames {
     groups: { frames: { name: string; instructionPointer: string }[] }[];
 }
+
+interface CliObjectDepth {
+    header: { monitor: { owner: { managedThreadId: number } | null } | null } | null;
+    retained: { live: boolean; bytes: number; objects: number } | null;
+    saved: { path: string; bytes: number } | null;
+}
+
+interface CliExceptions {
+    types: unknown[];
+    exceptions: { total: number } | null;
+}
+
+interface CliFinalizer {
+    ready: number;
+    registered: number;
+    types: unknown[];
+    objects: { total: number } | null;
+}
+
+interface CliHandles {
+    kinds: unknown[];
+    handles: { total: number } | null;
+}
+
+interface CliSegments {
+    kinds: unknown[];
+    segments: unknown[];
+}
+
+/** How many items of a list the page shows on its first page. */
+const firstPage = (total: number): number => Math.min(total, 100);
 
 interface CliWhatIf {
     status: string;
@@ -79,7 +114,7 @@ test.describe('the explorer', () => {
         const heap = page.getByRole('tabpanel', { name: 'Heap' });
         await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
         await answered(page, 'Heap', 'object');
-        await expect(heap.locator('dl.facts dd').first()).toHaveText(object.target?.type ?? '');
+        await expect(heap.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(object.target?.type ?? '');
         await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
         await answered(page, 'Heap', 'object');
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
@@ -140,6 +175,116 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
     });
 
+    test("deadlock.net11.0: a lock's object names the thread that holds it, measures what it keeps alive and saves to a file, as the command-line tool does", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await mkdtemp(join(tmpdir(), 'dumpminer-e2e-'));
+        try {
+            const locks = await cliJson<CliLocks>('locks', dump);
+            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const [cli] = await Promise.all([
+                cliJson<CliObjectDepth>('object', dump, lock, '--retained', '--save', join(folder, 'cli.bin')),
+                analyze(page, dump),
+            ]);
+
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+            await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+            const heap = await answered(page, 'Heap', 'object');
+            const owner = cli.header?.monitor?.owner?.managedThreadId;
+            expect(owner).toBeDefined();
+            await expect(heap.locator('section[aria-labelledby="header"]')).toContainText(`Thread ${String(owner)} holds its lock`);
+
+            await heap.getByRole('button', { name: 'Measure what it keeps alive' }).click();
+            await answered(page, 'Heap', 'object');
+            const retained = cli.retained;
+            expect(retained?.live).toBe(true);
+            await expect(heap.locator('section[aria-labelledby="retained"]')).toContainText(
+                `would free ${bytes(retained?.bytes ?? 0)} in ${plural(retained?.objects ?? 0, 'object')}`,
+            );
+
+            await heap.getByLabel('Full path of a folder on this machine').fill(folder);
+            await heap.getByRole('button', { name: 'Save it', exact: true }).click();
+            const saved = heap.locator('section[aria-labelledby="save"] [role="status"]');
+            await expect(saved).toContainText(`Wrote ${bytes(cli.saved?.bytes ?? 0)}, its memory as the heap stores it, to `);
+            const path = (await saved.locator('.mono').textContent()) ?? '';
+            expect(path.startsWith(folder)).toBe(true);
+            expect(Buffer.compare(await readFile(path), await readFile(cli.saved?.path ?? ''))).toBe(0);
+            await expectReadsWell(page, "a lock's object, measured and saved");
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
+    test("deadlock.net11.0: the heap's lists of exceptions, objects to finalize, GC handles and segments show what the command-line tool reports", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [exceptions, finalizer, handles, segments] = await Promise.all([
+            cliJson<CliExceptions>('exceptions', dump),
+            cliJson<CliFinalizer>('finalizer', dump),
+            cliJson<CliHandles>('handles', dump),
+            cliJson<CliSegments>('segments', dump),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        const lists = page.getByRole('navigation', { name: "The heap's lists" });
+
+        await lists.getByRole('link', { name: 'Exceptions' }).click();
+        let heap = await answered(page, 'Heap', 'exceptions');
+        await expect(heap.locator('table.exception-types tbody tr')).toHaveCount(exceptions.types.length);
+        await expect(heap.locator('table.exceptions tbody tr')).toHaveCount(firstPage(exceptions.exceptions?.total ?? 0));
+        await expectReadsWell(page, 'the exceptions on the heap');
+
+        await lists.getByRole('link', { name: 'Finalizer queue' }).click();
+        heap = await answered(page, 'Heap', 'finalizer');
+        await expect(heap).toContainText(`${plural(finalizer.ready, 'object')} ready for the finalizer thread, ${count(finalizer.registered)} registered.`);
+        await expect(heap.locator('table.finalizer-types tbody tr')).toHaveCount(finalizer.types.length);
+        await expect(heap.locator('table.finalizer-objects tbody tr')).toHaveCount(firstPage(finalizer.objects?.total ?? 0));
+        await expectAccessible(page);
+
+        await lists.getByRole('link', { name: 'GC handles' }).click();
+        heap = await answered(page, 'Heap', 'handles');
+        await expect(heap.locator('table.handle-kinds tbody tr')).toHaveCount(handles.kinds.length);
+        await expect(heap.locator('table.handles tbody tr')).toHaveCount(firstPage(handles.handles?.total ?? 0));
+        await expectAccessible(page);
+
+        await lists.getByRole('link', { name: 'Segments' }).click();
+        heap = await answered(page, 'Heap', 'segments');
+        await expect(heap.locator('table.segment-kinds tbody tr')).toHaveCount(segments.kinds.length);
+        await heap.locator('details.segment-list > summary').click();
+        await expect(heap.locator('table.segments tbody tr')).toHaveCount(firstPage(segments.segments.length));
+        await expectReadsWell(page, "the heap's segments");
+
+        await page.keyboard.press(backKey);
+        await expect(heap.getByRole('heading', { level: 2 })).toHaveText('GC handles');
+    });
+
+    test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await mkdtemp(join(tmpdir(), 'dumpminer-e2e-'));
+        try {
+            await analyze(page, dump);
+            await page.getByRole('tab', { name: 'Modules' }).click();
+            const panel = await answered(page, 'Modules', 'modules');
+            await panel.getByLabel('Find modules by name or path').fill('DumpMiner.Corpus');
+            const shown = await panel.locator('table.modules tbody tr').count();
+            expect(shown).toBeGreaterThan(0);
+            await panel.getByLabel('Full path of a folder on this machine').fill(folder);
+            await panel.getByRole('button', { name: `Save the ${plural(shown, 'module')} shown` }).click();
+            const saved = panel.locator('section[aria-labelledby="save-modules"] [role="status"]');
+            await expect(saved).toContainText(`Wrote ${String(shown)} of ${plural(shown, 'module')} into ${folder}`);
+            await expect(saved.locator('table.saved-modules tbody tr')).toHaveCount(shown);
+            const [made] = await readdir(folder);
+            expect(made).toBe('dump-modules');
+            expect(await readdir(join(folder, made ?? ''))).toHaveLength(shown);
+            await expectAccessible(page);
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
     test('event-handler-leak.net11.0: from the types to an object, what keeps it alive, and what a fix would free, as the command-line tool does', async ({
         page,
     }) => {
@@ -162,7 +307,7 @@ test.describe('the explorer', () => {
 
         await heap.getByRole('link', { name: address, exact: true }).click();
         await answered(page, 'Heap', 'object');
-        await expect(heap.locator('dl.facts dd').first()).toHaveText(object.target?.type ?? '');
+        await expect(heap.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(object.target?.type ?? '');
         await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
         await answered(page, 'Heap', 'object');
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
