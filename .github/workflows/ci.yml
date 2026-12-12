@@ -453,8 +453,14 @@ jobs:
               Invoke-DumpMiner 0 '' @($command, $dump.FullName, '--offline', '--json', '--output', (Join-Path $out $command "$name.json"))
             }
             Invoke-DumpMiner 0 '' @('objects', $dump.FullName, '--offline', '--min-bytes', '85000', '--json', '--output', (Join-Path $out objects "$name.json"))
-            $arrays = @((dotnet $env:DUMPMINER_CLI objects $dump.FullName --offline --type 'System.Byte[]' --top 2 --json | ConvertFrom-Json).objects.items.address)
-            Invoke-DumpMiner 0 '' @('compare-objects', $dump.FullName, $arrays[0], $arrays[1], '--offline', '--json', '--output', (Join-Path $out compare "$name.json"))
+            # Two arrays, and two strings: every dump has strings, not every one has two live byte arrays. The pipeline, not
+            # member access: .address on an empty array is the array's own Address method.
+            foreach ($type in 'System.Byte[]', 'System.String') {
+              $pair = @((dotnet $env:DUMPMINER_CLI objects $dump.FullName --offline --type $type --top 2 --json | ConvertFrom-Json).objects.items | ForEach-Object { $_.address })
+              if ($pair.Count -eq 2) {
+                Invoke-DumpMiner 0 '' @('compare-objects', $dump.FullName, $pair[0], $pair[1], '--offline', '--json', '--output', (Join-Path $out compare "$name.$($type -replace '\W', '').json"))
+              }
+            }
           }
           foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
             $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json
