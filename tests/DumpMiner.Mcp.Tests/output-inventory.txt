@@ -49,6 +49,10 @@ CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DelegateCalls.invocationCount            dump-name
+DelegateCalls.truncated                  generated
+DelegateInvocation.delegate              dump-name
+DelegateInvocation.index                 generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -218,6 +222,11 @@ MemoryView.source                        generated
 MemoryView.status                        generated
 MessageArgument.evidenceId               generated
 MessageArgument.text                     dump-name
+MethodRef.metadataToken                  dump-name
+MethodRef.methodDesc                     dump-name
+MethodRef.module                         dump-name        # a file name, never a path
+MethodRef.name                           dump-name
+MethodRef.signature                      dump-name
 ModuleExtraction.dataWrittenByProcess    generated
 ModuleExtraction.error                   generated-text
 ModuleExtraction.isComplete              generated

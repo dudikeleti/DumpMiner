@@ -469,7 +469,18 @@ metadata token (`0x02...`; none for an array), its header, and
 - for a string, its text;
 - for an exception, also its type, message, HRESULT, the stack it was thrown
   through and its inner exceptions. An exception that was never thrown, such as
-  the three the runtime preallocates, has no stack.
+  the three the runtime preallocates, has no stack;
+- for a delegate, also the methods it calls, in the order it calls them (a
+  multicast delegate, such as an event with several subscribers, calls one per
+  entry of its invocation list), each with the object it calls the method on:
+  `invocationCount`, then for each `index`, the `delegate` that holds the
+  method (the delegate itself, or the entry of the list), the `method` (name,
+  signature, module, metadata token and method descriptor) and the `target`.
+  A static method has no target, unless the delegate binds it to its first
+  argument. A method the runtime does not name, such as a dynamic method
+  (`System.Reflection.Emit.DynamicMethod`, see the delegate's `_methodBase`
+  field) or a stub, has `method: null`; the delegate's `_methodPtr` and
+  `_methodPtrAux` fields still say where its code is.
 
 The header is the 32-bit word the runtime keeps in front of the object, as
 `0x` and 8 digits, decoded:
@@ -512,7 +523,11 @@ table, size, type token, module file and each instance field's token and offset
 with `dumpmt` and `dumpobj`, and each held monitor's sync block index, owner's OS
 thread and entry count with `syncblk`. SOS's `dumpobj` prints a thin lock's
 extra entries with the .NET Framework's layout, so it can say 0 where DumpMiner,
-reading the header as the runtime writes it, says 3 acquisitions.
+reading the header as the runtime writes it, says 3 acquisitions. They also
+compare the target and method descriptor of each method a delegate calls with
+`dumpdelegate`, on dumps of .NET 10: `dumpdelegate` lists a multicast delegate's
+methods last first, prints none for the delegates of .NET 11, whose invocation
+list moved to other fields, and crashes on a delegate to a dynamic method.
 
 The address is where the object starts, `0x` and hexadecimal digits, as
 `objects`, findings, evidence and other objects' fields give it. An address inside an object,
@@ -525,8 +540,8 @@ does not have to be live: `object` reads what is at the address, and
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
-| `--max-elements <n>` | Show at most this many elements of an array; 0 shows all. Default: 100. |
-| `--element-offset <n>` | Start at this element of an array. Default: 0. |
+| `--max-elements <n>` | Show at most this many elements of an array, or methods of a delegate; 0 shows all. Default: 100. |
+| `--element-offset <n>` | Start at this element of an array, or method of a delegate. Default: 0. |
 | `--max-text <n>` | Show at most this many characters of a string; 0 shows all. Default: 1024. |
 | `--retained` | Also measure what the object keeps alive and what keeps it alive. Walks the whole heap. |
 | `--save <file>` | Also write the object to this new file: a string's text, an array's elements, or the object as the heap stores it. |

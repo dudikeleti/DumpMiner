@@ -760,6 +760,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Length, Truncated = false },
             _ => Paging.PageOf(elements.Length, offset, elements.Items.Count, query),
         };
+        if (report.Delegate is { } calls)
+        {
+            position = Paging.PageOf((int)Math.Min(calls.InvocationCount, int.MaxValue), offset, calls.Invocations.Count, query);
+        }
+
         var document = new ObjectView
         {
             SchemaVersion = report.SchemaVersion,
@@ -772,6 +777,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             TypeToken = report.TypeToken,
             Header = report.Header,
             Exception = report.Exception is { } exception ? redactor.Exception(exception, maxFrames) : null,
+            Delegate = report.Delegate,
             Retained = report.Retained,
             Fields = report.Fields,
             Page = position,
@@ -781,8 +787,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_object", arguments.Handle, "More elements follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
                     : Array.Empty<NextCall>(),
+                .. (report.Delegate?.Invocations ?? []).Select(i => i.Target).OfType<ObjectRef>().Take(1)
+                    .Select(t => Next("get_object", arguments.Handle, "See the object the delegate calls its first method on.", ("address", t.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
                     : Array.Empty<NextCall>(),

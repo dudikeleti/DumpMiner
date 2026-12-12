@@ -554,13 +554,16 @@ public sealed record ObjectView
     /// <summary>The exception, when the object is one: its message withheld unless the server includes exception messages, its stack cut to maxFrames.</summary>
     public required ExceptionDetail? Exception { get; init; }
 
+    /// <summary>The methods a delegate calls on this page, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
     /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
     public required ObjectRetained? Retained { get; init; }
 
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 
-    /// <summary>Where this page is in an array's elements; null for any other object.</summary>
+    /// <summary>Where this page is in an array's elements or a delegate's methods; null for any other object.</summary>
     public required Page? Page { get; init; }
 
     /// <summary>The elements of an array on this page; null for any other object.</summary>
