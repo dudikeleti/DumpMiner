@@ -57,7 +57,7 @@ public sealed class MethodReportTests
                 // A frame can run an earlier version of the code than the one the runtime records.
                 Assert.Equal(byHandle.Code.Any(r => InRegion(r, ip)), byCode.CodeNote is null);
                 Assert.Equal(byHandle.ILToNative.Count == 0, byHandle.ILToNativeNote is not null);
-                Assert.All(byHandle.ILToNative, e => Assert.Contains(byHandle.Code, r => InRegion(r, Address(e.Start)) || Address(r.Start) + r.SizeBytes == Address(e.Start)));
+                Assert.All(byHandle.ILToNative, e => Assert.Contains(byHandle.Code, r => InRegion(r, Address(e.Start))));
             }
 
             string? file = method.Type.Module.Name;

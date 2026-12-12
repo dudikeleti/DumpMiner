@@ -117,8 +117,9 @@ public sealed record MethodReport
             .. regions.ColdSize > 0 ? [(regions.ColdStart, (ulong)regions.ColdSize)] : Array.Empty<(ulong, ulong)>(),
         ];
         // After tiered compilation the runtime can keep the map of another version of the code than the one it records
-        // as current; such a map would point at no instruction of this code.
-        ILToNativeMap[] map = [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start <= r.Size))];
+        // as current; such a map would point at no instruction of this code. An entry can also start where the code ends
+        // (.NET Framework keeps one that runs past it), which is no instruction of this code either.
+        ILToNativeMap[] map = [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
