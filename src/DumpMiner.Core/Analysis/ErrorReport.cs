@@ -120,4 +120,7 @@ public enum ErrorCode
     /// outside the heap.
     /// </summary>
     UnknownObject,
+
+    /// <summary>The dump's runtime has no thread with the managed ID given.</summary>
+    UnknownThread,
 }

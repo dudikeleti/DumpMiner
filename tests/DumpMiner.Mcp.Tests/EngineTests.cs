@@ -477,6 +477,35 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_stack_reads_as_the_library_reads_it()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        int thread;
+        StackReport expected;
+        // Offline, as the engine opened it: PDBs only from this machine and the symbol cache.
+        using (var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, Cancellation))
+        {
+            thread = session.Runtime!.Threads.Where(t => t.IsAlive).MaxBy(t => t.EnumerateStackTrace().Count())!.ManagedThreadId;
+            expected = StackReport.Read(session, thread, new StackOptions { Skip = 1, Top = 3 }, Cancellation);
+        }
+
+        StackReport read = await Stack(new StackRequest { Thread = thread, Skip = 1, Top = 3 });
+        var unknown = await Assert.ThrowsAsync<EngineException>(() => Stack(new StackRequest { Thread = int.MaxValue }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Stack(new StackRequest { Thread = thread, Top = -1 }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = read.Tool, Dump = read.Dump }, AnalysisJsonContext.Default.StackReport),
+            JsonSerializer.Serialize(read, AnalysisJsonContext.Default.StackReport));
+        Assert.Equal(ErrorCode.UnknownThread, unknown.Error.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+
+        Task<StackReport> Stack(StackRequest request) =>
+            engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, Cancellation);
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);

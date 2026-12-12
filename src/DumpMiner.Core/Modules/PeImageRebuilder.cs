@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using DumpMiner.Dumps;
 
@@ -136,7 +137,26 @@ internal static class PeImageRebuilder
     /// is not one, or the dump lacks its headers or the metadata they point to. Only a parse that finds the metadata
     /// signature where its CLI header says counts, so bytes of the other layout are never read as a CLI header.
     /// </summary>
-    public static CorHeader? ReadCorHeader(ReadMemory read, ulong imageBase)
+    public static CorHeader? ReadCorHeader(ReadMemory read, ulong imageBase) =>
+        ReadAssembly(read, imageBase, (headers, _, _) => headers.CorHeader);
+
+    /// <summary>
+    /// The portable PDB embedded in the .NET assembly loaded at <paramref name="imageBase"/>; null when it has none, or
+    /// the dump lacks the image's headers or the PDB's compressed bytes. The caller disposes it.
+    /// </summary>
+    public static MetadataReaderProvider? ReadEmbeddedPdb(ReadMemory read, ulong imageBase) =>
+        ReadAssembly(read, imageBase, (_, image, loaded) =>
+        {
+            using var pe = new PEReader(image, loaded ? PEStreamOptions.IsLoadedImage : PEStreamOptions.Default);
+            return pe.ReadDebugDirectory().FirstOrDefault(e => e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb) is { DataSize: > 0 } entry
+                ? pe.ReadEmbeddedPortablePdbDebugDirectoryData(entry)
+                : null;
+        });
+
+    // Parses the headers of the assembly at imageBase in the layout where its CLI header points to metadata, then reads
+    // from them or from a stream of the image in that layout; null when no layout fits.
+    private static T? ReadAssembly<T>(ReadMemory read, ulong imageBase, Func<PEHeaders, Stream, bool, T?> use)
+        where T : class
     {
         byte[] firstPage = new byte[PageSize];
         if (!HasPEHeader(read, imageBase) || ReadZeroFilled(read, imageBase, firstPage).PagesMissing > 0)
@@ -154,11 +174,16 @@ internal static class PeImageRebuilder
         {
             try
             {
-                using var view = new MemoryView(read, imageBase, sizeOfImage, firstPage);
-                var headers = new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
-                if (headers.CorHeader is { } cor && HasMetadataSignature(read, imageBase + (uint)headers.MetadataStartOffset))
+                PEHeaders headers;
+                using (var view = new MemoryView(read, imageBase, sizeOfImage, firstPage))
                 {
-                    return cor;
+                    headers = new PEHeaders(view, (int)sizeOfImage, isLoadedImage: loaded);
+                }
+
+                if (headers.CorHeader is not null && HasMetadataSignature(read, imageBase + (uint)headers.MetadataStartOffset))
+                {
+                    using var image = new MemoryView(read, imageBase, sizeOfImage, firstPage);
+                    return use(headers, image, loaded);
                 }
             }
             catch (BadImageFormatException)

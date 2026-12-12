@@ -152,6 +152,57 @@ public sealed partial class SosAgreementTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Thread_stacks_have_the_frames_and_source_lines_sos_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        // Neither looks a PDB up on a symbol server or in a symbol cache: both read the PDBs the build left on this machine.
+        DirectoryInfo cache = Directory.CreateTempSubdirectory("dumpminer-sos-stack-");
+        try
+        {
+            using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true, CacheDirectory = cache.FullName } }, TestContext.Current.CancellationToken);
+            string output = Sos(sos, dump, runtimeDirectory, ["setsymbolserver -disable", "clrstack -all"])[1];
+            // SOS breaks the row of a method of a dynamic module with a warning before its name.
+            string[] blocks = output.Replace("SOS Warning: Loading symbols for dynamic assemblies is not yet supported\n", string.Empty, StringComparison.Ordinal).Split("OS Thread Id: 0x")[1..];
+            Assert.NotEmpty(blocks);
+            int lines = 0;
+            foreach (string block in blocks)
+            {
+                uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
+                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+                Match[] rows = StackRow().Matches(block).ToArray();
+                Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
+                foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
+                {
+                    string site = row.Groups["site"].Value.TrimEnd();
+                    Assert.Equal((Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)), (Address(frame.StackPointer), Address(frame.InstructionPointer)));
+                    if (frame.Kind == FrameKind.Runtime)
+                    {
+                        Assert.StartsWith($"[{frame.Name}: ", site, StringComparison.Ordinal);
+                        continue;
+                    }
+
+                    Assert.StartsWith(WithoutGenericArguments($"{frame.Name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
+                    Match line = SourceLine().Match(site);
+                    Assert.True(
+                        line.Success ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture) : frame.Source is null,
+                        $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
+                    lines += line.Success ? 1 : 0;
+                }
+            }
+
+            // The corpus program's frames have lines: the comparison covers them.
+            Assert.True(lines > 0, $"SOS printed no source line for {id}.");
+        }
+        finally
+        {
+            cache.Delete(recursive: true);
+        }
+    }
+
     // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
     // written on the machine that tests it, so the runtime's own directory holds it.
     private static (string Sos, string Dump, RuntimeSummary Runtime, string RuntimeDirectory) SosCase(string id)
@@ -418,6 +469,13 @@ public sealed partial class SosAgreementTests
     private static ulong Address(string text) => Convert.ToUInt64(text, 16);
 
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    // clrstack: Child SP, IP, then the call site: a method with its signature, or [RuntimeFrame: address].
+    [GeneratedRegex(@"^(?<sp>[0-9A-Fa-f]{16}) (?<ip>[0-9A-Fa-f]{16}) (?<site>.+)$", RegexOptions.Multiline)]
+    private static partial Regex StackRow();
+
+    [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
+    private static partial Regex SourceLine();
 
     [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16})\s+\S", RegexOptions.Multiline)]
     private static partial Regex DelegateRow();

@@ -97,6 +97,12 @@ public static class EngineProtocol
     public const string CompareObjects = "compare-objects";
 
     /// <summary>
+    /// Reads one thread's stack: <see cref="StackRequest"/> in, <see cref="StackReport"/> out. A managed thread ID the
+    /// dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
+    /// </summary>
+    public const string Stack = "stack";
+
+    /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
     /// <see cref="RootPathReport"/> out. The first request walks the heap; later ones reuse the walk until
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
@@ -158,7 +164,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -320,6 +326,19 @@ public sealed record CompareObjectsRequest
     public int MaxElements { get; init; } = ComparisonOptions.DefaultMaxElements;
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Stack"/>.</summary>
+public sealed record StackRequest
+{
+    /// <summary>The thread's managed ID.</summary>
+    public required int Thread { get; init; }
+
+    /// <summary>Number of frames to leave out first, from the innermost.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most frames listed; 0 for all.</summary>
+    public int Top { get; init; } = StackOptions.DefaultTop;
+}
+
 /// <summary>
 /// Progress of an analysis, sent as <see cref="EngineProtocol.AnalyzeProgressNotification"/>: either a rule's
 /// outcome, or the verdict at the end of a stage of rules of one cost.
@@ -376,6 +395,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(CompareObjectsRequest))]
+[JsonSerializable(typeof(StackRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]

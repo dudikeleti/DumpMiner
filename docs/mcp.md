@@ -67,6 +67,7 @@ agent must not be able to choose one.
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
 | `extract_modules` | `handle`, `names` (1 to 20 parts of file names, such as `MyApp.dll`), `maxModules` (default 20, at most 200) | Only when the server runs with `--write-files-to`. Writes the modules whose file name contains one of `names` as files, as `dumpminer modules --extract` does ([Extracting modules](modules.md)), into a new folder inside the `--write-files-to` folder, named after the dump (`app-modules`, then `app-modules-2`, and so on), and never replaces a file ([schema](../schemas/0.2/mcp-extracted-modules.schema.json)). The result names that folder and each file written, by name only unless the server runs with `--include-paths`, with where each file's bytes came from, how many of its pages the dump lacked and its notes. When no module or more than `maxModules` modules match, the call fails with `invalid-arguments` before anything is written. |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
+| `get_stack` | `handle`, `thread` (a managed thread ID, as `list_threads`, `list_locks` and findings give it), `maxItems`, `cursor` | One thread's stack, one page of frames at a time, innermost first, as `dumpminer stack --json` ([schema](../schemas/0.2/mcp-stack.schema.json)): each frame's method, stack pointer, IL offset, source line and the objects it keeps alive in its stack slots and registers, as the garbage collector reports them. Source files are reduced to their names unless the server runs with `--include-paths`. Portable PDBs are read from where the build wrote them, next to the module, embedded in the module, the symbol cache, and, for a .NET runtime's own modules only and unless the server runs with `--offline`, the symbol servers. A thread of .NET 10 or earlier that is throwing an exception lists no roots, with `rootsNote` `exception-dispatch`, because that runtime crashes while it reports them ([`stack`](cli.md#stack-dump---thread-id)). |
 | `list_locks` | `handle`, `maxItems`, `cursor` | The locks that threads wait for, each with its object, kind, the thread that holds it and the threads blocked acquiring it, and the threads blocked on a lock their stack does not identify, as `dumpminer locks --json` ([schema](../schemas/0.2/mcp-lock-list.schema.json)). Monitors and `System.Threading.Lock` only; a dump without the heap, such as a minidump, gives a `failed` result with `heap-not-in-dump`. |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap, unless `list_objects`, `get_retained` or `diff_dumps` already did. |
 | `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `minBytes` (default 0; above 0 when `type` is left out), `maxItems`, `cursor` | The live objects of one type, or of every type from `minBytes` on, largest first, each with its address, type, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. The objects of a type listed whole are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing another type or size than the last one listed walks the whole heap again; the pages of one listing reuse that walk. |
@@ -88,7 +89,7 @@ agent must not be able to choose one.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_locks`, `list_types`, `list_objects`, `list_handles`, `get_finalizer_queue`, `list_segments`,
+`list_threads`, `get_stack`, `list_locks`, `list_types`, `list_objects`, `list_handles`, `get_finalizer_queue`, `list_segments`,
 `list_exceptions`, `get_retained`, `diff_dumps` and the elements of an array or the methods of a delegate in
 `get_object` are paged, and so are the elements that differ in `compare_objects` and the roots of `find_roots`: `maxItems`
 (default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
@@ -109,7 +110,7 @@ and its owners.
 
 No tool changes the dump. Unless the server runs with `--offline`, the tools that
 read a dump can download the runtime's DAC and module images that the dump lacks
-into the symbol cache; nothing else is written. `open_dump` refuses network paths
+into the symbol cache, and `get_stack` the PDBs of the runtime's own modules; nothing else is written. `open_dump` refuses network paths
 such as `\\server\share\app.dmp`, because opening one sends the user's credentials
 to that server; on Windows it opens only drive paths, such as `C:\dumps\app.dmp`.
 
@@ -130,7 +131,9 @@ except those of `close_dump` and `list_rules` also has:
 - `next`: calls that usually come next, with their arguments filled in:
   `analyze_dump` after `open_dump`, `get_finding` for the first findings of the
   verdict or for linked findings, `list_threads` when the verdict cites no
-  finding, `get_retained` when the managed heap costs the most of a complete
+  finding, `get_stack` for a thread of the largest group of a `list_threads`
+  page that runs managed code, `get_object` on the exception a `get_stack`
+  thread is throwing, `get_retained` when the managed heap costs the most of a complete
   `get_memory` result, and when native memory that nothing accounts for does,
   DM0200's finding, or `analyze_dump` with DM0200 when the dump has no analysis
   yet, `get_object` on the lock the most threads of a `list_locks` page wait
@@ -162,6 +165,7 @@ results use:
 | `unknown-handle` | The handle was not issued by this server, or its dump was closed. Open the dump again. |
 | `unknown-item` | The finding or evidence ID is not in the handle's latest analysis. |
 | `unknown-object` | No object of the heap starts at an address given to `get_object`, `compare_objects` or `find_roots`: it is inside an object, in free space, or outside the heap. |
+| `unknown-thread` | The runtime has no thread with the managed ID given to `get_stack`. |
 | `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a cancelled request within 10 seconds. The handle stays valid, and the next call starts a new engine. `analyze_dump` does not fail this way once its rules run: it returns the rules that finished, with the rule that was running `failed` and the others `cancelled`, all with `reasonCode` `engine-crashed`. |
 | `time-limit` | The call ran past `--call-time-limit`, for example while the dump was opened; when the engine did not stop, it was ended, and the handle stays valid. |
 
