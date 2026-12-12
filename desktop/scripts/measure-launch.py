@@ -16,6 +16,7 @@ On Linux, run the script inside the display and D-Bus session the app needs (`db
 ...`), so that starting them is not counted.
 
 Needs psutil. Prints a table, appends it to $GITHUB_STEP_SUMMARY when set, and writes the results as JSON with --out.
+With --budgets, a JSON file of limits by system (sys.platform), it fails when a median passes its system's limit.
 """
 
 import argparse
@@ -33,6 +34,13 @@ import psutil
 MARK = "launch test mark: "
 REPORT = "launch test: "
 MIB = 1024 * 1024
+
+# The medians a budget can limit, with how the table names them.
+BUDGETED = {
+    "firstPaintMs": ("First paint after launch", "ms"),
+    "openScreenMs": ("Open screen ready after launch", "ms"),
+    "idleMemoryMiB": ("Idle memory after one analysis", "MiB"),
+}
 
 
 def app_processes(app: psutil.Process, launched: float) -> list[psutil.Process]:
@@ -158,6 +166,30 @@ def median(values: list[float]) -> float | None:
     return statistics.median(values) if values else None
 
 
+def read_budgets(path: str) -> dict[str, float]:
+    """This system's limits from a file of limits by system; keys that start with $ are notes."""
+    with open(path, encoding="utf-8") as file:
+        document = json.load(file)
+    limits = {key: value for key, value in document.get(sys.platform, {}).items() if not key.startswith("$")}
+    unknown = sorted(set(limits) - set(BUDGETED))
+    if unknown:
+        raise ValueError(f"{path} limits {', '.join(unknown)} on {sys.platform}, which the script does not measure.")
+    return limits
+
+
+def over_budget(summary: dict, limits: dict[str, float]) -> list[str]:
+    """What passed its limit, or was not measured although it has one."""
+    problems = []
+    for key, limit in limits.items():
+        label, unit = BUDGETED[key]
+        value = summary.get(key)
+        if value is None:
+            problems.append(f"{label}: not measured, budget {limit:,.0f} {unit}")
+        elif value > limit:
+            problems.append(f"{label}: {value:,.0f} {unit}, budget {limit:,.0f} {unit}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("app", help="the launch-test build of the app")
@@ -167,7 +199,9 @@ def main() -> int:
     parser.add_argument("--settle", type=float, default=3.0, help="seconds of idleness before the memory is sampled")
     parser.add_argument("--timeout", type=float, default=300.0, help="seconds a run may take")
     parser.add_argument("--out", help="where to write the results as JSON")
+    parser.add_argument("--budgets", help="a JSON file of limits by system; fails when a median passes one")
     arguments = parser.parse_args()
+    limits = read_budgets(arguments.budgets) if arguments.budgets else {}
 
     run_once(arguments.app, None, 0, 0, arguments.timeout)
     runs = [run_once(arguments.app, arguments.dump, arguments.idle_ms, arguments.settle, arguments.timeout) for _ in range(arguments.runs)]
@@ -190,18 +224,23 @@ def main() -> int:
     def number(value: float | None, unit: str) -> str:
         return "n/a" if value is None else f"{value:,.0f} {unit}"
 
+    def budget(key: str) -> str:
+        return number(limits[key], BUDGETED[key][1]) if key in limits else "none"
+
+    problems = over_budget(summary, limits)
     table = "\n".join([
         f"### Desktop app launch on {sys.platform} (median of {len(runs)} runs after a warm-up launch)",
         "",
-        "| Measure | Value |",
-        "|---|---|",
-        f"| First paint after launch{'' if summary['firstPaintIsContentfulPaint'] else ' (open screen: no paint timing in this web view)'} | {number(summary['firstPaintMs'], 'ms')} |",
-        f"| Open screen ready after launch | {number(summary['openScreenMs'], 'ms')} |",
-        f"| Idle memory after one analysis ({summary['idleMemoryMeasure']}) | {number(summary['idleMemoryMiB'], 'MiB')} |",
-        f"| of which host and engine | {number(summary['idleHostAndEnginesMiB'], 'MiB')} |",
-        f"| Progress from the host to the screen, slowest of {summary['progressCount']} | {number(summary['progressPaintMaxMs'], 'ms')} |",
-        f"| Progress from the host to the screen, median | {number(summary['progressPaintMedianMs'], 'ms')} |",
+        "| Measure | Value | Budget |",
+        "|---|---|---|",
+        f"| First paint after launch{'' if summary['firstPaintIsContentfulPaint'] else ' (open screen: no paint timing in this web view)'} | {number(summary['firstPaintMs'], 'ms')} | {budget('firstPaintMs')} |",
+        f"| Open screen ready after launch | {number(summary['openScreenMs'], 'ms')} | {budget('openScreenMs')} |",
+        f"| Idle memory after one analysis ({summary['idleMemoryMeasure']}) | {number(summary['idleMemoryMiB'], 'MiB')} | {budget('idleMemoryMiB')} |",
+        f"| of which host and engine | {number(summary['idleHostAndEnginesMiB'], 'MiB')} | none |",
+        f"| Progress from the host to the screen, slowest of {summary['progressCount']} | {number(summary['progressPaintMaxMs'], 'ms')} | none |",
+        f"| Progress from the host to the screen, median | {number(summary['progressPaintMedianMs'], 'ms')} | none |",
         "",
+        *([f"Over budget: {problem}." for problem in problems] + [""] if problems else []),
     ])
     print(table)
     for index, run in enumerate(runs, 1):
@@ -213,7 +252,7 @@ def main() -> int:
     if arguments.out:
         with open(arguments.out, "w", encoding="utf-8") as file:
             json.dump({"summary": summary, "runs": runs}, file, indent=2)
-    return 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

@@ -237,8 +237,9 @@ jobs:
             }
           '
 
-      # Reported in the job's summary, not enforced: a debug build of the shell on a shared runner measures how soon the
-      # page paints, how much memory the app holds once idle, and how soon a rule's progress reaches the screen.
+      # Reported in the job's summary: a debug build of the shell on a shared runner measures how soon the page paints,
+      # how much memory the app holds once idle, and how soon a rule's progress reaches the screen. The job fails when a
+      # median passes its limit in desktop/scripts/launch-budgets.json.
       - name: Measure the launch, idle memory and progress
         working-directory: desktop/src-tauri/target/debug
         env:
@@ -253,9 +254,9 @@ jobs:
           fi
           "$python" -m pip install --disable-pip-version-check --quiet psutil==7.2.2
           if [ "$RUNNER_OS" = Linux ]; then
-            dbus-run-session -- xvfb-run -a "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP"
+            dbus-run-session -- xvfb-run -a "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP" --budgets ../../../scripts/launch-budgets.json
           else
-            "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP"
+            "$python" ../../../scripts/measure-launch.py ./dumpminer-desktop "$DUMP" --budgets ../../../scripts/launch-budgets.json
           fi
 
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
