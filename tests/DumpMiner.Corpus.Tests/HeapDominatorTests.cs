@@ -68,6 +68,77 @@ public sealed class HeapDominatorTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Each_object_reports_its_holder_and_what_it_retains_as_an_independent_algorithm_finds(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var dominators = HeapDominators.Compute(new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        ReferenceGraph references = dominators.Graph;
+        if (references.ObjectCount > MaxCheckedObjects)
+        {
+            return;
+        }
+
+        // The dominator tree from the independent algorithm, and the number of nodes in each node's subtree, summed
+        // from the leaves up: children come after their parent in breadth-first order.
+        CompressedGraph graph = references.Graph;
+        int[] idom = IterativeDominators.Compute(graph);
+        List<int>[] children = [.. Enumerable.Range(0, graph.NodeCount).Select(_ => new List<int>())];
+        for (int node = 1; node < graph.NodeCount; node++)
+        {
+            if (idom[node] != DominatorTree.None)
+            {
+                children[idom[node]].Add(node);
+            }
+        }
+
+        List<int> order = [0];
+        for (int i = 0; i < order.Count; i++)
+        {
+            order.AddRange(children[order[i]]);
+        }
+
+        long[] subtree = new long[graph.NodeCount];
+        for (int i = order.Count - 1; i >= 0; i--)
+        {
+            int node = order[i];
+            subtree[node] += 1;
+            if (node != 0)
+            {
+                subtree[idom[node]] += subtree[node];
+            }
+        }
+
+        for (int node = references.FirstObject; node < graph.NodeCount; node++)
+        {
+            ObjectRetained retained = dominators.Object(references.Address(node));
+            Assert.True(retained.Live);
+            Assert.Equal((dominators.Retained(node), subtree[node]), (retained.Bytes, retained.Objects));
+            int holder = idom[node];
+            if (references.IsObject(holder))
+            {
+                Assert.Equal(Hex.Address(references.Address(holder)), retained.Dominator?.Address);
+                Assert.Null(retained.Root);
+            }
+            else
+            {
+                Assert.Null(retained.Dominator);
+                OwnerRoot expected = holder == ReferenceGraph.VirtualRoot ? new OwnerRoot(RootKind.Multiple, null)
+                    : new OwnerRoot(references.Root(holder)!.Kind, references.Root(holder)!.Name);
+                Assert.Equal(expected, retained.Root);
+            }
+        }
+
+        // An object no root reaches retains nothing.
+        ulong dead = session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Select(o => o.Address).FirstOrDefault(a => references.NodeOf(a) < 0);
+        if (dead != 0)
+        {
+            Assert.Equal(new ObjectRetained(Live: false, 0, 0, null, null), dominators.Object(dead));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void The_virtual_root_retains_every_live_object(string id)
     {
         var corpusCase = CorpusCase.Load(id);

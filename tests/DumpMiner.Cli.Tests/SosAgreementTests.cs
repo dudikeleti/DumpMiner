@@ -14,8 +14,9 @@ using static DumpMiner.Tests.Cli.CliRunner;
 namespace DumpMiner.Tests.Cli;
 
 /// <summary>
-/// The handles, finalization queues, heap segments, large objects and exceptions that DumpMiner lists for each corpus
-/// dump of .NET are those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped unless
+/// The handles, finalization queues, heap segments, large objects, exceptions and held monitors that DumpMiner lists for
+/// each corpus dump of .NET, and the method tables, type tokens, modules and field offsets of objects it reads, are
+/// those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped unless
 /// <see cref="Variable"/> names a <c>dotnet-dump</c> executable and <c>DUMPMINER_CORPUS</c> a generated corpus.
 /// </summary>
 public sealed partial class SosAgreementTests
@@ -28,6 +29,9 @@ public sealed partial class SosAgreementTests
 
     // pe for this many exceptions per dump at most.
     private const int MaxExceptions = 10;
+
+    // dumpmt, and dumpobj where SOS can, for this many objects of different types per dump at most.
+    private const int MaxObjects = 12;
 
     public static TheoryData<string> Cases()
     {
@@ -69,6 +73,17 @@ public sealed partial class SosAgreementTests
         ObjectListReport large = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--min-bytes", LargeObject.ToString(CultureInfo.InvariantCulture), "--top", "0");
         ExceptionListReport exceptions = Read(AnalysisJsonContext.Default.ExceptionListReport, "exceptions", dump, "--offline", "--top", MaxExceptions.ToString(CultureInfo.InvariantCulture));
 
+        // Objects of different types: what handles, the finalizer queue, exceptions and large objects point at.
+        ObjectReport[] objects = [.. handles.Handles!.Items.Select(h => h.Target).OfType<ObjectRef>()
+            .Concat(finalizer.Objects!.Items.Select(o => new ObjectRef { Address = o.Address, Type = o.Type }))
+            .Concat(exceptions.Exceptions!.Items.Select(e => new ObjectRef { Address = e.Address, Type = e.Type }))
+            .Concat(large.Objects!.Items.Select(o => new ObjectRef { Address = o.Address, Type = o.Type }))
+            .DistinctBy(o => o.Type)
+            .Take(MaxObjects)
+            .Select(o => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, o.Address, "--offline", "--max-elements", "1"))];
+
+        // dumpobj of this SOS crashes on .NET 10 dumps of Linux (a segmentation fault); dumpmt does not.
+        bool dumpObj = runtime.Version is { } version && Version.Parse(version).Major >= 11;
         string[] commands =
         [
             "gchandles",
@@ -76,6 +91,9 @@ public sealed partial class SosAgreementTests
             "eeheap -gc",
             $"dumpheap -live -min {LargeObject} -short",
             $"dumpheap -min {LargeObject} -short",
+            "syncblk",
+            .. objects.Select(o => $"dumpmt {o.MethodTable}"),
+            .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
         ];
         string[] outputs = Sos(sos!, dump, runtimeDirectory, commands);
@@ -89,9 +107,76 @@ public sealed partial class SosAgreementTests
         HashSet<ulong> listed = [.. large.Objects!.Items.Select(o => Address(o.Address))];
         Assert.Subset(listed, Addresses(outputs[3]).ToHashSet());
         Assert.Subset(Addresses(outputs[4]).ToHashSet(), listed);
-        foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[5..]))
+        AssertSameMonitors(outputs[5], id.StartsWith("deadlock.", StringComparison.Ordinal) || id.StartsWith("busy-lock.", StringComparison.Ordinal), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
+        int next = 6;
+        foreach (ObjectReport obj in objects)
+        {
+            AssertSameType(obj, outputs[next++]);
+        }
+
+        foreach (ObjectReport obj in dumpObj ? objects : [])
+        {
+            AssertSameObject(obj, outputs[next++]);
+        }
+
+        foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[next..]))
         {
             AssertSameException(exception, output);
+        }
+    }
+
+    // syncblk: one row per held monitor: Index SyncBlock MonitorHeld Recursion, then the owner's Thread address, OS
+    // thread ID and debugger thread number, then the object and its type. Recursion counts every entry: 1 is once.
+    private static void AssertSameMonitors(string output, bool heldInScenario, Func<string, ObjectReport> read)
+    {
+        Match[] rows = SyncBlockRow().Matches(output).ToArray();
+        foreach (Match row in rows)
+        {
+            ObjectReport report = read($"0x{row.Groups["object"].Value}");
+            ObjectHeader header = report.Header!;
+            Assert.Equal(HeaderContent.SyncBlock, header.Content);
+            Assert.Equal(int.Parse(row.Groups["index"].Value, CultureInfo.InvariantCulture), header.SyncBlockIndex);
+            ObjectMonitor monitor = Assert.IsType<ObjectMonitor>(header.Monitor);
+            Assert.Equal(int.Parse(row.Groups["recursion"].Value, CultureInfo.InvariantCulture), monitor.Acquisitions);
+            Assert.Equal(uint.Parse(row.Groups["os"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), monitor.Owner?.OSThreadId);
+        }
+
+        // The deadlock and busy-lock scenarios hold monitors while the dump is written.
+        Assert.Equal(heldInScenario, rows.Length > 0);
+    }
+
+    // dumpmt: the type's token and the file of its module.
+    private static void AssertSameType(ObjectReport report, string output)
+    {
+        string[] lines = output.Split('\n');
+        string Field(string name) => lines.Single(l => l.StartsWith($"{name}:", StringComparison.Ordinal))[(name.Length + 1)..].Trim();
+        int token = unchecked((int)ulong.Parse(Field("mdToken"), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+        Assert.Equal((token & 0xFFFFFF) == 0 ? null : $"0x{token:x8}", report.TypeToken);
+        string file = Field("File");
+        Assert.Equal(file[(file.LastIndexOfAny(['/', '\\']) + 1)..], report.TypeModule);
+    }
+
+    // dumpobj: the method table and size, and each instance field's token and offset. The fields of a struct held inline
+    // are listed by their own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
+    private static void AssertSameObject(ObjectReport report, string output)
+    {
+        Assert.Equal(Address(report.MethodTable!), Parse(MethodTableLine().Match(output).Groups[1].Value));
+        Assert.Equal(report.Target!.Size, long.Parse(SizeLine().Match(output).Groups[1].Value, CultureInfo.InvariantCulture));
+        Match[] fields = InstanceField().Matches(output).ToArray();
+        // A string's or an array's own fields are its length and contents, which DumpMiner shows as its text or elements.
+        Assert.True(report.Fields is not [_, ..] || fields.Length > 0, output);
+        foreach (Match field in fields)
+        {
+            int offset = int.Parse(field.Groups["offset"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            string token = $"0x{field.Groups["token"].Value}";
+            if (report.Fields!.FirstOrDefault(f => f.Token == token) is { } read)
+            {
+                Assert.Equal(offset, read.Offset);
+            }
+            else
+            {
+                Assert.Contains(report.Fields!, f => f.Offset == offset);
+            }
         }
     }
 
@@ -236,4 +321,19 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"Ready for finalization ([\d,]+) objects")]
     private static partial Regex ReadyLine();
+
+    [GeneratedRegex(@"^\s*(?<index>\d+)\s+[0-9A-Fa-f]{16}\s+(?<held>\d+)\s+(?<recursion>\d+)\s+[0-9A-Fa-f]{16}\s+(?<os>[0-9a-fA-F]+)\s+\d+\s+(?<object>[0-9a-fA-F]{16})\s", RegexOptions.Multiline)]
+    private static partial Regex SyncBlockRow();
+
+    [GeneratedRegex(@"^Total\s+(\d+)", RegexOptions.Multiline)]
+    private static partial Regex SyncBlockTotal();
+
+    [GeneratedRegex(@"^MethodTable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex MethodTableLine();
+
+    [GeneratedRegex(@"^Size:\s+(\d+)\(", RegexOptions.Multiline)]
+    private static partial Regex SizeLine();
+
+    [GeneratedRegex(@"^\s*[0-9a-fA-F]{16}\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s", RegexOptions.Multiline)]
+    private static partial Regex InstanceField();
 }

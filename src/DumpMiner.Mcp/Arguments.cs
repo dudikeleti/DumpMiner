@@ -244,6 +244,12 @@ internal sealed record GetObjectArguments
     [Description("Most characters of a string to return (1-65536, default 1024), when the server includes object contents.")]
     public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
 
+    [Description("Most frames of an exception object's stack to return, innermost first (1-200, default 30).")]
+    public int MaxFrames { get; init; } = Limits.DefaultFrames;
+
+    [Description("Also measure what the object keeps alive (bytes and objects) and the object or root that keeps it alive (default false). The first such call on a dump walks the whole heap.")]
+    public bool Retained { get; init; }
+
     [Description("nextCursor of the previous page of an array's elements, to get the next one.")]
     public string? Cursor { get; init; }
 }

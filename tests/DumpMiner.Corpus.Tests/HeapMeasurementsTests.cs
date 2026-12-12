@@ -117,6 +117,34 @@ public sealed class HeapMeasurementsTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_dominator_tree_kept_for_objects_serves_the_types_and_the_retained_reports(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
+        using var heap = new HeapMeasurements(session);
+
+        HeapDominators dominators = heap.Dominators(Cancellation);
+        Assert.Same(dominators, heap.Dominators(Cancellation));
+        RetainedReport page = heap.Retained(new RetainedOptions { Top = 5 }, Cancellation);
+        RetainedReport all = heap.Retained(new RetainedOptions { Top = 0, MinBytes = 0 }, Cancellation);
+        TypeReport types = heap.Types(new TypeOptions { Top = 10 }, Cancellation);
+
+        Assert.Equal(1, heap.Walks);
+        Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions { Top = 5 }, Cancellation) with { Timing = page.Timing }), Wire(page));
+        Assert.Equal(Wire(RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 0 }, Cancellation) with { Timing = all.Timing }), Wire(all));
+        Assert.Equal(Wire(TypeCensus.Take(session, Cancellation).Report(new TypeOptions { Top = 10 }) with { Timing = types.Timing }), Wire(types));
+
+        // The engine reads an object's retained size from the kept tree: the same as measuring for that object alone.
+        ulong address = session.Runtime!.Heap.EnumerateObjects().First(o => o.IsValid && !o.IsFree && dominators.Graph.NodeOf(o.Address) >= 0).Address;
+        ObjectReport kept = ObjectReport.Read(session, address, new ObjectOptions { Retained = true }, () => heap.Dominators(Cancellation), Cancellation);
+        ObjectReport alone = ObjectReport.Read(session, address, new ObjectOptions { Retained = true }, Cancellation);
+        Assert.Equal(alone.Retained, kept.Retained);
+        Assert.True(kept.Retained!.Live);
+        Assert.Equal(1, heap.Walks);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void A_census_with_owners_keeps_a_retained_measurement_only_when_none_with_the_default_minimum_or_less_is_kept(string id)
     {
         var corpusCase = CorpusCase.Load(id);

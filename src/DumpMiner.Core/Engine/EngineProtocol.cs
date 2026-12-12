@@ -266,6 +266,12 @@ public sealed record ObjectRequest
 
     /// <summary>Most characters of a string read; 0 for all.</summary>
     public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
+
+    /// <summary>
+    /// Whether to measure what the object keeps alive. The first such request measures the whole heap; the engine keeps
+    /// the result until the dump closes, so later objects and retained reports cost little.
+    /// </summary>
+    public bool Retained { get; init; }
 }
 
 /// <summary>

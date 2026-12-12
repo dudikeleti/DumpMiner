@@ -47,6 +47,64 @@ public sealed class MarkdownObjectWriterTests
         Assert.DoesNotContain('\u001B', markdown);
     }
 
+    [Fact]
+    public void Type_header_monitor_and_offsets_are_listed()
+    {
+        var header = new ObjectHeader
+        {
+            Value = "0x08000002",
+            Content = HeaderContent.SyncBlock,
+            HashCode = null,
+            HashCodeKnown = false,
+            SyncBlockIndex = 2,
+            FinalizerSuppressed = true,
+            Monitor = new ObjectMonitor(7, new ThreadRef { ManagedThreadId = 7, OSThreadId = 0x505 }, 2, "0x40"),
+        };
+
+        string markdown = Write(Report(new HeapObject("0x20", "Shop.Account", 48, ObjectGeneration.Gen2)) with
+        {
+            MethodTable = "0x7f10",
+            TypeModule = "Shop.dll",
+            TypeToken = "0x020000d5",
+            Header = header,
+            Fields = [Field("_balance", ObjectValueKind.Value, value: "5") with { Offset = 0x18 }],
+        });
+
+        Assert.Contains("- Type: method table 0x7f10, defined in Shop.dll, token 0x020000d5", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Header: 0x08000002, sync block 2, hash code unknown (dumps of .NET 10 and earlier do not describe sync blocks), finalizer suppressed", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Monitor: held by thread 7 (OS 0x505), entered 2 times, through System.Threading.Lock 0x40", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 0x18 | \\_balance | ? | 5 |", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "0x30", null, "- Retains: 1.0 KiB (1,024 bytes) in 3 objects, kept alive through 0x30 (Shop.Cart)")]
+    [InlineData(true, null, RootKind.Multiple, "- Retains: 1.0 KiB (1,024 bytes) in 3 objects, kept alive by several roots, none alone")]
+    [InlineData(true, null, RootKind.StaticField, "- Retains: 1.0 KiB (1,024 bytes) in 3 objects, kept alive by the static field root Shop.Cache.Items")]
+    [InlineData(false, null, null, "- Retains: nothing: no root reaches it, so the garbage collector will free it")]
+    public void Retained_says_what_keeps_the_object_alive(bool live, string? dominator, RootKind? root, string expected)
+    {
+        var retained = new ObjectRetained(
+            live,
+            live ? 1024 : 0,
+            live ? 3 : 0,
+            dominator is null ? null : new ObjectRef { Address = dominator, Type = "Shop.Cart" },
+            root is { } kind ? new OwnerRoot(kind, kind == RootKind.Multiple ? null : "Shop.Cache.Items") : null);
+
+        string markdown = Write(Report(new HeapObject("0x20", "Shop.Order", 48, ObjectGeneration.Gen2)) with { Retained = retained });
+
+        Assert.Contains(expected, markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_exception_that_was_never_thrown_says_so()
+    {
+        var exception = new ExceptionDetail { Address = "0x20", Type = "System.OutOfMemoryException", Message = null, HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false };
+
+        string markdown = Write(Report(new HeapObject("0x20", "System.OutOfMemoryException", 128, ObjectGeneration.Frozen)) with { Exception = exception });
+
+        Assert.Contains("System.OutOfMemoryException: (no message) (HRESULT 0x8007000e), never thrown or its stack was cleared", markdown, StringComparison.Ordinal);
+    }
+
     // Lone surrogates cannot be attribute arguments, so the cases are built here.
     [Fact]
     public void Half_of_a_surrogate_pair_becomes_the_replacement_character()
@@ -61,7 +119,7 @@ public sealed class MarkdownObjectWriterTests
     }
 
     private static ObjectField Field(string name, ObjectValueKind kind, string? value = null, string? address = null, string? objectType = null) =>
-        new() { Name = name, DeclaringType = null, Type = null, Kind = kind, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
+        new() { Name = name, DeclaringType = null, Type = null, Offset = 8, Token = null, Kind = kind, Value = value, EnumMember = null, Address = address, ObjectType = objectType };
 
     private static ObjectReport Report(HeapObject target) => new()
     {
@@ -71,6 +129,12 @@ public sealed class MarkdownObjectWriterTests
         Status = AnalysisStatus.Complete,
         ReasonCode = null,
         Target = target,
+        MethodTable = null,
+        TypeModule = null,
+        TypeToken = null,
+        Header = null,
+        Exception = null,
+        Retained = null,
         Fields = null,
         Elements = null,
         Text = null,
