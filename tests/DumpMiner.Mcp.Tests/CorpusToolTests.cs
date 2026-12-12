@@ -264,15 +264,22 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             AssertSameRootsAsCli(dump, address, rootPage, found);
         }
 
-        // Who references the objects at the end and in the middle of the first cited paths, two referrers a page.
+        // Who references the objects at the end and in the middle of the first cited paths: two referrers on the first
+        // page, then a quarter of them a page, so that an object with thousands of referrers takes five pages, not thousands.
         foreach (string address in pathEnds.Distinct().Take(2))
         {
             var referrers = new List<Referrer>();
             JsonElement referrerPage;
             cursor = null;
+            int maxItems = 2;
             do
             {
-                referrerPage = await Call("find_referrers", McpSchemas.ReferrerView.Name, cursor is null ? new { handle, address, maxItems = 2 } : new { handle, address, maxItems = 2, cursor });
+                referrerPage = await Call("find_referrers", McpSchemas.ReferrerView.Name, cursor is null ? new { handle, address, maxItems } : new { handle, address, maxItems, cursor });
+                if (cursor is null && referrerPage.GetProperty("page") is { ValueKind: JsonValueKind.Object } first)
+                {
+                    maxItems = Math.Max(2, (first.GetProperty("total").GetInt32() + 3) / 4);
+                }
+
                 referrers.AddRange(referrerPage.GetProperty("referrers").Deserialize(AnalysisJsonContext.Default.IReadOnlyListReferrer)!);
                 cursor = referrerPage.GetProperty("page").GetProperty("nextCursor").GetString();
                 if (referrers.Count == 2 && cursor is not null)
