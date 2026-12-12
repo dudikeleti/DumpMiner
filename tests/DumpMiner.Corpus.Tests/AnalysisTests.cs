@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
@@ -9,7 +10,7 @@ using DumpMiner.Engine;
 namespace DumpMiner.Tests.Corpus;
 
 /// <summary>Runs the full analysis on every corpus dump and checks the built-in rules against the labels.</summary>
-public sealed class AnalysisTests
+public sealed partial class AnalysisTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -31,6 +32,20 @@ public sealed class AnalysisTests
             r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.NotApplicable } && corpusCase.IsNetFramework),
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
+
+        // A message names only what its subjects name: the AI layer hides a name the dump writes as a sentence through
+        // the subjects, wherever a message quotes it.
+        foreach (Finding finding in report.Findings)
+        {
+            string[] names = [.. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id)];
+            foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
+            {
+                Assert.True(
+                    names.Any(n => n.Contains(name.Value, StringComparison.Ordinal) || name.Value.Contains(n, StringComparison.Ordinal)),
+                    $"{finding.RuleId} quotes {name.Value}, which none of its subjects holds.");
+            }
+        }
+
         string json = JsonSerializer.Serialize(report, AnalysisJsonContext.Default.AnalysisReport);
         Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.AnalysisReport), AnalysisJsonContext.Default.AnalysisReport));
 
@@ -155,4 +170,7 @@ public sealed class AnalysisTests
             File.Delete(damaged);
         }
     }
+
+    [GeneratedRegex(@"[A-Za-z_][\w`]*(?:[.+][\w`<>\[\],]+)+")]
+    private static partial Regex DottedName();
 }

@@ -40,14 +40,14 @@ public sealed class HiddenNamesTests
     }
 
     [Fact]
-    public void A_message_argument_is_a_name_and_DumpMiners_own_text_is_not()
+    public void A_message_hides_the_names_of_its_subjects_and_keeps_DumpMiners_own_phrases()
     {
         var hidden = new HiddenNames();
-        const string Generated = "At most 2 threads outside the thread pool that run methods of the program share a stack";
+        const string Phrase = "a lock on Plugins.Registry held by thread 4";
 
-        JsonNode shown = hidden.Hide(JsonNode.Parse($$$"""{"message":{"text":"{{{Generated}}}","arguments":[{"text":"Plugins.{{{Sentence}}}"}]}}""")!);
+        JsonNode shown = hidden.Hide(JsonNode.Parse($$$"""{"message":{"text":"Waiting for {{{Phrase}}}; Plugins.{{{Sentence}}} holds it.","arguments":[{"text":"{{{Phrase}}}"},{"text":"Plugins.{{{Sentence}}}"}]},"subjects":[{"kind":"type","id":"Plugins.{{{Sentence}}}"}]}""")!);
 
-        Assert.Equal($$$"""{"message":{"text":"{{{Generated}}}","arguments":[{"text":"Plugins.Hidden1"}]}}""", shown.ToJsonString());
+        Assert.Equal($$$"""{"message":{"text":"Waiting for {{{Phrase}}}; Plugins.Hidden1 holds it.","arguments":[{"text":"{{{Phrase}}}"},{"text":"Plugins.Hidden1"}]},"subjects":[{"kind":"type","id":"Plugins.Hidden1"}]}""", shown.ToJsonString());
     }
 
     [Fact]
