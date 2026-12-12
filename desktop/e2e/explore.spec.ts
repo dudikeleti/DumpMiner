@@ -319,6 +319,23 @@ test.describe('the explorer', () => {
                 }
             }
 
+            // Wider than the window, the graph shows the object with as much of the chains as fits, and says what is
+            // out of view; a press shows the roots.
+            const inView = (key: string) =>
+                graph.locator('.graph-scroll').evaluate((view, k) => {
+                    const box = view.querySelector(`[data-key="${CSS.escape(k)}"]`);
+                    const [outer, inner] = [view.getBoundingClientRect(), box?.getBoundingClientRect()];
+                    return inner !== undefined && inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+                }, key);
+            await expect.poll(() => inView(target)).toBe(true);
+            const left = graph.getByRole('button', { name: /^← Show the \d+ columns? to the left$/ });
+            const firstRoot = roots.roots?.items[0]?.root;
+            if (firstRoot !== undefined && (await left.isVisible())) {
+                await left.click();
+                await expect.poll(() => inView(`root ${firstRoot.kind} ${firstRoot.name}`)).toBe(true);
+                await expect(left).toBeHidden();
+            }
+
             await expectGraphTextFits(graph);
             await expectReadsWell(page, `${id} reference graph`);
             await expectKeyboardReachesEverything(page);

@@ -49,6 +49,15 @@ const LABEL_HEIGHT = 18;
 /** Room above the boxes for the arc of a reference back to a box. */
 const TOP = 20;
 
+/** How many columns of a graph wider than its view lie, wholly or partly, outside it on each side. */
+export function hiddenColumns(graph: Pick<RefGraph, 'nodes'>, scrollLeft: number, viewWidth: number): { readonly left: number; readonly right: number } {
+    const columns = [...new Set(graph.nodes.map((node) => node.x))];
+    return {
+        left: columns.filter((x) => x < scrollLeft - 1).length,
+        right: columns.filter((x) => x + NODE_WIDTH > scrollLeft + viewWidth + 1).length,
+    };
+}
+
 export const objectKey = (address: string) => `object ${address}`;
 export const rootKey = (kind: string, name: string) => `root ${kind} ${name}`;
 export const moreKey = (address: string, way: Way) => `more ${way} ${address}`;

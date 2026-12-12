@@ -25,6 +25,17 @@
     margin-block-end: 0.5rem;
 }
 
+.graph-ends {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-end: 0.5rem;
+}
+
+.graph-ends .end {
+    margin-inline-start: auto;
+}
+
 .graph-scroll {
     max-inline-size: 100%;
     overflow-x: auto;

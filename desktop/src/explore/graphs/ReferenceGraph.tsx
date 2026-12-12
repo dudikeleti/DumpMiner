@@ -1,11 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, shortName } from '../../report/format';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
-import { NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
+import { hiddenColumns, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
 import './graphs.css';
 
 /** What the user opened the graph to: each object's referrers or references, with how many of them to draw. */
@@ -80,15 +80,51 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
         return answer === undefined || answer.status === 'done' ? [] : [{ opening, answer }];
     });
 
-    // The box picked, at first the object itself, in the middle of a graph wider than the window.
+    // The box picked, at first the object itself, in the middle of a graph wider than the window; once the chains from
+    // the roots are drawn, the object at the right, so that as much of the chains that lead to it shows as fits.
     const scroller = useRef<HTMLDivElement>(null);
     const picked = selected?.key;
-    useEffect(() => {
-        const box = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
-        if (scroller.current !== null && box !== null && box !== undefined) {
-            scroller.current.scrollLeft = box.offsetLeft - (scroller.current.clientWidth - box.offsetWidth) / 2;
+    const chains = roots?.status === 'done';
+    const [hidden, setHidden] = useState({ left: 0, right: 0 });
+    const measure = () => {
+        const view = scroller.current;
+        if (view !== null) {
+            const now = hiddenColumns(graph, view.scrollLeft, view.clientWidth);
+            if (now.left !== hidden.left || now.right !== hidden.right) {
+                setHidden(now);
+            }
         }
-    }, [picked, graph.width]);
+    };
+    useEffect(() => {
+        const view = scroller.current;
+        const box = view?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
+        if (view !== null && box !== null && box !== undefined) {
+            view.scrollLeft =
+                chains && picked === objectKey(address)
+                    ? box.offsetLeft + box.offsetWidth - view.clientWidth + 8
+                    : box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
+        }
+
+        measure();
+        // The view moves only when another box is picked or the graph changes, not when the user scrolls.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [picked, graph.width, chains]);
+    useEffect(() => {
+        const view = scroller.current;
+        if (view === null) {
+            return undefined;
+        }
+
+        const observer = new ResizeObserver(measure);
+        observer.observe(view);
+        return () => observer.disconnect();
+    });
+    const scrollTo = (end: 'left' | 'right') => {
+        const view = scroller.current;
+        if (view !== null) {
+            view.scrollLeft = end === 'left' ? 0 : view.scrollWidth;
+        }
+    };
 
     const isOpen = (at: string, way: Way) => state.opened.some((o) => o.address === at && o.way === way);
     const toggle = (at: string, way: Way) =>
@@ -128,7 +164,21 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                 </p>
             ))}
             <figure className="graph" data-graph="references">
-                <div className="graph-scroll" ref={scroller}>
+                {(hidden.left > 0 || hidden.right > 0) && (
+                    <div className="graph-ends">
+                        {hidden.left > 0 && (
+                            <Button className="react-aria-Button quiet" onPress={() => scrollTo('left')}>
+                                ← Show the {plural(hidden.left, 'column')} to the left
+                            </Button>
+                        )}
+                        {hidden.right > 0 && (
+                            <Button className="react-aria-Button quiet end" onPress={() => scrollTo('right')}>
+                                Show the {plural(hidden.right, 'column')} to the right →
+                            </Button>
+                        )}
+                    </div>
+                )}
+                <div className="graph-scroll" ref={scroller} onScroll={measure}>
                     <div className="graph-canvas" style={{ inlineSize: graph.width, blockSize: graph.height }}>
                         <svg width={graph.width} height={graph.height} aria-hidden="true" focusable="false">
                             {graph.edges.map(({ edge, path, head }) => (
