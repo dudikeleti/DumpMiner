@@ -163,7 +163,12 @@ internal sealed class SyncOverAsyncRule : IRule
             deadlock ? Severity.Critical : Severity.High,
             Confidence.High,
             arguments,
-            subjects: [Subject.Method(method), Subject.Thread(activity.Thread.ManagedThreadId)],
+            subjects:
+            [
+                Subject.Method(method),
+                Subject.Thread(activity.Thread.ManagedThreadId),
+                .. search is { Outcome: ContinuationSearch.UnknownQueue, ContextType: { } contextType } ? [Subject.Type(contextType)] : Array.Empty<Subject>(),
+            ],
             evidenceIds: [.. new[] { stackId, chainId }.OfType<string>()],
             notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : [],
             messageFormat: message);
