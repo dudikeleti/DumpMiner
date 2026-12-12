@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "server": false,
+  "regions": true,
+  "heaps": 1,
+  "kinds": [
+    {
+      "kind": "gen0",
+      "count": 1,
+      "allocatedBytes": 34104,
+      "committedBytes": 69632,
+      "reservedBytes": 4194304
+    },
+    {
+      "kind": "gen1",
+      "count": 1,
+      "allocatedBytes": 0,
+      "committedBytes": 4096,
+      "reservedBytes": 4194304
+    },
+    {
+      "kind": "gen2",
+      "count": 2,
+      "allocatedBytes": 292760,
+      "committedBytes": 598016,
+      "reservedBytes": 8388608
+    },
+    {
+      "kind": "large",
+      "count": 1,
+      "allocatedBytes": 0,
+      "committedBytes": 4096,
+      "reservedBytes": 33554432
+    },
+    {
+      "kind": "pinned",
+      "count": 1,
+      "allocatedBytes": 8184,
+      "committedBytes": 69632,
+      "reservedBytes": 33554432
+    },
+    {
+      "kind": "frozen",
+      "count": 1,
+      "allocatedBytes": 61432,
+      "committedBytes": 65536,
+      "reservedBytes": 4194304
+    }
+  ],
+  "page": {
+    "total": 7,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "segments": [
+    {
+      "address": "0x7f6781f9e280",
+      "heap": 0,
+      "kind": "pinned",
+      "start": "0x7f679b400028",
+      "allocated": "0x7f679b402020",
+      "committed": "0x7f679b411000",
+      "reserved": "0x7f679d400000",
+      "allocatedBytes": 8184,
+      "committedBytes": 69632,
+      "reservedBytes": 33554432
+    },
+    {
+      "address": "0x7f6781f9e7c0",
+      "heap": 0,
+      "kind": "gen2",
+      "start": "0x7f679d400028",
+      "allocated": "0x7f679d43ce58",
+      "committed": "0x7f679d441000",
+      "reserved": "0x7f679d800000",
+      "allocatedBytes": 249392,
+      "committedBytes": 266240,
+      "reservedBytes": 4194304
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_segments",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More segments follow."
+    }
+  ]
+}

@@ -18,7 +18,9 @@ public static class MarkdownObjectListWriter
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(writer);
 
-        writer.WriteLine($"# Live {Escape(report.Type)} objects of {Escape(Path.GetFileName(report.Dump.Path))}");
+        string what = report.Type is { } type ? $"{Escape(type)} objects" : "objects";
+        string from = report.MinBytes > 0 ? string.Create(Invariant, $" of {report.MinBytes:N0} bytes or more") : string.Empty;
+        writer.WriteLine($"# Live {what}{from} of {Escape(Path.GetFileName(report.Dump.Path))}");
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
@@ -30,8 +32,18 @@ public static class MarkdownObjectListWriter
         if (report.Objects is { } objects)
         {
             writer.WriteLine();
-            writer.WriteLine(Listed(objects));
-            if (objects.Items.Count > 0)
+            writer.WriteLine(Listed(objects, report.Type is null ? "No live object is this large." : report.MinBytes > 0 ? "No live object of this type is this large." : "No live object of this type."));
+            if (objects.Items.Count > 0 && report.Type is null)
+            {
+                writer.WriteLine();
+                writer.WriteLine("| Address | Type | Size |");
+                writer.WriteLine("| --- | --- | --- |");
+                foreach (HeapObject heapObject in objects.Items)
+                {
+                    writer.WriteLine($"| {heapObject.Address} | {Escape(heapObject.Type)} | {SizeAndPlace(heapObject)} |");
+                }
+            }
+            else if (objects.Items.Count > 0)
             {
                 writer.WriteLine();
                 writer.WriteLine("| Address | Size |");
@@ -49,12 +61,12 @@ public static class MarkdownObjectListWriter
     }
 
     // "The largest 50 of the 4,096 objects, 192.0 KiB (196,608 bytes) in all."
-    private static string Listed(LiveObjectList objects)
+    private static string Listed(LiveObjectList objects, string none)
     {
         string all = $"{Size(objects.Bytes)} in all";
         return (objects.Skip, objects.Items.Count, objects.Total) switch
         {
-            (_, _, 0) => "No live object of this type.",
+            (_, _, 0) => none,
             (0, 1, 1) => $"1 object, {all}.",
             (0, var shown, var total) when shown == total => string.Create(Invariant, $"{total:N0} objects, {all}."),
             (0, var shown, var total) => string.Create(Invariant, $"The largest {shown:N0} of the {total:N0} objects, {all}."),

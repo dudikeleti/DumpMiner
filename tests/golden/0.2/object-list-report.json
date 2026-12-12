@@ -38,6 +38,7 @@
   "status": "complete",
   "reasonCode": null,
   "type": "Shop.CacheEntry",
+  "minBytes": 0,
   "heap": {
     "liveObjects": 888,
     "liveBytes": 129540,

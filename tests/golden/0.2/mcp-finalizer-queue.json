@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "finalizerThread": {
+    "managedThreadId": 2,
+    "osThreadId": 1565
+  },
+  "ready": 10001,
+  "registered": 36,
+  "page": {
+    "total": 16,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "types": [
+    {
+      "type": "Shop.NativeBuffer",
+      "ready": 10000,
+      "registered": 0,
+      "bytes": 240000
+    },
+    {
+      "type": "System.Diagnostics.Tracing.EventSource+OverrideEventProvider",
+      "ready": 0,
+      "registered": 10,
+      "bytes": 640
+    }
+  ],
+  "objects": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "get_finalizer_queue",
+      "arguments": {
+        "handle": "abcd-1",
+        "list": "types",
+        "readyOnly": false,
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More types follow."
+    },
+    {
+      "tool": "get_finalizer_queue",
+      "arguments": {
+        "handle": "abcd-1",
+        "list": "objects",
+        "readyOnly": false,
+        "type": "Shop.NativeBuffer"
+      },
+      "reason": "List the objects of the type with the most objects on this page."
+    },
+    {
+      "tool": "list_threads",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "See what the finalizer thread (managed thread 2) is doing while objects wait for it."
+    }
+  ]
+}

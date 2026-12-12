@@ -110,6 +110,18 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return $"{note[..(end + 2)]}{Redaction.WithoutExceptionMessage(note[(end + 2)..])}";
     }
 
+    /// <summary>The exception with its message withheld, unless exception messages are included.</summary>
+    public ExceptionEntry Exception(ExceptionEntry exception)
+    {
+        if (exception.Message is null || includeExceptionMessages)
+        {
+            return exception;
+        }
+
+        _exceptionMessages++;
+        return exception with { Message = null };
+    }
+
     /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {

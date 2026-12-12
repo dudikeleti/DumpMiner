@@ -258,7 +258,7 @@ public sealed record TypeList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
-/// <summary>Result of <c>list_objects</c>: one page of the live objects of one type, largest first.</summary>
+/// <summary>Result of <c>list_objects</c>: one page of the live objects of one type, or of every type from a size on, largest first.</summary>
 public sealed record ObjectListView
 {
     /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
@@ -273,20 +273,177 @@ public sealed record ObjectListView
     /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
-    /// <summary>The type listed.</summary>
-    public required string Type { get; init; }
+    /// <summary>The type listed; null when objects of every type were listed.</summary>
+    public required string? Type { get; init; }
+
+    /// <summary>The size from which objects were listed, in bytes; 0 when every size was.</summary>
+    public required long MinBytes { get; init; }
 
     /// <summary>The whole live heap; null when it was not measured.</summary>
     public required LiveHeapTotals? Heap { get; init; }
 
-    /// <summary>Bytes of all the live objects of the type, as <c>list_types</c> gives them; null when the heap was not measured.</summary>
+    /// <summary>
+    /// Bytes of all the objects listed, as <c>list_types</c> gives them for a type listed whole; null when the heap was
+    /// not measured.
+    /// </summary>
     public required long? Bytes { get; init; }
 
-    /// <summary>Where this page is in the list of the type's live objects; its total is their count.</summary>
+    /// <summary>Where this page is in the list of the objects; its total is their count.</summary>
     public required Page Page { get; init; }
 
     /// <summary>The objects on this page, each by the address that <c>get_object</c> and <c>find_roots</c> take.</summary>
     public required IReadOnlyList<HeapObject> Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_handles</c>: the dump's GC handles counted by kind, and one page of them.</summary>
+public sealed record HandleListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the handles were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the handles were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Every handle of the dump counted by kind, filters left out, most first.</summary>
+    public required IReadOnlyList<HandleKindCount> Kinds { get; init; }
+
+    /// <summary>Where this page is in the list of the handles that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The handles on this page, in the order of the runtime's handle table.</summary>
+    public required IReadOnlyList<GCHandleEntry> Handles { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_finalizer_queue</c>: the objects whose finalizers are still to run, counted, and one page of their
+/// types or of the objects themselves.
+/// </summary>
+public sealed record FinalizerQueueView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the queues were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread that runs finalizers; null when the runtime names none.</summary>
+    public required ThreadRef? FinalizerThread { get; init; }
+
+    /// <summary>Number of objects queued for the finalizer thread: garbage that stays in memory until its finalizer runs.</summary>
+    public required long Ready { get; init; }
+
+    /// <summary>Number of objects registered for finalization and not queued: in use, or garbage not found yet.</summary>
+    public required long Registered { get; init; }
+
+    /// <summary>Where this page is in the list that was asked for.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The types on this page, most objects first; null when objects were asked for.</summary>
+    public required IReadOnlyList<FinalizableType>? Types { get; init; }
+
+    /// <summary>
+    /// The objects on this page, those queued first, in the order the finalizer thread takes them; null when types were
+    /// asked for.
+    /// </summary>
+    public required IReadOnlyList<FinalizableObject>? Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_segments</c>: the managed heap's garbage collector, its segments by kind, and one page of them.</summary>
+public sealed record SegmentListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when no runtime could be.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the segments were not read, <c>no-runtime</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Whether the process ran the server garbage collector, with a heap per processor; null when not read.</summary>
+    public required bool? Server { get; init; }
+
+    /// <summary>Whether the heap is made of regions (.NET 7 and later) rather than of a few large segments; null when not read.</summary>
+    public required bool? Regions { get; init; }
+
+    /// <summary>Number of heaps: 1 for the workstation garbage collector; 0 when not read.</summary>
+    public required int Heaps { get; init; }
+
+    /// <summary>Every segment added up by kind.</summary>
+    public required IReadOnlyList<SegmentKindTotal> Kinds { get; init; }
+
+    /// <summary>Where this page is in the list of segments; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The segments on this page, by heap, then in the runtime's order.</summary>
+    public required IReadOnlyList<HeapSegment> Segments { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
+public sealed record ExceptionListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not walked.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not walked, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Every exception object counted by type, filters left out, most first.</summary>
+    public required IReadOnlyList<ExceptionTypeCount> Types { get; init; }
+
+    /// <summary>Where this page is in the list of the exceptions that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// The exceptions on this page: those threads are throwing first, then live ones, then garbage. Messages are withheld
+    /// unless the server runs with --include-exception-messages.
+    /// </summary>
+    public required IReadOnlyList<ExceptionEntry> Exceptions { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

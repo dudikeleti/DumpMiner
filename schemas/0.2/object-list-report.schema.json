@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/object-list-report.schema.json",
   "title": "DumpMiner object list",
-  "description": "The live objects of one type, largest first, as dumpminer objects --json writes it: where to start looking inside the objects of a type that a type report lists.",
+  "description": "The live objects of one type, or of every type from a size on, largest first, as dumpminer objects --json writes it: where to start looking inside the objects of a type that a type report lists, or for the largest objects.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -359,8 +359,15 @@
       "x-dumpminer-open": true
     },
     "type": {
-      "description": "The full name of the type listed, as the dump and the type report name it.",
-      "type": "string"
+      "description": "The full name of the type listed, as the dump and the type report name it; null when every type is.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "minBytes": {
+      "description": "The size from which objects are listed, in bytes; 0 lists every size.",
+      "type": "integer"
     },
     "heap": {
       "description": "The live heap; null when it was not measured.",
@@ -394,18 +401,18 @@
       ]
     },
     "objects": {
-      "description": "The live objects of the type; null when the heap was not measured.",
+      "description": "The live objects of the type at least MinBytes large; null when the heap was not measured.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "total": {
-          "description": "Number of live objects of the type: its count in the type report.",
+          "description": "Number of live objects listed: for a type with no minimum size, its count in the type report.",
           "type": "integer"
         },
         "bytes": {
-          "description": "Bytes of the live objects of the type, each counted by its own size only: its bytes in the type report.",
+          "description": "Bytes of those objects, each counted by its own size only: for a type with no minimum size, its bytes in the type report.",
           "type": "integer"
         },
         "skip": {
@@ -507,6 +514,7 @@
     "status",
     "reasonCode",
     "type",
+    "minBytes",
     "heap",
     "objects",
     "timing"

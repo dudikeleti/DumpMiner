@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "kinds": [
+    {
+      "kind": "weak-short",
+      "count": 14
+    },
+    {
+      "kind": "strong",
+      "count": 13
+    },
+    {
+      "kind": "weak-long",
+      "count": 4
+    },
+    {
+      "kind": "dependent",
+      "count": 4
+    },
+    {
+      "kind": "pinned",
+      "count": 1
+    }
+  ],
+  "page": {
+    "total": 18,
+    "truncated": true,
+    "nextCursor": "c3"
+  },
+  "handles": [
+    {
+      "address": "0x7f74afb41390",
+      "kind": "strong",
+      "target": {
+        "address": "0x7f679d4022e8",
+        "type": "System.Threading.WaitSubsystem+WaitableObject"
+      },
+      "dependent": null,
+      "referenceCount": null
+    },
+    {
+      "address": "0x7f74afb413c8",
+      "kind": "dependent",
+      "target": {
+        "address": "0x7f679dc03a10",
+        "type": "Shop.Session"
+      },
+      "dependent": {
+        "address": "0x7f679dc03a48",
+        "type": "Shop.SessionState"
+      },
+      "referenceCount": null
+    },
+    {
+      "address": "0x7f74afb41e00",
+      "kind": "pinned",
+      "target": {
+        "address": "0x7f679b400028",
+        "type": "System.Object[]"
+      },
+      "dependent": null,
+      "referenceCount": null
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_handles",
+      "arguments": {
+        "handle": "abcd-1",
+        "kinds": [
+          "strong",
+          "pinned",
+          "dependent"
+        ],
+        "cursor": "c3",
+        "maxItems": 3
+      },
+      "reason": "More handles follow."
+    },
+    {
+      "tool": "get_object",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f679d4022e8"
+      },
+      "reason": "See the object of the first handle on this page."
+    }
+  ]
+}

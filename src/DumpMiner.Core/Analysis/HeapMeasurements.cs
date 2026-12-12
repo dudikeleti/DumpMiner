@@ -30,17 +30,17 @@ internal sealed class HeapMeasurements(DumpSession session)
         (_types ??= _live is { } live ? TypeCensus.Of(live) : TypeCensus.Take(session, Counted, cancellationToken)).Report(options);
 
     /// <summary>
-    /// The objects of one type with <paramref name="options"/>. A host pages through one type's objects, so the last
-    /// type's list serves every page; another type walks again.
+    /// The objects of one type, or of every type from a size on, with <paramref name="options"/>. A host pages through
+    /// one list, so the last list serves every page; another type or size walks again.
     /// </summary>
     public ObjectListReport Objects(ObjectListOptions options, CancellationToken cancellationToken)
     {
-        if (_objects?.Type != options.Type)
+        if (_objects?.Holds(options) != true)
         {
             // Let the last type's list go before the walk, which may take a while and allocate much; a cancelled walk
             // keeps none.
             _objects = null;
-            _objects = ObjectList.Take(session, options.Type, Counted, cancellationToken);
+            _objects = ObjectList.Take(session, options.Type, options.MinBytes, Counted, cancellationToken);
         }
 
         return _objects.Report(options);
