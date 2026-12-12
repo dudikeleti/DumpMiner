@@ -531,6 +531,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             IL = il,
             ILNote = ilNote,
             ILToNative = report.ILToNative,
+            ILToNativeNote = report.ILToNativeNote,
             Disassembly = disassembly,
             DisassemblyNote = disassemblyNote,
             Redactions = redactor.Redactions,

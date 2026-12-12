@@ -347,6 +347,9 @@ public sealed record MethodView
     /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
     public required IReadOnlyList<ILToNative> ILToNative { get; init; }
 
+    /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
+    public required string? ILToNativeNote { get; init; }
+
     /// <summary>
     /// The method's native code with the instructions of this page; null when the call asked for the IL, or the code was
     /// not decoded, with <see cref="DisassemblyNote"/> saying which.

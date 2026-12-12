@@ -493,6 +493,7 @@
       "end": "0x7f49ac0c468b"
     }
   ],
+  "ilToNativeNote": null,
   "disassembly": {
     "architecture": "x64",
     "source": "dump",
