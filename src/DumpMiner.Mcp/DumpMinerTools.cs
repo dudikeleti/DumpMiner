@@ -60,10 +60,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_modules", "List modules",
                 "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
-            .. (settings.ExtractTo is null ? (ToolDefinition[])[] :
+            .. (settings.WriteFilesTo is null ? (ToolDefinition[])[] :
             [
                 Define("extract_modules", "Write modules as files",
-                    "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--extract-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
+                    "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--write-files-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
                     McpArgumentsContext.Default.ExtractModulesArguments, McpSchemas.ExtractedModules, openWorld: online, ExtractModulesAsync) with { WritesFiles = true },
             ]),
             Define("list_threads", "List threads",
@@ -312,7 +312,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ExtractModulesAsync(ExtractModulesArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        string root = _settings.ExtractTo ?? throw new InvalidOperationException("extract_modules is only offered with --extract-to.");
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("extract_modules is only offered with --write-files-to.");
         InRange(arguments.Names.Count, 1, Limits.MaxExtractNames, "the number of names");
         if (arguments.Names.Any(string.IsNullOrWhiteSpace))
         {
@@ -344,7 +344,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --extract-to when starting the server." });
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
                 }
 
                 var request = new ExtractRequest { Names = arguments.Names, Folder = created };

@@ -27,9 +27,9 @@ internal sealed partial class CliApp
         {
             Description = "Include the text of strings and the elements of arrays of numbers, characters and Booleans in get_object results. They are the process's data and can contain passwords, tokens and personal data.",
         };
-        var extractTo = new Option<DirectoryInfo?>("--extract-to")
+        var writeFilesTo = new Option<DirectoryInfo?>("--write-files-to")
         {
-            Description = "Offer the extract_modules tool, which writes a dump's modules as files, each call into a new folder inside this one. Without it, no tool writes files.",
+            Description = "Let tools write files into this folder: extract_modules writes a dump's modules, each call into a new folder inside it. Without it, no tool writes files.",
         };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {
@@ -62,7 +62,7 @@ internal sealed partial class CliApp
             includePaths,
             includeExceptionMessages,
             includeObjectContents,
-            extractTo,
+            writeFilesTo,
             maxOpenDumps,
             callTimeLimit,
             noVerifyOption,
@@ -73,16 +73,16 @@ internal sealed partial class CliApp
         command.SetAction(parse =>
         {
             // The folder is created now, so a folder that cannot be written to stops the server before an agent uses it.
-            DirectoryInfo? extractFolder = parse.GetValue(extractTo);
-            if (extractFolder is not null)
+            DirectoryInfo? filesFolder = parse.GetValue(writeFilesTo);
+            if (filesFolder is not null)
             {
                 try
                 {
-                    extractFolder.Create();
+                    filesFolder.Create();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    return Fail(ErrorCode.OutputNotWritable, $"Cannot use {extractFolder.FullName} for extracted modules: {ex.Message}", "Choose a folder you can write to.", json: false);
+                    return Fail(ErrorCode.OutputNotWritable, $"Cannot write files into {filesFolder.FullName}: {ex.Message}", "Choose a folder you can write to.", json: false);
                 }
             }
 
@@ -94,7 +94,7 @@ internal sealed partial class CliApp
                 IncludePaths = parse.GetValue(includePaths),
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
                 IncludeObjectContents = parse.GetValue(includeObjectContents),
-                ExtractTo = extractFolder?.FullName,
+                WriteFilesTo = filesFolder?.FullName,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),

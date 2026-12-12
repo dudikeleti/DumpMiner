@@ -173,7 +173,7 @@ public sealed record ExtractedModules
 
     /// <summary>
     /// The new folder the files were written into, inside the folder the user gave the server with
-    /// <c>--extract-to</c>. Only its name unless the server runs with <c>--include-paths</c>.
+    /// <c>--write-files-to</c>. Only its name unless the server runs with <c>--include-paths</c>.
     /// </summary>
     public required string Folder { get; init; }
 

@@ -212,16 +212,16 @@ public sealed class CliAppTests
     }
 
     [Fact]
-    public void The_mcp_server_does_not_start_with_an_extraction_folder_it_cannot_use()
+    public void The_mcp_server_does_not_start_with_a_files_folder_it_cannot_use()
     {
         string file = Path.GetTempFileName();
         try
         {
-            var (exitCode, output, error) = Run("mcp", "--extract-to", file);
+            var (exitCode, output, error) = Run("mcp", "--write-files-to", file);
 
             Assert.Equal(CliApp.UsageError, exitCode);
             Assert.Empty(output);
-            Assert.StartsWith($"Cannot use {file} for extracted modules", error, StringComparison.Ordinal);
+            Assert.StartsWith($"Cannot write files into {file}", error, StringComparison.Ordinal);
         }
         finally
         {

@@ -12,21 +12,21 @@ using ModelContextProtocol.Protocol;
 
 namespace DumpMiner.Tests.Mcp;
 
-/// <summary><c>extract_modules</c> through a real server started with <c>--extract-to</c>.</summary>
-public sealed class ExtractToolTests : IDisposable
+/// <summary><c>extract_modules</c> through a real server started with <c>--write-files-to</c>.</summary>
+public sealed class FilesFolderolTests : IDisposable
 {
     private const string AppModule = "DumpMiner.Corpus";
 
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("dumpminer-mcp-extract-");
 
-    private string ExtractTo => Path.Combine(_root.FullName, "extracted");
+    private string FilesFolder => Path.Combine(_root.FullName, "extracted");
 
     public void Dispose() => _root.Delete(recursive: true);
 
     [Fact]
     public async Task Only_a_server_started_with_a_folder_offers_the_tool_and_says_that_it_writes_files()
     {
-        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--extract-to", ExtractTo]);
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder]);
 
         IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
@@ -35,7 +35,7 @@ public sealed class ExtractToolTests : IDisposable
         Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
         Assert.All(tools.Where(t => t != tool), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
-        Assert.True(Directory.Exists(ExtractTo));
+        Assert.True(Directory.Exists(FilesFolder));
     }
 
     [Theory]
@@ -43,7 +43,7 @@ public sealed class ExtractToolTests : IDisposable
     public async Task Each_call_writes_what_modules_extract_writes_into_a_new_folder(string id)
     {
         string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw CorpusToolTests.SkipNoCorpus();
-        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--extract-to", ExtractTo, "--offline"]);
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
         JsonElement first = await Call(server, "extract_modules", new { handle, names = new[] { AppModule } });
@@ -55,13 +55,13 @@ public sealed class ExtractToolTests : IDisposable
         string expected = redactor.Finish(JsonSerializer.SerializeToNode<IReadOnlyList<ModuleExtraction>>([.. cli.Extractions.Select(redactor.Extraction)], McpJsonContext.Default.IReadOnlyListModuleExtraction)!).ToJsonString();
         ModuleExtraction app = Assert.Single(cli.Extractions);
         Assert.True(app.IsComplete, string.Join(' ', app.Notes));
-        Assert.Equal(["dump-modules", "dump-modules-2"], Directory.EnumerateDirectories(ExtractTo).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["dump-modules", "dump-modules-2"], Directory.EnumerateDirectories(FilesFolder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.All([first, second], result =>
         {
             string folder = result.GetProperty("folder").GetString()!;
             Assert.Equal(expected, JsonNode.Parse(result.GetProperty("extractions").GetRawText())!.ToJsonString());
             Assert.Empty(result.GetProperty("modulesWithoutImage").EnumerateArray());
-            Assert.Equal(File.ReadAllBytes(app.OutputPath!), File.ReadAllBytes(Path.Combine(ExtractTo, folder, Path.GetFileName(app.OutputPath!))));
+            Assert.Equal(File.ReadAllBytes(app.OutputPath!), File.ReadAllBytes(Path.Combine(FilesFolder, folder, Path.GetFileName(app.OutputPath!))));
         });
         Assert.Equal(("dump-modules", "dump-modules-2"), (first.GetProperty("folder").GetString(), second.GetProperty("folder").GetString()));
     }
@@ -70,7 +70,7 @@ public sealed class ExtractToolTests : IDisposable
     public async Task A_call_that_would_write_no_module_or_too_many_is_refused_before_anything_is_written()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
-        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--extract-to", ExtractTo, "--offline"]);
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
         int systemModules = Cli("modules", dump, "--name", "System.", "--offline").Modules.Count;
 
@@ -83,19 +83,19 @@ public sealed class ExtractToolTests : IDisposable
 
         Assert.StartsWith($"{systemModules} modules match names, more than maxModules ({systemModules - 1})", tooMany, StringComparison.Ordinal);
         Assert.Contains("list_modules", none, StringComparison.Ordinal);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(ExtractTo));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(FilesFolder));
     }
 
     [Fact]
     public async Task With_paths_included_the_result_says_where_the_files_are()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
-        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--extract-to", ExtractTo, "--offline", "--include-paths"]);
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline", "--include-paths"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
         JsonElement result = await Call(server, "extract_modules", new { handle, names = new[] { AppModule } });
 
-        string folder = Path.Combine(ExtractTo, "dump-modules");
+        string folder = Path.Combine(FilesFolder, "dump-modules");
         Assert.Equal(folder, result.GetProperty("folder").GetString());
         JsonElement extraction = Assert.Single(result.GetProperty("extractions").EnumerateArray());
         string file = extraction.GetProperty("outputPath").GetString()!;

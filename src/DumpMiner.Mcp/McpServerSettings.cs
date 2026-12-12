@@ -30,10 +30,10 @@ public sealed record McpServerSettings
     public bool IncludeObjectContents { get; init; }
 
     /// <summary>
-    /// Full path of the folder <c>extract_modules</c> writes module files into, each call into a new folder inside it;
-    /// null leaves the tool out, so that an agent cannot write files.
+    /// Full path of the folder the tools that write files write into, such as <c>extract_modules</c>, each call into a
+    /// new folder inside it; null leaves those tools out, so that an agent cannot write files.
     /// </summary>
-    public string? ExtractTo { get; init; }
+    public string? WriteFilesTo { get; init; }
 
     /// <summary>Whether DAC signatures are checked on Windows.</summary>
     public bool VerifyDacSignature { get; init; } = true;

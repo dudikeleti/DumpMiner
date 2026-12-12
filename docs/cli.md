@@ -200,8 +200,8 @@ process, so a dump that crashes the runtime's DAC does not stop the server, and 
 call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
 and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. No tool writes
-files unless `--extract-to <folder>` is given, which offers the tool that writes
-a dump's modules into a new folder inside that one. See
+files unless `--write-files-to <folder>` is given, which offers the tools that
+write files, such as a dump's modules, into that folder. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
 ### `retained <dump>`
