@@ -65,6 +65,10 @@ export function groupMatches(group: ThreadGroup, text: string): boolean {
  */
 export function groupHeadline(group: ThreadGroup): { headline: string; top: string | null } {
     const [, threads, top] = /^(\d+ threads?|Thread \d+) in (.+)$/.exec(group.title) ?? [];
+    if (threads !== undefined && top === 'no managed code') {
+        return { headline: `${threads} with no .NET method on the stack: still .NET threads, the runtime's own or ones in native code`, top: null };
+    }
+
     const user = group.frames.findIndex(isUserFrame);
     if (threads === undefined || top === undefined || user < 0) {
         return { headline: group.title, top: null };

@@ -260,7 +260,7 @@ describe('HeapView', () => {
         Object.assign(field, { name: 'Guard', objectType: 'System.Threading.Lock', address: '0x7f3a29c0dead' });
         const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
         expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
-            ', not the one its Guard field refers to.',
+            '. The held lock is not the Lock in its Guard field.',
         );
     });
 
@@ -537,7 +537,7 @@ describe('CodeView', () => {
         expect(shown).toContain(method.method?.signature);
         expect(shown).toContain('Compiledby the JIT, while the process ran');
         expect(shown).toContain(
-            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562, where the thread goes on when the call returns.',
+            'The framein the call to Monitor.Enter at IL_0019 in the IL, at 0x7f49ac0c455c in the native code. The stack records 0x7f49ac0c4562: not where the thread is, but where it goes on once the call returns.',
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');

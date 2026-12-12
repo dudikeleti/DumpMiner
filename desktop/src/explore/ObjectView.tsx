@@ -508,10 +508,9 @@ function Header({ header, fields }: { header: ObjectHeader; fields: readonly Obj
                             <>
                                 {' '}
                                 It was taken on this object itself, by a lock statement or Monitor.Enter; .NET keeps its state in a System.Threading.Lock it
-                                made for the object, at <ObjectLink address={monitor.lock} />
+                                made for the object, at <ObjectLink address={monitor.lock} />.
                                 {otherLocks.length > 0 &&
-                                    `, not the one its ${otherLocks.join(' or ')} ${otherLocks.length === 1 ? 'field refers' : 'fields refer'} to`}
-                                .
+                                    ` The held lock is not the Lock in its ${otherLocks.join(' or ')} ${otherLocks.length === 1 ? 'field' : 'fields'}.`}
                             </>
                         )}
                     </li>

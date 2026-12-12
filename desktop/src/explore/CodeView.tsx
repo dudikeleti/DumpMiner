@@ -178,8 +178,8 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                                         </>
                                     )}
                                     {ilCall !== undefined ? ` at ${ilLabel(ilCall.offset)} in the IL` : at === undefined ? '' : `, ${mappingWords(at)}`}, at{' '}
-                                    <span className="mono">{call.address}</span> in the native code. The stack records <span className="mono">{address}</span>,
-                                    where the thread goes on when the call returns.
+                                    <span className="mono">{call.address}</span> in the native code. The stack records <span className="mono">{address}</span>:
+                                    not where the thread is, but where it goes on once the call returns.
                                 </>
                             )}
                         </dd>
@@ -290,6 +290,7 @@ function IL({ report, here }: { report: MethodReport; here: number | null }) {
             </p>
             {report.ilNote !== null && <p className="small mute">{report.ilNote}</p>}
             <h4>Exception handlers</h4>
+            {il.exceptionClauses.length > 1 && <p className="small mute">Numbered as the compiler lists them: innermost first.</p>}
             {il.exceptionClauses.length === 0 ? (
                 <p className="small mute">None: the method has no try block.</p>
             ) : (
