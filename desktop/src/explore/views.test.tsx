@@ -82,6 +82,9 @@ describe('ThreadsView', () => {
         expect(textOf(markup)).toContain('5 live .NET threads, in 3 groups: the threads of a group have the same stack.');
         expect(markup.match(/<details open="">/g)).toHaveLength(3);
         expect(textOf(markup)).toContain('Threads 4, 5');
+        expect(textOf(markup)).toContain(
+            '2 threads in Ledger.Transfer, in a call to Monitor.Enter In the deadlockAt the top of the stack: System.Threading.WaitSubsystem+ThreadWaitInfo.Wait.',
+        );
         expect(markup).not.toContain('class="here"');
     });
 
@@ -224,7 +227,7 @@ describe('ModulesView', () => {
     it('counts the assemblies and native modules, and gives the command that saves their files, quoting a path with a space', async () => {
         const { text } = await explorer([ask.modules()], GOLDEN, 'C:\\dumps\\my shop.dmp');
         const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain("2 modules loaded: 2 .NET assemblies. The list holds files in Windows' PE format");
+        expect(shown).toContain('2 modules loaded: 2 .NET assemblies. The list holds .NET assemblies, and on Windows native DLLs too.');
         expect(shown).toContain('/app/Shop.dll');
         expect(shown).toContain('dumpminer modules "C:\\dumps\\my shop.dmp" --extract <folder>');
     });
@@ -240,7 +243,7 @@ describe('ModulesView', () => {
         report.modules.push({ ...shop, name: 'Shop.Data.dll', path: '/app/Shop.Data.dll', imageBase: '0x7f3aff800000' });
         const { text } = await explorer([ask.modules()], { ...GOLDEN, modules: report });
         const shown = text(<ModulesView module={null} />);
-        expect(shown).toContain('Your program is Shop.dll, and 1 other module comes from its folder.');
+        expect(shown).toContain('Your program is Shop.dll. Shop.Data.dll ships with it, in the same folder: your own code or a package your program uses.');
         expect(shown).toContain(".NET assembly, in your program's folder");
         expect(shown).toContain('Shop.dll/app/Shop.dllyour program');
     });
@@ -300,7 +303,7 @@ describe('the palette', () => {
         const items = [...exploreItems(session, go), ...queryItems(session, 's', go)];
         expect(items.map((i) => i.label)).toEqual(
             expect.arrayContaining([
-                'Thread 4: 2 threads in System.Threading.WaitSubsystem+ThreadWaitInfo.Wait',
+                'Thread 4: 2 threads in Ledger.Transfer, in a call to Monitor.Enter',
                 'System.String objects',
                 'Shop.dll',
                 'What a fix would free',

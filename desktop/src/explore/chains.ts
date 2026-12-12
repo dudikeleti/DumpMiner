@@ -28,7 +28,8 @@ export function chainCuts(path: RootPath): { cut: string; words: string }[] {
         if (holder !== null && step.field !== null && !step.field.startsWith('[')) {
             const field = `${holder}.${step.field}`;
             if (!cuts.some((c) => c.cut === `field:${field}`)) {
-                cuts.push({ cut: `field:${field}`, words: `every ${shortName(holder)} let go of its ${step.field}` });
+                const gloss = stepGloss(holder, step);
+                cuts.push({ cut: `field:${field}`, words: `every ${shortName(holder)} let go of its ${step.field}${gloss === null ? '' : `, ${gloss}`}` });
             }
         }
     });

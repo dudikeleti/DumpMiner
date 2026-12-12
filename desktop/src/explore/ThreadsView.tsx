@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { HeldLock, LockReport, ThreadGroup, ThreadReport } from '../host/protocol';
-import { Frames, Sos, whereItStopped } from '../report/Evidence';
+import { Frames, Sos } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
-import { groupMatches, lockCycles } from './threads';
+import { groupHeadline, groupMatches, lockCycles } from './threads';
 
 /** How many thread IDs a group lists before the user asks for the rest. */
 const IDS_SHOWN = 100;
@@ -213,17 +213,18 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
     }, [focus]);
 
     const ids = allIds ? group.threads : group.threads.slice(0, IDS_SHOWN);
+    const { headline, top } = groupHeadline(group);
     return (
         <li className={focus === null ? 'thread-group' : 'thread-group focused'} data-signature={group.stackSignature}>
             <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
                 <summary>
-                    <span className="group-title">{group.title}</span>{' '}
+                    <span className="group-title">{headline}</span>{' '}
                     {group.threads.some((t) => locks.cycle.has(t.managedThreadId)) ? (
                         <span className="tag">In the deadlock</span>
                     ) : (
                         group.threads.some((t) => locks.waitsFor.has(t.managedThreadId)) && <span className="tag">Waits for a lock</span>
                     )}
-                    <span className="group-where small">{whereItStopped(group.frames, group.title)}</span>
+                    {top !== null && <span className="group-where small">At the top of the stack: {top}.</span>}
                 </summary>
                 {open && (
                     <div className="group-body">
