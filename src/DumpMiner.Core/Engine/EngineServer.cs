@@ -262,6 +262,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Referrers:
+                    await _rpc.WriteResultAsync(id, FindReferrers(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ReferrersRequest), cancellationToken), AnalysisJsonContext.Default.ReferrerReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Retained:
                     await _rpc.WriteResultAsync(id, MeasureRetained(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RetainedOptions), cancellationToken), AnalysisJsonContext.Default.RetainedReport).ConfigureAwait(false);
                     break;
@@ -428,6 +431,24 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("maxPaths and maxSteps must be 0 or more.");
         }
 
+        return SearchReferences(address, index => index.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken), cancellationToken);
+    }
+
+    private ReferrerReport FindReferrers(ReferrersRequest request, CancellationToken cancellationToken)
+    {
+        ulong address = AddressOf(request.Address);
+        if (request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
+
+        var options = new ReferrerOptions { Type = request.Type, Skip = request.Skip, Top = request.Top };
+        return SearchReferences(address, index => index.Referrers(address, options, cancellationToken), cancellationToken);
+    }
+
+    // Roots and referrers share one index of who references each live object, built by the first of them.
+    private T SearchReferences<T>(ulong address, Func<RootIndex, T> search, CancellationToken cancellationToken)
+    {
         DumpSession session = SessionOrFail();
         try
         {
@@ -439,7 +460,7 @@ public sealed class EngineServer : IDisposable
                     _roots = RootIndex.Build(session, cancellationToken);
                 }
 
-                return _roots.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken);
+                return search(_roots);
             });
         }
         catch (UnknownObjectException ex)

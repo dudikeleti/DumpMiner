@@ -238,6 +238,46 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_referrers_request_after_a_roots_request_finds_what_the_library_finds()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        ulong[] addresses;
+        ReferrerReport[] expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            // Objects with the most referrers among the first ones, so that pages and types are compared too.
+            using RootIndex index = RootIndex.Build(session, Cancellation);
+            (ulong Address, ReferrerReport Report)[] picked = [.. session.Runtime!.Heap.EnumerateObjects()
+                .Where(o => o.IsValid && !o.IsFree)
+                .Take(2000)
+                .Select(o => (o.Address, Report: index.Referrers(o.Address, new ReferrerOptions { Skip = 1, Top = 2 }, Cancellation)))
+                .OrderByDescending(p => p.Report.Referrers?.Total ?? -1)
+                .Take(3)];
+            Assert.True(picked[0].Report.Referrers!.Total > 3);
+            addresses = [.. picked.Select(p => p.Address)];
+            expected = [.. picked.Select(p => p.Report)];
+        }
+
+        // A roots request first: referrers reuse the walk it made.
+        await FindRoots(engine, new RootsRequest { Address = $"0x{addresses[0]:x}" });
+        var actual = new List<ReferrerReport>();
+        foreach (ulong address in addresses)
+        {
+            actual.Add(await FindReferrers(engine, new ReferrersRequest { Address = $"0x{address:x}", Skip = 1, Top = 2 }));
+        }
+
+        var inside = await Assert.ThrowsAsync<EngineException>(() => FindReferrers(engine, new ReferrersRequest { Address = $"0x{addresses[0] + 8:x}" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => FindReferrers(engine, new ReferrersRequest { Address = "0x1000", Skip = -1 }));
+
+        Assert.Equal(
+            expected.Select(r => JsonSerializer.Serialize(r with { Tool = actual[0].Tool, Dump = actual[0].Dump }, AnalysisJsonContext.Default.ReferrerReport)),
+            actual.Select(r => JsonSerializer.Serialize(r, AnalysisJsonContext.Default.ReferrerReport)));
+        Assert.Equal((ErrorCode.UnknownObject, ErrorCode.InvalidArguments), (inside.Error.Code, negative.Error.Code));
+    }
+
+    [Fact]
     public async Task A_retained_measurement_with_no_minimum_serves_the_types_and_the_census_as_the_library_counts_them()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
@@ -489,6 +529,9 @@ public sealed class EngineTests
 
     private static Task<WhatIfReport> WhatIf(EngineClient engine, WhatIfRequest request) =>
         engine.RequestAsync(EngineProtocol.WhatIf, request, EngineJsonContext.Default.WhatIfRequest, AnalysisJsonContext.Default.WhatIfReport, null, Cancellation);
+
+    private static Task<ReferrerReport> FindReferrers(EngineClient engine, ReferrersRequest request) =>
+        engine.RequestAsync(EngineProtocol.Referrers, request, EngineJsonContext.Default.ReferrersRequest, AnalysisJsonContext.Default.ReferrerReport, null, Cancellation);
 
     private static Task<RootPathReport> FindRoots(EngineClient engine, RootsRequest request) =>
         engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, Cancellation);
