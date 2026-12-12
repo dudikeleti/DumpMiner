@@ -162,6 +162,40 @@ public sealed record ModuleList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>extract_modules</c>: the modules of the dump written as files into a new folder.</summary>
+public sealed record ExtractedModules
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// The new folder the files were written into, inside the folder the user gave the server with
+    /// <c>--extract-to</c>. Only its name unless the server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required string Folder { get; init; }
+
+    /// <summary>
+    /// One result per module, by address: the file written, which is only a file name unless the server runs with
+    /// <c>--include-paths</c>, where its bytes came from, and how many of its pages the dump lacked.
+    /// </summary>
+    public required IReadOnlyList<ModuleExtraction> Extractions { get; init; }
+
+    /// <summary>
+    /// Names of modules that match but that the runtime lists without a PE image in memory, such as those emitted at
+    /// run time. They cannot be extracted.
+    /// </summary>
+    public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_threads</c>: one page of the dump's live managed threads, grouped by identical stack.</summary>
 public sealed record ThreadList
 {

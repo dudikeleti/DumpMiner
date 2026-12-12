@@ -404,8 +404,7 @@ internal sealed partial class CliApp
             return failed;
         }
 
-        // Module names come from the dump, so files are only ever created, never replaced.
-        if (extractTo is not null && CannotExtractInto(extractTo) is { } problem)
+        if (extractTo is not null && ModuleExtractor.CannotExtractInto(extractTo.FullName) is { } problem)
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to extract into {extractTo.FullName}: {problem}", "Choose a new or empty folder.", json);
         }
@@ -429,11 +428,7 @@ internal sealed partial class CliApp
             {
                 try
                 {
-                    foreach (DumpModule module in selected)
-                    {
-                        _cancellationToken.ThrowIfCancellationRequested();
-                        extractions.Add(extractor.Extract(module, extractTo.FullName));
-                    }
+                    extractions.AddRange(extractor.Extract(selected, extractTo.FullName, _cancellationToken));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -445,8 +440,7 @@ internal sealed partial class CliApp
                 }
             }
 
-            // Lookups for missing pages add symbol notes after the dump was opened.
-            var report = ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, selected, extractor.ModulesWithoutImage, extractions);
+            ModuleReport report = extractor.Report(selected, extractions);
             if (json)
             {
                 _output.WriteLine(JsonSerializer.Serialize(report, Json.ModuleReport));
@@ -457,18 +451,6 @@ internal sealed partial class CliApp
             }
 
             return report.Dump.Runtimes.Any(r => r.Error is not null) || extractions.Any(e => !e.IsComplete) ? Incomplete : Success;
-        }
-    }
-
-    private static string? CannotExtractInto(DirectoryInfo folder)
-    {
-        try
-        {
-            return folder.Exists && folder.EnumerateFileSystemInfos().Any() ? "the folder is not empty." : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return ex.Message;
         }
     }
 

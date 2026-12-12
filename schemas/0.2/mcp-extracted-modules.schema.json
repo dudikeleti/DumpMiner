@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-extracted-modules.schema.json",
+  "title": "DumpMiner MCP extract_modules result",
+  "description": "Result of extract_modules: the modules of the dump written as files into a new folder.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "handle": {
+      "description": "Handle of the dump.",
+      "type": "string"
+    },
+    "folder": {
+      "description": "The new folder the files were written into, inside the folder the user gave the server with --extract-to. Only its name unless the server runs with --include-paths.",
+      "type": "string"
+    },
+    "extractions": {
+      "description": "One result per module, by address: the file written, which is only a file name unless the server runs with --include-paths, where its bytes came from, and how many of its pages the dump lacked.",
+      "type": "array",
+      "items": {
+        "description": "The result of extracting one module.",
+        "type": "object",
+        "properties": {
+          "module": {
+            "description": "The module.",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "File name, such as System.Private.CoreLib.dll.",
+                "type": "string"
+              },
+              "path": {
+                "description": "Path recorded in the dump, or null when the module has none, as for an assembly loaded from bytes.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "imageBase": {
+                "description": "Address the module is loaded at, in hexadecimal.",
+                "type": "string"
+              },
+              "sizeBytes": {
+                "description": "Size of the module in memory, in bytes.",
+                "type": "integer"
+              },
+              "inLoaderList": {
+                "description": "Whether the operating system's loader lists the module.",
+                "type": "boolean"
+              },
+              "inRuntimeList": {
+                "description": "Whether a .NET runtime lists the module, which makes it a managed assembly.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "imageBase",
+              "sizeBytes",
+              "inLoaderList",
+              "inRuntimeList"
+            ]
+          },
+          "outputPath": {
+            "description": "The file written, or null when nothing could be written.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Where the bytes came from, or null when nothing was written.",
+            "oneOf": [
+              {
+                "const": "dump",
+                "description": "Rebuilt from the dump's memory."
+              },
+              {
+                "const": "local-file",
+                "description": "The file on this machine at the path recorded in the dump, with the same build."
+              },
+              {
+                "const": "symbol-cache",
+                "description": "The symbol cache, with the same build."
+              },
+              {
+                "const": "symbol-server",
+                "description": "Downloaded from a symbol server, with the same build."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "pagesMissing": {
+            "description": "Pages of the file written that are zeros, because neither the dump nor a file of the same build had them.",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Why nothing was written, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isComplete": {
+            "description": "Whether a file was written and none of it is zeros in place of missing pages.",
+            "type": "boolean"
+          },
+          "signatureOmitted": {
+            "description": "Whether the module's file is signed but the file written lacks the signature, which a loaded image does not hold. Its header still points to the signature.",
+            "type": "boolean"
+          },
+          "dataWrittenByProcess": {
+            "description": "Whether the file was rebuilt from a mapped image with native code: a native DLL, a mixed-mode assembly, or code compiled ahead of time (NGen or ReadyToRun). Such a module writes parts of its image while it runs, such as its data sections and import cells, so those parts of the file hold the process's values, not the original file's. Null when the file was rebuilt from the dump but the module's CLI header is not in it or is not valid.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "How the file was found, or why parts of it are missing.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "module",
+          "outputPath",
+          "source",
+          "pagesMissing",
+          "error",
+          "isComplete",
+          "signatureOmitted",
+          "dataWrittenByProcess",
+          "notes"
+        ]
+      }
+    },
+    "modulesWithoutImage": {
+      "description": "Names of modules that match but that the runtime lists without a PE image in memory, such as those emitted at run time. They cannot be extracted.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "redactions": {
+      "description": "What was left out of this result to protect personal data.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "description": "Whether file paths were removed: paths of the dump, runtime and DAC are reduced to file names, any other path becomes <path>. The user can start the server with --include-paths to keep them.",
+          "type": "boolean"
+        },
+        "exceptionMessages": {
+          "description": "Number of exception messages, including those of failed rules, that were left out. They are text from the process's memory; the user can start the server with --include-exception-messages to include them.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Number of stack frames left out by the frame limit of the request.",
+          "type": "integer"
+        },
+        "objectContents": {
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "paths",
+        "exceptionMessages",
+        "frames",
+        "objectContents"
+      ]
+    },
+    "next": {
+      "description": "Calls that usually come next.",
+      "type": "array",
+      "items": {
+        "description": "A tool call that usually comes next, with its arguments filled in.",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "description": "The tool to call.",
+            "type": "string"
+          },
+          "arguments": {
+            "description": "Its arguments.",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Why it is worth calling.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "arguments",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "handle",
+    "folder",
+    "extractions",
+    "modulesWithoutImage",
+    "redactions",
+    "next"
+  ]
+}

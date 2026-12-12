@@ -135,6 +135,29 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.ModuleList),
+            "mcp-extracted-modules" => Serialize(
+                new ExtractedModules
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Folder = redactor.Folder("/srv/extracted/app-modules"),
+                    Extractions =
+                    [
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.dll", ModuleFileSource.Dump, PagesMissing: 0, Error: null)),
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.Data.dll", "/app/Shop.Data.dll", "0x7f3a40100000", 131_072, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.Data.dll", ModuleFileSource.Dump, PagesMissing: 2, Error: null)
+                        {
+                            Notes = ["The dump lacks 2 of the module's 32 pages.", "No file of the same build was found.", "The missing pages were written as zeros."],
+                        }),
+                    ],
+                    ModulesWithoutImage = ["Shop.Plugins.Generated"],
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.ExtractedModules),
             "mcp-thread-list" => Serialize(
                 new ThreadList
                 {

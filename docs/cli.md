@@ -199,7 +199,9 @@ and output, until the input ends. Each open dump is analysed in its own engine
 process, so a dump that crashes the runtime's DAC does not stop the server, and a
 call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
 and exception messages are left out of results unless
-`--include-paths` or `--include-exception-messages` is given. See
+`--include-paths` or `--include-exception-messages` is given. No tool writes
+files unless `--extract-to <folder>` is given, which offers the tool that writes
+a dump's modules into a new folder inside that one. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
 ### `retained <dump>`
@@ -636,9 +638,9 @@ is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-thread-list`, `mcp-lock-list`,
-`mcp-type-list`, `mcp-object-list`, `mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`,
-`mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
+`mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
+`mcp-object-view`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 

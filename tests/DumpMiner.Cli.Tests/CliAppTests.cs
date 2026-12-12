@@ -212,6 +212,24 @@ public sealed class CliAppTests
     }
 
     [Fact]
+    public void The_mcp_server_does_not_start_with_an_extraction_folder_it_cannot_use()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            var (exitCode, output, error) = Run("mcp", "--extract-to", file);
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Empty(output);
+            Assert.StartsWith($"Cannot use {file} for extracted modules", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void Modules_are_extracted_only_into_a_new_or_empty_folder()
     {
         DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-cli-");

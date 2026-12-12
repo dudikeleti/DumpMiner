@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.CommandLine;
+using DumpMiner.Analysis;
 using DumpMiner.Engine;
 using DumpMiner.Mcp;
 
@@ -25,6 +26,10 @@ internal sealed partial class CliApp
         var includeObjectContents = new Option<bool>("--include-object-contents")
         {
             Description = "Include the text of strings and the elements of arrays of numbers, characters and Booleans in get_object results. They are the process's data and can contain passwords, tokens and personal data.",
+        };
+        var extractTo = new Option<DirectoryInfo?>("--extract-to")
+        {
+            Description = "Offer the extract_modules tool, which writes a dump's modules as files, each call into a new folder inside this one. Without it, no tool writes files.",
         };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {
@@ -57,6 +62,7 @@ internal sealed partial class CliApp
             includePaths,
             includeExceptionMessages,
             includeObjectContents,
+            extractTo,
             maxOpenDumps,
             callTimeLimit,
             noVerifyOption,
@@ -66,6 +72,20 @@ internal sealed partial class CliApp
         };
         command.SetAction(parse =>
         {
+            // The folder is created now, so a folder that cannot be written to stops the server before an agent uses it.
+            DirectoryInfo? extractFolder = parse.GetValue(extractTo);
+            if (extractFolder is not null)
+            {
+                try
+                {
+                    extractFolder.Create();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Fail(ErrorCode.OutputNotWritable, $"Cannot use {extractFolder.FullName} for extracted modules: {ex.Message}", "Choose a folder you can write to.", json: false);
+                }
+            }
+
             TextWriter log = TextWriter.Synchronized(_error);
             var settings = new McpServerSettings
             {
@@ -74,6 +94,7 @@ internal sealed partial class CliApp
                 IncludePaths = parse.GetValue(includePaths),
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
                 IncludeObjectContents = parse.GetValue(includeObjectContents),
+                ExtractTo = extractFolder?.FullName,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),
