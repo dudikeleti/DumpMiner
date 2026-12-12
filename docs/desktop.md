@@ -220,13 +220,13 @@ numbers come from a debug build of the shell on a shared runner, so the limits
 in [`scripts/launch-budgets.json`](../desktop/scripts/launch-budgets.json) catch
 regressions rather than set targets: each is the highest median seen in CI, plus
 15% for memory and 30% for time. The job fails when the median memory or the
-fastest run's time passes its limit. Noise on a shared runner only adds time, and
-not to every run: in 27 CI jobs on Windows, the median first paint passed its
-limit once, at 892 ms in a job whose fastest run took 532 ms, while the fastest
-run stayed under 660 ms. A change that slows the app slows every run, the
-fastest too. Idle memory varies by less than 3% between runs on every system;
-macOS launch times vary fourfold, so there only memory is limited. Progress is
-reported, not limited.
+fastest run's time passes its limit. Idle memory varies by less than 3% between
+runs on every system, so it is limited everywhere. Launch times are limited only
+on Linux, where the fastest run stayed within 16% in 27 CI jobs. On Windows and
+macOS they depend on the machine that runs the job: the same Windows build
+launched in 614 ms in one job and 860 ms in the next, whose runner also built the
+host over 30% slower, and macOS times vary fourfold. There, times are reported,
+not limited, and so is progress everywhere.
 
 ## Trying the host
 

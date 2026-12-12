@@ -17,8 +17,9 @@ On Linux, run the script inside the display and D-Bus session the app needs (`db
 
 Needs psutil. Prints a table, appends it to $GITHUB_STEP_SUMMARY when set, and writes the results as JSON with --out.
 With --budgets, a JSON file of limits by system (sys.platform), it fails when a measure passes its system's limit. A
-time limit applies to the fastest run: a shared runner only ever adds time, so the fastest run is the closest to the
-app's own cost, and a change that slows the app slows every run. A memory limit applies to the median.
+time limit applies to the fastest run, which one slow launch cannot move, while a change that slows the app slows every
+run. A slower machine slows every run too, so only a system whose runners launch at a steady speed should have time
+limits. A memory limit applies to the median.
 """
 
 import argparse
