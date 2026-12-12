@@ -1,0 +1,205 @@
+/* The explorer: threads, heap and modules of one dump, where every name from the dump is a way to its own view. */
+
+/* A name that goes to its own view, in the color of everything that can be pressed. */
+.go {
+    color: var(--claim);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.go[data-hovered] {
+    text-decoration-thickness: 2px;
+}
+
+.go[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+/* The view's heading takes focus when a link, back or forward goes there; the place is plain to see without a ring. */
+.explore h2[tabindex='-1']:focus {
+    outline: none;
+}
+
+.explore .filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+    margin: 0.75rem 0;
+}
+
+.explore .filter .react-aria-Input {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+}
+
+.answer-wait {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+    margin: 0.5rem 0;
+}
+
+.answer-wait .status {
+    color: var(--claim);
+    margin: 0;
+}
+
+.answer-wait .small {
+    flex-basis: 100%;
+    margin: 0;
+    order: 3;
+}
+
+/* Long .NET names wrap anywhere rather than widening the table past the window. */
+table.explore-table {
+    table-layout: auto;
+}
+
+table.explore-table th,
+table.explore-table td {
+    overflow-wrap: anywhere;
+}
+
+table.explore-table tbody th {
+    min-inline-size: 0;
+}
+
+table.explore-table tr.focused > th {
+    border-inline-start: 3px solid var(--claim);
+}
+
+.module-path {
+    display: block;
+}
+
+.crumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.4rem;
+    margin: 0 0 0.25rem;
+}
+
+.crumbs li + li::before {
+    content: '›';
+    margin-inline-end: 0.4rem;
+    color: var(--mute);
+}
+
+.thread-groups {
+    display: grid;
+    gap: 0.25rem;
+}
+
+.thread-group > details > summary {
+    cursor: pointer;
+    padding: 0.3rem 0.5rem;
+    background: var(--panel);
+    border-radius: 3px;
+}
+
+.thread-group.focused > details > summary {
+    border-inline-start: 3px solid var(--claim);
+}
+
+.group-body {
+    padding: 0 0.5rem 0.5rem;
+}
+
+.thread-group .here {
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--warnbg);
+    padding: 0 0.25rem;
+    border-radius: 2px;
+}
+
+.thread-group .here:focus-visible {
+    outline: 2px solid var(--claim);
+}
+
+.root-paths {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.root-path {
+    padding: 0.5rem 0.75rem;
+    border-inline-start: 3px solid var(--line);
+}
+
+.root-path > p {
+    margin: 0;
+}
+
+details.what-if > summary {
+    cursor: pointer;
+    color: var(--claim);
+}
+
+pre.text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 24rem;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel);
+    border-radius: 4px;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 0.87rem;
+}
+
+.pager {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.pager p {
+    margin: 0;
+}
+
+.cuts li {
+    margin: 0.25rem 0;
+}
+
+.add-cut .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.add-cut .react-aria-Input {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+}
+
+.owners-after li {
+    margin: 0.35rem 0;
+}
+
+.leads ul {
+    margin: 0.25rem 0;
+    padding-inline-start: 1.25rem;
+}
+
+.value-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: 0.15rem 1rem;
+    margin: 0.5rem 0;
+}
+
+.value-grid li {
+    overflow-wrap: anywhere;
+}
+
+/* Each step of a path is a link: apart enough that a finger or a shaky hand picks the one meant (WCAG target size). */
+.path-steps li + li {
+    margin-block-start: 0.35rem;
+}

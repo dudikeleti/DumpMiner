@@ -515,9 +515,10 @@ ul.chips {
     gap: 0.5rem;
 }
 
-/* Views of one dump: the report and its memory. */
+/* Views of one dump: the report, its memory, the comparison, and the explorer's threads, heap and modules. */
 .views {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
     border-bottom: 1px solid var(--line);
     margin: 0.5rem 0 1rem;
@@ -789,8 +790,9 @@ kbd {
     border-radius: 4px;
 }
 
+/* Tall enough for every view and piece of evidence at once; once text is typed, arrow keys move through a longer list. */
 .palette-items {
-    max-block-size: 50vh;
+    max-block-size: 70vh;
     overflow-y: auto;
     margin-top: 0.5rem;
 }

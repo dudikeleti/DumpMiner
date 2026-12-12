@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { describePlace, Navigation, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace } from './places';
+
+describe('Navigation', () => {
+    it('starts on the report, with nowhere to go back or forward to', () => {
+        const navigation = new Navigation();
+        expect(navigation.getSnapshot()).toEqual({ current: { tab: 'report' }, focus: false, back: null, forward: null });
+    });
+
+    it('goes back and forward through the places visited, as a browser does', () => {
+        const navigation = new Navigation();
+        navigation.go(threadPlace(4));
+        navigation.go(objectPlace('0x10'));
+        expect(navigation.getSnapshot()).toMatchObject({ current: objectPlace('0x10'), back: threadPlace(4), forward: null });
+
+        navigation.back();
+        expect(navigation.getSnapshot()).toMatchObject({ current: threadPlace(4), back: { tab: 'report' }, forward: objectPlace('0x10') });
+        navigation.back();
+        navigation.back();
+        expect(navigation.current).toEqual({ tab: 'report' });
+        navigation.forward();
+        navigation.forward();
+        navigation.forward();
+        expect(navigation.current).toEqual(objectPlace('0x10'));
+    });
+
+    it('forgets the places after the current one when it goes somewhere new', () => {
+        const navigation = new Navigation();
+        navigation.go(threadPlace(4));
+        navigation.go(threadPlace(5));
+        navigation.back();
+        navigation.go(typePlace('Shop.Cache'));
+        expect(navigation.getSnapshot()).toMatchObject({ current: typePlace('Shop.Cache'), back: threadPlace(4), forward: null });
+    });
+
+    it('does not count going to the place it is at', () => {
+        const navigation = new Navigation();
+        navigation.go(threadPlace(4));
+        navigation.go(threadPlace(4));
+        navigation.back();
+        expect(navigation.current).toEqual({ tab: 'report' });
+    });
+
+    it('turns a page without a step back to the page before', () => {
+        const navigation = new Navigation();
+        navigation.go({ tab: 'heap', heap: { kind: 'objects', type: 'Shop.Cache', skip: 0 } });
+        navigation.replace({ tab: 'heap', heap: { kind: 'objects', type: 'Shop.Cache', skip: 100 } });
+        expect(navigation.getSnapshot()).toMatchObject({ back: { tab: 'report' }, focus: false });
+    });
+
+    it('takes focus to the view on a link, back and forward, but not on a tab the user picked', () => {
+        const navigation = new Navigation();
+        navigation.go(tabStart('heap'), false);
+        expect(navigation.getSnapshot().focus).toBe(false);
+        navigation.go(objectPlace('0x10'));
+        expect(navigation.getSnapshot().focus).toBe(true);
+        navigation.go(tabStart('threads'), false);
+        navigation.back();
+        expect(navigation.getSnapshot().focus).toBe(true);
+    });
+
+    it('opens a tab where the user last was in it', () => {
+        const navigation = new Navigation();
+        expect(navigation.placeInTab('heap')).toEqual({ tab: 'heap', heap: { kind: 'types' } });
+        navigation.go(objectPlace('0x10'));
+        navigation.go({ tab: 'report' });
+        expect(navigation.placeInTab('heap')).toEqual(objectPlace('0x10'));
+        expect(navigation.placeInTab('report')).toEqual({ tab: 'report' });
+    });
+
+    it('tells its listeners of every move, with a new state each time', () => {
+        const navigation = new Navigation();
+        const states = [navigation.getSnapshot()];
+        navigation.subscribe(() => states.push(navigation.getSnapshot()));
+        navigation.go(threadPlace(4));
+        navigation.back();
+        expect(states).toHaveLength(3);
+        expect(new Set(states).size).toBe(3);
+    });
+
+    it('keeps the last 200 places', () => {
+        const navigation = new Navigation();
+        for (let i = 1; i <= 250; i++) {
+            navigation.go(threadPlace(i));
+        }
+
+        for (let i = 0; i < 300; i++) {
+            navigation.back();
+        }
+
+        expect(navigation.current).toEqual(threadPlace(51));
+    });
+});
+
+describe('describePlace', () => {
+    it('names where back and forward go', () => {
+        expect(describePlace({ tab: 'report' })).toBe('the report');
+        expect(describePlace(threadPlace(7))).toBe('thread 7');
+        expect(describePlace(tabStart('threads'))).toBe('the threads');
+        expect(describePlace(typePlace('Shop.Pricing.PriceWidget'))).toBe('the Pricing.PriceWidget objects');
+        expect(describePlace(objectPlace('0x7f3a29c0b088'))).toBe('the object at 0x7f3a29c0b088');
+        expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
+        expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
+    });
+});

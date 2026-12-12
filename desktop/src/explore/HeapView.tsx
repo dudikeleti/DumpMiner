@@ -1,0 +1,215 @@
+import { useEffect, useState } from 'react';
+import { Button, Input, Label, SearchField } from 'react-aria-components';
+import { useExpert } from '../app/expert';
+import type { ObjectListReport, TypeReport } from '../host/protocol';
+import { Sos } from '../report/Evidence';
+import { bytes, count, plural, shortName } from '../report/format';
+import { Answered, Incomplete } from './Answered';
+import { useAnswer, useExplorer, useKept } from './context';
+import { ask, type Answer } from './explore-session';
+import { Crumbs, generationText, Pager } from './HeapParts';
+import { ObjectLink, TypeLink } from './links';
+import { ObjectView } from './ObjectView';
+import type { HeapPlace } from './places';
+import { WhatIfView } from './WhatIfView';
+
+/** The heap: its objects by type, a type's objects, one object and what keeps it alive, and what a fix would free. */
+export function HeapView({ place }: { place: HeapPlace }) {
+    return (
+        <div className="explore heap-view">
+            {place.kind === 'types' && <Types />}
+            {place.kind === 'objects' && <Objects type={place.type} skip={place.skip} />}
+            {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} />}
+            {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
+        </div>
+    );
+}
+
+/** Keeps a value until it has not changed for a while, as a filter's text while the user types. */
+function useSettled<T>(value: T, ms: number): T {
+    const [settled, setSettled] = useState(value);
+    useEffect(() => {
+        const timer = setTimeout(() => setSettled(value), ms);
+        return () => clearTimeout(timer);
+    }, [value, ms]);
+    return settled;
+}
+
+/** The answer, or while a new one runs, the last one done, so that a list does not blank out while the user types. */
+function useLastDone<T>(answer: Answer<T>): Answer<T> {
+    const [last, setLast] = useState<Answer<T> | null>(null);
+    if (answer.status === 'done' && answer !== last) {
+        setLast(answer);
+    }
+
+    return answer.status === 'running' && last !== null ? last : answer;
+}
+
+const TYPE_STEPS = [100, 1000, 0];
+
+function Types() {
+    const session = useExplorer()?.session ?? null;
+    const expert = useExpert();
+    const [filter, setFilter] = useKept('types.filter', '');
+    const [top, setTop] = useKept('types.top', TYPE_STEPS[0] ?? 100);
+    const nameContains = useSettled(filter, 300);
+    const query = ask.types(top, nameContains);
+    const current = useAnswer(session, query);
+    const answer = useLastDone(current);
+    return (
+        <section aria-labelledby="types">
+            <h2 id="types" tabIndex={-1}>
+                Objects on the heap, by type
+            </h2>
+            <p>
+                Pick a type to list its objects. Each object counts its own size only; what an object keeps alive through its references is in the Memory tab.
+            </p>
+            <SearchField className="filter" value={filter} onChange={setFilter}>
+                <Label>Find types by name</Label>
+                <Input />
+            </SearchField>
+            <Answered answer={answer} query={query} doing="Counting the live objects by type: this walks the heap">
+                {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
+            </Answered>
+            {expert && <Sos commands={['dumpheap -stat']} />}
+        </section>
+    );
+}
+
+function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean; onMore: (top: number) => void }) {
+    const { heap, types, thresholds } = report;
+    const next = TYPE_STEPS.find((step) => step === 0 || step > thresholds.top);
+    return (
+        <div aria-busy={busy}>
+            <Incomplete status={report.status} reasonCode={report.reasonCode} />
+            {heap !== null && (
+                <p>
+                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}.
+                </p>
+            )}
+            {heap !== null && heap.unscannedThreadStacks > 0 && (
+                <p className="small banner">
+                    The stacks of {plural(heap.unscannedThreadStacks, 'thread')} are not in the dump: objects that only they referenced are not counted.
+                </p>
+            )}
+            {types !== null && (
+                <>
+                    <p className="small mute" role="status">
+                        {thresholds.nameContains !== null && `${plural(types.total, 'type')} with “${thresholds.nameContains}” in the name. `}
+                        {types.truncated ? `The ${count(types.items.length)} with the most bytes, of ${count(types.total)}.` : 'Most bytes first.'}
+                    </p>
+                    {types.items.length > 0 && (
+                        <div className="table-wrap">
+                            <table className="changes explore-table types">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Type</th>
+                                        <th scope="col" className="num">
+                                            Objects
+                                        </th>
+                                        <th scope="col" className="num">
+                                            Size
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {types.items.map((item) => (
+                                        <tr key={item.type}>
+                                            <th scope="row">
+                                                <TypeLink type={item.type} full />
+                                            </th>
+                                            <td className="num">{count(item.count)}</td>
+                                            <td className="num">{bytes(item.bytes)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                    {types.truncated && next !== undefined && (
+                        <Button className="react-aria-Button quiet" onPress={() => onMore(next)}>
+                            {next === 0 || next >= types.total ? `Show all ${count(types.total)} types` : `Show ${count(next)} types`}
+                        </Button>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+function Objects({ type, skip }: { type: string; skip: number }) {
+    const session = useExplorer()?.session ?? null;
+    const expert = useExpert();
+    const query = ask.objects(type, skip);
+    const answer = useLastDone(useAnswer(session, query));
+    return (
+        <section aria-labelledby="objects">
+            <Crumbs place={{ kind: 'objects', type, skip }} type={type} />
+            <h2 id="objects" tabIndex={-1}>
+                <span className="mono">{shortName(type)}</span> objects
+            </h2>
+            {shortName(type) !== type && <p className="small mute mono">{type}</p>}
+            <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
+                {(report) => <ObjectTable report={report} />}
+            </Answered>
+            {expert && <Sos commands={[`dumpheap -type ${type}`]} />}
+        </section>
+    );
+}
+
+function ObjectTable({ report }: { report: ObjectListReport }) {
+    const explorer = useExplorer();
+    const { objects } = report;
+    const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'objects', type: report.type, skip } });
+    return (
+        <>
+            <Incomplete status={report.status} reasonCode={report.reasonCode} />
+            {objects !== null && (
+                <>
+                    <p>
+                        {objects.total === 0
+                            ? 'No live object of this type is on the heap.'
+                            : `${plural(objects.total, 'live object')}, ${bytes(objects.bytes)} in all, each counted by its own size. Pick one to see its fields and what keeps it alive.`}
+                    </p>
+                    {objects.items.length > 0 && (
+                        <div className="table-wrap">
+                            <table className="changes explore-table objects">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Address</th>
+                                        <th scope="col" className="num">
+                                            Size
+                                        </th>
+                                        <th scope="col">Where on the heap</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {objects.items.map((item) => (
+                                        <tr key={item.address}>
+                                            <th scope="row">
+                                                <ObjectLink address={item.address} />
+                                                {item.type !== report.type && <span className="small mute mono"> {shortName(item.type)}</span>}
+                                            </th>
+                                            <td className="num">{bytes(item.size)}</td>
+                                            <td>{generationText(item.generation)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                    {objects.total > objects.items.length && (
+                        <Pager
+                            first={objects.skip}
+                            shown={objects.items.length}
+                            total={objects.total}
+                            noun="objects"
+                            onTurn={turn}
+                            hasNext={objects.truncated}
+                        />
+                    )}
+                </>
+            )}
+        </>
+    );
+}

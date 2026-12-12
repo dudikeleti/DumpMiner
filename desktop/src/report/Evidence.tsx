@@ -3,6 +3,7 @@ import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-compone
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
 import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
+import { ObjectLink, ThreadLink } from '../explore/links';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -138,8 +139,21 @@ function MoreEvidence({
 const thread = (t: ThreadRef, expert: boolean): string =>
     expert ? `${String(t.managedThreadId)} (OS 0x${t.osThreadId.toString(16)})` : String(t.managedThreadId);
 
+/** A thread, which goes to its stack among the dump's threads. */
+const ThreadName = ({ of, expert }: { of: ThreadRef; expert: boolean }) => <ThreadLink id={of.managedThreadId}>{thread(of, expert)}</ThreadLink>;
+
+/** Threads by ID, each of which goes to its stack, separated by commas. */
+function ThreadList({ threads, expert }: { threads: readonly ThreadRef[]; expert: boolean }) {
+    return threads.map((t, i) => (
+        <span key={t.managedThreadId}>
+            {i > 0 && ', '}
+            <ThreadName of={t} expert={expert} />
+        </span>
+    ));
+}
+
 /** The same view in SOS, for those who know dotnet-dump or WinDbg. */
-function Sos({ commands }: { commands: readonly string[] }) {
+export function Sos({ commands }: { commands: readonly string[] }) {
     return (
         <div className="sos small">
             <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !):</p>
@@ -158,10 +172,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                 <>
                     <p>
                         {evidence.threads.length > 1 ? 'Threads with this exact stack' : 'The thread'}:{' '}
-                        {evidence.threads
-                            .slice(0, 40)
-                            .map((t) => t.managedThreadId)
-                            .join(', ')}
+                        <ThreadList threads={evidence.threads.slice(0, 40)} expert={false} />
                         {evidence.threads.length > 40 && `, and ${count(evidence.threads.length - 40)} more`}.
                     </p>
                     <p className="small mute">{whereItStopped(evidence.frames, evidence.title)}</p>
@@ -183,7 +194,11 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
         case 'exception':
             return (
                 <>
-                    {evidence.thread !== null && <p>Thrown on thread {thread(evidence.thread, expert)}.</p>}
+                    {evidence.thread !== null && (
+                        <p>
+                            Thrown on thread <ThreadName of={evidence.thread} expert={expert} />.
+                        </p>
+                    )}
                     <ExceptionChain exception={evidence.exception} />
                     {expert && <Sos commands={[`pe ${evidence.exception.address}`]} />}
                 </>
@@ -214,8 +229,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         {evidence.steps.map((step, i) => (
                             <li key={`${step.address}-${String(i)}`}>
                                 {step.field !== null && <span className="mute">.{step.field} → </span>}
-                                <span className="mono" title={step.type}>
-                                    {shortName(step.type)}
+                                <span title={step.type}>
+                                    <ObjectLink address={step.address}>{shortName(step.type)}</ObjectLink>
                                 </span>
                                 {expert && <span className="small mute mono"> {step.address}</span>}
                             </li>
@@ -293,7 +308,9 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </>
                     )}
                     <dt>Thread</dt>
-                    <dd>{thread(evidence.thread, true)}</dd>
+                    <dd>
+                        <ThreadName of={evidence.thread} expert />
+                    </dd>
                 </dl>
             );
         default:
@@ -327,16 +344,27 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
                         {/* Named with its owner, so that the locks of a cycle, often of one type, read apart. */}
                         <p>
                             Lock on{' '}
-                            <span className="mono" title={lock.lockObject.type}>
-                                {shortName(lock.lockObject.type)}
+                            <span title={lock.lockObject.type}>
+                                <ObjectLink address={lock.lockObject.address}>{shortName(lock.lockObject.type)}</ObjectLink>
                             </span>
                             {expert && <span className="small mute mono"> {lock.lockObject.address}</span>}
-                            {lock.owner === null ? ', held by no live thread' : `, held by thread ${thread(lock.owner, expert)}`}
+                            {lock.owner === null ? (
+                                ', held by no live thread'
+                            ) : (
+                                <>
+                                    , held by thread <ThreadName of={lock.owner} expert={expert} />
+                                </>
+                            )}
                         </p>
                         <p className="small">
-                            {lock.waiters.length === 0
-                                ? 'No thread waits for it.'
-                                : `${lock.waiters.length === 1 ? 'Thread' : 'Threads'} ${lock.waiters.map((w) => thread(w, expert)).join(', ')} ${lock.waiters.length === 1 ? 'waits' : 'wait'} for it.`}
+                            {lock.waiters.length === 0 ? (
+                                'No thread waits for it.'
+                            ) : (
+                                <>
+                                    {lock.waiters.length === 1 ? 'Thread' : 'Threads'} <ThreadList threads={lock.waiters} expert={expert} />{' '}
+                                    {lock.waiters.length === 1 ? 'waits' : 'wait'} for it.
+                                </>
+                            )}
                         </p>
                     </li>
                 ))}
@@ -360,8 +388,8 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
         <div key={`${ex.address}-${String(i)}`} className="box">
             <h3>
                 {i > 0 && 'Inner exception: '}
-                <span className="mono" title={ex.type}>
-                    {shortName(ex.type)}
+                <span title={ex.type}>
+                    <ObjectLink address={ex.address}>{shortName(ex.type)}</ObjectLink>
                 </span>
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
@@ -379,7 +407,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
 }
 
 /** A stack, top first, with the program's own frames marked and the runs of other frames, .NET's or native, folded. */
-function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total: number; lowerBound: boolean }) {
+export function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total: number; lowerBound: boolean }) {
     const expert = useExpert();
     const [expanded, setExpanded] = useState(expert);
     if (frames.length === 0) {
@@ -417,6 +445,7 @@ function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]; total
                             <li key={`${String(i)}-${String(j)}`} className={run.user ? 'user' : undefined}>
                                 <span className="mono">{frame.name}</span>
                                 {frame.module !== null && <span className="small mute"> {frame.module}</span>}
+                                {expert && <span className="small mute mono"> {frame.instructionPointer}</span>}
                             </li>
                         ))
                     ) : (

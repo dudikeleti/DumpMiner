@@ -1,0 +1,161 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { cliJson, expectReadsWell, SCHEMES } from './support';
+
+export interface CliThreads {
+    status: string;
+    threads: number;
+    groups: { title: string; threads: { managedThreadId: number }[] }[];
+}
+
+export interface CliLocks {
+    status: string;
+    locks: { lockObject: { address: string; type: string } }[];
+}
+
+export interface CliTypes {
+    status: string;
+    types: { total: number; items: { type: string }[] } | null;
+}
+
+export interface CliObjects {
+    status: string;
+    objects: { total: number; items: { address: string }[] } | null;
+}
+
+export interface CliObject {
+    status: string;
+    target: { type: string } | null;
+    fields: { name: string }[] | null;
+}
+
+export interface CliRoots {
+    status: string;
+    live: boolean | null;
+    roots: { total: number; items: { root: { kind: string; name: string } }[] } | null;
+}
+
+export interface CliModules {
+    modules: { name: string }[];
+}
+
+/** The explorer's views of a dump as the command-line tool reports them: the page asks the same of the same engine. */
+export interface CliExplorer {
+    threads: CliThreads;
+    locks: CliLocks;
+    types: CliTypes;
+    modules: CliModules;
+    /** The objects of the type with the most bytes, the largest of them, and what keeps it alive; null when the heap has no type. */
+    largest: { type: string; objects: CliObjects; address: string | null; object: CliObject | null; roots: CliRoots | null } | null;
+}
+
+/** The command-line tool's answers to what the explorer's views ask, with the page's limits. */
+export async function exploreWithCli(dump: string): Promise<CliExplorer> {
+    const [threads, locks, types, modules] = await Promise.all([
+        cliJson<CliThreads>('threads', dump),
+        cliJson<CliLocks>('locks', dump),
+        cliJson<CliTypes>('types', dump, '--top', '100'),
+        cliJson<CliModules>('modules', dump),
+    ]);
+    const type = types.types?.items[0]?.type;
+    if (type === undefined) {
+        return { threads, locks, types, modules, largest: null };
+    }
+
+    const objects = await cliJson<CliObjects>('objects', dump, '--type', type, '--top', '100');
+    const address = objects.objects?.items[0]?.address ?? null;
+    const [object, roots] =
+        address === null ? [null, null] : await Promise.all([cliJson<CliObject>('object', dump, address), cliJson<CliRoots>('roots', dump, address)]);
+    return { threads, locks, types, modules, largest: { type, objects, address, object, roots } };
+}
+
+/** A tab's panel once its view, named by its heading's ID, shows and every answer in it has come. */
+export async function answered(page: Page, tab: string, view: string): Promise<Locator> {
+    const panel = page.getByRole('tabpanel', { name: tab });
+    await expect(panel.locator(`h2#${view}`)).toBeVisible();
+    await expect(panel.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+    return panel;
+}
+
+/** The first cell of each row of a table, as its text. */
+const rowHeads = (table: Locator): Promise<string[]> => table.locator('tbody > tr > th > :first-child').allTextContents();
+
+export async function expectThreads(page: Page, cli: CliExplorer): Promise<void> {
+    await page.getByRole('tab', { name: 'Threads' }).click();
+    const panel = await answered(page, 'Threads', 'threads');
+    await expect(panel.locator('.thread-group .group-title')).toHaveText(cli.threads.groups.map((g) => g.title));
+    const locks = panel.locator('section[aria-labelledby="locks"]');
+    expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.map((l) => l.lockObject.address));
+}
+
+export async function expectTypes(page: Page, cli: CliExplorer): Promise<void> {
+    await page.getByRole('tab', { name: 'Heap' }).click();
+    const panel = await answered(page, 'Heap', 'types');
+    expect(await rowHeads(panel.locator('table.types'))).toEqual((cli.types.types?.items ?? []).map((t) => t.type));
+}
+
+/** From the types, the largest object of the type with the most bytes, and what keeps it alive. */
+export async function expectLargestObject(page: Page, cli: CliExplorer): Promise<void> {
+    const largest = cli.largest;
+    if (largest === null) {
+        return;
+    }
+
+    const panel = page.getByRole('tabpanel', { name: 'Heap' });
+    await panel.locator('table.types tbody th').first().getByRole('link').click();
+    await answered(page, 'Heap', 'objects');
+    expect(await rowHeads(panel.locator('table.objects'))).toEqual((largest.objects.objects?.items ?? []).map((o) => o.address));
+    if (largest.address === null || largest.object?.target == null) {
+        return;
+    }
+
+    await panel.locator('table.objects').getByRole('link', { name: largest.address, exact: true }).click();
+    await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+    await answered(page, 'Heap', 'object');
+    await expect(panel.locator('dl.facts dd').first()).toHaveText(largest.object.target.type);
+    const fields = await panel
+        .locator('section[aria-labelledby="fields"] > .table-wrap > table > tbody > tr > th')
+        .evaluateAll((cells) => cells.map((cell) => cell.childNodes[0]?.textContent ?? ''));
+    expect(fields).toEqual((largest.object.fields ?? []).map((f) => f.name));
+
+    const roots = largest.roots;
+    if (roots === null) {
+        return;
+    }
+
+    const find = panel.getByRole('button', { name: 'Find what keeps it alive' });
+    if (await find.isVisible()) {
+        await find.click();
+    }
+
+    await answered(page, 'Heap', 'object');
+    await expect(panel.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
+    if (roots.live === false) {
+        await expect(panel).toContainText('Nothing keeps it alive');
+    }
+}
+
+export async function expectModules(page: Page, cli: CliExplorer): Promise<void> {
+    await page.getByRole('tab', { name: 'Modules' }).click();
+    const panel = await answered(page, 'Modules', 'modules');
+    expect(await rowHeads(panel.locator('table.modules'))).toEqual(cli.modules.modules.map((m) => m.name));
+}
+
+/**
+ * Each view of the explorer shows what the command-line tool reports, and reads well at every width, checked with axe in
+ * the color schemes given. A scheme changes colors only, the same for every dump, so one suffices across the corpus.
+ */
+export async function expectExplorer(page: Page, cli: CliExplorer, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
+    await expectThreads(page, cli);
+    // With every group of threads open, the longest the view gets.
+    for (const group of await page.locator('.thread-group details:not([open]) > summary').all()) {
+        await group.click();
+    }
+
+    await expectReadsWell(page, 'threads', schemes);
+    await expectTypes(page, cli);
+    await expectReadsWell(page, 'types', schemes);
+    await expectLargestObject(page, cli);
+    await expectReadsWell(page, 'the largest object', schemes);
+    await expectModules(page, cli);
+    await expectReadsWell(page, 'modules', schemes);
+}
