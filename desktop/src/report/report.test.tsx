@@ -89,6 +89,33 @@ describe('Report', () => {
         expect(textOf(/<p class="detail">([\s\S]*?)<\/p>/.exec(markup)?.[1] ?? '')).toBe('Copy the file to the cache. Then open the dump again.');
     });
 
+    it('says each thing about a verdict once: a label only for a diagnosis, whose sentence does not name its kind', () => {
+        const verdictOf = (kind: string, text: string): string => {
+            const report = sample();
+            if (kind !== 'diagnosed') {
+                Object.assign(report.verdict, { kind, findingIds: [], text });
+                Object.assign(report, { findings: [], links: [] });
+            }
+
+            return renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        };
+        expect(verdictOf('diagnosed', '')).toContain('<p class="kind diagnosed">Diagnosed');
+
+        const clean = verdictOf(
+            'no-findings',
+            'No known problem was found. Ruled out 15 of 18 problems; 3 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.',
+        );
+        expect(clean).not.toContain('class="kind');
+        const text = textOf(clean);
+        expect(text.match(/No known problem/g)).toHaveLength(1);
+        expect(text.match(/healthy/g)).toHaveLength(1);
+
+        expect(verdictOf('inconclusive', 'Inconclusive. No known problem was found, but 1 of 8 problems could not be checked fully.')).not.toContain(
+            'class="kind',
+        );
+        expect(verdictOf('not-analyzed', 'The dump was not analysed: it was cut short.')).not.toContain('class="kind');
+    });
+
     it('says why a dump was not analysed instead of listing its checks as undecided', () => {
         const report = sample();
         Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });

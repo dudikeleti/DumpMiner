@@ -216,7 +216,9 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
     await expect(verdict.locator('.banner b')).toHaveText(banner);
-    await expect(verdict.locator('.kind')).toHaveClass(new RegExp(`\\b${expected.verdict.kind}\\b`));
+    await expect(verdict).toHaveAttribute('data-kind', expected.verdict.kind);
+    // Only a diagnosis gets a label above its sentence: every other verdict's sentence opens with its kind.
+    await expect(verdict.locator('.kind')).toHaveCount(expected.verdict.kind === 'diagnosed' ? 1 : 0);
     // The summary names the app and says when the dump was written where the dump records them, as the tool's report does.
     const summary = (await page.locator('.summary').textContent()) ?? '';
     expect(summary.startsWith(expected.dump.entryAssembly === null ? '' : `app ${expected.dump.entryAssembly} · `)).toBe(true);
