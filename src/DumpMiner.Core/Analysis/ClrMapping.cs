@@ -24,6 +24,15 @@ internal static class ClrMapping
 
     public static string MethodName(ClrMethod method) => $"{method.Type.Name ?? "?"}.{method.Name ?? "?"}";
 
+    public static MethodRef Method(ClrMethod method) => new()
+    {
+        Name = MethodName(method),
+        Signature = method.Signature,
+        Module = FileName(method.Type.Module.Name),
+        MetadataToken = method.MetadataToken == 0 ? null : $"0x{method.MetadataToken:x8}",
+        MethodDesc = method.MethodDesc == 0 ? null : Hex.Address(method.MethodDesc),
+    };
+
     public static Frame? Frame(ClrStackFrame frame) => frame switch
     {
         { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } => new Frame
