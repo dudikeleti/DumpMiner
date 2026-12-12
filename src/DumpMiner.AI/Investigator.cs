@@ -126,22 +126,21 @@ public sealed class Investigator
         string value = place.Value;
         return place.Kind switch
         {
-            PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method when !ObjectReport.TryParseAddress(value, out _) =>
-                $"The address of {Wire(place.Kind)} must be {ObjectReport.AddressFormat}.",
+            PlaceKind.HeapObject when !ObjectReport.TryParseAddress(value, out _) => $"An object is named by its address: {ObjectReport.AddressFormat}.",
+            PlaceKind.Lock when !ObjectReport.TryParseAddress(value, out _) => $"A lock is named by the address of the object locked: {ObjectReport.AddressFormat}.",
+            PlaceKind.Method when !ObjectReport.TryParseAddress(value, out _) => $"A method is named by an address of its code: {ObjectReport.AddressFormat}.",
             PlaceKind.Thread when !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0 =>
                 "A thread is named by its managed thread ID, a number such as 4.",
             PlaceKind.Finding when !IsItemId(value, 'F') => "A finding is named by its ID, such as F1.",
             PlaceKind.Evidence when !IsItemId(value, 'E') => "An evidence item is named by its ID, such as E2.",
             PlaceKind.Type or PlaceKind.Module when string.IsNullOrWhiteSpace(value) || value.Length > MostNameLength || value.Any(char.IsControl) =>
-                $"The name of a {Wire(place.Kind)} must be one line of at most {MostNameLength} characters.",
+                string.Create(CultureInfo.InvariantCulture, $"A {AnalysisJsonContext.Wire(place.Kind)} is named by one line of at most {MostNameLength} characters."),
             PlaceKind.Unknown => "The kind of place is not one this version knows.",
             _ => null,
         };
 
         static bool IsItemId(string value, char prefix) =>
             value.Length is > 1 and <= 10 && char.ToUpperInvariant(value[0]) == prefix && value.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
-
-        static string Wire(PlaceKind kind) => AnalysisJsonContext.Wire(kind);
     }
 
     // Longer than any type name .NET writes, generic arguments included, in the corpus and the runtime's own assemblies.
