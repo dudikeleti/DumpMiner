@@ -29,11 +29,19 @@ internal static class MethodBodyReader
 
     public const string NoIL = "The runtime keeps no IL for this method: it is abstract, implemented by the runtime or in native code, or was generated at run time.";
 
+    public const string RuntimeMade =
+        "The runtime made this method, as it makes IL stubs for calls between managed and native code: its IL uses tokens of the runtime's own, not of its module's metadata, so it is not read.";
+
     public static (MethodIL? IL, string? Note) Read(DumpSession session, ClrMethod method)
     {
         if (method.GetILInfo() is not { Address: not 0 } info)
         {
             return (null, NoIL);
+        }
+
+        if ((method.MetadataToken & 0xFFFFFF) == 0)
+        {
+            return (null, RuntimeMade);
         }
 
         var sources = new ModuleSources(session, method.Type.Module);

@@ -40,7 +40,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
             ulong address = ParseHex(target, "an address", 16);
             ClrMethod method = runtime.GetMethodByHandle(address) ?? runtime.GetMethodByInstructionPointer(address) ?? throw new UnknownMethodException(address);
             MethodRef reference = ClrMapping.Method(method);
-            if (method.MetadataToken == 0)
+            if ((method.MetadataToken & 0xFFFFFF) == 0)
             {
                 throw new ArgumentException($"{reference.Name} has no metadata token: the runtime made it, so it has no metadata or IL.", nameof(target));
             }
