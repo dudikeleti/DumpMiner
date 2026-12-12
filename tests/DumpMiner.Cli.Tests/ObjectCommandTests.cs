@@ -222,6 +222,27 @@ public sealed class ObjectCommandTests
         static ErrorCode ErrorIn(string json) => JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code;
     }
 
+    [Fact]
+    public void Compare_objects_compares_two_objects_and_names_an_address_where_none_starts()
+    {
+        string dump = CorpusDump("event-handler-leak.net11.0");
+        var (_, analysis, _) = Run("analyze", dump, "--json");
+        string address = JsonSerializer.Deserialize(analysis, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[^1].Address;
+
+        var (jsonExit, json, _) = Run("compare-objects", dump, address, address, "--json");
+        var (markdownExit, markdown, _) = Run("compare-objects", dump, address, address);
+        var (unknownExit, unknown, _) = Run("compare-objects", dump, address, "0x1000", "--json");
+        var (malformedExit, malformed, _) = Run("compare-objects", dump, "1000", address, "--json");
+
+        ObjectComparison comparison = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectComparison)!;
+        Assert.Equal(CliApp.Success, jsonExit);
+        Assert.Equal((true, true, 0L), (comparison.SameType, comparison.Equal, comparison.Differences));
+        Assert.Equal(CliApp.Success, markdownExit);
+        Assert.Contains("- Result: equal (same type)", markdown, StringComparison.Ordinal);
+        Assert.Equal((CliApp.UsageError, ErrorCode.UnknownObject), (unknownExit, JsonSerializer.Deserialize(unknown, AnalysisJsonContext.Default.ErrorReport)!.Error.Code));
+        Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (malformedExit, JsonSerializer.Deserialize(malformed, AnalysisJsonContext.Default.ErrorReport)!.Error.Code));
+    }
+
     [Theory]
     [InlineData("1000")]
     [InlineData("0x")]

@@ -294,6 +294,12 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             AssertSameObjectAsCli(dump, address, view, elements);
         }
 
+        // The first two objects the analysis cites, compared; CompareObjectsToolTests checks the result against the command line.
+        if (objects.Distinct().Take(2).ToArray() is [var left, var right])
+        {
+            await Call("compare_objects", McpSchemas.ObjectComparisonView.Name, new { handle, left, right });
+        }
+
         // What the first cited object retains, and what keeps it alive, as the command line measures it; the next call
         // leads to that holder.
         if (objects.FirstOrDefault() is { } measured)

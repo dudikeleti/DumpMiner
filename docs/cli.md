@@ -71,7 +71,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `compare-objects`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -546,6 +546,51 @@ opened; and with 2 for `unknown-object`, an address that is not `0x` and 1 to
 16 hexadecimal digits, or a `--save` file that exists or cannot be written
 (`output-not-writable`).
 
+### `compare-objects <dump> <left> <right>`
+
+Compares two objects of the heap, and says whether they have the same type (the
+same method table), what was compared, whether it is equal, and how many
+fields, elements or characters differ (`differences`) or could not be compared
+(`notCompared`, because the dump lacks their memory or a field is a struct
+whose fields are not listed, as `object` shows it). Two values are equal when their bytes
+are: a reference when it is to the same object, a number when it has the same
+bits.
+
+- Two objects that are neither arrays nor strings compare by their fields,
+  matched by name (and declaring type, for a field a base type hides), side by
+  side as `object` lists them, each with `equal`. Their types can differ; a field
+  only one of them has is not equal.
+- Two arrays of one type, or two arrays of references, compare element by
+  element, every element of both. The report lists the elements that differ, and
+  each index only one array has, from `--element-offset` on, at most
+  `--max-elements` of them; `nextElement` is where the next ones start.
+- Two strings compare by their characters. The report gives their lengths and
+  the index where they first differ, never their text.
+- Objects of other kinds, such as a string and an array, are not compared:
+  `compared` is `none`.
+
+```sh
+dumpminer compare-objects app.dmp 0x7f3a29c0b088 0x7f3a29c0c100
+```
+
+The addresses are as for [`object`](#object-dump-address), and both objects must
+be in the dump; one can be compared with itself. The corpus tests check every
+comparison against the values the `object` report and ClrMD read: each field's
+value or reference, each element of the largest byte and object arrays, and
+each character of the longest strings.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`object-comparison.schema.json`](../schemas/0.2/object-comparison.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--max-elements <n>` | List at most this many elements that differ between two arrays; 0 lists all. Every element is compared. Default: 100. |
+| `--element-offset <n>` | List the elements that differ from this index on. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze` and exits as `object`
+does: 2 for `unknown-object` or an address that is not `0x` and 1 to 16
+hexadecimal digits.
+
 ### `roots <dump> <address>`
 
 Shows why one object of the heap is alive: each root that reaches it, such as a
@@ -688,12 +733,12 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `root-path-report`,
+`retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-saved-object`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 

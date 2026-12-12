@@ -34,6 +34,11 @@ CausalLink.relation                      generated
 CausalLink.to                            generated
 ClosedDump.handle                        generated
 ClosedDump.schemaVersion                 generated
+ComparedObject.address                   dump-name
+ComparedObject.generation                generated
+ComparedObject.methodTable               dump-name
+ComparedObject.size                      dump-name
+ComparedObject.type                      dump-name
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -72,6 +77,11 @@ DumpSummary.entryAssembly                dump-name        # an assembly's file n
 DumpSummary.os                           generated
 DumpSummary.path                         path
 DumpSummary.symbolNotes                  generated-text
+ElementComparison.leftLength             dump-name
+ElementComparison.nextElement            generated
+ElementComparison.rightLength            dump-name
+ElementDifference.equal                  generated
+ElementDifference.index                  generated
 ErrorDetail.code                         generated
 ErrorDetail.hint                         generated-text
 ErrorDetail.message                      generated-text   # can quote the dump reader's own error text, paths in it become <path>
@@ -107,6 +117,9 @@ ExtractedModules.folder                  path             # the new folder insid
 ExtractedModules.handle                  generated
 ExtractedModules.modulesWithoutImage     dump-name
 ExtractedModules.schemaVersion           generated
+FieldComparison.declaringType            dump-name
+FieldComparison.equal                    generated
+FieldComparison.name                     dump-name
 FinalizableObject.address                dump-name
 FinalizableObject.generation             generated
 FinalizableObject.ready                  generated
@@ -221,6 +234,15 @@ NextCall.reason                          generated-text
 NextCall.tool                            generated
 NotCheckedProblem.problem                generated
 NotCheckedProblem.reasonCode             generated
+ObjectComparisonView.compared            generated
+ObjectComparisonView.differences         generated
+ObjectComparisonView.equal               generated
+ObjectComparisonView.handle              generated
+ObjectComparisonView.notCompared         generated
+ObjectComparisonView.reasonCode          generated
+ObjectComparisonView.sameType            generated
+ObjectComparisonView.schemaVersion       generated
+ObjectComparisonView.status              generated
 ObjectField.address                      dump-name
 ObjectField.declaringType                dump-name
 ObjectField.enumMember                   dump-name
@@ -376,6 +398,9 @@ StringText.truncated                     generated
 StringText.value                         dump-contents
 Subject.id                               dump-name
 Subject.kind                             generated
+TextComparison.firstDifference           generated        # an index, never the text
+TextComparison.leftLength                dump-name
+TextComparison.rightLength               dump-name
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated
 ThreadGroupEvidence.stackSignature       generated

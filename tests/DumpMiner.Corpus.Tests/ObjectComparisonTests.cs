@@ -1,0 +1,118 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>Compares objects of corpus dumps and checks each result against the values the object report and ClrMD read.</summary>
+public sealed class ObjectComparisonTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Two_objects_differ_where_their_fields_elements_or_text_do(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o is { IsValid: true, IsFree: false, Type: not null })];
+
+        // The type with the most instances that have fields, its first two instances, and the same for byte arrays and strings.
+        ClrObject[] plain = [.. objects.Where(o => !o.Type!.IsString && !o.Type.IsArray && o.Type.Fields.Length > 1)
+            .GroupBy(o => o.Type!.MethodTable).MaxBy(g => g.Count())!.Take(2)];
+        ClrObject[] bytes = [.. objects.Where(o => o.Type!.Name == "System.Byte[]").OrderByDescending(o => o.Size).Take(2)];
+        long comparedElements = 0;
+        long differingInBoth = 0;
+        ClrObject[] strings = [.. objects.Where(o => o.Type!.IsString).OrderByDescending(o => o.Size).Take(2)];
+
+        // An object is equal to itself, whatever it holds, but for structs nested too deep to list their fields.
+        foreach (ClrObject obj in (ClrObject[])[plain[0], bytes[0], strings[0]])
+        {
+            ObjectComparison self = Compare(session, obj, obj);
+            long unlisted = self.Fields?.Count(f => f.Equal is null && f.Left!.Kind == ObjectValueKind.Struct) ?? 0;
+            Assert.Equal((true, unlisted == 0 ? true : null, 0L, unlisted), (self.SameType, self.Equal, self.Differences, self.NotCompared));
+        }
+
+        // Fields: equal exactly where the object report reads the same value or reference on both sides.
+        ObjectComparison fields = Compare(session, plain[0], plain[1]);
+        ObjectReport left = ObjectReport.Read(session, plain[0].Address, new ObjectOptions(), TestContext.Current.CancellationToken);
+        ObjectReport right = ObjectReport.Read(session, plain[1].Address, new ObjectOptions(), TestContext.Current.CancellationToken);
+        Assert.Equal((true, ComparedContent.Fields), (fields.SameType, fields.Compared));
+        Assert.Equal(left.Fields, fields.Fields!.Select(f => f.Left));
+        Assert.Equal(right.Fields, fields.Fields!.Select(f => f.Right));
+        // A struct whose fields are not listed, of one type on both sides, is equal when it has no fields and otherwise unknown.
+        Assert.All(fields.Fields!.Where(f => f.Left!.Kind == ObjectValueKind.Struct), f => Assert.NotEqual(false, f.Equal));
+        foreach (FieldComparison field in fields.Fields!.Where(f => f.Left!.Kind != ObjectValueKind.Struct))
+        {
+            bool? expected = field.Left!.Kind == ObjectValueKind.Value && (field.Left.Value is null || field.Right!.Value is null)
+                ? null
+                : field.Left.Value == field.Right!.Value && field.Left.Address == field.Right.Address;
+            Assert.True(expected == field.Equal, $"{field.Name}: {field.Left.Value ?? field.Left.Address} and {field.Right!.Value ?? field.Right.Address} compared {field.Equal}.");
+        }
+
+        Assert.Equal(fields.Fields!.Count(f => f.Equal == false), fields.Differences);
+
+        // Elements: every index where the values differ, and each index only one array has, listed a page at a time.
+        // The three largest arrays of bytes and of objects, each pair of them.
+        foreach (string arrayType in (string[])["System.Byte[]", "System.Object[]"])
+        {
+            ClrObject[] arrays = [.. objects.Where(o => o.Type!.Name == arrayType).OrderByDescending(o => o.Size).Take(3)];
+            foreach ((ClrObject a, ClrObject b) in (ValueTuple<ClrObject, ClrObject>[])[.. arrays.SelectMany((a, i) => arrays.Skip(i + 1).Select(b => (a, b)))])
+            {
+                string[] leftValues = Values(a);
+                string[] rightValues = Values(b);
+                int[] differing = [.. Enumerable.Range(0, Math.Max(leftValues.Length, rightValues.Length)).Where(i => i >= leftValues.Length || i >= rightValues.Length || leftValues[i] != rightValues[i])];
+                ObjectComparison all = Compare(session, a, b, new ComparisonOptions { MaxElements = 0 });
+                Assert.Equal((ComparedContent.Elements, (long)differing.Length, 0L, (int?)null), (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
+                Assert.Equal(differing, all.Elements.Items.Select(i => i.Index));
+                Assert.All(all.Elements.Items, i => Assert.Equal(
+                    (i.Index < leftValues.Length ? leftValues[i.Index] : null, i.Index < rightValues.Length ? rightValues[i.Index] : null),
+                    (i.Left is { } l ? l.Value ?? l.Address ?? "null" : null, i.Right is { } r ? r.Value ?? r.Address ?? "null" : null)));
+
+                ObjectComparison page = Compare(session, a, b, new ComparisonOptions { ElementOffset = 1, MaxElements = 5 });
+                int[] fromOne = [.. differing.Where(i => i >= 1)];
+                Assert.Equal(fromOne.Take(5), page.Elements!.Items.Select(i => i.Index));
+                Assert.Equal(fromOne.Length > 5 ? fromOne[5] : null, page.Elements.NextElement);
+                comparedElements += Math.Min(leftValues.Length, rightValues.Length);
+                differingInBoth += differing.Count(i => i < Math.Min(leftValues.Length, rightValues.Length));
+            }
+        }
+
+        // Text: the characters that differ and where the first one is, never the text.
+        string leftText = strings[0].AsString(int.MaxValue)!;
+        string rightText = strings[1].AsString(int.MaxValue)!;
+        int common = Math.Min(leftText.Length, rightText.Length);
+        int[] differingCharacters = [.. Enumerable.Range(0, common).Where(i => leftText[i] != rightText[i])];
+        ObjectComparison text = Compare(session, strings[0], strings[1]);
+        Assert.Equal(ComparedContent.Text, text.Compared);
+        Assert.Equal(differingCharacters.Length + Math.Abs(leftText.Length - rightText.Length), text.Differences);
+        Assert.Equal(new TextComparison(leftText.Length, rightText.Length, differingCharacters.Length > 0 ? differingCharacters[0] : leftText.Length == rightText.Length ? null : common), text.Text);
+
+        // Both outcomes were met: elements that two arrays hold equal, and elements they hold different.
+        Assert.InRange(differingInBoth, 1, comparedElements - 1);
+
+        // A string and an array do not compare.
+        ObjectComparison none = Compare(session, strings[0], bytes[0]);
+        Assert.Equal((false, ComparedContent.None, false, (long?)null), (none.SameType, none.Compared, none.Equal, none.Differences));
+    }
+
+    // An element's value as the object report writes it: a number, or a referenced object's address or "null".
+    private static string[] Values(ClrObject array)
+    {
+        ClrArray elements = array.AsArray();
+        return array.Type!.Name == "System.Byte[]"
+            ? [.. elements.ReadValues<byte>(0, elements.Length)!.Select(b => b.ToString(System.Globalization.CultureInfo.InvariantCulture))]
+            : [.. Enumerable.Range(0, elements.Length).Select(i => elements.GetObjectValue(i) is { Address: not 0 } o ? $"0x{o.Address:x}" : "null")];
+    }
+
+    private static ObjectComparison Compare(DumpSession session, ClrObject left, ClrObject right, ComparisonOptions? options = null)
+    {
+        ObjectComparison comparison = ObjectComparison.Compare(session, left.Address, right.Address, options ?? new ComparisonOptions(), TestContext.Current.CancellationToken);
+        Assert.Equal((AnalysisStatus.Complete, $"0x{left.Address:x}", $"0x{right.Address:x}"), (comparison.Status, comparison.Left!.Address, comparison.Right!.Address));
+        return comparison;
+    }
+}

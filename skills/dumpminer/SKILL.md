@@ -88,6 +88,10 @@ without claiming more than the evidence shows.
    follow `dominator` the same way to climb to what holds the memory. String
    text and the elements of arrays of numbers, characters and Booleans are
    withheld unless the user started the server with `--include-object-contents`.
+   `compare_objects(handle, left, right)` says what sets two objects apart:
+   two instances of a leaking type field by field, two arrays element by
+   element, or two strings by length and first difference. Its `next` calls
+   compare what differing reference fields point to.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

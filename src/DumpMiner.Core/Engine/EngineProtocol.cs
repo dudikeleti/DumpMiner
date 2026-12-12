@@ -91,6 +91,12 @@ public static class EngineProtocol
     public const string ReadObject = "object";
 
     /// <summary>
+    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
+    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string CompareObjects = "compare-objects";
+
+    /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
     /// <see cref="RootPathReport"/> out. The first request walks the heap; later ones reuse the walk until
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
@@ -152,7 +158,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -298,6 +304,22 @@ public sealed record ObjectRequest
     public ObjectSave? Save { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.CompareObjects"/>.</summary>
+public sealed record CompareObjectsRequest
+{
+    /// <summary>Where the first object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Left { get; init; }
+
+    /// <summary>Where the second object starts, as <see cref="Left"/>; it can be the same object.</summary>
+    public required string Right { get; init; }
+
+    /// <summary>The index from which differing elements of two arrays are listed.</summary>
+    public int ElementOffset { get; init; }
+
+    /// <summary>Most differing elements listed; 0 for all. Every element is compared.</summary>
+    public int MaxElements { get; init; } = ComparisonOptions.DefaultMaxElements;
+}
+
 /// <summary>
 /// Progress of an analysis, sent as <see cref="EngineProtocol.AnalyzeProgressNotification"/>: either a rule's
 /// outcome, or the verdict at the end of a stage of rules of one cost.
@@ -353,6 +375,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
