@@ -16,7 +16,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "2";
+    public const string Version = "3";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -64,6 +64,13 @@ public static class EngineProtocol
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
     public const string Roots = "roots";
+
+    /// <summary>
+    /// Lists what references one object of the open dump: <see cref="ReferrersRequest"/> in, <see cref="ReferrerReport"/>
+    /// out. It shares the walk of <see cref="Roots"/>: the first of either request walks the heap, and later ones reuse
+    /// the walk until <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string Referrers = "referrers";
 
     /// <summary>
     /// Measures what keeps the open dump's live objects alive: <see cref="RetainedOptions"/> in,
@@ -120,7 +127,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, Roots, Referrers, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -206,6 +213,22 @@ public sealed record RootsRequest
 
     /// <summary>Most steps listed of each chain; 0 for all.</summary>
     public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Referrers"/>.</summary>
+public sealed record ReferrersRequest
+{
+    /// <summary>Where the object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Only referrers of this type, by its full name; null for every type.</summary>
+    public string? Type { get; init; }
+
+    /// <summary>Number of matching referrers to skip.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most referrers listed; 0 for all.</summary>
+    public int Top { get; init; } = ReferrerOptions.DefaultTop;
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.WhatIf"/>.</summary>
@@ -296,6 +319,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(RootsRequest))]
+[JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
 [JsonSerializable(typeof(MemoryOptions))]

@@ -255,6 +255,30 @@ public sealed class McpCompatibilityTests
                     Next = [Next("find_roots", "More roots follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 1), ("maxSteps", 30))],
                 },
                 McpJsonContext.Default.RootPathView),
+            "mcp-referrer-view" => Serialize(
+                new ReferrerView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c01d2e8", "System.String", 42, ObjectGeneration.Gen0),
+                    Live = true,
+                    UnscannedThreadStacks = 0,
+                    Roots = [new PathRoot { Kind = RootKind.Stack, Name = "local in thread 1" }],
+                    Total = 3,
+                    ByType = [new ReferrerTypeCount("Shop.Sessions.SessionState", 2), new ReferrerTypeCount("System.Collections.Generic.Dictionary<System.String, Shop.Sessions.SessionState>+Entry[]", 1)],
+                    Type = null,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Referrers =
+                    [
+                        new Referrer { Address = "0x7f3a2c01d310", Type = "Shop.Sessions.SessionState", Size = 32, Generation = ObjectGeneration.Gen0, Kind = ReferenceKind.Field, Field = "Id", Index = null, Slots = 1 },
+                        new Referrer { Address = "0x7f3a2c01d348", Type = "Shop.Sessions.SessionState", Size = 32, Generation = ObjectGeneration.Gen0, Kind = ReferenceKind.Field, Field = "Owner.Name", Index = null, Slots = 2 },
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_referrers", "More referrers follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ReferrerView),
             "mcp-memory-view" => Serialize(
                 new MemoryView
                 {

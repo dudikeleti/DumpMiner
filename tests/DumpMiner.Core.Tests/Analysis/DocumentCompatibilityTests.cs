@@ -29,6 +29,7 @@ public sealed class DocumentCompatibilityTests
         ["module-report"] = AnalysisJsonContext.Default.ModuleReport,
         ["object-list-report"] = AnalysisJsonContext.Default.ObjectListReport,
         ["object-report"] = AnalysisJsonContext.Default.ObjectReport,
+        ["referrer-report"] = AnalysisJsonContext.Default.ReferrerReport,
         ["retained-report"] = AnalysisJsonContext.Default.RetainedReport,
         ["root-path-report"] = AnalysisJsonContext.Default.RootPathReport,
         ["rule-catalog"] = AnalysisJsonContext.Default.RuleCatalog,
