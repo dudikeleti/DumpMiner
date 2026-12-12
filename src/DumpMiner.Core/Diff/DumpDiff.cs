@@ -357,7 +357,8 @@ public static class DumpDiff
         string processes = sameProcess == false ? " The dumps are of different processes, so a change can be a difference between the processes." : string.Empty;
         string noOwners = ownersMissing == 0 ? string.Empty : string.Create(c, $" Owners were not compared: they could not be measured in {ownersMissing} of the {heaps.Length} dumps compared.");
         int growingTypes = types.Count(t => t.Growing);
-        IReadOnlyList<OwnerChange> chains = owners is null ? [] : new OwnerChains(owners).Tops;
+        OwnerChains? ownerChains = owners is null ? null : new OwnerChains(owners);
+        IReadOnlyList<OwnerChange> chains = ownerChains?.Tops ?? [];
         string what = owners is null ? "type" : "type or owner";
         if (growingTypes > 0 || chains.Count > 0)
         {
@@ -365,12 +366,17 @@ public static class DumpDiff
             // first when one grew: what keeps the growth alive is what a fix changes, while the type that grew the most is
             // often only what the owner holds, such as byte arrays.
             string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
-            string topChain = chains.Count == 0 ? string.Empty : string.Create(c, $"the top of the one that gained the most, {Describe(chains[0])}, by {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
+            // A chain is named whole, from its root down to where the objects accumulate, so that what holds them (such as
+            // the subscribers of an event, which hold the byte arrays) is in the sentence and not only its top or its end.
+            string topChain = ownerChains is null || chains.Count == 0
+                ? string.Empty
+                : string.Create(c, $"{(chains.Count == 1 ? string.Empty : "the one that gained the most, ")}{OwnerChains.Describe(chains[0].Root, ownerChains.EndOf(chains[0]).Steps, shown: 6)}, each holding the next, gained {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
+            string grew = string.Create(c, $"{Many(chains.Count, "chain")} of references kept more and more objects alive over the {heaps.Length} dumps compared{(chains.Count == 1 ? ":" : ";")} {topChain}");
             string text = (growingTypes, chains.Count) switch
             {
-                (0, _) => string.Create(c, $"No type grew, but {Many(chains.Count, "chain")} of owners grew over the {heaps.Length} dumps compared; {topChain}"),
+                (0, _) => $"No type grew, but {grew}",
                 (_, 0) => string.Create(c, $"{Many(growingTypes, "type")} grew over the {heaps.Length} dumps compared; {topType}{(owners is null ? string.Empty : " No owner grew.")}"),
-                _ => string.Create(c, $"{Many(chains.Count, "chain")} of owners grew over the {heaps.Length} dumps compared; {topChain} {Many(growingTypes, "type")} grew; {topType}"),
+                _ => string.Create(c, $"{grew} {Many(growingTypes, "type")} grew; {topType}"),
             };
             string warmUp = heaps.Length == 2 ? " Two dumps cannot tell growth from warm-up; compare a third dump taken later." : string.Empty;
             return new DiffVerdict { Kind = DiffVerdictKind.Growth, Text = $"{text}{warmUp}{noOwners}{skipped}{processes}" };
@@ -411,8 +417,6 @@ public static class DumpDiff
         (true, false) => HeapFindings.Bytes(bytes),
         _ => string.Create(CultureInfo.InvariantCulture, $"{HeapFindings.Count(count)} objects"),
     };
-
-    private static string Describe(OwnerChange owner) => OwnerChains.Describe(owner.Root, owner.Steps);
 
     // A type or an owner grows when it rises by its share of the threshold in every interval, so a rise that stops,
     // such as a cache that fills and then stays full, is not growth even when other objects come and go.

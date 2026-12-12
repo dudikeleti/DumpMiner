@@ -72,9 +72,17 @@ roots keep them alive from then on, and they move to an owner rooted in
 The growth of an owner also shows in the owners above it, so a leak shows as a
 **chain** of growing owners: a growing owner whose parent is not growing, its
 top, and the growing owners below it, down to where the objects accumulate. The
-verdict counts chains, not owners, and names the top of the chain that gained the
-most, before the type that grew the most: the owner is what a fix changes, while
-that type is often only what the owner holds, such as byte arrays. Owners are sorted like types, and when two gained the same, the one with
+verdict counts chains, not owners, and names the chain that gained the most
+before the type that grew the most: the owner is what a fix changes, while that
+type is often only what the owner holds, such as byte arrays. It names the chain
+whole, from its root down to its end, following from each owner the growing
+owner below it that gained the most, so a leak of subscribers that each own a
+buffer reads `static field Feed.Changed > System.EventHandler >
+System.Delegate+Wrapper[] > System.EventHandler > Widget > System.Byte[]`: the
+event, the subscribers and their buffers. A chain of more than six steps shows
+its first step and its last four.
+
+Owners are sorted like types, and when two gained the same, the one with
 fewer steps comes first, so an owner usually comes after those above it;
 `parent` links them.
 
@@ -90,7 +98,7 @@ The verdict is one of:
 
 | `verdict.kind` | Meaning |
 |---|---|
-| `growth` | At least one type or owner grew. The text names the growing type that gained the most bytes, the top of the chain of growing owners that did, and what each gained. |
+| `growth` | At least one type or owner grew. The text names the chain of growing owners that gained the most bytes, from its root to its end, the growing type that did, and what each gained. |
 | `no-growth` | Every dump was compared and no type or owner grew. The text gives the live heap of the first and the last dump. |
 | `inconclusive` | No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out. |
 
