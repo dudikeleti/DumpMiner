@@ -72,21 +72,37 @@ public sealed class Investigator
         RunAsync(tools, request, send: false, cancellationToken);
 
     /// <summary>
-    /// Investigates. Failures of the model, its endpoint or the analysis are reported in the investigation, with status
-    /// <see cref="InvestigationStatus.Failed"/> and the steps taken so far, rather than thrown.
+    /// Investigates, or answers <see cref="InvestigationRequest.Question"/> when it is set. Failures of the model, its
+    /// endpoint or the analysis are reported in the investigation, with status <see cref="InvestigationStatus.Failed"/>
+    /// and the steps taken so far, rather than thrown.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Investigation> InvestigateAsync(IInvestigationTools tools, InvestigationRequest request, CancellationToken cancellationToken = default) =>
         RunAsync(tools, request, send: true, cancellationToken);
 
+    /// <summary>
+    /// Starts a conversation about the dump of <paramref name="tools"/>: questions, each answered with the results of the
+    /// questions before it, which the model can cite.
+    /// </summary>
+    public Conversation Converse(IInvestigationTools tools)
+    {
+        ArgumentNullException.ThrowIfNull(tools);
+        return new Conversation(new Session(this, tools));
+    }
+
     private Task<Investigation> RunAsync(IInvestigationTools tools, InvestigationRequest request, bool send, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tools);
+        Validate(request);
+        return new Session(this, tools).RunAsync(request, send, null, cancellationToken);
+    }
+
+    private static void Validate(InvestigationRequest request)
+    {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(request.MaxToolCalls);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(request.MaxToolCalls, MostToolCalls);
-        return new Session(this, tools, request).RunAsync(send, cancellationToken);
     }
 
     /// <summary>
@@ -101,36 +117,150 @@ public sealed class Investigator
 
     private static readonly FrozenSet<string> Placeholders = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "unknown", "none", "n/a", "null", "?", "-");
 
-    private sealed class Session(Investigator owner, IInvestigationTools tools, InvestigationRequest request)
+    /// <summary>
+    /// Questions about one dump, asked one at a time, each answered with what the questions before it showed. A question
+    /// that fails or is stopped leaves its results to the next one. Not for use by several threads at once.
+    /// </summary>
+    public sealed class Conversation
+    {
+        private readonly Session _session;
+        private int _asking;
+
+        internal Conversation(Session session) => _session = session;
+
+        /// <summary>Questions asked so far, answered or not.</summary>
+        public int Questions => _session.Turns;
+
+        /// <summary>
+        /// Answers <see cref="InvestigationRequest.Question"/>, which must be set. Failures are reported in the
+        /// investigation, as by <see cref="InvestigateAsync"/>.
+        /// </summary>
+        /// <param name="request">The question, what it is about, and the limits of this question.</param>
+        /// <param name="observer">Told of each tool call and each request to the model as it starts; null for none.</param>
+        /// <param name="cancellationToken">Stops the question.</param>
+        /// <exception cref="ArgumentException"><see cref="InvestigationRequest.Question"/> is null or empty.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
+        /// <exception cref="InvalidOperationException">Another question of this conversation is still being answered.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+        public async Task<Investigation> AskAsync(InvestigationRequest request, IInvestigationObserver? observer = null, CancellationToken cancellationToken = default)
+        {
+            Validate(request);
+            if (string.IsNullOrWhiteSpace(request.Question))
+            {
+                throw new ArgumentException("A conversation answers questions: the request has none.", nameof(request));
+            }
+
+            if (Interlocked.Exchange(ref _asking, 1) == 1)
+            {
+                throw new InvalidOperationException("Another question of this conversation is still being answered.");
+            }
+
+            try
+            {
+                return await _session.RunAsync(request, send: true, observer, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref _asking, 0);
+            }
+        }
+    }
+
+    internal sealed class Session(Investigator owner, IInvestigationTools tools)
     {
         private const string Exhausted = "You have used all your tool calls.";
 
-        private readonly long _start = owner._time.GetTimestamp();
-        // Made after the opening calls, from the tools the host offers once it has seen the dump.
+        // Kept for the whole conversation: what the model was shown, by the same IDs and placeholders, so that a question
+        // can cite the results of the questions before it.
         private InvestigationPrompt _prompt = null!;
         private readonly ObservationGrounding _grounding = new();
         private readonly HiddenNames _hidden = new();
-        private readonly List<InvestigationStep> _steps = [];
         private readonly List<ChatMessage> _messages = [];
         private readonly Dictionary<string, string> _calls = new(StringComparer.Ordinal);
-        private IReadOnlyList<Hypothesis> _hypotheses = [];
         private Verdict? _rulesVerdict;
         private string? _rulesProblem;
-        private double _toolsMs;
-        private double _modelMs;
-        private long? _inputTokens;
-        private long? _outputTokens;
-        private int _requests;
         private int _contextTokens;
+        private int _observations;
+        private bool _answering;
+
+        // The results of a question that got no answer, which the next question shows first; null when there are none.
+        private string? _unanswered;
+
+        // The results in the last user message, without the instruction that ends it.
+        private string _lastResults = "";
 
         // Characters per token, from the first answer that reports its tokens; two until then, which no prompt of ours
         // goes below, so an estimate errs toward less room.
         private double _charactersPerToken = 2;
         private bool _calibrated;
 
+        // Of the question being answered.
+        private InvestigationRequest _request = null!;
+        private IInvestigationObserver? _observer;
+        private long _start;
+        private List<InvestigationStep> _steps = [];
+        private IReadOnlyList<Hypothesis> _hypotheses = [];
+        private double _toolsMs;
+        private double _modelMs;
+        private long? _inputTokens;
+        private long? _outputTokens;
+        private int _requests;
+
+        public int Turns { get; private set; }
+
         // What the model wrote and called is shown with the words of the names it was not shown.
-        public async Task<Investigation> RunAsync(bool send, CancellationToken cancellationToken) =>
-            _hidden.Show(await InvestigateAsync(send, cancellationToken).ConfigureAwait(false));
+        public async Task<Investigation> RunAsync(InvestigationRequest request, bool send, IInvestigationObserver? observer, CancellationToken cancellationToken)
+        {
+            Begin(request, observer);
+            int answered = _messages.Count;
+            Investigation investigation;
+            try
+            {
+                investigation = await AnswerAsync(send, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                Unanswered(answered);
+                throw;
+            }
+
+            if (investigation.Status == InvestigationStatus.Failed)
+            {
+                Unanswered(answered);
+            }
+
+            investigation = _hidden.Show(investigation);
+            return investigation.Answer is { } answer ? WithMentions(investigation, answer) : investigation;
+        }
+
+        private void Begin(InvestigationRequest request, IInvestigationObserver? observer)
+        {
+            Turns++;
+            _request = request;
+            _observer = observer;
+            _start = owner._time.GetTimestamp();
+            _steps = [];
+            _hypotheses = [];
+            _toolsMs = _modelMs = 0;
+            _inputTokens = _outputTokens = null;
+            _requests = 0;
+        }
+
+        // A question that got no answer leaves the conversation at its last user message: the results in it, without
+        // the instruction that ended it, are shown first with the next question, so the model reads each result once.
+        private void Unanswered(int answered)
+        {
+            if (_messages.Count > answered && _messages[^1].Role == ChatRole.User)
+            {
+                _messages.RemoveAt(_messages.Count - 1);
+                _unanswered = _lastResults.Length == 0 ? null : _lastResults;
+            }
+        }
+
+        private Task<Investigation> AnswerAsync(bool send, CancellationToken cancellationToken) =>
+            _request.Question is null ? InvestigateAsync(send, cancellationToken)
+            : _messages.Count == 0 ? FirstQuestionAsync(send, cancellationToken)
+            : NextQuestionAsync(send, cancellationToken);
 
         private async Task<Investigation> InvestigateAsync(bool send, CancellationToken cancellationToken)
         {
@@ -147,25 +277,94 @@ public sealed class Investigator
             }
 
             _prompt = InvestigationPrompt.Create(tools.Tools, owner._catalog);
-            int callsLeft = request.MaxToolCalls;
-            bool concluding = callsLeft == 0;
+            bool concluding = _request.MaxToolCalls == 0;
             string pending = InvestigationPrompt.Opening(
-                request.Question,
+                _request.Question,
                 tools.DumpName,
                 opening,
-                concluding ? InvestigationPrompt.FinalInstruction(null) : InvestigationPrompt.StepInstruction(callsLeft));
+                concluding ? InvestigationPrompt.FinalInstruction(null) : InvestigationPrompt.StepInstruction(_request.MaxToolCalls));
             _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
-            _contextTokens = ContextTokens(_prompt.Instructions.Length + pending.Length, request.MaxToolCalls);
+            _contextTokens = ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls);
+            return await ConverseAsync(pending, string.Join("\n\n", opening), send, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The first question opens with the analysis and what the question is about, or with an investigation's opening
+        // when it is about the whole dump.
+        private async Task<Investigation> FirstQuestionAsync(bool send, CancellationToken cancellationToken)
+        {
+            PlannedCall[] calls = _request.Place is { } place
+                ? [new PlannedCall("analyze_dump", []), .. tools.PlaceCalls(place)]
+                : [.. IInvestigationTools.OpeningCalls.Select(tool => new PlannedCall(tool, []))];
+            List<string> opening = [];
+            foreach (PlannedCall call in calls)
+            {
+                (string text, ErrorDetail? error) = await ObserveAsync(call.Tool, call.Arguments, StepOrigin.Opening, null, Observations.MaxCharacters, cancellationToken).ConfigureAwait(false);
+                if (call.Tool == "analyze_dump" && error is not null)
+                {
+                    return Result(InvestigationStatus.Failed) with { Error = error };
+                }
+
+                opening.Add(text);
+            }
+
+            _prompt = InvestigationPrompt.CreateForQuestions(tools.Tools, owner._catalog);
+            _answering = true;
+            string pending = InvestigationPrompt.Question(_request.Question!, _request.Place, tools.DumpName, opening, FirstInstruction());
+            _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
+            _contextTokens = ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls);
+            return await ConverseAsync(pending, string.Join("\n\n", opening), send, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A later question shows what it is about unless an earlier result already did.
+        private async Task<Investigation> NextQuestionAsync(bool send, CancellationToken cancellationToken)
+        {
+            List<string> results = [];
+            List<string> shownIn = [];
+            foreach (PlannedCall call in _request.Place is { } place ? tools.PlaceCalls(place) : [])
+            {
+                if (_calls.TryGetValue(Key(call.Tool, WithoutNulls(call.Arguments)), out string? earlier))
+                {
+                    shownIn.Add(earlier);
+                    continue;
+                }
+
+                (string text, _) = await ObserveAsync(call.Tool, call.Arguments, StepOrigin.Opening, null, Math.Min(Observations.MaxCharacters, RoomCharacters()), cancellationToken).ConfigureAwait(false);
+                results.Add(text);
+            }
+
+            string pending = InvestigationPrompt.FollowUp(_unanswered, _request.Question!, _request.Place, results, shownIn, FirstInstruction());
+            string carried = string.Join("\n\n", _unanswered is null ? results : [_unanswered, .. results]);
+            _unanswered = null;
+            _contextTokens = Math.Max(_contextTokens, ContextTokens(Characters() + pending.Length, _request.MaxToolCalls));
+            return await ConverseAsync(pending, carried, send, cancellationToken).ConfigureAwait(false);
+        }
+
+        private string FirstInstruction() => _request.MaxToolCalls == 0 ? Concluding(null) : InvestigationPrompt.StepInstruction(_request.MaxToolCalls);
+
+        private string Concluding(string? reason) => _answering ? InvestigationPrompt.AnswerInstruction(reason) : InvestigationPrompt.FinalInstruction(reason);
+
+        private void Say(string text, string results)
+        {
+            _messages.Add(new ChatMessage(ChatRole.User, text));
+            _lastResults = results;
+        }
+
+        // The model's turns: a call at a time within the budget, then the conclusion or the answer.
+        private async Task<Investigation> ConverseAsync(string pending, string results, bool send, CancellationToken cancellationToken)
+        {
             if (!send)
             {
-                _messages.Add(new ChatMessage(ChatRole.User, pending));
+                Say(pending, results);
                 return Result(InvestigationStatus.NotSent);
             }
 
+            int callsLeft = _request.MaxToolCalls;
+            bool concluding = callsLeft == 0;
             int unusable = 0;
             while (!concluding)
             {
-                _messages.Add(new ChatMessage(ChatRole.User, pending));
+                Say(pending, results);
+                results = "";
                 Answer answer = await AskAsync(_prompt.StepSchema, "dumpminer_investigation_step", "The hypotheses and the next tool call of a dump investigation.", cancellationToken).ConfigureAwait(false);
                 if (answer.Failure is { } failure)
                 {
@@ -176,7 +375,7 @@ public sealed class Investigator
                 {
                     // One more chance; after two unusable answers in a row, the model concludes from what it has.
                     concluding = ++unusable == 2;
-                    pending = concluding ? InvestigationPrompt.FinalInstruction("Your last answers could not be used, so no more calls are made.") : InvestigationPrompt.Unusable(answer.Problem!);
+                    pending = concluding ? Concluding("Your last answers could not be used, so no more calls are made.") : InvestigationPrompt.Unusable(answer.Problem!);
                     continue;
                 }
 
@@ -184,7 +383,7 @@ public sealed class Investigator
                 _hypotheses = step.Hypotheses;
                 if (step.Next is not { } next)
                 {
-                    pending = InvestigationPrompt.FinalInstruction(null);
+                    pending = Concluding(null);
                     concluding = true;
                     continue;
                 }
@@ -195,7 +394,7 @@ public sealed class Investigator
                     callsLeft--;
                     concluding = callsLeft == 0;
                     pending = concluding
-                        ? $"That call was already made: its result is {earlier}. {InvestigationPrompt.FinalInstruction(Exhausted)}"
+                        ? $"That call was already made: its result is {earlier}. {Concluding(Exhausted)}"
                         : InvestigationPrompt.Repeated(earlier, callsLeft);
                     continue;
                 }
@@ -203,7 +402,7 @@ public sealed class Investigator
                 int room = RoomCharacters();
                 if (room < SmallestResult)
                 {
-                    pending = InvestigationPrompt.FinalInstruction("There is no room left for more results.");
+                    pending = Concluding("There is no room left for more results.");
                     concluding = true;
                     continue;
                 }
@@ -211,39 +410,46 @@ public sealed class Investigator
                 callsLeft--;
                 concluding = callsLeft == 0;
                 (string result, _) = await ObserveAsync(next.Tool, next.Arguments, StepOrigin.Model, next.Reason, Math.Min(Observations.MaxCharacters, room), cancellationToken).ConfigureAwait(false);
-                pending = $"{result}\n\n{(concluding ? InvestigationPrompt.FinalInstruction(Exhausted) : InvestigationPrompt.StepInstruction(callsLeft))}";
+                pending = $"{result}\n\n{(concluding ? Concluding(Exhausted) : InvestigationPrompt.StepInstruction(callsLeft))}";
+                results = result;
             }
 
-            _messages.Add(new ChatMessage(ChatRole.User, pending));
+            Say(pending, results);
             for (int attempt = 1; ; attempt++)
             {
-                Answer answer = await AskAsync(_prompt.FinalSchema, "dumpminer_investigation_conclusion", "The conclusion of a dump investigation.", cancellationToken).ConfigureAwait(false);
+                Answer answer = _answering
+                    ? await AskAsync(_prompt.FinalSchema, "dumpminer_investigation_answer", "The answer to a question about a dump.", cancellationToken).ConfigureAwait(false)
+                    : await AskAsync(_prompt.FinalSchema, "dumpminer_investigation_conclusion", "The conclusion of a dump investigation.", cancellationToken).ConfigureAwait(false);
                 if (answer.Failure is { } failure)
                 {
                     return Result(InvestigationStatus.Failed) with { Error = failure };
                 }
 
-                if (ParseFinal(answer) is { } final)
+                Investigation? done = _answering
+                    ? ParseAnswer(answer) is { } given ? Answered(given) : null
+                    : ParseFinal(answer) is { } final ? Conclude(final) : null;
+                if (done is not null)
                 {
-                    return Conclude(final);
+                    return done;
                 }
 
                 if (attempt == 2)
                 {
                     return Result(InvestigationStatus.Failed) with
                     {
-                        Error = new ErrorDetail { Code = ErrorCode.AIAnswerUnusable, Message = $"The model's conclusion could not be used: {answer.Problem}.", Hint = "Try a larger model." },
+                        Error = new ErrorDetail { Code = ErrorCode.AIAnswerUnusable, Message = $"The model's {(_answering ? "answer" : "conclusion")} could not be used: {answer.Problem}.", Hint = "Try a larger model." },
                     };
                 }
 
-                _messages.Add(new ChatMessage(ChatRole.User, InvestigationPrompt.Unusable(answer.Problem!)));
+                Say(InvestigationPrompt.Unusable(answer.Problem!), "");
             }
         }
 
         private async Task<(string Text, ErrorDetail? Error)> ObserveAsync(string tool, JsonObject arguments, StepOrigin origin, string? reason, int maxCharacters, CancellationToken cancellationToken)
         {
-            string id = string.Create(CultureInfo.InvariantCulture, $"O{_steps.Count + 1}");
+            string id = string.Create(CultureInfo.InvariantCulture, $"O{++_observations}");
             JsonObject given = WithoutNulls(arguments);
+            _observer?.Calling(new InvestigationCall(id, origin, tool, JsonElement.Parse(_hidden.Show((JsonObject)given.DeepClone()).ToJsonString()), reason is null ? null : _hidden.ShowText(reason)));
             long started = owner._time.GetTimestamp();
             ToolObservation observation = await tools.CallAsync(tool, _hidden.Show((JsonObject)given.DeepClone()), cancellationToken).ConfigureAwait(false);
             double durationMs = owner._time.GetElapsedTime(started).TotalMilliseconds;
@@ -271,7 +477,7 @@ public sealed class Investigator
                 ReadVerdict(analysis);
             }
 
-            _steps.Add(new InvestigationStep
+            var step = new InvestigationStep
             {
                 ObservationId = id,
                 Origin = origin,
@@ -282,6 +488,12 @@ public sealed class Investigator
                 Characters = json.Length,
                 Truncated = truncated,
                 DurationMs = durationMs,
+            };
+            _steps.Add(step);
+            _observer?.Called(step with
+            {
+                Arguments = JsonElement.Parse(_hidden.Show((JsonObject)given.DeepClone()).ToJsonString()),
+                Reason = reason is null ? null : _hidden.ShowText(reason),
             });
             return (InvestigationPrompt.Observation(id, tool, given, json), error);
         }
@@ -312,6 +524,7 @@ public sealed class Investigator
             timeout.CancelAfter(owner.Timeout);
             long asked = owner._time.GetTimestamp();
             _requests++;
+            _observer?.Asking(_requests);
             ChatResponse response;
             try
             {
@@ -525,8 +738,19 @@ public sealed class Investigator
                 }
             }
 
+            return Result(InvestigationStatus.Complete) with
+            {
+                Conclusion = conclusion,
+                Alternatives = alternatives,
+                Statements = Statements(final.Root),
+                NextCapture = Recipes(final.Root),
+            };
+        }
+
+        private List<Statement> Statements(JsonObject root)
+        {
             List<Statement> statements = [];
-            foreach (JsonObject item in (final.Root["statements"] as JsonArray ?? []).OfType<JsonObject>().Take(InvestigationPrompt.MaxStatements))
+            foreach (JsonObject item in (root["statements"] as JsonArray ?? []).OfType<JsonObject>().Take(InvestigationPrompt.MaxStatements))
             {
                 if (Text(item["text"]) is { Length: > 0 } text)
                 {
@@ -540,8 +764,13 @@ public sealed class Investigator
                 }
             }
 
+            return statements;
+        }
+
+        private static List<CaptureRecipe> Recipes(JsonObject root)
+        {
             List<CaptureRecipe> recipes = [];
-            foreach (JsonObject item in (final.Root["nextCapture"] as JsonArray ?? []).OfType<JsonObject>())
+            foreach (JsonObject item in (root["nextCapture"] as JsonArray ?? []).OfType<JsonObject>())
             {
                 if (Text(item["id"]) is { } id && recipes.TrueForAll(r => r.Id != id) && CaptureCatalog.Create(id, Text(item["reason"]) ?? "") is { } recipe)
                 {
@@ -549,12 +778,68 @@ public sealed class Investigator
                 }
             }
 
+            return recipes;
+        }
+
+        private static JsonObject? ParseAnswer(Answer answer)
+        {
+            if (answer.Problem is not null)
+            {
+                return null;
+            }
+
+            if (ParseObject(answer.Text) is not { } root || root["answer"] is not JsonObject given)
+            {
+                answer.Problem = "it is not a JSON object with an answer";
+                return null;
+            }
+
+            if (Text(given["text"]) is not { Length: > 0 })
+            {
+                answer.Problem = "answer.text is empty";
+                return null;
+            }
+
+            return root;
+        }
+
+        // The answer's summary is checked like any statement, as an inference, and kept when the check rejects it, so the
+        // reader sees what the model said and why it does not stand.
+        private Investigation Answered(JsonObject root)
+        {
+            var given = (JsonObject)root["answer"]!;
             return Result(InvestigationStatus.Complete) with
             {
-                Conclusion = conclusion,
-                Alternatives = alternatives,
-                Statements = statements,
-                NextCapture = recipes,
+                Answer = new InvestigationAnswer
+                {
+                    Summary = StatementCheck.Check(StatementKind.Inference, Text(given["text"])!, Citations(given["citations"]), _grounding),
+                    CannotTell = given["cannotTell"] is JsonValue cannotTell && cannotTell.TryGetValue(out bool value) && value,
+                },
+                Statements = Statements(root),
+                NextCapture = Recipes(root),
+            };
+        }
+
+        // The places each accepted statement of an answer names, found in what it cites with the names put back, so that
+        // a link never leads to what the check did not see.
+        private Investigation WithMentions(Investigation investigation, InvestigationAnswer answer)
+        {
+            Statement Linked(Statement statement)
+            {
+                if (statement.Status != StatementStatus.Accepted)
+                {
+                    return statement;
+                }
+
+                string[] cited = [.. statement.Citations, .. _grounding.IdsIn(statement.Text)];
+                IReadOnlyList<Mention> mentions = PlaceIndex.Of(_grounding.NodesOf(cited), _hidden.ShowText).Find(statement.Text);
+                return mentions.Count == 0 ? statement : statement with { Mentions = mentions };
+            }
+
+            return investigation with
+            {
+                Answer = answer with { Summary = Linked(answer.Summary) },
+                Statements = [.. investigation.Statements.Select(Linked)],
             };
         }
 
@@ -623,7 +908,7 @@ public sealed class Investigator
             Tool = ToolInfo.Current,
             Status = status,
             Model = owner._connection.Model,
-            Request = request,
+            Request = _request,
             Dump = tools.DumpName,
             RulesVerdict = _rulesVerdict,
             Steps = [.. _steps],

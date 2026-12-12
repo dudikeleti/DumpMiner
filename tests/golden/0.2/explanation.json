@@ -40,7 +40,8 @@
         "F1"
       ],
       "status": "accepted",
-      "rejection": null
+      "rejection": null,
+      "mentions": null
     },
     {
       "kind": "inference",
@@ -49,7 +50,8 @@
         "E2"
       ],
       "status": "accepted",
-      "rejection": null
+      "rejection": null,
+      "mentions": null
     },
     {
       "kind": "suggestion",
@@ -58,7 +60,8 @@
         "F1"
       ],
       "status": "accepted",
-      "rejection": null
+      "rejection": null,
+      "mentions": null
     },
     {
       "kind": "fact",
@@ -70,7 +73,8 @@
       "rejection": {
         "code": "ungrounded-thread",
         "message": "It mentions thread 9, which is not in E1."
-      }
+      },
+      "mentions": null
     }
   ],
   "error": null,

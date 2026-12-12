@@ -89,6 +89,9 @@ internal sealed partial class HiddenNames
         }
     }
 
+    /// <summary>The model's text with the words of each placeholder put back.</summary>
+    public string ShowText(string text) => Any ? Show(text) : text;
+
     /// <summary>The model's arguments with the words of each placeholder put back.</summary>
     public JsonObject Show(JsonObject arguments) => Any ? (JsonObject)Map(arguments, Show)! : arguments;
 

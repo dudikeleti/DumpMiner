@@ -63,6 +63,38 @@ public sealed class InvestigateCommandTests : IDisposable
         Assert.DoesNotContain("Investigating with", error, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("--about", "lock:0x10")]
+    [InlineData("--question", "Why?", "--about", "socket:3")]
+    [InlineData("--question", "Why?", "--about", "object:")]
+    public void A_place_needs_a_question_and_a_known_kind(params string[] arguments)
+    {
+        var (exitCode, output, _) = Run(["investigate", Path.Combine(_directory, "missing.dmp"), .. arguments, "--json"]);
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
+    }
+
+    [Fact]
+    public void A_question_about_a_lock_opens_with_the_analysis_and_the_lock()
+    {
+        string dump = CliRunner.CorpusDump("deadlock.net11.0");
+        var (_, locks, _) = Run("locks", dump, "--json", "--offline", "--symbol-cache", _directory);
+        string address = JsonElement.Parse(locks).GetProperty("locks")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
+
+        var (exitCode, output, _) = Run("investigate", dump, "--question", "Who holds this lock?", "--about", $"lock:{address}", "--dry-run", "--json", "--offline", "--symbol-cache", _directory);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Investigation investigation = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.Investigation)!;
+        Assert.Equal(InvestigationStatus.NotSent, investigation.Status);
+        Assert.Equal(new InvestigationPlace { Kind = PlaceKind.Lock, Value = address }, investigation.Request.Place);
+        Assert.Equal(["analyze_dump", "list_locks", "get_object"], investigation.Steps.Select(s => s.Tool));
+        Assert.All(investigation.Steps, s => Assert.Null(s.Error));
+        Assert.Contains($"Question: Who holds this lock?\nAbout: the lock on the object at {address}", investigation.Sent.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Null(investigation.Conclusion);
+        Assert.Null(investigation.Answer);
+    }
+
     [Fact]
     public async Task A_conclusion_from_the_opening_is_checked_and_written_as_markdown()
     {

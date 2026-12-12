@@ -271,6 +271,75 @@
               "code",
               "message"
             ]
+          },
+          "mentions": {
+            "description": "What an accepted statement names that the check found in what it cites, each as the place it is there, so that a program can link it; null for a rejected statement, and when the statement names no such place.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "A place an accepted statement names: an object, a thread, a type, a method, a module, a finding or evidence.",
+              "type": "object",
+              "properties": {
+                "text": {
+                  "description": "The words of the statement that name it, as written.",
+                  "type": "string"
+                },
+                "start": {
+                  "description": "Where Text starts in the statement's text, counted in UTF-16 code units, as .NET and JavaScript index strings.",
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "What it is, as the result that shows it says.",
+                  "oneOf": [
+                    {
+                      "const": "object",
+                      "description": "An object on the heap, by its address."
+                    },
+                    {
+                      "const": "thread",
+                      "description": "A managed thread, by its managed thread ID."
+                    },
+                    {
+                      "const": "type",
+                      "description": "A type, by its full name."
+                    },
+                    {
+                      "const": "lock",
+                      "description": "A lock, by the address of the object it locks."
+                    },
+                    {
+                      "const": "method",
+                      "description": "A method, by its method descriptor or an address in its native code."
+                    },
+                    {
+                      "const": "module",
+                      "description": "A module, by its file name."
+                    },
+                    {
+                      "const": "finding",
+                      "description": "A finding of the analysis, by its ID."
+                    },
+                    {
+                      "const": "evidence",
+                      "description": "An evidence item of the analysis, by its ID."
+                    }
+                  ],
+                  "x-dumpminer-open": true
+                },
+                "value": {
+                  "description": "The value a command takes for it: an object's address, a thread's managed thread ID, a type's full name, a method's address (its method descriptor or an address in its code), a module's file name, a finding or evidence ID.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "start",
+                "kind",
+                "value"
+              ]
+            }
           }
         },
         "required": [
@@ -278,7 +347,8 @@
           "text",
           "citations",
           "status",
-          "rejection"
+          "rejection",
+          "mentions"
         ]
       }
     },

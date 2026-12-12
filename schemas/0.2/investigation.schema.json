@@ -89,10 +89,65 @@
       "type": "object",
       "properties": {
         "question": {
-          "description": "The user's question; null to find out what is wrong with the process.",
+          "description": "The user's question, which the model answers; null to find out what is wrong with the process.",
           "type": [
             "string",
             "null"
+          ]
+        },
+        "place": {
+          "description": "What the question is about, such as an object or a thread: DumpMiner shows it to the model before the model starts; null when the question is about the whole dump.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "kind": {
+              "description": "What kind of place it is.",
+              "oneOf": [
+                {
+                  "const": "object",
+                  "description": "An object on the heap, by its address."
+                },
+                {
+                  "const": "thread",
+                  "description": "A managed thread, by its managed thread ID."
+                },
+                {
+                  "const": "type",
+                  "description": "A type, by its full name."
+                },
+                {
+                  "const": "lock",
+                  "description": "A lock, by the address of the object it locks."
+                },
+                {
+                  "const": "method",
+                  "description": "A method, by its method descriptor or an address in its native code."
+                },
+                {
+                  "const": "module",
+                  "description": "A module, by its file name."
+                },
+                {
+                  "const": "finding",
+                  "description": "A finding of the analysis, by its ID."
+                },
+                {
+                  "const": "evidence",
+                  "description": "An evidence item of the analysis, by its ID."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "value": {
+              "description": "The place, as Value gives it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
           ]
         },
         "maxToolCalls": {
@@ -114,6 +169,7 @@
       },
       "required": [
         "question",
+        "place",
         "maxToolCalls",
         "includePaths",
         "includeExceptionMessages",
@@ -383,7 +439,7 @@
       }
     },
     "conclusion": {
-      "description": "What the model concluded, after the evidence check; null when it reached no usable conclusion.",
+      "description": "What the model concluded, after the evidence check; null when it reached no usable conclusion, and when it was asked a question, which Answer answers.",
       "type": [
         "object",
         "null"
@@ -571,6 +627,75 @@
                 "code",
                 "message"
               ]
+            },
+            "mentions": {
+              "description": "What an accepted statement names that the check found in what it cites, each as the place it is there, so that a program can link it; null for a rejected statement, and when the statement names no such place.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "description": "A place an accepted statement names: an object, a thread, a type, a method, a module, a finding or evidence.",
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "description": "The words of the statement that name it, as written.",
+                    "type": "string"
+                  },
+                  "start": {
+                    "description": "Where Text starts in the statement's text, counted in UTF-16 code units, as .NET and JavaScript index strings.",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "What it is, as the result that shows it says.",
+                    "oneOf": [
+                      {
+                        "const": "object",
+                        "description": "An object on the heap, by its address."
+                      },
+                      {
+                        "const": "thread",
+                        "description": "A managed thread, by its managed thread ID."
+                      },
+                      {
+                        "const": "type",
+                        "description": "A type, by its full name."
+                      },
+                      {
+                        "const": "lock",
+                        "description": "A lock, by the address of the object it locks."
+                      },
+                      {
+                        "const": "method",
+                        "description": "A method, by its method descriptor or an address in its native code."
+                      },
+                      {
+                        "const": "module",
+                        "description": "A module, by its file name."
+                      },
+                      {
+                        "const": "finding",
+                        "description": "A finding of the analysis, by its ID."
+                      },
+                      {
+                        "const": "evidence",
+                        "description": "An evidence item of the analysis, by its ID."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "value": {
+                    "description": "The value a command takes for it: an object's address, a thread's managed thread ID, a type's full name, a method's address (its method descriptor or an address in its code), a module's file name, a finding or evidence ID.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text",
+                  "start",
+                  "kind",
+                  "value"
+                ]
+              }
             }
           },
           "required": [
@@ -578,7 +703,8 @@
             "text",
             "citations",
             "status",
-            "rejection"
+            "rejection",
+            "mentions"
           ]
         },
         "downgrade": {
@@ -633,6 +759,83 @@
         "summary",
         "downgrade",
         "disagreesWithRules"
+      ]
+    },
+    "answer": {
+      "description": "The model's answer to Question, after the evidence check; null when it was not asked a question or gave no usable answer.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "summary": {
+          "description": "The answer in the model's words, with the IDs it rests on, checked like every statement. A rejected summary is kept and shown as rejected: the check found something in it that the results do not show.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "description": "What kind of statement the model says it is.",
+              "oneOf": [
+                {
+                  "const": "fact",
+                  "description": "Something the cited items show."
+                },
+                {
+                  "const": "inference",
+                  "description": "A conclusion the model draws from the cited items."
+                },
+                {
+                  "const": "suggestion",
+                  "description": "What to check or change next. General advice, so the code names in it are not checked."
+                }
+              ]
+            },
+            "text": {
+              "description": "The statement as the model wrote it.",
+              "type": "string"
+            },
+            "citations": {
+              "description": "IDs of the findings, evidence or rules the model cites for it.",
+              "$ref": "#/properties/conclusion/properties/summary/properties/citations"
+            },
+            "status": {
+              "description": "Whether the statement passed the evidence check.",
+              "oneOf": [
+                {
+                  "const": "accepted",
+                  "description": "Every citation exists; every address, thread and link in it, and in facts and inferences every code name, appears in what it cites; and every count, size and percentage in facts and inferences is in what the model was given."
+                },
+                {
+                  "const": "rejected",
+                  "description": "The check failed; show the statement as rejected, never as a fact."
+                }
+              ]
+            },
+            "rejection": {
+              "description": "Why the statement was rejected; null when it was accepted.",
+              "$ref": "#/properties/conclusion/properties/summary/properties/rejection"
+            },
+            "mentions": {
+              "description": "What an accepted statement names that the check found in what it cites, each as the place it is there, so that a program can link it; null for a rejected statement, and when the statement names no such place.",
+              "$ref": "#/properties/conclusion/properties/summary/properties/mentions"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "citations",
+            "status",
+            "rejection",
+            "mentions"
+          ]
+        },
+        "cannotTell": {
+          "description": "True when the model says the results cannot decide the question; NextCapture can say what would.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "summary",
+        "cannotTell"
       ]
     },
     "alternatives": {
@@ -704,6 +907,10 @@
               "rejection": {
                 "description": "Why the statement was rejected; null when it was accepted.",
                 "$ref": "#/properties/conclusion/properties/summary/properties/rejection"
+              },
+              "mentions": {
+                "description": "What an accepted statement names that the check found in what it cites, each as the place it is there, so that a program can link it; null for a rejected statement, and when the statement names no such place.",
+                "$ref": "#/properties/conclusion/properties/summary/properties/mentions"
               }
             },
             "required": [
@@ -711,7 +918,8 @@
               "text",
               "citations",
               "status",
-              "rejection"
+              "rejection",
+              "mentions"
             ]
           }
         },
@@ -770,6 +978,10 @@
           "rejection": {
             "description": "Why the statement was rejected; null when it was accepted.",
             "$ref": "#/properties/conclusion/properties/summary/properties/rejection"
+          },
+          "mentions": {
+            "description": "What an accepted statement names that the check found in what it cites, each as the place it is there, so that a program can link it; null for a rejected statement, and when the statement names no such place.",
+            "$ref": "#/properties/conclusion/properties/summary/properties/mentions"
           }
         },
         "required": [
@@ -777,7 +989,8 @@
           "text",
           "citations",
           "status",
-          "rejection"
+          "rejection",
+          "mentions"
         ]
       }
     },
@@ -1066,6 +1279,7 @@
     "steps",
     "hypotheses",
     "conclusion",
+    "answer",
     "alternatives",
     "statements",
     "nextCapture",

@@ -202,7 +202,38 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// An object or a lock shows as the object; a lock also with the table of locks, which names its owner and waiters.
+    /// A type shows as its largest objects, a thread among the stacks of every thread, and a module among the modules.
+    /// </remarks>
+    public IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        PlannedCall[] calls = place.Kind switch
+        {
+            PlaceKind.HeapObject => [Call("get_object", ("address", place.Value))],
+            PlaceKind.Lock => [Call("list_locks"), Call("get_object", ("address", place.Value))],
+            PlaceKind.Type => [Call("list_objects", ("type", place.Value))],
+            PlaceKind.Thread => [Call("list_threads")],
+            PlaceKind.Module => [Call("list_modules")],
+            PlaceKind.Finding => [Call("get_finding", ("findingId", place.Value))],
+            PlaceKind.Evidence => [Call("get_evidence", ("evidenceIds", new JsonArray(place.Value)))],
+            _ => [],
+        };
+
+        if (place.Kind is PlaceKind.HeapObject or PlaceKind.Lock && ObjectReport.TryParseAddress(place.Value, out ulong address))
+        {
+            _shownAddresses.Add(address);
+        }
+
+        return calls;
+    }
+
+    /// <inheritdoc/>
     public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    private static PlannedCall Call(string tool, params (string Name, JsonNode Value)[] arguments) =>
+        new(tool, new JsonObject(arguments.Select(a => KeyValuePair.Create<string, JsonNode?>(a.Name, a.Value))));
 
     private bool Shown(JsonNode? address) =>
         address is JsonValue value && value.TryGetValue(out string? text) && ObjectReport.TryParseAddress(text, out ulong parsed) && _shownAddresses.Contains(parsed);

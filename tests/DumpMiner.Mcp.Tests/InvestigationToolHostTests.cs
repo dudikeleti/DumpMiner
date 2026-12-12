@@ -146,6 +146,42 @@ public sealed class InvestigationToolHostTests
         Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task A_question_about_a_place_opens_with_the_calls_that_show_it()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        string Planned(PlaceKind kind, string value) =>
+            string.Join(" ", host.PlaceCalls(new InvestigationPlace { Kind = kind, Value = value }).Select(c => $"{c.Tool}{c.Arguments.ToJsonString()}"));
+
+        Assert.Equal("""get_object{"address":"0x10"}""", Planned(PlaceKind.HeapObject, "0x10"));
+        Assert.Equal("""list_locks{} get_object{"address":"0x20"}""", Planned(PlaceKind.Lock, "0x20"));
+        Assert.Equal("""list_objects{"type":"Banking.Account"}""", Planned(PlaceKind.Type, "Banking.Account"));
+        Assert.Equal("list_threads{}", Planned(PlaceKind.Thread, "7"));
+        Assert.Equal("list_modules{}", Planned(PlaceKind.Module, "Shop.dll"));
+        Assert.Equal("""get_finding{"findingId":"F1"}""", Planned(PlaceKind.Finding, "F1"));
+        Assert.Equal("""get_evidence{"evidenceIds":["E2"]}""", Planned(PlaceKind.Evidence, "E2"));
+        Assert.Empty(Planned(PlaceKind.Method, "0x7f00"));
+    }
+
+    [Fact]
+    public async Task The_object_a_question_is_about_is_read_although_no_result_showed_it_yet()
+    {
+        string address;
+        await using (InvestigationToolHost other = await Open("deadlock.net11.0"))
+        {
+            ToolObservation locks = await other.CallAsync("list_locks", [], TestContext.Current.CancellationToken);
+            address = locks.Document!["locks"]![0]!["lockObject"]!["address"]!.GetValue<string>();
+        }
+
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        PlannedCall call = Assert.Single(host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.HeapObject, Value = address.ToUpperInvariant().Replace("0X", "0x", StringComparison.Ordinal) }));
+        ToolObservation read = await host.CallAsync(call.Tool, call.Arguments, TestContext.Current.CancellationToken);
+
+        Assert.Null(read.Error);
+        Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());
+    }
+
     private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };
 
     private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null)

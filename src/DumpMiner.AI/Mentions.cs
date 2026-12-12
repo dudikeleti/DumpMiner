@@ -32,6 +32,35 @@ internal static partial class Mentions
     }
 
     /// <summary>Web and file links, which a statement may only repeat from what it cites.</summary>
+    /// <summary>The hexadecimal numbers of <paramref name="text"/>, where each is, in the form <see cref="Addresses"/> returns.</summary>
+    public static IEnumerable<(string Address, int Start, int Length)> AddressSpans(string text) =>
+        HexNumber().Matches(text).Select(m => (NormalizeHex(m.Groups[1].ValueSpan), m.Index, m.Length));
+
+    /// <summary>The thread IDs of <paramref name="text"/>, where each number is.</summary>
+    public static IEnumerable<(long Id, int Start, int Length)> ThreadSpans(string text)
+    {
+        foreach (Match match in ThreadPhrase().Matches(text))
+        {
+            foreach (Capture number in match.Groups["n"].Captures)
+            {
+                if (long.TryParse(number.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long id))
+                {
+                    yield return (id, number.Index, number.Length);
+                }
+            }
+        }
+    }
+
+    /// <summary>The code names of <paramref name="text"/>, as <see cref="Names"/> finds them, with where each is.</summary>
+    public static IEnumerable<(string Name, int Start)> NameSpans(string text) =>
+        DottedName().Matches(text)
+            .Where(m => m.Value.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper)))
+            .Select(m => (m.Value, m.Index));
+
+    /// <summary>The finding and evidence IDs of <paramref name="text"/>, with where each is.</summary>
+    public static IEnumerable<(string Id, int Start)> ItemSpans(string text) =>
+        ReportId().Matches(text).Where(m => m.Value[0] is 'E' or 'F').Select(m => (m.Value, m.Index));
+
     public static IEnumerable<string> Links(string text) => Link().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ';', ':'));
 
     /// <summary>

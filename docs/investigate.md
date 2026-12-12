@@ -9,7 +9,8 @@ model's conclusion is a second opinion, written next to it.
 
 ```shell
 dumpminer investigate app.dmp                            # a model on this machine, through Ollama
-dumpminer investigate app.dmp -q "Why does checkout hang?"
+dumpminer investigate app.dmp -q "Why does checkout hang?"                                     # answer a question
+dumpminer investigate app.dmp -q "Why is this object still alive?" --about object:0x7f3a2c01d2e8  # about one place
 dumpminer investigate app.dmp --max-tool-calls 0         # conclude from the opening calls alone
 dumpminer investigate app.dmp --dry-run                  # make the opening calls, show what would be sent, send nothing
 dumpminer investigate app.dmp --json                     # for programs
@@ -59,6 +60,49 @@ a few billion parameters on a CPU takes minutes for each answer.
 An answer that is not the JSON asked for is asked for again once. After two such
 answers in a row the model is asked to conclude; a conclusion that cannot be used
 twice ends the investigation as `failed`.
+
+## Questions
+
+With `--question`, the model answers the question instead of diagnosing the
+process. The steps are the same, with two differences:
+
+- **Opening.** A question about the whole dump opens with the six calls above. A
+  question `--about` one place opens with `analyze_dump` and the calls that show
+  that place, chosen by DumpMiner, not the model:
+
+  | `--about` | Calls after `analyze_dump` |
+  |---|---|
+  | `object:<address>` | `get_object` |
+  | `lock:<address of the locked object>` | `list_locks`, `get_object` |
+  | `type:<full name>` | `list_objects` |
+  | `thread:<managed thread ID>` | `list_threads` |
+  | `module:<file name>` | `list_modules` |
+  | `finding:<ID>`, `evidence:<ID>` | `get_finding`, `get_evidence` |
+  | `method:<address>` | none yet |
+
+  The place's address counts as shown, so the model may pass it to `get_object`
+  and `find_roots`.
+- **Answer.** The model ends with an answer in place of a conclusion: a summary
+  of one to three sentences, whether the results cannot decide the question
+  (`cannotTell`), more statements, and what to capture next time. The summary is
+  checked as every statement is; a rejected summary is kept and shown as
+  rejected, never as the answer.
+
+Each accepted statement of an answer lists its `mentions`: the objects, threads,
+types, methods, modules, findings and evidence it names that the results it
+cites show, each with where its words start in the statement, the kind of place
+the result shows it as, and the value a command takes for it (an object's
+address, a thread's managed thread ID, a type's full name, a method's address, a
+module's file name, an ID). A program can link those words to that place; a name
+that no cited result shows, such as a method whose code no result locates, is
+not mentioned. A rejected statement has no mentions.
+
+In .NET, `Investigator.Converse` starts a conversation: questions about one dump,
+each sent after the ones before it and their answers, so a follow-up can cite
+their results, which keep their `O` numbers. A follow-up about a place an
+earlier call already showed names that result instead of calling again. A
+question that fails or is stopped leaves its unread results to the next
+question.
 
 ### When a diagnosis is lowered
 
@@ -148,19 +192,20 @@ investigation document
 
 | Property | Content |
 |---|---|
-| `status` | `complete`; `failed` when there is no conclusion (see `error`); `not-sent` for a dry run. |
+| `status` | `complete`; `failed` when there is no conclusion or answer (see `error`); `not-sent` for a dry run. |
 | `model` | Provider, model name, endpoint (without credentials) and whether it runs on this machine. |
-| `request` | The question, the tool-call budget, and which private data tool results kept. |
+| `request` | The question and the place it is about, the tool-call budget, and which private data tool results kept. |
 | `dump` | The dump's file name. |
 | `rulesVerdict` | The analysis's verdict, written by the rules, never by the model. |
 | `steps` | Every tool call: its result's ID, whether the opening or the model chose it, the arguments, the model's reason, the error of a failed call, the characters shown and whether they were shortened. |
 | `hypotheses` | The hypotheses the model held when it stopped. |
-| `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules. |
+| `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules; `null` for a question. |
+| `answer` | For a question: the checked summary with its mentions, and `cannotTell`; `null` otherwise. |
 | `alternatives` | Other problems the model weighed, `ruled-out` or `possible`, each with a checked reason. |
-| `statements` | More checked statements: facts, inferences and suggestions. |
+| `statements` | More checked statements: facts, inferences and suggestions; for a question, with their mentions. |
 | `nextCapture` | The recipes the model chose, with its reason and DumpMiner's commands. |
 | `sent` | Every message, the characters sent and the number of requests. |
-| `error` | Why there is no conclusion, with a hint; `null` otherwise. |
+| `error` | Why there is no conclusion or answer, with a hint; `null` otherwise. |
 | `usage` | Input and output tokens over all requests, as the provider reports them. |
 | `timing` | Time in tool calls, waiting for the model, and in total. |
 
@@ -253,4 +298,6 @@ written to show one problem gives them more plainly.
 investigates with any `IInvestigationTools`, and `InvestigationToolHost` in
 `DumpMiner.Mcp` provides DumpMiner's MCP tools on one dump in the same process,
 with the same privacy settings as the server. `Investigator.PrepareAsync` is the
-dry run.
+dry run, `Investigator.Converse` asks questions one after another, and an
+`IInvestigationObserver` is told of each tool call and each request to the model
+as it starts.

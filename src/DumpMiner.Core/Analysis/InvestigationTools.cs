@@ -36,7 +36,19 @@ public interface IInvestigationTools
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     Task<ToolObservation> CallAsync(string tool, JsonObject arguments, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The calls that show <paramref name="place"/>, in order, made after the analysis when a question is about it.
+    /// DumpMiner chooses them, not the model, so an address the place names counts as shown. Empty when no tool shows
+    /// such a place.
+    /// </summary>
+    IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place) => [];
 }
+
+/// <summary>A tool call that DumpMiner makes itself.</summary>
+/// <param name="Tool">The tool's MCP name.</param>
+/// <param name="Arguments">The arguments, without the handle.</param>
+public sealed record PlannedCall(string Tool, JsonObject Arguments);
 
 /// <summary>A tool an investigating model may ask for.</summary>
 /// <param name="Name">The tool's MCP name.</param>

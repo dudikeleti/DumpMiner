@@ -185,7 +185,7 @@ document
 | `model` | Provider, model name, endpoint (without credentials) and whether it runs on this machine. |
 | `request` | The question, the findings asked about, and whether exception messages and file paths were included. |
 | `sent` | The messages sent, their length in characters, and what was withheld or left out. |
-| `statements` | Each statement with its kind, citations, `status` (`accepted` or `rejected`) and, when rejected, the reason. |
+| `statements` | Each statement with its kind, citations, `status` (`accepted` or `rejected`) and, when rejected, the reason. `mentions` is always `null` here; [an answer to a question](investigate.md#questions) sets it. |
 | `error` | Why the model could not answer, with a hint; `null` otherwise. |
 | `usage` | Input and output tokens, as the provider reports them. |
 | `timing` | Time spent waiting for the model and in total. |

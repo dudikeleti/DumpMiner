@@ -40,6 +40,17 @@ internal sealed partial class ObservationGrounding : IGrounding
     public GroundingFacts FactsOf(IEnumerable<string> ids)
     {
         var facts = new GroundingFacts();
+        foreach (JsonNode node in NodesOf(ids))
+        {
+            facts.Collect(node);
+        }
+
+        return facts;
+    }
+
+    /// <summary>The items with <paramref name="ids"/>, with the items they refer to. Unknown IDs add nothing.</summary>
+    public IEnumerable<JsonNode> NodesOf(IEnumerable<string> ids)
+    {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Stack<string>(ids);
         while (pending.TryPop(out string? id))
@@ -51,7 +62,7 @@ internal sealed partial class ObservationGrounding : IGrounding
 
             foreach (JsonNode node in nodes)
             {
-                facts.Collect(node);
+                yield return node;
             }
 
             foreach (string reference in _references.GetValueOrDefault(id) ?? [])
@@ -59,8 +70,6 @@ internal sealed partial class ObservationGrounding : IGrounding
                 pending.Push(reference);
             }
         }
-
-        return facts;
     }
 
     private List<JsonNode> Item(string id)
