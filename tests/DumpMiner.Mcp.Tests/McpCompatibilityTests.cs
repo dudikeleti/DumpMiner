@@ -236,6 +236,7 @@ public sealed class McpCompatibilityTests
                     Method = new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" },
                     Compilation = MethodCompilation.Jit,
                     Code = [new CodeRegion(CodeRegionKind.Hot, "0x7f3a80586820", 112)],
+                    CodeNote = null,
                     Page = new Page { Total = 6, Truncated = true, NextCursor = "c4" },
                     IL = new MethodIL
                     {
@@ -263,6 +264,7 @@ public sealed class McpCompatibilityTests
                         new ILToNative(0, ILToNativeKind.IL, "0x7f3a80586830", "0x7f3a80586868"),
                         new ILToNative(null, ILToNativeKind.Epilog, "0x7f3a80586868", "0x7f3a80586890"),
                     ],
+                    ILToNativeNote = null,
                     Disassembly = null,
                     DisassemblyNote = "Ask with list native for the native instructions.",
                     Redactions = redactor.Redactions with { ObjectContents = 1 },
