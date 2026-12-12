@@ -473,6 +473,24 @@ public sealed record ObjectView
     /// <summary>The object; null when it was not read.</summary>
     public required HeapObject? Target { get; init; }
 
+    /// <summary>The address of the type's method table; null when the object was not read.</summary>
+    public required string? MethodTable { get; init; }
+
+    /// <summary>File name of the module that defines the type, as <c>list_modules</c> names it; null when not known.</summary>
+    public required string? TypeModule { get; init; }
+
+    /// <summary>The type's metadata token in its module (<c>0x02...</c>); null for a type without one, such as an array.</summary>
+    public required string? TypeToken { get; init; }
+
+    /// <summary>The object's header word, decoded: hash code, sync block, suppressed finalizer, held monitor; null when not read.</summary>
+    public required ObjectHeader? Header { get; init; }
+
+    /// <summary>The exception, when the object is one: its message withheld unless the server includes exception messages, its stack cut to maxFrames.</summary>
+    public required ExceptionDetail? Exception { get; init; }
+
+    /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
+    public required ObjectRetained? Retained { get; init; }
+
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 

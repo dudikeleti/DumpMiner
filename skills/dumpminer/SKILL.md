@@ -80,9 +80,14 @@ without claiming more than the evidence shows.
    values and the objects they reference, an array's elements, or a string's
    length. Follow a reference with another `get_object` on its `address`. It
    reads what is at the address, which may be an object no longer in use;
-   findings, paths and `list_objects` say what is live. String text and the
-   elements of arrays of numbers, characters and Booleans are withheld unless
-   the user started the server with `--include-object-contents`.
+   findings, paths and `list_objects` say what is live. Its `header` says
+   which thread holds the object's monitor (`lock`) and how many times it
+   entered, and whether `GC.SuppressFinalize` was called; an exception object
+   also has its stack. With `retained: true` it says how many bytes the object
+   alone keeps alive and which object (`dominator`) or root keeps it alive:
+   follow `dominator` the same way to climb to what holds the memory. String
+   text and the elements of arrays of numbers, characters and Booleans are
+   withheld unless the user started the server with `--include-object-contents`.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

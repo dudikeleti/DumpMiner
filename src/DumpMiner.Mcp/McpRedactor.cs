@@ -141,7 +141,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return node;
     }
 
-    private ExceptionDetail Exception(ExceptionDetail exception, int maxFrames)
+    /// <summary>The exception with its messages withheld, unless exception messages are included, and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
+    public ExceptionDetail Exception(ExceptionDetail exception, int maxFrames)
     {
         string? message = exception.Message;
         if (message is not null && !includeExceptionMessages)

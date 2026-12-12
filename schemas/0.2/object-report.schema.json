@@ -418,6 +418,395 @@
         "generation"
       ]
     },
+    "methodTable": {
+      "description": "The address of the type's method table, the runtime's description of the type; null when the object was not read.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "typeModule": {
+      "description": "File name of the module that defines the type, as modules lists it (for an array, the module of its element type's definition, as the runtime records it); null when the object was not read or the runtime does not say.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "typeToken": {
+      "description": "The type's metadata token in TypeModule, as 0x and 8 hexadecimal digits (a TypeDef, 0x02...); null for a type without one, such as an array, and when the object was not read.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "header": {
+      "description": "The object's header word, decoded; null when the object was not read or the dump lacks the memory in front of it.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "value": {
+          "description": "The 32-bit header word as 0x and 8 hexadecimal digits.",
+          "type": "string"
+        },
+        "content": {
+          "description": "What the low 28 bits of the word hold.",
+          "oneOf": [
+            {
+              "const": "empty",
+              "description": "Nothing: no hash code, no sync block, and no thread holds the monitor."
+            },
+            {
+              "const": "thin-lock",
+              "description": "The monitor, held by the thread whose managed ID it holds, without a sync block."
+            },
+            {
+              "const": "hash-code",
+              "description": "The object's hash code."
+            },
+            {
+              "const": "sync-block",
+              "description": "The index of the object's sync block, which holds its monitor, hash code or interop data."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "hashCode": {
+          "description": "The object's hash code, as RuntimeHelpers.GetHashCode returns it, when the header or the object's sync block holds one; null when it has none or HashCodeKnown is false.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hashCodeKnown": {
+          "description": "False when the object's sync block may hold a hash code that the dump does not describe: sync blocks of .NET 10 and earlier, whose layout dumps do not publish. True otherwise.",
+          "type": "boolean"
+        },
+        "syncBlockIndex": {
+          "description": "The index of the object's sync block in the runtime's sync block table; null when it has none.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finalizerSuppressed": {
+          "description": "Whether the finalizer will not run: GC.SuppressFinalize was called, and not followed by GC.ReRegisterForFinalize. Meaningful only for an object whose type has a finalizer.",
+          "type": "boolean"
+        },
+        "monitor": {
+          "description": "The object's monitor (lock, Monitor.Enter) when a thread holds it; null otherwise.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "ownerThreadId": {
+              "description": "The managed thread ID of the thread that holds it; null when the dump names the thread only by an address that no thread of the dump has.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "owner": {
+              "description": "The thread that holds it; null when the dump has no thread with that ID.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "managedThreadId": {
+                  "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                  "type": "integer"
+                },
+                "osThreadId": {
+                  "description": "The operating system thread ID; 0 when the thread has none.",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "managedThreadId",
+                "osThreadId"
+              ]
+            },
+            "acquisitions": {
+              "description": "How many times the thread entered it without leaving: 1 when it was taken once.",
+              "type": "integer"
+            },
+            "lock": {
+              "description": "The address of the System.Threading.Lock that implements it (.NET 11 and later, once the monitor needed more than the header); null when there is none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "ownerThreadId",
+            "owner",
+            "acquisitions",
+            "lock"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "content",
+        "hashCode",
+        "hashCodeKnown",
+        "syncBlockIndex",
+        "finalizerSuppressed",
+        "monitor"
+      ]
+    },
+    "exception": {
+      "description": "The exception, its message, stack and inner exceptions, when the object is one; null for any other object. An exception object that was never thrown has no stack.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "address": {
+          "description": "Address of the exception object.",
+          "type": "string"
+        },
+        "type": {
+          "description": "Full name of the exception type.",
+          "type": "string"
+        },
+        "message": {
+          "description": "The exception message; null when the dump does not contain it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hResult": {
+          "description": "The exception's HRESULT.",
+          "type": "integer"
+        },
+        "frames": {
+          "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+          "type": "array",
+          "items": {
+            "description": "One frame of a stack.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "What kind of frame it is.",
+                "oneOf": [
+                  {
+                    "const": "managed",
+                    "description": "A managed method."
+                  },
+                  {
+                    "const": "runtime",
+                    "description": "A transition frame of the runtime, such as a call into native code."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "name": {
+                "description": "Namespace.Type.Method for a managed frame; the runtime's name for a runtime frame.",
+                "type": "string"
+              },
+              "module": {
+                "description": "File name of the module that contains the method; null for runtime frames.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "instructionPointer": {
+                "description": "Address of the next instruction to run in the frame.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "module",
+              "instructionPointer"
+            ]
+          }
+        },
+        "frameCount": {
+          "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+          "type": "integer"
+        },
+        "frameCountIsLowerBound": {
+          "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+          "type": "boolean"
+        },
+        "innerException": {
+          "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "address": {
+              "description": "Address of the exception object.",
+              "type": "string"
+            },
+            "type": {
+              "description": "Full name of the exception type.",
+              "type": "string"
+            },
+            "message": {
+              "description": "The exception message; null when the dump does not contain it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hResult": {
+              "description": "The exception's HRESULT.",
+              "type": "integer"
+            },
+            "frames": {
+              "description": "The stack the exception was thrown through, innermost frame first; at most the innermost 256 frames.",
+              "$ref": "#/properties/exception/properties/frames"
+            },
+            "frameCount": {
+              "description": "Depth of the whole stack; larger than the number of frames when only the innermost ones are kept.",
+              "type": "integer"
+            },
+            "frameCountIsLowerBound": {
+              "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
+              "type": "boolean"
+            },
+            "innerException": {
+              "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
+              "$ref": "#/properties/exception/properties/innerException"
+            }
+          },
+          "required": [
+            "address",
+            "type",
+            "message",
+            "hResult",
+            "frames",
+            "frameCount",
+            "frameCountIsLowerBound",
+            "innerException"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "type",
+        "message",
+        "hResult",
+        "frames",
+        "frameCount",
+        "frameCountIsLowerBound",
+        "innerException"
+      ]
+    },
+    "retained": {
+      "description": "What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "live": {
+          "description": "Whether a root reaches the object; an object no root reaches retains nothing and has no holder.",
+          "type": "boolean"
+        },
+        "bytes": {
+          "description": "Bytes the garbage collector would free if nothing referenced the object: its own and those of every object that only it keeps alive.",
+          "type": "integer"
+        },
+        "objects": {
+          "description": "Number of those objects, the object itself included.",
+          "type": "integer"
+        },
+        "dominator": {
+          "description": "The nearest object that every path from a root to this object passes through: freeing it frees this object. Null when no object does, and then Root says what keeps the object alive.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "address": {
+              "description": "The object's address.",
+              "type": "string"
+            },
+            "type": {
+              "description": "Full name of the object's type.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "address",
+            "type"
+          ]
+        },
+        "root": {
+          "description": "When no object dominates it, the root that alone keeps it alive, named as retained reports name roots, or multiple without a name when several roots reach it and none alone keeps it alive; null otherwise.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "kind": {
+              "description": "The kind of root; multiple when several roots keep the objects alive and none of them alone does.",
+              "oneOf": [
+                {
+                  "const": "stack",
+                  "description": "A local variable or argument on a thread's stack."
+                },
+                {
+                  "const": "static-field",
+                  "description": "A static field."
+                },
+                {
+                  "const": "handle",
+                  "description": "A GC handle, such as a strong or pinned handle."
+                },
+                {
+                  "const": "finalizer-queue",
+                  "description": "The finalization queue."
+                },
+                {
+                  "const": "other",
+                  "description": "Any other root."
+                },
+                {
+                  "const": "multiple",
+                  "description": "More than one root, none of which alone keeps the object alive. Only the root of an owner, in a retained, what-if or diff report, is of this kind."
+                },
+                {
+                  "const": "thread-static",
+                  "description": "A [ThreadStatic] field, which holds one value per thread; the name does not say which thread."
+                }
+              ],
+              "x-dumpminer-open": true
+            },
+            "name": {
+              "description": "The root's name; null for a stack (the owner spans threads) and for several roots.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "live",
+        "bytes",
+        "objects",
+        "dominator",
+        "root"
+      ]
+    },
     "fields": {
       "description": "The fields of an object that is neither an array nor a string, those of its base types included; null otherwise. The fields of a struct the object holds inline follow as field.inner.",
       "type": [
@@ -441,6 +830,17 @@
           },
           "type": {
             "description": "The field's declared type for a value or a struct; null for a reference, whose ObjectType names the type of the object it references, and when the dump does not describe the type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offset": {
+            "description": "Where the field is, in bytes from where the object starts (its method table pointer), or, for a field of a struct array element, from where the element starts.",
+            "type": "integer"
+          },
+          "token": {
+            "description": "The field's metadata token (a FieldDef, 0x04...) in the module of the type that declares it; null when the runtime does not say.",
             "type": [
               "string",
               "null"
@@ -497,6 +897,8 @@
           "name",
           "declaringType",
           "type",
+          "offset",
+          "token",
           "kind",
           "value",
           "enumMember",
@@ -652,6 +1054,12 @@
     "status",
     "reasonCode",
     "target",
+    "methodTable",
+    "typeModule",
+    "typeToken",
+    "header",
+    "exception",
+    "retained",
     "fields",
     "elements",
     "text"

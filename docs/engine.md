@@ -45,7 +45,7 @@ started with.
 | `finalizer` | `readyOnly` (default false), `type`, `skip` (default 0), `top` (0 for all; default 50) | The [finalizer queue report](../schemas/0.2/finalizer-queue-report.schema.json) of `dumpminer finalizer --json`. The engine reads the finalization queues once per open dump and lists them again with each request's parameters. |
 | `segments` | none | The [segment report](../schemas/0.2/segment-report.schema.json) of `dumpminer segments --json`, read once per open dump. |
 | `exceptions` | `type`, `liveOnly` (default false), `skip` (default 0), `top` (0 for all; default 50) | The [exception list](../schemas/0.2/exception-list-report.schema.json) of `dumpminer exceptions --json`. The engine walks the heap once per open dump and lists its exceptions again with each request's parameters. A heap too large to index fails with `resource-limit`. |
-| `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. |
+| `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024), `retained` (default false) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. With `retained`, the report also says what the object keeps alive and what keeps it alive: the first such request computes the heap's dominator tree, which the engine keeps until the dump closes (see [Shared walks](#shared-walks)); a heap too large to index fails with `resource-limit`. |
 | `roots` | `address`, `maxPaths` (0 for all; default 10), `maxSteps` (0 for all; default 30) | The [root path report](../schemas/0.2/root-path-report.schema.json) of `dumpminer roots --json`. The engine builds the heap's reference graph once per open dump and searches it again for each request. An address where no object starts fails with `unknown-object`, and a heap too large to index with `resource-limit`. |
 | `retained` | `top` (0 for all; default 50), `minBytes` (default 1048576) | The [retained report](../schemas/0.2/retained-report.schema.json) of `dumpminer retained --json`. The engine measures the heap once per open dump and lists each later request from that measurement; only a request with a smaller `minBytes` than every earlier one measures again (see [Shared walks](#shared-walks)). A heap too large to index fails with `resource-limit`. |
 | `whatif` | `cuts` (`root:`, `field:` or `owner:` text, at least one), `top` (0 for all; default 50), `minBytes` (default 1048576) | The [what-if report](../schemas/0.2/whatif-report.schema.json) of `dumpminer whatif --json`, measured on each request. A cut that matches no reference fails with `invalid-arguments`, and a heap too large to index with `resource-limit`. |
@@ -81,7 +81,7 @@ order. The engine serves one request at a time, in the order they arrive.
 
 ## Shared walks
 
-`types`, `objects`, `retained` and `census` share the walks of the open dump's
+`types`, `objects`, `retained`, `census` and `object` with `retained` share the walks of the open dump's
 heap, which take seconds on a large dump. A shared result is the one that the
 request would have got at the time of the walk or measurement it comes from, its
 timing included.
@@ -92,6 +92,10 @@ timing included.
 - A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
   Without one, it walks the heap and measures every owner itself; once it has,
   `retained` requests with a `minBytes` of 1048576 or more do not measure again.
+- The first `object` request with `retained` computes the heap's dominator tree
+  and keeps it, with its temporary files, until the dump closes: every later
+  `object` with `retained` reads from it, and a `retained` request lists from it
+  instead of measuring again.
 - `analyze`, `roots`, `whatif`, `memory` and `exceptions` do not share these
   walks.
 

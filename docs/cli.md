@@ -22,7 +22,8 @@ dumpminer handles app.dmp                   # the GC handles: strong, pinned, we
 dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
 dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
 dumpminer exceptions app.dmp                # the exception objects on the heap, thrown, live and garbage
-dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
+dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its header, fields, an array's elements or a string's text
+dumpminer object app.dmp 0x7f3a2c01d2e8 --retained  # also what it keeps alive and what keeps it alive
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
@@ -453,15 +454,49 @@ expected:
 ### `object <dump> <address>`
 
 Shows one object of the heap: its type, its size, the part of the heap it is in,
-and
+its type's method table, the module that defines the type and the type's
+metadata token (`0x02...`; none for an array), its header, and
 
 - for an object that is neither an array nor a string, its fields, those of its
-  base types included: a number, Boolean, character, enum or pointer as its
-  value (an enum also by its member's name), a reference as the address and
-  type of the object it references, and a struct held inline as its own fields,
-  `field.inner`;
+  base types included, each with its offset from the start of the object and
+  its metadata token (`0x04...`): a number, Boolean, character, enum or pointer
+  as its value (an enum also by its member's name), a reference as the address
+  and type of the object it references, and a struct held inline as its own
+  fields, `field.inner`;
 - for an array, its elements, in storage order;
-- for a string, its text.
+- for a string, its text;
+- for an exception, also its type, message, HRESULT, the stack it was thrown
+  through and its inner exceptions. An exception that was never thrown, such as
+  the three the runtime preallocates, has no stack.
+
+The header is the 32-bit word the runtime keeps in front of the object, as
+`0x` and 8 digits, decoded:
+
+| `header` property | Meaning |
+|---|---|
+| `content` | `empty`, `thin-lock` (a monitor held without a sync block), `hash-code`, or `sync-block` (an index into the runtime's sync block table, whose entry holds the monitor, the hash code or interop data). |
+| `hashCode` | The value `RuntimeHelpers.GetHashCode` returns, when the header or the sync block holds one. |
+| `hashCodeKnown` | `false` when the object has a sync block in a dump of .NET 10 or earlier: such dumps do not describe sync blocks, so a hash code in one cannot be read. |
+| `syncBlockIndex` | The sync block's index, as SOS `syncblk` prints it. |
+| `finalizerSuppressed` | `GC.SuppressFinalize` was called on the object (and not undone by `GC.ReRegisterForFinalize`): its finalizer will not run. |
+| `monitor` | The thread that holds the object's monitor (`lock`, `Monitor.Enter`): its managed thread ID, the thread, how many times it entered without leaving (`acquisitions`, 1 for once), and on .NET 11 the `System.Threading.Lock` that implements a monitor that outgrew the header. Null when no thread holds it. |
+
+With `--retained`, the report also says what the object keeps alive by itself:
+the bytes and the number of objects the garbage collector would free if nothing
+referenced it, and what keeps it alive: the nearest object that every path from a
+root passes through (`dominator`, freeing it frees this object), or, when no
+object does, the root that alone keeps it alive, or `multiple` when several roots
+do. An object no root reaches is `live: false` and retains nothing. This walks
+the whole heap and computes its dominator tree, as [`retained`](#retained-dump)
+does, so it takes as long. Follow `dominator` with `object --retained` to walk
+up to what holds the memory.
+
+The CLI tests compare objects with SOS on every corpus dump of .NET: the method
+table, size, type token, module file and each instance field's token and offset
+with `dumpmt` and `dumpobj`, and each held monitor's sync block index, owner's OS
+thread and entry count with `syncblk`. SOS's `dumpobj` prints a thin lock's
+extra entries with the .NET Framework's layout, so it can say 0 where DumpMiner,
+reading the header as the runtime writes it, says 3 acquisitions.
 
 The address is where the object starts, `0x` and hexadecimal digits, as
 `objects`, findings, evidence and other objects' fields give it. An address inside an object,
@@ -477,6 +512,7 @@ does not have to be live: `object` reads what is at the address, and
 | `--max-elements <n>` | Show at most this many elements of an array; 0 shows all. Default: 100. |
 | `--element-offset <n>` | Start at this element of an array. Default: 0. |
 | `--max-text <n>` | Show at most this many characters of a string; 0 shows all. Default: 1024. |
+| `--retained` | Also measure what the object keeps alive and what keeps it alive. Walks the whole heap. |
 
 The report shows the process's data as it is, strings and arrays included,
 because the person who runs the command reads it; the MCP server withholds them

@@ -34,6 +34,35 @@ public sealed class ObjectReportTests
             Assert.Equal((Address(obj.Address), obj.Type!.Name, (long)obj.Size), (report.Target!.Address, report.Target.Type, report.Target.Size));
             Assert.NotNull(report.Target.Generation);
             Assert.Equal(1, new object?[] { report.Fields, report.Elements, report.Text }.Count(part => part is not null));
+
+            // The type as the runtime describes it, and the header word in front of the object.
+            Assert.Equal(Address(obj.Type.MethodTable), report.MethodTable);
+            Assert.Equal((obj.Type.MetadataToken & 0xFFFFFF) == 0 ? null : $"0x{obj.Type.MetadataToken:x8}", report.TypeToken);
+            Assert.Equal(Path.GetFileName(obj.Type.Module?.Name), report.TypeModule);
+            Assert.True(session.Runtime.DataTarget.DataReader.Read(obj.Address - 4, out uint header));
+            Assert.Equal($"0x{header:x8}", report.Header!.Value);
+            Assert.Equal((header & 0x40000000) != 0, report.Header.FinalizerSuppressed);
+            Assert.Equal(obj.Type.IsException, report.Exception is not null);
+            Assert.Null(report.Retained);
+
+            // Each field is where ClrMD reads it, with its token; the fields of a struct held inline follow its start.
+            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields)
+            {
+                string name = HeapGraph.FieldName(field.Name);
+                long offset = (long)(field.GetAddress(obj.Address, interior: false) - obj.Address);
+                ObjectField[] read = [.. report.Fields!.Where(f => (f.Name == name || f.Name.StartsWith(name + ".", StringComparison.Ordinal))
+                    && (f.DeclaringType ?? field.ContainingType?.Name) == field.ContainingType?.Name)];
+                if (read is [{ } whole] && whole.Name == name)
+                {
+                    Assert.Equal((offset, (field.Token & 0xFFFFFF) == 0 ? null : $"0x{field.Token:x8}"), ((long)whole.Offset, whole.Token));
+                }
+                else
+                {
+                    // ClrMD's size of a struct field can be too small (16 for an async state machine), so only the object bounds it.
+                    Assert.All(read, inner => Assert.InRange((ulong)inner.Offset, (ulong)offset, obj.Size - 1));
+                }
+            }
+
             foreach (ClrInstanceField field in obj.Type.Fields.Where(f => f.IsObjectReference))
             {
                 ClrObject target = field.ReadObject(obj.Address, interior: false);
@@ -131,6 +160,68 @@ public sealed class ObjectReportTests
         Assert.Equal(("_timeout._ticks", "System.Int64", ObjectValueKind.Value), (timeout.Name, timeout.Type, timeout.Kind));
         Assert.Equal(TimeSpan.FromMilliseconds(-1).Ticks.ToString(CultureInfo.InvariantCulture), timeout.Value);
         Assert.Contains(fields, f => f.Name == "_maxResponseContentBufferSize" && f.Value == int.MaxValue.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // In the deadlock scenario two threads each hold one account's monitor and wait for the other's; in busy-lock one
+    // thread holds the warehouse's. .NET 10 keeps a contended monitor in the sync block, .NET 11 in a
+    // System.Threading.Lock that the sync block references.
+    [Theory]
+    [InlineData("deadlock.net10.0", 2)]
+    [InlineData("deadlock.net11.0", 2)]
+    [InlineData("busy-lock.net10.0", 1)]
+    [InlineData("busy-lock.net11.0", 1)]
+    public void Held_monitors_name_their_owner_and_a_net11_monitor_its_lock(string id, int held)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        bool net11 = id.EndsWith("net11.0", StringComparison.Ordinal);
+
+        ObjectReport[] monitors = [.. heap.EnumerateObjects()
+            .Where(o => o.IsValid && !o.IsFree && session.Runtime.DataTarget.DataReader.Read(o.Address - 4, out uint header) && (header & 0x0C000000) == 0x08000000)
+            .Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions(), TestContext.Current.CancellationToken))
+            .Where(r => r.Header!.Monitor is not null)];
+
+        Assert.Equal(held, monitors.Length);
+        Assert.Equal(held, monitors.Select(r => r.Header!.Monitor!.Owner!.ManagedThreadId).Distinct().Count());
+        Assert.All(monitors, r =>
+        {
+            ObjectHeader header = r.Header!;
+            Assert.Equal(HeaderContent.SyncBlock, header.Content);
+            Assert.Equal(1, header.Monitor!.Acquisitions);
+            Assert.Equal(header.Monitor.OwnerThreadId, header.Monitor.Owner!.ManagedThreadId);
+            Assert.Equal(net11, header.Monitor.Lock is not null);
+            if (header.Monitor.Lock is { } lockAddress && ObjectReport.TryParseAddress(lockAddress, out ulong lockObject))
+            {
+                Assert.Equal("System.Threading.Lock", heap.GetObject(lockObject).Type?.Name);
+            }
+
+            // Before .NET 11 the sync block's hash code is not described, and the report says so.
+            Assert.Equal(net11, header.HashCodeKnown);
+        });
+
+        // The lock report finds the same owners by its own means.
+        LockReport locks = LockReport.Read(session, TestContext.Current.CancellationToken);
+        Assert.Subset(
+            locks.Locks.Where(l => l.Owner is not null).Select(l => (l.LockObject.Address, l.Owner!.ManagedThreadId)).ToHashSet(),
+            monitors.Select(r => (r.Target!.Address, r.Header!.Monitor!.Owner!.ManagedThreadId)).ToHashSet());
+    }
+
+    [Theory]
+    [InlineData("handled-exception.net11.0")]
+    [InlineData("handled-exception.net10.0")]
+    [InlineData("unhandled-exception.net11.0")]
+    public void Exception_objects_carry_their_exception_and_thrown_ones_their_stack(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrObject[] exceptions = [.. session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree && o.Type?.IsException == true)];
+
+        ExceptionDetail[] read = [.. exceptions.Select(o => ObjectReport.Read(session, o.Address, new ObjectOptions(), TestContext.Current.CancellationToken).Exception!)];
+
+        Assert.Equal(exceptions.Select(o => (Address(o.Address), o.Type!.Name)), read.Select(e => (e.Address, (string?)e.Type)));
+        Assert.Contains(read, e => e.FrameCount > 0);
+        Assert.Contains(read, e => e is { Type: "System.OutOfMemoryException", FrameCount: 0 });
     }
 
     // Without the runtimes, which say how each session opened them rather than anything about the object.

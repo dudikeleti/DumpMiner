@@ -77,6 +77,7 @@ public sealed class EngineServer : IDisposable
     {
         _sessionCancellation.Cancel();
         _roots?.Dispose();
+        _heap?.Dispose();
         _session?.Dispose();
         _sessionCancellation.Dispose();
         _rpc.Dispose();
@@ -389,6 +390,7 @@ public sealed class EngineServer : IDisposable
         _session = null;
         _threads = null;
         _locks = null;
+        _heap?.Dispose();
         _heap = null;
         _handles = null;
         _finalizer = null;
@@ -462,10 +464,11 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
-        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength };
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained };
         try
         {
-            return ObjectReport.Read(SessionOrFail(), address, options, cancellationToken);
+            // The dominator tree is kept for the next object, so a host that walks from object to object measures once.
+            return ObjectReport.Read(SessionOrFail(), address, options, () => OrResourceLimit(() => Heap().Dominators(cancellationToken)), cancellationToken);
         }
         catch (UnknownObjectException ex)
         {
