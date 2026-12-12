@@ -696,11 +696,7 @@
               "nestedTypes": {
                 "description": "Types nested in it.",
                 "type": "integer"
-              },
-              "required": [
-                "description",
-                "type"
-              ]
+              }
             },
             "required": [
               "token",
@@ -1070,12 +1066,7 @@
               "name"
             ]
           }
-        },
-        "required": [
-          "description",
-          "type",
-          "items"
-        ]
+        }
       },
       "required": [
         "token",
