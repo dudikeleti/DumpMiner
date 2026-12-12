@@ -35,6 +35,10 @@ public sealed class EngineServer : IDisposable
     private ThreadReport? _threads;
     private LockReport? _locks;
     private HeapMeasurements? _heap;
+    private HandleTable? _handles;
+    private FinalizationQueues? _finalizer;
+    private SegmentReport? _segments;
+    private HeapExceptions? _exceptions;
     private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
@@ -256,6 +260,18 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Objects:
                     await _rpc.WriteResultAsync(id, ListObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectListOptions), cancellationToken), AnalysisJsonContext.Default.ObjectListReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Handles:
+                    await _rpc.WriteResultAsync(id, ListHandles(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.HandleOptions), cancellationToken), AnalysisJsonContext.Default.HandleReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Finalizer:
+                    await _rpc.WriteResultAsync(id, ListFinalizable(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.FinalizerQueueOptions), cancellationToken), AnalysisJsonContext.Default.FinalizerQueueReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Segments:
+                    await _rpc.WriteResultAsync(id, _segments ??= SegmentReport.Read(SessionOrFail()), AnalysisJsonContext.Default.SegmentReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Exceptions:
+                    await _rpc.WriteResultAsync(id, ListExceptions(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExceptionListOptions), cancellationToken), AnalysisJsonContext.Default.ExceptionListReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
@@ -374,6 +390,10 @@ public sealed class EngineServer : IDisposable
         _threads = null;
         _locks = null;
         _heap = null;
+        _handles = null;
+        _finalizer = null;
+        _segments = null;
+        _exceptions = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -392,12 +412,46 @@ public sealed class EngineServer : IDisposable
 
     private ObjectListReport ListObjects(ObjectListOptions options, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(options.Type) || options.Skip < 0 || options.Top < 0)
+        if (options.Type is { Length: 0 } || (options.Type is null && options.MinBytes <= 0) || options.MinBytes < 0 || options.Skip < 0 || options.Top < 0)
         {
-            throw new JsonRpcParamsException("type must name a type, and skip and top must be 0 or more.");
+            throw new JsonRpcParamsException("type must name a type, minBytes must be above 0 without one, and minBytes, skip and top must be 0 or more.");
         }
 
         return Heap().Objects(options, cancellationToken);
+    }
+
+    // The handle table, the finalization queues and the exceptions are each read once per dump, and every request pages
+    // through them with its own filters.
+    private HandleReport ListHandles(HandleOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Kinds.Contains(GCHandleKind.Unknown))
+        {
+            throw new JsonRpcParamsException("kinds must name kinds of handles.");
+        }
+
+        return (_handles ??= HandleTable.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private FinalizerQueueReport ListFinalizable(FinalizerQueueOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return (_finalizer ??= FinalizationQueues.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private ExceptionListReport ListExceptions(ExceptionListOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        DumpSession session = SessionOrFail();
+        return (_exceptions ??= OrResourceLimit(() => HeapExceptions.Take(session, cancellationToken))).Report(options);
+    }
+
+    private static void ThrowIfNegativePage(int skip, int top)
+    {
+        if (skip < 0 || top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
     }
 
     private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)

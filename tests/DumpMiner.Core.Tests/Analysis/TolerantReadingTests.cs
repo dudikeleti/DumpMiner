@@ -18,11 +18,11 @@ public sealed class TolerantReadingTests
     private static readonly string[] Open =
     [
         nameof(CausalRelation), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
-        nameof(ErrorCode), nameof(ExplanationStatus), nameof(FrameKind), nameof(InvestigationStatus), nameof(LockKind),
+        nameof(ErrorCode), nameof(ExplanationStatus), nameof(FrameKind), nameof(GCHandleKind), nameof(InvestigationStatus), nameof(LockKind),
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
         nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
-        nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
+        nameof(SegmentKind), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

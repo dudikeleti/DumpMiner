@@ -124,7 +124,7 @@ public sealed class ObjectsCommandTests
     }
 
     [Fact]
-    public void The_type_is_required()
+    public void A_type_or_a_minimum_size_is_required()
     {
         var (exitCode, json, _) = Run("objects", "missing.dmp", "--json");
 

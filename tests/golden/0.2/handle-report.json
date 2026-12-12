@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "kinds": [
+    {
+      "kind": "weak-short",
+      "count": 14
+    },
+    {
+      "kind": "strong",
+      "count": 13
+    },
+    {
+      "kind": "weak-long",
+      "count": 4
+    },
+    {
+      "kind": "dependent",
+      "count": 4
+    },
+    {
+      "kind": "pinned",
+      "count": 1
+    }
+  ],
+  "handles": {
+    "total": 18,
+    "skip": 0,
+    "truncated": true,
+    "items": [
+      {
+        "address": "0x7f74afb41390",
+        "kind": "strong",
+        "target": {
+          "address": "0x7f679d4022e8",
+          "type": "System.Threading.WaitSubsystem\u002BWaitableObject"
+        },
+        "dependent": null,
+        "referenceCount": null
+      },
+      {
+        "address": "0x7f74afb413c8",
+        "kind": "dependent",
+        "target": {
+          "address": "0x7f679dc03a10",
+          "type": "Shop.Session"
+        },
+        "dependent": {
+          "address": "0x7f679dc03a48",
+          "type": "Shop.SessionState"
+        },
+        "referenceCount": null
+      },
+      {
+        "address": "0x7f74afb41e00",
+        "kind": "pinned",
+        "target": {
+          "address": "0x7f679b400028",
+          "type": "System.Object[]"
+        },
+        "dependent": null,
+        "referenceCount": null
+      }
+    ]
+  }
+}

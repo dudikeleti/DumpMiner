@@ -132,10 +132,97 @@ internal sealed record ListObjectsArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type).")]
-    public required string Type { get; init; }
+    [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type). Omit it, with minBytes, to list the largest objects of every type.")]
+    public string? Type { get; init; }
+
+    [Description("Only objects of at least this many bytes, with their headers (default 0). Needed above 0 when type is omitted.")]
+    public long MinBytes { get; init; }
 
     [Description("Most objects to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_handles</c>.</summary>
+internal sealed record ListHandlesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only GC handles of these kinds; omit for every kind.")]
+    public IReadOnlyList<GCHandleKind>? Kinds { get; init; }
+
+    [Description("Only GC handles whose object has this full type name, exactly as list_types gives it.")]
+    public string? Type { get; init; }
+
+    [Description("Most handles to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>get_finalizer_queue</c>.</summary>
+internal sealed record GetFinalizerQueueArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("types, the default, counts the objects by type; objects lists them, those queued for the finalizer thread first.")]
+    public FinalizerList List { get; init; } = FinalizerList.Types;
+
+    [Description("Only objects queued for the finalizer thread, not those only registered for finalization.")]
+    public bool ReadyOnly { get; init; }
+
+    [Description("With list=objects, only objects of this full type name, exactly as the types list gives it.")]
+    public string? Type { get; init; }
+
+    [Description("Most types or objects to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>The list that <c>get_finalizer_queue</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FinalizerList>))]
+internal enum FinalizerList
+{
+    /// <summary>The finalizable objects counted by type.</summary>
+    Types,
+
+    /// <summary>The finalizable objects themselves.</summary>
+    Objects,
+}
+
+/// <summary>Arguments of <c>list_segments</c>.</summary>
+internal sealed record ListSegmentsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Most segments or regions to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_exceptions</c>.</summary>
+internal sealed record ListExceptionsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only exceptions of this full type name, such as System.InvalidOperationException.")]
+    public string? Type { get; init; }
+
+    [Description("Only exceptions that are still in use; by default garbage ones are listed too, after them.")]
+    public bool LiveOnly { get; init; }
+
+    [Description("Most exceptions to return (1-200, default 20).")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]

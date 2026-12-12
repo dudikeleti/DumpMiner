@@ -4,6 +4,7 @@
   "status": "partial",
   "reasonCode": null,
   "type": "Shop.CacheEntry",
+  "minBytes": 0,
   "heap": {
     "liveObjects": 1200000,
     "liveBytes": 96000000,
@@ -42,6 +43,7 @@
       "arguments": {
         "handle": "abcd-1",
         "type": "Shop.CacheEntry",
+        "minBytes": 0,
         "cursor": "c3",
         "maxItems": 2
       },
