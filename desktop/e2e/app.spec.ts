@@ -8,6 +8,7 @@ import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analyze,
+    choose,
     cliJson,
     corpus,
     corpusCases,
@@ -111,8 +112,8 @@ interface CliDiff {
     dumps: { dump: { capturedAt: string | null } }[];
     status: string;
     verdict: { kind: string; text: string };
-    types: { items: { growing: boolean }[] };
-    owners: { items: { growing: boolean }[] } | null;
+    types: { items: { type: string; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] };
+    owners: { items: { signature: string; growing: boolean; bytes: (number | null)[]; counts: (number | null)[] }[] } | null;
 }
 
 /**
@@ -269,7 +270,7 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
 
         await expectGraphTextFits(page.locator('[data-graph="owners"]'));
         await expectReadsWell(page, 'memory graphs', schemes);
-        await switcher.getByRole('radio', { name: 'List' }).click();
+        await choose(switcher, 'List');
     } else {
         await expect(switcher).toHaveCount(0);
     }
@@ -616,7 +617,7 @@ test.describe('on the corpus', () => {
         await expectKeyboardReachesEverything(page);
 
         // The treemap again, by keyboard too; a tile's name lists the objects of its type.
-        await page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' }).getByRole('radio', { name: 'Graph' }).click();
+        await choose(page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' }), 'Graph');
         await expectKeyboardReachesEverything(page);
         await page.locator('[data-graph="owners"] .tile').getByRole('link', { name: 'Sessions.SessionState', exact: true }).click();
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('SessionState');
@@ -687,6 +688,25 @@ test.describe('on the corpus', () => {
         await panel.getByRole('button', { name: 'Compare 3 dumps' }).click();
         await expect(panel.getByRole('status')).toHaveText('Compared.', { timeout: 150_000 });
         await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+
+        // Drawn first: a chart per type and owner that grew, with the tool's bytes in every dump, then its objects.
+        const values = (list: string) =>
+            panel
+                .getByRole('list', { name: list })
+                .locator('figure.growth-chart')
+                .evaluateAll((charts) => charts.map((chart) => `${chart.getAttribute('data-row') ?? ''} ${chart.getAttribute('data-values') ?? ''}`));
+        const row = (key: string, numbers: (number | null)[]) => `${key} ${numbers.map((n) => (n === null ? '' : String(n))).join(',')}`;
+        const grewTypes = cli.types.items.filter((t) => t.growing);
+        const grewOwners = (cli.owners?.items ?? []).filter((o) => o.growing);
+        expect(await values('Types that grew')).toEqual(grewTypes.map((t) => row(t.type, t.bytes)));
+        expect(await values('Owners that grew')).toEqual(grewOwners.map((o) => row(o.signature, o.bytes)));
+        await choose(panel.getByRole('radiogroup', { name: 'Draw' }), 'Objects');
+        await expect.poll(() => values('Types that grew')).toEqual(grewTypes.map((t) => row(t.type, t.counts)));
+        expect(await values('Owners that grew')).toEqual(grewOwners.map((o) => row(o.signature, o.counts)));
+        await expectReadsWell(page, 'compare graphs');
+        await expectKeyboardReachesEverything(page);
+        await choose(panel.getByRole('radiogroup', { name: 'Show what grew as' }), 'Table');
+
         await expect(panel.getByRole('region', { name: 'Types that grew' }).locator('tbody tr')).toHaveCount(cli.types.items.filter((t) => t.growing).length);
         await expect(panel.getByRole('region', { name: 'Owners that grew' }).locator('tbody tr')).toHaveCount(
             (cli.owners?.items ?? []).filter((o) => o.growing).length,
@@ -706,6 +726,11 @@ test.describe('on the corpus', () => {
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp']);
         await expect(panel.getByRole('status')).toHaveText('The list changed since the comparison: compare again to update the result.');
         await expect(panel.locator('.diff-verdict')).toHaveText(cli.verdict.text);
+
+        // A type drawn lists its objects in the dump of the report.
+        await choose(panel.getByRole('radiogroup', { name: 'Show what grew as' }), 'Graph');
+        await panel.getByRole('list', { name: 'Types that grew' }).getByRole('link', { name: 'Dashboards.TileWidget', exact: true }).click();
+        await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText('TileWidget');
     });
 
     test('deadlock.net11.0 cut short: the page says the dump was not analysed and why, as the command-line tool does', async ({ page }, testInfo) => {

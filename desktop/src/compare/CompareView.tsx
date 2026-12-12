@@ -6,6 +6,11 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
 import { MAX_DUMPS, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
+import { useCurrentPlace, useExplorer } from '../explore/context';
+import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
+import { ViewSwitch } from '../explore/graphs/ViewSwitch';
+import { PlaceLink } from '../explore/links';
+import { typePlace } from '../explore/places';
 
 /** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
 const isFullPath = (path: string): boolean => /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
@@ -195,6 +200,13 @@ function Failure({ title, failure }: { title: string; failure: CompareFailure })
 /** What grew between the dumps, and what keeps the growth alive. */
 export function DiffResult({ report }: { report: DiffReport }) {
     const { types, owners } = report;
+    const explorer = useExplorer();
+    const place = useCurrentPlace();
+    const at = place?.tab === 'compare' ? place : { tab: 'compare' as const };
+    // Drawn in the views of a dump, where a type's name lists its objects; listed elsewhere.
+    const drawn: Drawing | null = explorer === null ? null : { graph: at.changes !== 'table', measure: at.measure ?? 'bytes' };
+    const show = (graph: boolean, measure: Measure) =>
+        explorer?.replace({ tab: 'compare', ...(graph ? {} : { changes: 'table' as const }), ...(measure === 'bytes' ? {} : { measure }) });
     return (
         <section aria-labelledby="diff-result" className="diff-result">
             <h2 id="diff-result">What grew</h2>
@@ -212,8 +224,20 @@ export function DiffResult({ report }: { report: DiffReport }) {
                     <DumpLine key={`${dump.dump.path}-${String(index)}`} dump={dump} index={index} />
                 ))}
             </ul>
+            {drawn !== null && (types.items.some((row) => row.growing) || owners?.items.some((row) => row.growing) === true) && (
+                <div className="growth-switches">
+                    <ViewSwitch graph={drawn.graph} onChange={(graph) => show(graph, drawn.measure)} label="Show what grew as" />
+                    {drawn.graph && <MeasureSwitch measure={drawn.measure} onChange={(measure) => show(true, measure)} />}
+                </div>
+            )}
+            {drawn?.graph === true && (
+                <p className="small">
+                    Each chart draws one type or owner in every dump compared, from zero to its own largest value. A type&apos;s name lists its objects in the
+                    dump of this report.
+                </p>
+            )}
             <h3>Types whose live objects changed</h3>
-            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={TypeName} />
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
             <p className="small mute">
                 A type grows when its bytes rise in every interval by their share of {bytes(report.thresholds.minBytes)}, or its count by its share of{' '}
                 {plural(report.thresholds.minCount, 'object')}.
@@ -224,7 +248,13 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 <p className="mute">Owners were not measured in every compared dump, so the growth cannot be followed to what keeps it alive.</p>
             ) : (
                 <>
-                    <Changes label="owners" rows={owners.items} dumps={report.dumps.length} name={OwnerName} />
+                    <Changes
+                        label="owners"
+                        rows={owners.items}
+                        dumps={report.dumps.length}
+                        name={drawn?.graph === true ? OwnerChartName : OwnerName}
+                        drawn={drawn}
+                    />
                     {owners.truncated && (
                         <p className="small mute">
                             Only the first {count(owners.items.length)} of {count(owners.total)} changed owners are listed.
@@ -280,6 +310,30 @@ function TypeName({ row }: { row: Change }) {
     );
 }
 
+/** An owner over its chart: the type it ends at, then the root that holds it, the whole chain in its tooltip. */
+function OwnerChartName({ row }: { row: Change }) {
+    const owner = row as OwnerChange;
+    const last = owner.steps.at(-1);
+    const chain = [`${rootKind(owner.root.kind)} ${owner.root.name ?? ''}`.trim(), ...owner.steps.map((step) => step.type)].join(' → ');
+    return (
+        <span title={chain}>
+            <span className="mono">{last === undefined ? '' : shortName(last.type)}</span>
+            <span className="small mute">
+                {' '}
+                {owner.root.kind === 'multiple' ? 'held by several roots' : `held by the ${rootKind(owner.root.kind)}`}
+                {owner.root.name !== null && ` ${shortName(owner.root.name)}`}
+                {owner.steps.length > 1 && last?.field != null && `, as .${last.field}`}
+            </span>
+        </span>
+    );
+}
+
+/** A type's name as a link to its objects in the dump of the report. */
+function TypeLinkName({ row }: { row: Change }) {
+    const type = (row as TypeChange).type;
+    return <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>;
+}
+
 function OwnerName({ row }: { row: Change }) {
     const expert = useExpert();
     const owner = row as OwnerChange & { depth: number };
@@ -312,16 +366,24 @@ function OwnerName({ row }: { row: Change }) {
  * The rows that grew, then, folded, those that changed without growing: in a leak a few grow and many move a little,
  * and the many would bury the few.
  */
+/** Whether the rows that grew are drawn, and which of their values. */
+interface Drawing {
+    readonly graph: boolean;
+    readonly measure: Measure;
+}
+
 function Changes({
     label,
     rows,
     dumps,
     name,
+    drawn,
 }: {
     label: 'types' | 'owners';
     rows: readonly (TypeChange | OwnerChange)[];
     dumps: number;
     name: (props: { row: Change }) => ReactNode;
+    drawn: Drawing | null;
 }) {
     // An owner sits under the owner that holds it only within one list; one held by a row of the other list names its root.
     const split = (grew: boolean): Change[] => {
@@ -333,7 +395,15 @@ function Changes({
     const title = label === 'types' ? 'Types' : 'Owners';
     return (
         <>
-            {growing.length > 0 ? (
+            {growing.length > 0 && drawn?.graph === true ? (
+                <GrowthCharts
+                    label={`${title} that grew`}
+                    rows={growing}
+                    keyOf={(row) => ('signature' in row ? row.signature : row.type)}
+                    measure={drawn.measure}
+                    name={name}
+                />
+            ) : growing.length > 0 ? (
                 <ChangeTable label={`${title} that grew`} heading={title.slice(0, -1)} dumps={dumps} rows={growing} name={name} />
             ) : (
                 <p className="mute">No {label.slice(0, -1)} grew in every interval.</p>

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { cliJson, expectReadsWell, SCHEMES } from './support';
+import { choose, cliJson, expectReadsWell, SCHEMES } from './support';
 
 export interface CliThreads {
     status: string;
@@ -90,9 +90,9 @@ export async function expectThreads(page: Page, cli: CliExplorer): Promise<void>
     const locks = panel.locator('section[aria-labelledby="locks"]');
     expect(await waitArrows(locks)).toEqual(cli.locks.locks.map(lockArrow).sort());
     if (cli.locks.locks.length > 0) {
-        await locks.getByRole('radio', { name: 'Table' }).click();
+        await choose(locks, 'Table');
         expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.map((l) => l.lockObject.address));
-        await locks.getByRole('radio', { name: 'Graph' }).click();
+        await choose(locks, 'Graph');
         await expect(locks.locator('figure.graph').first()).toBeVisible();
     }
 }

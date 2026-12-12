@@ -125,31 +125,30 @@
     margin: 0.25rem 0 0.5rem;
 }
 
-.view-switch .react-aria-ToggleButton {
-    font: inherit;
+.view-switch .react-aria-RadioButton {
+    display: block;
     font-size: 0.87rem;
     color: var(--claim);
-    background: transparent;
     border: 1px solid var(--claim);
     padding: 0.15rem 0.8rem;
     cursor: pointer;
 }
 
-.view-switch .react-aria-ToggleButton:first-child {
+.view-switch > :first-child .react-aria-RadioButton {
     border-radius: 4px 0 0 4px;
 }
 
-.view-switch .react-aria-ToggleButton:last-child {
+.view-switch > :last-child .react-aria-RadioButton {
     border-radius: 0 4px 4px 0;
     border-inline-start: none;
 }
 
-.view-switch .react-aria-ToggleButton[data-selected] {
+.view-switch .react-aria-RadioButton[data-selected] {
     color: var(--bg);
     background: var(--claim);
 }
 
-.view-switch .react-aria-ToggleButton[data-focus-visible] {
+.view-switch .react-aria-RadioButton[data-focus-visible] {
     outline: 2px solid var(--claim);
     outline-offset: 2px;
 }
@@ -404,4 +403,77 @@
 .treemap .go,
 .treemap .mute {
     color: var(--ink);
+}
+
+/* Growth across dumps: one small chart per row that grew, each from zero to its own largest value. */
+.growth-switches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin: 0.5rem 0;
+}
+
+.growth-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+    gap: 0.75rem 1.5rem;
+    margin: 0.5rem 0 1rem;
+}
+
+/* A caption longer than its neighbours' takes the room above its chart, so that the charts of a row line up. */
+.growth-charts > li {
+    display: flex;
+}
+
+.growth-chart {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    min-inline-size: 0;
+}
+
+.growth-chart figcaption {
+    flex: 1;
+    font-size: 0.87rem;
+    overflow-wrap: anywhere;
+    margin-block-end: 0.25rem;
+}
+
+.growth-chart svg {
+    display: block;
+    max-inline-size: 100%;
+    overflow: visible;
+}
+
+.growth-chart .grid {
+    stroke: var(--line);
+    stroke-dasharray: 2 3;
+}
+
+.growth-chart .baseline {
+    stroke: var(--mute);
+}
+
+.growth-chart .growth-line {
+    fill: none;
+    stroke: var(--claim);
+    stroke-width: 2;
+    stroke-linejoin: round;
+}
+
+.growth-chart .growth-dot {
+    fill: var(--claim);
+    stroke: var(--bg);
+    stroke-width: 2;
+}
+
+.growth-chart .axis {
+    fill: var(--mute);
+    font-size: 11px;
+}
+
+.growth-chart .end {
+    fill: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
 }

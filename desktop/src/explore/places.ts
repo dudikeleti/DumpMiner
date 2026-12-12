@@ -16,7 +16,8 @@ export type Place =
     | { readonly tab: 'report' }
     /** `owners` 'list' lists what keeps the objects alive rather than drawing it as a treemap. */
     | { readonly tab: 'memory'; readonly owners?: 'list' }
-    | { readonly tab: 'compare' }
+    /** `changes` 'table' lists what grew rather than drawing it; `measure` 'objects' draws the number of objects rather than the bytes. */
+    | { readonly tab: 'compare'; readonly changes?: 'table'; readonly measure?: 'objects' }
     /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
     | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }

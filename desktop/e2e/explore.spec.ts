@@ -14,7 +14,7 @@ import {
     expectModules,
     expectThreads,
 } from './explorer';
-import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
     name: string;
@@ -256,7 +256,7 @@ test.describe('the explorer', () => {
             await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(address);
             await page.getByRole('menuitem').first().click();
             const heap = await answered(page, 'Heap', 'object');
-            await heap.getByRole('radio', { name: 'Graph' }).click();
+            await choose(heap, 'Graph');
             const graph = heap.locator('figure[data-graph="references"]');
             const arrows = (end: 'from' | 'to', key: string) =>
                 graph

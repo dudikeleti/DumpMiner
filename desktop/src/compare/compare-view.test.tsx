@@ -1,9 +1,28 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/diff-report.json';
 import { when } from '../report/format';
+import { ExploreContext, PlaceContext } from '../explore/context';
+import { growthPlot } from '../explore/graphs/growth';
+import type { Place } from '../explore/places';
 import { DiffResult } from './CompareView';
+
+/** Renders inside the views of a dump, at a place of the comparison. */
+const explored = (node: ReactNode, place: Place = { tab: 'compare' }): string =>
+    renderToStaticMarkup(
+        <ExploreContext value={{ go: vi.fn(), replace: vi.fn(), session: null, dumpPath: '' }}>
+            <PlaceContext value={place}>{node}</PlaceContext>
+        </ExploreContext>,
+    );
+
+/** Each chart of the list of this name: its row and the values it draws. */
+const charts = (markup: string, list: string): string[] => {
+    const start = markup.indexOf(`aria-label="${list}"`);
+    const end = markup.indexOf('</ul>', start);
+    return start < 0 ? [] : [...markup.slice(start, end).matchAll(/data-row="([^"]*)" data-values="([^"]*)"/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''}`);
+};
 
 const report = () => structuredClone(golden) as unknown as DiffReport;
 
@@ -113,5 +132,45 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={changed} />);
         expect(markup).not.toContain('<img');
         expect(textOf(markup)).toContain(`${MARKUP} grew.`);
+    });
+});
+
+describe('the growth charts', () => {
+    it('draw each type and owner that grew with its bytes in every dump, and list the rest', () => {
+        const markup = explored(<DiffResult report={report()} />);
+        expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3165018,6309018,9453018', 'Shop.Auditing.AuditEntry 96000,192000,288000']);
+        expect(charts(markup, 'Owners that grew').slice(0, 2)).toEqual([
+            '092af16a80b750c4 3353500,6715860,10210660',
+            '48b922710edcdf2c 3337200,6682080,10140480',
+        ]);
+        expect(markup).not.toContain('role="region" aria-label="Types that grew"');
+        expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);
+        expect(markup).toContain('aria-label="A 3.0 MiB, B 6.0 MiB, C 9.0 MiB"');
+    });
+
+    it('draw the number of objects on request, and list everything as tables on request', () => {
+        const counts = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'objects' });
+        expect(charts(counts, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
+        const tables = explored(<DiffResult report={report()} />, { tab: 'compare', changes: 'table' });
+        expect(charts(tables, 'Types that grew')).toEqual([]);
+        expect(rowNames(tables, 'Types that grew')).toHaveLength(2);
+        expect(tables).not.toContain('aria-label="Draw"');
+    });
+
+    it('are only tables outside the views of a dump', () => {
+        const markup = renderToStaticMarkup(<DiffResult report={report()} />);
+        expect(markup).not.toContain('growth-chart');
+        expect(markup).not.toContain('role="radiogroup"');
+    });
+
+    it('plot from zero, the dumps evenly apart, with a gap where a dump was not compared', () => {
+        const plot = growthPlot([100, null, 400, 200]);
+        expect(plot.top).toBe(400);
+        expect(plot.points.map((p) => p.dump)).toEqual([0, 2, 3]);
+        expect(plot.points.map((p) => p.y)).toEqual([plot.baseline - (plot.baseline - 18) / 4, 18, plot.baseline - (plot.baseline - 18) / 2]);
+        const [a = 0, b = 0, c = 0, d = 0] = plot.xs;
+        expect(b - a).toBeCloseTo(d - c);
+        expect(plot.path.split(' ').map((step) => step[0])).toEqual(['M', 'M', 'L']);
+        expect(growthPlot([0, 0]).points.every((p) => p.y === growthPlot([0, 0]).baseline)).toBe(true);
     });
 });
