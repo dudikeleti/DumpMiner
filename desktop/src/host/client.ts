@@ -11,18 +11,33 @@ import {
     type ErrorDetail,
     type ExplainParams,
     type Explanation,
+    type HandleParams,
     type HostInfo,
     type Investigation,
+    type LockReport,
     type MemoryParams,
     type MemoryReport,
     type ModelList,
     type ModelsParams,
+    type ModuleReport,
+    type ModulesParams,
+    type ObjectListReport,
+    type ObjectParams,
+    type ObjectReport,
+    type ObjectsParams,
     type OpenResult,
     type PullModelProgress,
     type PullProgress,
     type RetainedParams,
     type RetainedReport,
+    type RootPathReport,
+    type RootsParams,
     type RuleCatalog,
+    type ThreadReport,
+    type TypeReport,
+    type TypesParams,
+    type WhatIfParams,
+    type WhatIfReport,
 } from './protocol';
 import type { Transport } from './transport';
 
@@ -247,6 +262,46 @@ export class HostClient {
         } finally {
             request.dispose();
         }
+    }
+
+    /** The open dump's live managed threads, grouped by identical stack. */
+    threads(params: HandleParams, signal?: AbortSignal): Promise<ThreadReport> {
+        return this.#request<ThreadReport>(Methods.threads, params, signal).result;
+    }
+
+    /** The locks that the open dump's threads wait for, with who holds each. */
+    locks(params: HandleParams, signal?: AbortSignal): Promise<LockReport> {
+        return this.#request<LockReport>(Methods.locks, params, signal).result;
+    }
+
+    /** The open dump's live objects by type, most bytes first. */
+    types(params: TypesParams, signal?: AbortSignal): Promise<TypeReport> {
+        return this.#request<TypeReport>(Methods.types, params, signal).result;
+    }
+
+    /** The live objects of one type, a page at a time. */
+    objects(params: ObjectsParams, signal?: AbortSignal): Promise<ObjectListReport> {
+        return this.#request<ObjectListReport>(Methods.objects, params, signal).result;
+    }
+
+    /** One object: its fields, its array elements or its text. */
+    object(params: ObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
+        return this.#request<ObjectReport>(Methods.object, params, signal).result;
+    }
+
+    /** The roots that keep one object alive, each with a shortest chain of references to it. */
+    roots(params: RootsParams, signal?: AbortSignal): Promise<RootPathReport> {
+        return this.#request<RootPathReport>(Methods.roots, params, signal).result;
+    }
+
+    /** What the garbage collector would free if the cut references were gone. */
+    whatIf(params: WhatIfParams, signal?: AbortSignal): Promise<WhatIfReport> {
+        return this.#request<WhatIfReport>(Methods.whatif, params, signal).result;
+    }
+
+    /** The modules loaded in the open dump's process. */
+    modules(params: ModulesParams, signal?: AbortSignal): Promise<ModuleReport> {
+        return this.#request<ModuleReport>(Methods.modules, params, signal).result;
     }
 
     async close(handle: string): Promise<void> {

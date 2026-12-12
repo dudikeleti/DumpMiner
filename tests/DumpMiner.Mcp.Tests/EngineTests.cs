@@ -185,7 +185,7 @@ public sealed class EngineTests
             JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.ObjectReport),
             JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.ObjectReport));
         Assert.Equal([1, 2], actual.Elements!.Items.Select(e => e.Index));
-        Assert.Equal(ErrorCode.UnknownObject, inside.Error.Code);
+        Assert.Equal((ErrorCode.UnknownObject, ObjectReport.AddressHint), (inside.Error.Code, inside.Error.Hint));
         Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (malformed.Error.Code, negative.Error.Code));
     }
 
@@ -234,7 +234,7 @@ public sealed class EngineTests
         Assert.Equal(
             expected.Select(r => JsonSerializer.Serialize(r with { Tool = actual[0].Tool, Dump = actual[0].Dump }, AnalysisJsonContext.Default.RootPathReport)),
             actual.Select(r => JsonSerializer.Serialize(r, AnalysisJsonContext.Default.RootPathReport)));
-        Assert.Equal((ErrorCode.UnknownObject, ErrorCode.InvalidArguments), (inside.Error.Code, negative.Error.Code));
+        Assert.Equal((ErrorCode.UnknownObject, ObjectReport.AddressHint, ErrorCode.InvalidArguments), (inside.Error.Code, inside.Error.Hint, negative.Error.Code));
     }
 
     [Fact]
