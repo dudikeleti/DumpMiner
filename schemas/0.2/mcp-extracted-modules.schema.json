@@ -15,7 +15,7 @@
       "type": "string"
     },
     "folder": {
-      "description": "The new folder the files were written into, inside the folder the user gave the server with --extract-to. Only its name unless the server runs with --include-paths.",
+      "description": "The new folder the files were written into, inside the folder the user gave the server with --write-files-to. Only its name unless the server runs with --include-paths.",
       "type": "string"
     },
     "extractions": {
