@@ -81,7 +81,10 @@ process. The steps are the same, with two differences:
   | `method:<address>` | none yet |
 
   The place's address counts as shown, so the model may pass it to `get_object`
-  and `find_roots`.
+  and `find_roots`. A place must be what its kind names: an address as reports
+  write it, a managed thread ID, an ID such as `F1`, or a one-line name. A type
+  or module name that reads as a sentence is shown to the model with a
+  placeholder, as results show it.
 - **Answer.** The model ends with an answer in place of a conclusion: a summary
   of one to three sentences, whether the results cannot decide the question
   (`cannotTell`), more statements, and what to capture next time. The summary is
@@ -102,7 +105,11 @@ each sent after the ones before it and their answers, so a follow-up can cite
 their results, which keep their `O` numbers. A follow-up about a place an
 earlier call already showed names that result instead of calling again. A
 question that fails or is stopped leaves its unread results to the next
-question.
+question. The conversation keeps the context window its first question opened,
+at least 32,768 tokens, because a model that runs out of room drops the oldest
+messages, which hold the results that answers cite, and Ollama loads the model
+again for a larger window. A question that does not fit fails with
+`resource-limit`: start a new conversation.
 
 ### When a diagnosis is lowered
 

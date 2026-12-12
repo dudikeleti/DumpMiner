@@ -64,7 +64,7 @@ internal sealed class InvestigationPrompt
 
             How to investigate:
             - Keep at most {MaxHypotheses} hypotheses. Mark one supported or refuted only when a result shows it, and cite that result.
-            - Look for what would refute your leading hypothesis, not only for what supports it. A symptom, such as many waiting threads or a large heap, is not a cause until a result shows what causes it.
+            - {LookForRefutation}
             - Each turn, ask for the one tool call that best tells your hypotheses apart, or finish when the results decide, or when no call would. {NoRepeats}
             {ReadingRules}
 
@@ -91,6 +91,7 @@ internal sealed class InvestigationPrompt
             How to answer:
             - Answer the question asked, about what it names when it names an object, a thread, a type or another place. A question can follow earlier ones: their results stay yours to cite.
             - Keep at most {MaxHypotheses} hypotheses, each a possible answer. Mark one supported or refuted only when a result shows it, and cite that result.
+            - {LookForRefutation}
             - Each turn, ask for the one tool call that best decides the answer, or finish when the results decide, or when no call would. {NoRepeats}
             - When the results cannot decide the question, say so. Never fill the gap with what is usual for .NET programs.
             {ReadingRules}
@@ -104,6 +105,9 @@ internal sealed class InvestigationPrompt
         DumpMiner's deterministic rules have analysed the dump: their verdict and findings, and each rule's outcome when shown, are in the first result.
         Everything you know about this process comes from the tool results you are given: O1, O2, ... Inside them, findings (F1, F2, ...), evidence (E1, E2, ...) and rules (DM0001, ...) come from the analysis.
         """;
+
+    private const string LookForRefutation =
+        "Look for what would refute your leading hypothesis, not only for what supports it. A symptom, such as many waiting threads or a large heap, is not a cause until a result shows what causes it.";
 
     private const string NoRepeats = "Never repeat a call. Results often list \"next\": calls that usually come next, with their arguments.";
 

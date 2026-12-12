@@ -38,6 +38,10 @@ public sealed class Investigator
 
     private const int MostContextTokens = 131_072;
 
+    // The context window a conversation starts with, at least: it never grows for a later question, because Ollama loads
+    // the model again for a larger one.
+    private const int ConversationTokens = 32_768;
+
     // A result shorter than this tells a model little, so the investigation concludes instead.
     private const int SmallestResult = 1500;
 
@@ -67,6 +71,7 @@ public sealed class Investigator
 
     /// <summary>Makes the opening calls and prepares the first request, without sending it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
+    /// <exception cref="ArgumentException"><see cref="InvestigationRequest.Place"/> is not what its kind names (<see cref="PlaceProblem"/>).</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Investigation> PrepareAsync(IInvestigationTools tools, InvestigationRequest request, CancellationToken cancellationToken = default) =>
         RunAsync(tools, request, send: false, cancellationToken);
@@ -77,6 +82,7 @@ public sealed class Investigator
     /// and the steps taken so far, rather than thrown.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
+    /// <exception cref="ArgumentException"><see cref="InvestigationRequest.Place"/> is not what its kind names (<see cref="PlaceProblem"/>).</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public Task<Investigation> InvestigateAsync(IInvestigationTools tools, InvestigationRequest request, CancellationToken cancellationToken = default) =>
         RunAsync(tools, request, send: true, cancellationToken);
@@ -103,7 +109,43 @@ public sealed class Investigator
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(request.MaxToolCalls);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(request.MaxToolCalls, MostToolCalls);
+        if (request.Place is { } place && PlaceProblem(place) is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(request));
+        }
     }
+
+    /// <summary>
+    /// What is wrong with <paramref name="place"/>, written for the person who gave it; null when it can be asked about.
+    /// An object, a lock or a method is an address as reports write it, a thread a managed thread ID, a finding or
+    /// evidence item its ID, and a type or a module its name.
+    /// </summary>
+    public static string? PlaceProblem(InvestigationPlace place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        string value = place.Value;
+        return place.Kind switch
+        {
+            PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method when !ObjectReport.TryParseAddress(value, out _) =>
+                $"The address of {Wire(place.Kind)} must be {ObjectReport.AddressFormat}.",
+            PlaceKind.Thread when !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0 =>
+                "A thread is named by its managed thread ID, a number such as 4.",
+            PlaceKind.Finding when !IsItemId(value, 'F') => "A finding is named by its ID, such as F1.",
+            PlaceKind.Evidence when !IsItemId(value, 'E') => "An evidence item is named by its ID, such as E2.",
+            PlaceKind.Type or PlaceKind.Module when string.IsNullOrWhiteSpace(value) || value.Length > MostNameLength || value.Any(char.IsControl) =>
+                $"The name of a {Wire(place.Kind)} must be one line of at most {MostNameLength} characters.",
+            PlaceKind.Unknown => "The kind of place is not one this version knows.",
+            _ => null,
+        };
+
+        static bool IsItemId(string value, char prefix) =>
+            value.Length is > 1 and <= 10 && char.ToUpperInvariant(value[0]) == prefix && value.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
+
+        static string Wire(PlaceKind kind) => AnalysisJsonContext.Wire(kind);
+    }
+
+    // Longer than any type name .NET writes, generic arguments included, in the corpus and the runtime's own assemblies.
+    private const int MostNameLength = 4096;
 
     /// <summary>
     /// The context window for a conversation that opens with <paramref name="openingCharacters"/> characters and may
@@ -138,7 +180,7 @@ public sealed class Investigator
         /// <param name="request">The question, what it is about, and the limits of this question.</param>
         /// <param name="observer">Told of each tool call and each request to the model as it starts; null for none.</param>
         /// <param name="cancellationToken">Stops the question.</param>
-        /// <exception cref="ArgumentException"><see cref="InvestigationRequest.Question"/> is null or empty.</exception>
+        /// <exception cref="ArgumentException"><see cref="InvestigationRequest.Question"/> is null or empty, or <see cref="InvestigationRequest.Place"/> is not what its kind names.</exception>
         /// <exception cref="ArgumentOutOfRangeException"><see cref="InvestigationRequest.MaxToolCalls"/> is below 0 or above <see cref="MostToolCalls"/>.</exception>
         /// <exception cref="InvalidOperationException">Another question of this conversation is still being answered.</exception>
         /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
@@ -309,35 +351,56 @@ public sealed class Investigator
 
             _prompt = InvestigationPrompt.CreateForQuestions(tools.Tools, owner._catalog);
             _answering = true;
-            string pending = InvestigationPrompt.Question(_request.Question!, _request.Place, tools.DumpName, opening, FirstInstruction());
+            string pending = InvestigationPrompt.Question(_request.Question!, HiddenPlace(), tools.DumpName, opening, FirstInstruction());
             _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
-            _contextTokens = ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls);
+            _contextTokens = Math.Max(ConversationTokens, ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls));
             return await ConverseAsync(pending, string.Join("\n\n", opening), send, cancellationToken).ConfigureAwait(false);
         }
 
         // A later question shows what it is about unless an earlier result already did.
         private async Task<Investigation> NextQuestionAsync(bool send, CancellationToken cancellationToken)
         {
+            // The window keeps its size, so a model never drops the oldest messages, which hold the results that
+            // answers cite: a conversation without room for another question ends.
+            int room = RoomCharacters() - _request.Question!.Length - (_unanswered?.Length ?? 0);
+            if (room < SmallestResult)
+            {
+                return Result(InvestigationStatus.Failed) with
+                {
+                    Error = new ErrorDetail
+                    {
+                        Code = ErrorCode.ResourceLimit,
+                        Message = string.Create(CultureInfo.InvariantCulture, $"The conversation has no room for another question: its questions and results fill the {_contextTokens} tokens the model reads."),
+                        Hint = "Start a new conversation. A question about one object, thread or type opens with less than a question about the whole dump.",
+                    },
+                };
+            }
+
             List<string> results = [];
             List<string> shownIn = [];
             foreach (PlannedCall call in _request.Place is { } place ? tools.PlaceCalls(place) : [])
             {
-                if (_calls.TryGetValue(Key(call.Tool, WithoutNulls(call.Arguments)), out string? earlier))
+                if (_calls.TryGetValue(Key(call.Tool, (JsonObject)_hidden.Hide(WithoutNulls(call.Arguments))), out string? earlier))
                 {
                     shownIn.Add(earlier);
                     continue;
                 }
 
-                (string text, _) = await ObserveAsync(call.Tool, call.Arguments, StepOrigin.Opening, null, Math.Min(Observations.MaxCharacters, RoomCharacters()), cancellationToken).ConfigureAwait(false);
+                (string text, _) = await ObserveAsync(call.Tool, call.Arguments, StepOrigin.Opening, null, Math.Min(Observations.MaxCharacters, room), cancellationToken).ConfigureAwait(false);
+                room -= text.Length;
                 results.Add(text);
             }
 
-            string pending = InvestigationPrompt.FollowUp(_unanswered, _request.Question!, _request.Place, results, shownIn, FirstInstruction());
+            string pending = InvestigationPrompt.FollowUp(_unanswered, _request.Question!, HiddenPlace(), results, shownIn, FirstInstruction());
             string carried = string.Join("\n\n", _unanswered is null ? results : [_unanswered, .. results]);
             _unanswered = null;
-            _contextTokens = Math.Max(_contextTokens, ContextTokens(Characters() + pending.Length, _request.MaxToolCalls));
             return await ConverseAsync(pending, carried, send, cancellationToken).ConfigureAwait(false);
         }
+
+        // A type or a module is a name from the dump, which the model sees as the results show it.
+        private InvestigationPlace? HiddenPlace() => _request.Place is { Kind: PlaceKind.Type or PlaceKind.Module } place
+            ? place with { Value = _hidden.HideName(place.Value) }
+            : _request.Place;
 
         private string FirstInstruction() => _request.MaxToolCalls == 0 ? Concluding(null) : InvestigationPrompt.StepInstruction(_request.MaxToolCalls);
 
@@ -471,7 +534,10 @@ public sealed class Investigator
             }
 
             _grounding.Add(id, shown);
-            _calls[Key(tool, given)] = id;
+            // DumpMiner's own calls for a place carry its name as the person gave it; the model sees it, and asks for it, as
+            // the results show it.
+            var shownArguments = (JsonObject)_hidden.Hide(given);
+            _calls[Key(tool, shownArguments)] = id;
             if (tool == "analyze_dump" && observation.Document is { } analysis)
             {
                 ReadVerdict(analysis);
@@ -495,7 +561,7 @@ public sealed class Investigator
                 Arguments = JsonElement.Parse(_hidden.Show((JsonObject)given.DeepClone()).ToJsonString()),
                 Reason = reason is null ? null : _hidden.ShowText(reason),
             });
-            return (InvestigationPrompt.Observation(id, tool, given, json), error);
+            return (InvestigationPrompt.Observation(id, tool, shownArguments, json), error);
         }
 
         // The analysis's verdict, and the problem it diagnosed, if any: the conclusion says when it names another.

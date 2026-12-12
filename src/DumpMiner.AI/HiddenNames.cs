@@ -89,6 +89,23 @@ internal sealed partial class HiddenNames
         }
     }
 
+    /// <summary>
+    /// A name read from the dump, such as the type a question is about, as the model is shown it: each part that
+    /// reads as a sentence, or that a result already showed as a placeholder, replaced by its placeholder.
+    /// </summary>
+    public string HideName(string name)
+    {
+        if (IsSentence(name))
+        {
+            foreach (string part in WordParts(name))
+            {
+                Register(part, name);
+            }
+        }
+
+        return Any ? Replace(name) : name;
+    }
+
     /// <summary>The model's text with the words of each placeholder put back.</summary>
     public string ShowText(string text) => Any ? Show(text) : text;
 

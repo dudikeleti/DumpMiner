@@ -67,7 +67,9 @@ public sealed class InvestigateCommandTests : IDisposable
     [InlineData("--about", "lock:0x10")]
     [InlineData("--question", "Why?", "--about", "socket:3")]
     [InlineData("--question", "Why?", "--about", "object:")]
-    public void A_place_needs_a_question_and_a_known_kind(params string[] arguments)
+    [InlineData("--question", "Why?", "--about", "object:the entry")]
+    [InlineData("--question", "Why?", "--about", "thread:four")]
+    public void A_place_needs_a_question_a_known_kind_and_a_value_of_that_kind(params string[] arguments)
     {
         var (exitCode, output, _) = Run(["investigate", Path.Combine(_directory, "missing.dmp"), .. arguments, "--json"]);
 

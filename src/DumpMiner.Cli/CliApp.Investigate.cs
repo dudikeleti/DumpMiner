@@ -29,9 +29,18 @@ internal sealed partial class CliApp
         };
         about.Validators.Add(result =>
         {
-            if (result.GetValueOrDefault<string?>() is { } value && ParsePlace(value) is null)
+            if (result.GetValueOrDefault<string?>() is not { } value)
+            {
+                return;
+            }
+
+            if (ParsePlace(value) is not { } place)
             {
                 result.AddError($"--about must be kind:value with kind one of {string.Join(", ", PlaceKinds.Keys)}, such as object:0x7f3a2c01d2e8.");
+            }
+            else if (Investigator.PlaceProblem(place) is { } problem)
+            {
+                result.AddError($"--about {value}: {problem}");
             }
         });
         var maxToolCalls = new Option<int>("--max-tool-calls")
