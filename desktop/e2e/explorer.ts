@@ -115,7 +115,7 @@ export async function expectLargestObject(page: Page, cli: CliExplorer): Promise
     await panel.locator('table.objects').getByRole('link', { name: largest.address, exact: true }).click();
     await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
     await answered(page, 'Heap', 'object');
-    await expect(panel.locator('dl.facts dd').first()).toHaveText(largest.object.target.type);
+    await expect(panel.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(largest.object.target.type);
     const fields = await panel
         .locator('section[aria-labelledby="fields"] > .table-wrap > table > tbody > tr > th')
         .evaluateAll((cells) => cells.map((cell) => cell.childNodes[0]?.textContent ?? ''));

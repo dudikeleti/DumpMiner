@@ -85,6 +85,82 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task The_explorers_engine_methods_read_methods_code_heap_lists_and_compare_objects()
+    {
+        string dump = Dump("deadlock.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        JsonElement frame = (await host.ResultAsync("threads", new { handle })).GetProperty("groups").EnumerateArray()
+            .SelectMany(g => g.GetProperty("frames").EnumerateArray())
+            .First(f => f.GetProperty("name").GetString() == "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer");
+        string ip = frame.GetProperty("instructionPointer").GetString()!;
+
+        JsonElement method = await host.ResultAsync("method", new { handle, address = ip });
+        JsonElement code = await host.ResultAsync("decompile", new { handle, target = ip });
+        JsonElement unknown = await host.ErrorAsync("method", new { handle, address = "0x10" });
+
+        Assert.Equal("DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer", method.GetProperty("method").GetProperty("name").GetString());
+        Assert.NotEmpty(method.GetProperty("il").GetProperty("instructions").EnumerateArray());
+        // The module's image may be missing from a heap dump and from this machine: the host says what the tool says.
+        JsonElement cli = await RunCliAsync(["decompile", dump, ip, "--json", "--offline"]);
+        Assert.Equal(cli.GetProperty("status").GetString(), code.GetProperty("status").GetString());
+        Assert.True(JsonElement.DeepEquals(cli.GetProperty("code"), code.GetProperty("code")));
+        Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
+        foreach (string list in (string[])["handles", "finalizer", "segments", "exceptions"])
+        {
+            Assert.Equal("complete", (await host.ResultAsync(list, new { handle })).GetProperty("status").GetString());
+        }
+
+        string[] accounts = [.. (await host.ResultAsync("objects", new { handle, type = "DumpMiner.Corpus.Scenarios.Banking.Account", top = 2 }))
+            .GetProperty("objects").GetProperty("items").EnumerateArray().Select(o => o.GetProperty("address").GetString()!)];
+        JsonElement same = await host.ResultAsync("compare-objects", new { handle, left = accounts[0], right = accounts[0] });
+        JsonElement pair = await host.ResultAsync("compare-objects", new { handle, left = accounts[0], right = accounts[1] });
+        Assert.True(same.GetProperty("equal").GetBoolean());
+        Assert.True(pair.GetProperty("sameType").GetBoolean());
+        Assert.Equal("fields", pair.GetProperty("compared").GetString());
+
+        await host.ResultAsync("close", new { handle });
+    }
+
+    [Fact]
+    public async Task Saving_writes_new_files_in_new_folders_inside_the_one_the_user_chose()
+    {
+        string dump = Dump("deadlock.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        string chosen = Directory.CreateTempSubdirectory("dumpminer-host-save-").FullName;
+        try
+        {
+            string address = (await host.ResultAsync("objects", new { handle, type = "DumpMiner.Corpus.Scenarios.Banking.Account", top = 1 }))
+                .GetProperty("objects").GetProperty("items")[0].GetProperty("address").GetString()!;
+
+            JsonElement first = await host.ResultAsync("saveObject", new { handle, address, folder = chosen });
+            JsonElement second = await host.ResultAsync("saveObject", new { handle, address, folder = chosen });
+            JsonElement modules = await host.ResultAsync("saveModules", new { handle, folder = chosen, names = (string[])["DumpMiner.Corpus"] });
+            JsonElement direct = await host.ErrorAsync("object", new { handle, address, save = new { path = Path.Combine(chosen, "x.bin") } });
+            JsonElement relative = await host.ErrorAsync("saveObject", new { handle, address, folder = "saved" });
+
+            string firstFile = first.GetProperty("saved").GetProperty("path").GetString()!;
+            string secondFile = second.GetProperty("saved").GetProperty("path").GetString()!;
+            Assert.Equal(Path.Combine(chosen, "dump-objects"), Path.GetDirectoryName(firstFile));
+            Assert.Equal(Path.GetDirectoryName(firstFile), Path.GetDirectoryName(secondFile));
+            Assert.NotEqual(firstFile, secondFile);
+            Assert.Equal(first.GetProperty("saved").GetProperty("bytes").GetInt64(), new FileInfo(secondFile).Length);
+            string extracted = modules.GetProperty("extractions")[0].GetProperty("outputPath").GetString()!;
+            Assert.Equal(Path.Combine(chosen, "dump-modules"), Path.GetDirectoryName(extracted));
+            Assert.True(File.Exists(extracted));
+            Assert.Equal(JsonRpc.InvalidParams, direct.GetProperty("code").GetInt32());
+            Assert.False(File.Exists(Path.Combine(chosen, "x.bin")));
+            Assert.Equal(JsonRpc.InvalidParams, relative.GetProperty("code").GetInt32());
+        }
+        finally
+        {
+            await host.ResultAsync("close", new { handle });
+            Directory.Delete(chosen, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task A_diff_of_open_dumps_is_the_command_line_tools()
     {
         string[] dumps = [.. Enumerable.Range(1, 3).Select(step => SeriesDump("event-subscriber-growth.net11.0", $"step{step}.dmp"))];
