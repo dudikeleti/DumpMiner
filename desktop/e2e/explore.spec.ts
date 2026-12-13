@@ -18,7 +18,7 @@ import {
     expectModules,
     expectThreads,
 } from './explorer';
-import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
     name: string;
@@ -605,6 +605,23 @@ test.describe('the explorer', () => {
             expect(loops.sort()).toEqual(deadlocked.sort());
             expect(id === 'busy-lock.net11.0' ? loops : deadlocked).toHaveLength(id === 'busy-lock.net11.0' ? 0 : 1);
 
+            // Each box names the locks its thread holds that others wait for: the objects of the arrows into it.
+            const held = new Map<number, Set<string>>();
+            for (const lock of locks.locks) {
+                const owner = lock.owner?.managedThreadId;
+                if (owner !== undefined && lock.waiters.length > 0) {
+                    held.set(owner, (held.get(owner) ?? new Set()).add(lock.lockObject.address));
+                }
+            }
+
+            for (const [owner, addresses] of held) {
+                // A thread in a deadlock that others wait for too is drawn in two graphs, each with the locks of its own arrows.
+                const boxes = (await section.locator(`.graph .node[data-threads="${String(owner)}"]`).allTextContents()).join(' ');
+                for (const address of addresses) {
+                    expect(boxes.includes(`holds ${address}`) || /and \d+ more/.test(boxes), `thread ${String(owner)} holds ${address}`).toBe(true);
+                }
+            }
+
             // Each thread drawn opens its stack.
             const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
             await expectGraphTextFits(section);
@@ -641,7 +658,7 @@ test.describe('the explorer', () => {
             await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(address);
             await page.getByRole('menuitem').first().click();
             const heap = await answered(page, 'Heap', 'object');
-            await heap.getByRole('radio', { name: 'Graph' }).click();
+            await choose(heap, 'Graph');
             const graph = heap.locator('figure[data-graph="references"]');
             const arrows = (end: 'from' | 'to', key: string) =>
                 graph
@@ -688,8 +705,12 @@ test.describe('the explorer', () => {
                     ...(list !== null && list.items.length < list.total ? [`more referrers ${address} > ${target} `] : []),
                 ]);
 
-            // The chains from the roots that keep it alive.
-            await heap.getByRole('button', { name: 'Add the chains from the roots that keep it alive' }).click();
+            // The chains from the roots that keep it alive, drawn and said in words.
+            await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
+            for (const path of (roots.roots?.items ?? []).slice(0, 3)) {
+                await expect(heap.locator('.kept-alive')).toContainText(`${path.root.name}, `, { timeout: 120_000 });
+            }
+
             for (const path of roots.roots?.items ?? []) {
                 const first = path.steps[0]?.address ?? '';
                 await expect(graph.locator(`g.edge[data-from="root ${path.root.kind} ${path.root.name}"][data-to="object ${first}"]`)).toHaveCount(1, {
@@ -702,6 +723,23 @@ test.describe('the explorer', () => {
                         ).toHaveCount(1);
                     }
                 }
+            }
+
+            // Wider than the window, the graph shows the object with as much of the chains as fits, and says what is
+            // out of view; a press shows the roots.
+            const inView = (key: string) =>
+                graph.locator('.graph-scroll').evaluate((view, k) => {
+                    const box = view.querySelector(`[data-key="${CSS.escape(k)}"]`);
+                    const [outer, inner] = [view.getBoundingClientRect(), box?.getBoundingClientRect()];
+                    return inner !== undefined && inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+                }, key);
+            await expect.poll(() => inView(target)).toBe(true);
+            const left = graph.getByRole('button', { name: /^← Show the \d+ columns? to the left, where the chains start$/ });
+            const firstRoot = roots.roots?.items[0]?.root;
+            if (firstRoot !== undefined && (await left.isVisible())) {
+                await left.click();
+                await expect.poll(() => inView(`root ${firstRoot.kind} ${firstRoot.name}`)).toBe(true);
+                await expect(left).toBeHidden();
             }
 
             await expectGraphTextFits(graph);
@@ -721,7 +759,13 @@ test.describe('the explorer', () => {
     test('idle.net11.0: a report without findings points at the views of the dump', async ({ page }) => {
         await analyze(page, corpusDump('idle.net11.0'));
         const leads = page.getByRole('region', { name: 'Look for yourself' });
-        await expect(leads.getByRole('link')).toHaveText(["Every thread's stack", 'The objects on the heap', 'Where the memory goes', 'The loaded modules']);
+        await expect(leads.getByRole('link')).toHaveText([
+            "Every thread's stack",
+            'The objects on the heap',
+            'Where the memory goes',
+            'The loaded modules',
+            'What grows over time',
+        ]);
         await leads.getByRole('link', { name: 'The objects on the heap' }).click();
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toBeFocused();

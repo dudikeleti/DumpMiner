@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
-import { moreKey, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, referencesOf, rootKey, type RefGraph } from './references';
+import { hiddenColumns, moreKey, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, referencesOf, rootKey, type RefGraph } from './references';
 
 const target = { address: '0x100', type: 'Shop.Widget' };
 
@@ -171,5 +171,29 @@ describe('referenceGraph', () => {
             { address: '0x100', way: 'referrers', report: referrers([{ address: '0x2', type: 'Shop.Entry[]', kind: 'element', field: 'value', index: 0 }]) },
         ]);
         expect(edges(graph)).toContain(`${objectKey('0x2')} > ${objectKey('0x100')} [0].value`);
+    });
+});
+
+describe('hiddenColumns', () => {
+    const graph = referenceGraph(
+        target,
+        roots([
+            {
+                root: 'Shop.Feed.Changed',
+                steps: [step('0x1', 'System.EventHandler', null), step('0x2', 'System.Object[]', '_invocationList'), step('0x100', 'Shop.Widget', '[3]')],
+            },
+        ]),
+        [],
+    );
+    const xs = [...new Set(graph.nodes.map((n) => n.x))].sort((a, b) => a - b);
+
+    it('counts nothing when the whole graph is in view', () => {
+        expect(hiddenColumns(graph, 0, graph.width)).toEqual({ left: 0, right: 0, roots: false });
+    });
+
+    it('counts a column cut by either edge of the view as hidden, and says when the roots are out of view', () => {
+        const [, second = 0, third = 0] = xs;
+        expect(hiddenColumns(graph, second, third - second + NODE_WIDTH)).toEqual({ left: 1, right: 1, roots: true });
+        expect(hiddenColumns(graph, second + 10, third - second + NODE_WIDTH)).toEqual({ left: 2, right: 1, roots: true });
     });
 });

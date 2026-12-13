@@ -1,9 +1,28 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/diff-report.json';
 import { when } from '../report/format';
+import { ExploreContext, PlaceContext } from '../explore/context';
+import { growthPlot } from '../explore/graphs/growth';
+import type { Place } from '../explore/places';
 import { DiffResult } from './CompareView';
+
+/** Renders inside the views of a dump, at a place of the comparison. */
+const explored = (node: ReactNode, place: Place = { tab: 'compare' }): string =>
+    renderToStaticMarkup(
+        <ExploreContext value={{ go: vi.fn(), replace: vi.fn(), session: null, dumpPath: '' }}>
+            <PlaceContext value={place}>{node}</PlaceContext>
+        </ExploreContext>,
+    );
+
+/** Each chart of the list of this name: its row and the values it draws. */
+const charts = (markup: string, list: string): string[] => {
+    const start = markup.indexOf(`aria-label="${list}"`);
+    const end = markup.indexOf('</ul>', start);
+    return start < 0 ? [] : [...markup.slice(start, end).matchAll(/data-row="([^"]*)" data-values="([^"]*)"/g)].map((m) => `${m[1] ?? ''} ${m[2] ?? ''}`);
+};
 
 const report = () => structuredClone(golden) as unknown as DiffReport;
 
@@ -32,8 +51,13 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 
 describe('DiffResult', () => {
     it('leads with the verdict, unchanged, and gives each dump its letter and live heap', () => {
-        const text = textOf(renderToStaticMarkup(<DiffResult report={report()} />));
+        const markup = renderToStaticMarkup(<DiffResult report={report()} />);
+        const text = textOf(markup);
         expect(text).toContain(golden.verdict.text);
+        // Its first sentence is the headline.
+        expect(markup).toContain(
+            '<span class="lead">The static field Shop.Auditing.AuditTrail.Entries kept more and more objects alive over the 3 dumps compared: 6.5 MiB and 12,000 objects more.</span> 2 types grew',
+        );
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
         expect(text).not.toContain('Different processes');
@@ -113,5 +137,60 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={changed} />);
         expect(markup).not.toContain('<img');
         expect(textOf(markup)).toContain(`${MARKUP} grew.`);
+    });
+});
+
+describe('the growth charts', () => {
+    it('draw each type and chain that grew with its number of objects in every dump, and list the rest', () => {
+        const markup = explored(<DiffResult report={report()} />);
+        expect(charts(markup, 'Types that grew')).toEqual(['System.Byte[] 3015,6015,9015', 'Shop.Auditing.AuditEntry 3000,6000,9000']);
+        // One chart per chain, its top's values, named from the root down to the chain's end, with the types on it that grew.
+        expect(charts(markup, 'Owners that grew')).toEqual(['092af16a80b750c4 6003,12003,18003']);
+        expect(textOf(markup)).toContain('The type on it that grew in the heap: Auditing.AuditEntry +6,000 objects.');
+        expect(textOf(markup)).toContain(
+            'static field AuditTrail.Entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry> ._entries → Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[] → Auditing.AuditEntry ',
+        );
+        expect(markup).not.toContain('role="region" aria-label="Types that grew"');
+        expect(rowNames(markup, 'Types that changed without growing')).not.toEqual([]);
+        expect(markup).toContain('aria-label="A 3,015 objects, B 6,015 objects, C 9,015 objects"');
+    });
+
+    it('draw the bytes on request, and list everything as tables on request', () => {
+        const sizes = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
+        expect(charts(sizes, 'Types that grew')).toEqual(['System.Byte[] 3165018,6309018,9453018', 'Shop.Auditing.AuditEntry 96000,192000,288000']);
+        expect(charts(sizes, 'Owners that grew')).toEqual(['092af16a80b750c4 3353500,6715860,10210660']);
+        const tables = explored(<DiffResult report={report()} />, { tab: 'compare', changes: 'table' });
+        expect(charts(tables, 'Types that grew')).toEqual([]);
+        expect(rowNames(tables, 'Types that grew')).toHaveLength(2);
+        expect(tables).not.toContain('aria-label="Draw"');
+    });
+
+    it('are only tables outside the views of a dump', () => {
+        const markup = renderToStaticMarkup(<DiffResult report={report()} />);
+        expect(markup).not.toContain('growth-chart');
+        expect(markup).not.toContain('role="radiogroup"');
+    });
+
+    it('plot from zero, the dumps evenly apart, with a gap where a dump was not compared', () => {
+        const plot = growthPlot([100, null, 400, 200]);
+        expect(plot.top).toBe(400);
+        expect(plot.points.map((p) => p.dump)).toEqual([0, 2, 3]);
+        expect(plot.points.map((p) => p.y)).toEqual([plot.baseline - (plot.baseline - 18) / 4, 18, plot.baseline - (plot.baseline - 18) / 2]);
+        const [a = 0, b = 0, c = 0, d = 0] = plot.xs;
+        expect(b - a).toBeCloseTo(d - c);
+        expect(plot.path.split(' ').map((step) => step[0])).toEqual(['M', 'M', 'L']);
+        expect(growthPlot([0, 0]).points.every((p) => p.y === growthPlot([0, 0]).baseline)).toBe(true);
+    });
+
+    it('share one scale across a list, so that heights compare, and say every value and the change in both measures', () => {
+        expect(growthPlot([100, 200], 400).top).toBe(400);
+        expect(growthPlot([100, 200], 400).points.at(-1)?.y).toBe(growthPlot([100, 200, 400]).points[1]?.y);
+        const counts = textOf(explored(<DiffResult report={report()} />));
+        expect(counts).toContain('A 3,015 · B 6,015 · C 9,015 objects +6,000 objects , +6.0 MiB');
+        expect(counts).toContain('A 3,000 · B 6,000 · C 9,000 objects +6,000 objects , +187.5 KiB');
+        const sizes = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
+        expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
+        // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart says the line hides it.
+        expect(sizes.match(/Too small to see on the scale these charts share\./g)).toHaveLength(1);
     });
 });

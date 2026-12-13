@@ -25,6 +25,17 @@
     margin-block-end: 0.5rem;
 }
 
+.graph-ends {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-end: 0.5rem;
+}
+
+.graph-ends .end {
+    margin-inline-start: auto;
+}
+
 .graph-scroll {
     max-inline-size: 100%;
     overflow-x: auto;
@@ -101,10 +112,15 @@
     align-items: center;
     padding: 0 0.4rem;
     font-size: 0.8rem;
-    /* Each of its two links a target 24 pixels high. */
+    /* Each of its two links a target 24 pixels high, under the words "waits for". */
     line-height: 24px;
     background: var(--bg);
     border: 1px solid var(--line);
+}
+
+.graph .edge-label .waits {
+    line-height: 1.2;
+    color: var(--ink);
 }
 
 .graph .edge-label.cycle {
@@ -125,31 +141,30 @@
     margin: 0.25rem 0 0.5rem;
 }
 
-.view-switch .react-aria-ToggleButton {
-    font: inherit;
+.view-switch .react-aria-RadioButton {
+    display: block;
     font-size: 0.87rem;
     color: var(--claim);
-    background: transparent;
     border: 1px solid var(--claim);
     padding: 0.15rem 0.8rem;
     cursor: pointer;
 }
 
-.view-switch .react-aria-ToggleButton:first-child {
+.view-switch > :first-child .react-aria-RadioButton {
     border-radius: 4px 0 0 4px;
 }
 
-.view-switch .react-aria-ToggleButton:last-child {
+.view-switch > :last-child .react-aria-RadioButton {
     border-radius: 0 4px 4px 0;
     border-inline-start: none;
 }
 
-.view-switch .react-aria-ToggleButton[data-selected] {
+.view-switch .react-aria-RadioButton[data-selected] {
     color: var(--bg);
     background: var(--claim);
 }
 
-.view-switch .react-aria-ToggleButton[data-focus-visible] {
+.view-switch .react-aria-RadioButton[data-focus-visible] {
     outline: 2px solid var(--claim);
     outline-offset: 2px;
 }
@@ -240,4 +255,274 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 4px;
+}
+
+/* The memory's parts as one bar. The colors are the validated categorical slots, in a fixed order of the parts, so
+   that neighbours stay apart for color-blind eyes; a share is printed in near-black, or white on the light green. */
+.composition {
+    margin: 0.75rem 0 1rem;
+}
+
+.composition .segments {
+    display: flex;
+    gap: 2px;
+    block-size: 28px;
+}
+
+.composition .segment {
+    flex-basis: 0;
+    min-inline-size: 0;
+    border-radius: 4px;
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    color: #0b0b0b;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.composition .segment-share {
+    padding-inline: 0.35rem;
+    white-space: nowrap;
+}
+
+@container (max-width: 3.25rem) {
+    .composition .segment-share {
+        display: none;
+    }
+}
+
+.composition .slot-1 {
+    background: light-dark(#257de0, #338ced);
+}
+
+.composition .slot-2 {
+    background: light-dark(#f47230, #e76624);
+}
+
+.composition .slot-3 {
+    background: light-dark(#00b894, #00a888);
+}
+
+.composition .slot-4 {
+    background: light-dark(#f2a600, #d28e05);
+}
+
+.composition .slot-5 {
+    background: light-dark(#ee7fac, #e24d8b);
+}
+
+.composition .segment.slot-6 {
+    background: light-dark(#008a17, #0aac23);
+    color: light-dark(#ffffff, #0b0b0b);
+}
+
+.composition .swatch.slot-6 {
+    background: light-dark(#008a17, #0aac23);
+}
+
+.composition .part-other,
+.composition .part-unmeasured {
+    background: var(--idle);
+    color: var(--ink);
+}
+
+.composition .part-unmeasured {
+    background: repeating-linear-gradient(45deg, var(--idle) 0 4px, var(--panel2) 4px 8px);
+}
+
+.composition .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.87rem;
+    color: var(--mute);
+}
+
+.composition .swatch {
+    display: inline-block;
+    inline-size: 0.75rem;
+    block-size: 0.75rem;
+    border-radius: 2px;
+    margin-inline-end: 0.35rem;
+    vertical-align: -0.05rem;
+}
+
+/* What keeps the objects alive as a treemap: one hue, darker the deeper an owner sits; the gray tiles are bytes no
+   listed owner keeps alive. */
+.treemap-figure {
+    margin: 0.75rem 0;
+}
+
+.treemap-figure figcaption {
+    font-weight: 400;
+}
+
+.treemap {
+    position: relative;
+    inline-size: 100%;
+}
+
+.treemap .tile {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 3px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--claim) 45%, var(--bg));
+}
+
+.treemap .depth-0 {
+    background: color-mix(in oklab, var(--claim) 10%, var(--bg));
+}
+
+.treemap .depth-1 {
+    background: color-mix(in oklab, var(--claim) 19%, var(--bg));
+}
+
+.treemap .depth-2 {
+    background: color-mix(in oklab, var(--claim) 28%, var(--bg));
+}
+
+.treemap .depth-3 {
+    background: color-mix(in oklab, var(--claim) 37%, var(--bg));
+}
+
+.treemap .depth-4 {
+    background: color-mix(in oklab, var(--claim) 46%, var(--bg));
+}
+
+.treemap .tile-shared,
+.treemap .tile-rest {
+    background: var(--panel);
+    border: 1px dashed var(--mute);
+}
+
+.treemap .tile-label {
+    padding-inline: 5px;
+    line-height: 24px;
+    font-size: 0.8rem;
+    color: var(--ink);
+}
+
+.treemap .tile-label.one-line,
+.treemap .tile-label > :first-child {
+    white-space: nowrap;
+}
+
+.treemap .tile-size {
+    display: block;
+    white-space: nowrap;
+}
+
+/* On the tinted tiles the muted gray is too faint to read, so sizes keep the ink too. */
+.treemap .go,
+.treemap .mute {
+    color: var(--ink);
+}
+
+/* Growth across dumps: one small chart per row that grew, each from zero to its own largest value. */
+.growth-switches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    margin: 0.5rem 0;
+}
+
+.growth-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
+    gap: 0.75rem 1.5rem;
+    margin: 0.5rem 0 1rem;
+}
+
+/* A caption longer than its neighbours' takes the room above its chart, so that the charts of a row line up. */
+.growth-charts > li {
+    display: flex;
+}
+
+.growth-chart {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    min-inline-size: 0;
+}
+
+.growth-chart figcaption {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.15rem;
+    font-size: 0.87rem;
+    overflow-wrap: anywhere;
+    margin-block-end: 0.25rem;
+}
+
+/* A chain over its chart, a step per line: links stacked this close need the height of a target. */
+.chain-steps {
+    margin: 0;
+}
+
+.growth-chart ol.chain-steps > li {
+    padding: 0;
+    line-height: 1.5rem;
+}
+
+/* The value in every dump and what changed from the first to the last, right above the chart. */
+.growth-chart .numbers {
+    display: flex;
+    flex-direction: column;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.growth-chart svg {
+    display: block;
+    max-inline-size: 100%;
+    overflow: visible;
+}
+
+.growth-chart .grid {
+    stroke: var(--line);
+    stroke-dasharray: 2 3;
+}
+
+.growth-chart .baseline {
+    stroke: var(--mute);
+}
+
+.growth-chart .growth-line {
+    fill: none;
+    stroke: var(--claim);
+    stroke-width: 2;
+    stroke-linejoin: round;
+}
+
+.growth-chart .growth-dot {
+    fill: var(--claim);
+    stroke: var(--bg);
+    stroke-width: 2;
+}
+
+.growth-chart .axis {
+    fill: var(--mute);
+    font-size: 11px;
+}
+
+.growth-chart .end {
+    fill: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/*
+ * A graph wider than its column takes the width of the window, less a margin on each side, centred on the column, which the
+ * page centres in the window. Layout sizes it, so it follows the window without waiting for a script.
+ */
+.graph.bleed {
+    --bleed: max(100%, min(var(--graph-width), 100vw - 2rem));
+    inline-size: var(--bleed);
+    max-inline-size: none;
+    margin-inline-start: calc((100% - var(--bleed)) / 2);
 }

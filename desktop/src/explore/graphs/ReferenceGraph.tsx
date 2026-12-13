@@ -1,11 +1,12 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
-import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
+import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, shortName } from '../../report/format';
+import { holderOf, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
-import { NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
+import { hiddenColumns, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
 import './graphs.css';
 
 /** What the user opened the graph to: each object's referrers or references, with how many of them to draw. */
@@ -80,15 +81,51 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
         return answer === undefined || answer.status === 'done' ? [] : [{ opening, answer }];
     });
 
-    // The box picked, at first the object itself, in the middle of a graph wider than the window.
+    // The box picked, at first the object itself, in the middle of a graph wider than the window; once the chains from
+    // the roots are drawn, the object at the right, so that as much of the chains that lead to it shows as fits.
     const scroller = useRef<HTMLDivElement>(null);
     const picked = selected?.key;
-    useEffect(() => {
-        const box = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
-        if (scroller.current !== null && box !== null && box !== undefined) {
-            scroller.current.scrollLeft = box.offsetLeft - (scroller.current.clientWidth - box.offsetWidth) / 2;
+    const chains = roots?.status === 'done';
+    const [hidden, setHidden] = useState({ left: 0, right: 0, roots: false });
+    const measure = () => {
+        const view = scroller.current;
+        if (view !== null) {
+            const now = hiddenColumns(graph, view.scrollLeft, view.clientWidth);
+            if (now.left !== hidden.left || now.right !== hidden.right || now.roots !== hidden.roots) {
+                setHidden(now);
+            }
         }
-    }, [picked, graph.width]);
+    };
+    useEffect(() => {
+        const view = scroller.current;
+        const box = view?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
+        if (view !== null && box !== null && box !== undefined) {
+            view.scrollLeft =
+                chains && picked === objectKey(address)
+                    ? box.offsetLeft + box.offsetWidth - view.clientWidth + 8
+                    : box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
+        }
+
+        measure();
+        // The view moves only when another box is picked or the graph changes, not when the user scrolls.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [picked, graph.width, chains]);
+    useEffect(() => {
+        const view = scroller.current;
+        if (view === null) {
+            return undefined;
+        }
+
+        const observer = new ResizeObserver(measure);
+        observer.observe(view);
+        return () => observer.disconnect();
+    });
+    const scrollTo = (end: 'left' | 'right') => {
+        const view = scroller.current;
+        if (view !== null) {
+            view.scrollLeft = end === 'left' ? 0 : view.scrollWidth;
+        }
+    };
 
     const isOpen = (at: string, way: Way) => state.opened.some((o) => o.address === at && o.way === way);
     const toggle = (at: string, way: Way) =>
@@ -108,12 +145,20 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                 An arrow goes from what holds a reference to the object it references, labelled with the field or element that holds it. Pick a box to open what
                 references it or what it references.
             </p>
-            {!rootsAsked && (
-                <p>
-                    <Button className="react-aria-Button quiet" onPress={() => setRootsAsked(true)}>
-                        Add the chains from the roots that keep it alive
-                    </Button>
-                </p>
+            {rootsAsked ? (
+                <KeptAliveBy answer={roots} />
+            ) : (
+                <>
+                    <p>
+                        DumpMiner finds the roots that reach this object: static fields, local variables of threads, GC handles. It draws the chain of
+                        references from each root to the object.
+                    </p>
+                    <p>
+                        <Button className="react-aria-Button" onPress={() => setRootsAsked(true)}>
+                            Find what keeps it alive
+                        </Button>
+                    </p>
+                </>
             )}
             {selected !== undefined && <Selected node={selected} isOpen={isOpen} onToggle={toggle} onMore={more} />}
             {waiting.map(({ opening, answer }) => (
@@ -127,8 +172,23 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                             : `Reading what ${opening.address} references.`}
                 </p>
             ))}
-            <figure className="graph" data-graph="references">
-                <div className="graph-scroll" ref={scroller}>
+            {/* Wider than its column, the graph takes the width of the window (see .graph.bleed), so that a chain of a few objects shows whole. */}
+            <figure className="graph bleed" data-graph="references" style={{ '--graph-width': `${String(graph.width)}px` } as CSSProperties}>
+                {(hidden.left > 0 || hidden.right > 0) && (
+                    <div className="graph-ends">
+                        {hidden.left > 0 && (
+                            <Button className="react-aria-Button quiet" onPress={() => scrollTo('left')}>
+                                ← Show the {plural(hidden.left, 'column')} to the left{hidden.roots ? ', where the chains start' : ''}
+                            </Button>
+                        )}
+                        {hidden.right > 0 && (
+                            <Button className="react-aria-Button quiet end" onPress={() => scrollTo('right')}>
+                                Show the {plural(hidden.right, 'column')} to the right →
+                            </Button>
+                        )}
+                    </div>
+                )}
+                <div className="graph-scroll" ref={scroller} onScroll={measure}>
                     <div className="graph-canvas" style={{ inlineSize: graph.width, blockSize: graph.height }}>
                         <svg width={graph.width} height={graph.height} aria-hidden="true" focusable="false">
                             {graph.edges.map(({ edge, path, head }) => (
@@ -165,6 +225,83 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                 </div>
             </figure>
         </section>
+    );
+}
+
+/** What the chains from the roots say in words, above the graph that draws them: each root and the objects on its way. */
+function KeptAliveBy({ answer }: { answer: Answer<unknown> | undefined }) {
+    if (answer === undefined || answer.status === 'running') {
+        return (
+            <p className="small" role="status">
+                Searching the roots that reach it. The first search on a dump indexes every reference on the heap, which can take a while.
+            </p>
+        );
+    }
+
+    if (answer.status !== 'done') {
+        return (
+            <p className="small" role="status">
+                {answer.status === 'failed'
+                    ? `${answer.message}${answer.hint === null ? '' : ` ${answer.hint}`}`
+                    : 'Stopped searching the roots that reach it.'}
+            </p>
+        );
+    }
+
+    const report = answer.result as RootPathReport;
+    const paths = report.roots?.items ?? [];
+    if (report.live === false) {
+        return <p>Nothing keeps it alive: no root reaches it, so it is garbage.</p>;
+    }
+
+    if (paths.length === 0) {
+        return null;
+    }
+
+    const shown = paths.slice(0, CHAINS_SAID);
+    const rest = (report.roots?.total ?? paths.length) - shown.length;
+    return (
+        <div className="kept-alive">
+            <p>
+                {shown.length === 1 && rest === 0
+                    ? 'Kept alive by one root:'
+                    : `Kept alive by ${plural(shown.length + rest, 'root')}${rest > 0 ? `, the first ${String(shown.length)} of them` : ''}:`}
+            </p>
+            <ul>
+                {shown.map((path, i) => (
+                    <li key={`${path.signature}-${String(i)}`}>
+                        <ChainWords path={path} />
+                    </li>
+                ))}
+            </ul>
+            {rest > 0 && <p className="small mute">The object view's details list every root and its chain.</p>}
+        </div>
+    );
+}
+
+/** How many chains the words above the graph name; the graph draws them all. */
+const CHAINS_SAID = 3;
+
+function ChainWords({ path }: { path: RootPath }) {
+    const through = path.steps.slice(0, -1);
+    const left = path.length - path.steps.length;
+    return (
+        <>
+            the {rootKind(path.root.kind)} <span className="mono">{path.root.name}</span>
+            {through.length === 0 && left === 0 ? ', directly' : ', through '}
+            {through.map((step, i) => {
+                const gloss = stepGloss(holderOf(path, i), step);
+                return (
+                    <span key={`${step.address}-${String(i)}`}>
+                        {i > 0 && (i === through.length - 1 && left === 0 ? ' and ' : ', ')}
+                        <span className="mono">{shortName(step.type)}</span>
+                        {gloss !== null && ` (${gloss})`}
+                        {path.omittedAfter === i + 1 && left > 0 && `, ${plural(left, 'object')} left out`}
+                    </span>
+                );
+            })}
+            {through.length === 0 && left === 0 ? '.' : ', to this object.'}
+        </>
     );
 }
 

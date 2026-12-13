@@ -31,8 +31,10 @@ export const heapListPlace = (list: HeapList): Place => ({
  */
 export type Place =
     | { readonly tab: 'report' }
-    | { readonly tab: 'memory' }
-    | { readonly tab: 'compare' }
+    /** `owners` 'list' lists what keeps the objects alive rather than drawing it as a treemap. */
+    | { readonly tab: 'memory'; readonly owners?: 'list' }
+    /** `changes` 'table' lists what grew rather than drawing it; `measure` 'bytes' draws the bytes rather than the number of objects. */
+    | { readonly tab: 'compare'; readonly changes?: 'table'; readonly measure?: 'bytes' }
     /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
     | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }

@@ -40,14 +40,29 @@ export interface PlacedRef {
     readonly label: { readonly x: number; readonly y: number; readonly width: number; readonly align: 'start' | 'end' } | null;
 }
 
-export const NODE_WIDTH = 200;
+export const NODE_WIDTH = 184;
 export const NODE_HEIGHT = 64;
-const GAP = 128;
+const GAP = 112;
 const PITCH = NODE_WIDTH + GAP;
 const ROW = NODE_HEIGHT + 18;
 const LABEL_HEIGHT = 18;
 /** Room above the boxes for the arc of a reference back to a box. */
 const TOP = 20;
+
+/** How many columns of a graph wider than its view lie, wholly or partly, outside it on each side, and whether a root is among those on the left. */
+export function hiddenColumns(
+    graph: Pick<RefGraph, 'nodes'>,
+    scrollLeft: number,
+    viewWidth: number,
+): { readonly left: number; readonly right: number; readonly roots: boolean } {
+    const columns = [...new Set(graph.nodes.map((node) => node.x))];
+    const leftOf = (x: number) => x < scrollLeft - 1;
+    return {
+        left: columns.filter(leftOf).length,
+        right: columns.filter((x) => x + NODE_WIDTH > scrollLeft + viewWidth + 1).length,
+        roots: graph.nodes.some((node) => node.kind === 'root' && leftOf(node.x)),
+    };
+}
 
 export const objectKey = (address: string) => `object ${address}`;
 export const rootKey = (kind: string, name: string) => `root ${kind} ${name}`;
@@ -288,8 +303,8 @@ function route(edge: RefEdge, from: { x: number; y: number; column: number }, to
                 edge.label === null
                     ? null
                     : left
-                      ? { x: x1 + 6, y: y1 - LABEL_HEIGHT - 2, width: GAP - 20, align: 'start' }
-                      : { x: x2 - GAP + 10, y: y2 - LABEL_HEIGHT - 2, width: GAP - 20, align: 'end' },
+                      ? { x: x1 + 4, y: y1 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'start' }
+                      : { x: x2 - GAP + 4, y: y2 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'end' },
         };
     }
 

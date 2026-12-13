@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -109,11 +109,16 @@ export async function expectReadsWell(page: Page, state: string, schemes: readon
     }
 }
 
+/** Picks a choice of a group of radio buttons drawn as joined buttons, by clicking its label, since the radio itself is hidden. */
+export async function choose(scope: Locator, name: string): Promise<void> {
+    await scope.getByRole('radio', { name, exact: true }).locator('xpath=ancestor::label[1]').click();
+}
+
 /** Tab alone must reach every control on the page; in a group of radio buttons, Tab reaches the checked one and arrows the others. */
 export async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const controls = await page
         .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
-        .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]))'))
+        .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]), [role="radiogroup"] input[type="radio"]:not(:checked))'))
         .evaluateAll((elements) =>
             elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
         );

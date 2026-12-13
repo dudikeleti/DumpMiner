@@ -2,46 +2,14 @@ import { useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, share, shortName } from '../report/format';
+import { categoryLabel } from './categories';
+import { useCurrentPlace, useExplorer } from '../explore/context';
+import { CompositionBar } from '../explore/graphs/CompositionBar';
+import { OwnerTreemap } from '../explore/graphs/OwnerTreemap';
+import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { reasonText } from '../report/reasons';
 import type { MemoryFailure, MemorySession } from './memory-session';
-
-// Every category of this schema version; one of a later version shows its code.
-const CATEGORY: Readonly<Record<string, string>> = {
-    'managed-heap': '.NET objects (the managed heap)',
-    gen0: 'Generation 0',
-    gen1: 'Generation 1',
-    gen2: 'Generation 2',
-    'large-object-heap': 'Large objects',
-    'pinned-object-heap': 'Pinned objects',
-    'frozen-objects': 'Frozen objects, such as string literals',
-    'committed-unused': 'Committed for new objects',
-    'free-regions': 'Free regions the GC keeps',
-    bookkeeping: "The GC's own structures",
-    handles: 'GC handles',
-    runtime: 'The .NET runtime',
-    'loader-heaps': 'Type and method data',
-    code: 'JIT-compiled code',
-    stubs: 'Stubs',
-    'other-runtime-heaps': 'Other runtime heaps',
-    stacks: 'Thread stacks',
-    images: 'Loaded modules',
-    'managed-images': '.NET assemblies',
-    'native-images': 'Native modules',
-    'mapped-files': 'Mapped files',
-    'native-unclaimed': 'Native memory nothing else accounts for',
-} satisfies Record<MemoryCategory['category'], string>;
-
-const categoryLabel = (category: string): string => CATEGORY[category] ?? category;
-/** A share in percent; one decimal near 100, so that a part short of the whole never reads as all of it. */
-function share(part: number, whole: number): string {
-    if (whole <= 0) {
-        return '';
-    }
-
-    const percent = (part / whole) * 100;
-    return percent > 99 && percent < 100 ? `${percent.toFixed(1)}%` : `${String(Math.round(percent))}%`;
-}
 
 /** Where the dumped process's memory goes, and what keeps its .NET objects alive. */
 export function MemoryView({ session }: { session: MemorySession }) {
@@ -136,6 +104,7 @@ export function Composition({ report }: { report: MemoryReport }) {
                     <b>{measured.length === 0 ? 'Not measured' : 'Partly measured'}</b>: {why(report.reasonCode ?? report.status, report.note)}
                 </p>
             )}
+            <CompositionBar report={report} />
             <ul className="plain parts">
                 {measured.map((category) => (
                     <Part key={category.category} category={category} total={total} />
@@ -188,6 +157,19 @@ function Part({ category, total }: { category: MemoryCategory | MemoryCategory['
                     or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
+            {category.category === 'stacks' && (
+                <p className="small mute">
+                    The room each thread sets aside for its calls
+                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. Native threads count too, not only
+                    .NET&apos;s. It grows with the number of threads, not with the data the program keeps.
+                </p>
+            )}
+            {category.category === 'images' && (
+                <p className="small mute">
+                    The code of the program, of .NET and of native libraries, loaded from their files. It grows with what the program loads, not with the data
+                    it keeps.
+                </p>
+            )}
         </li>
     );
 }
@@ -211,6 +193,10 @@ const rootWords = (root: Owner['root']): string => (root.name === null ? `a ${ro
 export function Owners({ report }: { report: RetainedReport }) {
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
+    const explorer = useExplorer();
+    const place = useCurrentPlace();
+    const drawable = explorer !== null && heap !== null && owners !== null && owners.items.length > 0;
+    const treemap = drawable && !(place?.tab === 'memory' && place.owners === 'list');
     return (
         <section aria-labelledby="owners">
             <h2 id="owners">What keeps the objects alive</h2>
@@ -237,14 +223,23 @@ export function Owners({ report }: { report: RetainedReport }) {
                     )}
                 </p>
             )}
-            {owners !== null && owners.items.some((owner) => owner.parent !== null) && (
+            {drawable && (
+                <ViewSwitch
+                    graph={treemap}
+                    onChange={(graph) => explorer.replace(graph ? { tab: 'memory' } : { tab: 'memory', owners: 'list' })}
+                    label="Show what keeps the objects alive as"
+                    list="List"
+                />
+            )}
+            {treemap && <OwnerTreemap report={report} />}
+            {!treemap && owners !== null && owners.items.some((owner) => owner.parent !== null) && (
                 // The deepest row is the most concrete and the easiest to blame, though it is only what the memory is made of.
                 <p className="small">
                     Each row keeps the rows under it alive. The top row is what holds on to the memory; the rows at the bottom are what the memory is made of,
                     not why it stays.
                 </p>
             )}
-            {owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}
+            {!treemap && owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}
             {heap !== null && heap.sharedBytes > 0 && (
                 <p className="small mute">{bytes(heap.sharedBytes)} is kept alive only by several roots together, so no single owner holds it.</p>
             )}

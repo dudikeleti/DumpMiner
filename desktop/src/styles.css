@@ -661,6 +661,10 @@ ul.parts ul.parts {
 
 .diff-verdict {
     font-size: 1.15rem;
+}
+
+/* The verdict's first sentence is its headline; the rest names the types and the chain. */
+.diff-verdict .lead {
     font-weight: 600;
 }
 
