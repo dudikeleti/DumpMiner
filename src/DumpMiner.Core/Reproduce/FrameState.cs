@@ -28,6 +28,9 @@ internal sealed record FrameState
 
     /// <summary>The program's assemblies, to load in this order of preference.</summary>
     public required IReadOnlyList<StateAssembly> Assemblies { get; init; }
+
+    /// <summary>The program's assemblies the dumped process had loaded but whose build neither this machine nor the dump holds; never loaded from another build.</summary>
+    public IReadOnlyList<string> Missing { get; init; } = [];
 }
 
 /// <summary>A frame of the exception's stack trace.</summary>

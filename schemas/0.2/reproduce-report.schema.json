@@ -542,7 +542,7 @@
             ]
           },
           "arguments": {
-            "description": "The arguments, this first; null when the frame is not on the thread's stack any more.",
+            "description": "The arguments, this first; null when the frame is not on the thread's stack any more, or the stack could not be walked (Outcome says which).",
             "type": [
               "array",
               "null"
@@ -587,7 +587,7 @@
               },
               {
                 "const": "arguments-unavailable",
-                "description": "The dump does not hold every argument, as optimized code keeps few; the frame was not run."
+                "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
               },
               {
                 "const": "not-on-stack",
@@ -683,7 +683,7 @@
                   },
                   {
                     "const": "arguments-unavailable",
-                    "description": "The dump does not hold every argument, as optimized code keeps few; the frame was not run."
+                    "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
                   },
                   {
                     "const": "not-on-stack",

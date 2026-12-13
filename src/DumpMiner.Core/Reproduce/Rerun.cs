@@ -32,7 +32,7 @@ internal sealed class Rerun
     private Rerun(FrameState state, string? programFolder)
     {
         _state = state;
-        _context = new ProgramContext(programFolder, state.Assemblies);
+        _context = new ProgramContext(programFolder, state);
         _types = new TypeNames(_context);
     }
 
@@ -46,7 +46,7 @@ internal sealed class Rerun
         var rerun = new Rerun(state, programFolder);
         try
         {
-            return rerun.Run(frameIndex, timeLimit);
+            return rerun.Run(frameIndex, programFolder, timeLimit);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -54,7 +54,7 @@ internal sealed class Rerun
         }
     }
 
-    private RerunAttempt Run(int frameIndex, TimeSpan timeLimit)
+    private RerunAttempt Run(int frameIndex, string? programFolder, TimeSpan timeLimit)
     {
         StateFrame frame = _state.Frames[frameIndex];
         if (frame.Arguments is not { } arguments)
@@ -65,6 +65,11 @@ internal sealed class Rerun
         if (arguments.FirstOrDefault(a => !a.Available) is { } missing)
         {
             return Attempt(AttemptOutcome.ArgumentsUnavailable, $"The dump does not hold argument {Named(missing.Name)}.");
+        }
+
+        if (programFolder is null && frame.Module is { } module && _state.Missing.Contains(Path.GetFileNameWithoutExtension(module), StringComparer.OrdinalIgnoreCase))
+        {
+            return Attempt(AttemptOutcome.SetupFailed, $"The dump's build of {module} was not found on this machine, and the dump lacks part of its image; give the folder of that build to run the frame.");
         }
 
         Type declaring = _types.Resolve(frame.Type) ?? throw new InvalidOperationException($"Class {frame.Type} was not found in the program's assemblies.");
@@ -512,33 +517,36 @@ internal sealed class Rerun
     /// </summary>
     private sealed class ProgramContext : AssemblyLoadContext
     {
+        private readonly string? _programFolder;
         private readonly Dictionary<string, string> _files = new(StringComparer.OrdinalIgnoreCase);
-        private readonly List<string> _folders = [];
+        private readonly HashSet<string> _missing;
+        private readonly List<string> _folders;
 
-        public ProgramContext(string? programFolder, IReadOnlyList<StateAssembly> assemblies)
+        public ProgramContext(string? programFolder, FrameState state)
             : base("program")
         {
-            if (programFolder is not null)
+            _programFolder = programFolder is null ? null : Path.GetFullPath(programFolder);
+            foreach (StateAssembly assembly in state.Assemblies)
             {
-                _folders.Add(Path.GetFullPath(programFolder));
+                _files.TryAdd(assembly.Name, assembly.Path);
             }
-            else
-            {
-                foreach (StateAssembly assembly in assemblies)
-                {
-                    _files.TryAdd(assembly.Name, assembly.Path);
-                }
 
-                _folders.AddRange(assemblies.Select(a => Path.GetDirectoryName(a.Path)).OfType<string>().Distinct(StringComparer.Ordinal));
+            _missing = new HashSet<string>(state.Missing, StringComparer.OrdinalIgnoreCase);
+            _folders = [.. state.Assemblies.Select(a => Path.GetDirectoryName(a.Path)).OfType<string>().Distinct(StringComparer.Ordinal)];
+            if (_programFolder is not null)
+            {
+                _folders.Insert(0, _programFolder);
             }
         }
 
         public IEnumerable<string> AssemblyNames =>
-            _files.Keys.Concat(_folders.Where(Directory.Exists).SelectMany(f => Directory.EnumerateFiles(f, "*.dll")).Select(Path.GetFileNameWithoutExtension).OfType<string>())
+            _files.Keys.Concat(_programFolder is null ? [] : Directory.EnumerateFiles(_programFolder, "*.dll").Select(Path.GetFileNameWithoutExtension).OfType<string>())
                 .Distinct(StringComparer.OrdinalIgnoreCase);
 
         public static bool IsRuntimeLibrary(string name) => File.Exists(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), name + ".dll"));
 
+        // The folder given first; then the dump's build of each assembly the dumped process had loaded, never another
+        // build of one; then, for an assembly it had not loaded yet, the folders of the program's files.
         protected override Assembly? Load(AssemblyName assemblyName)
         {
             if (assemblyName.Name is not { } name || IsRuntimeLibrary(name))
@@ -546,7 +554,9 @@ internal sealed class Rerun
                 return null;
             }
 
-            string? path = _files.GetValueOrDefault(name) ?? _folders.Select(f => Path.Combine(f, name + ".dll")).FirstOrDefault(File.Exists);
+            string? path = _programFolder is not null && File.Exists(Path.Combine(_programFolder, name + ".dll")) ? Path.Combine(_programFolder, name + ".dll")
+                : _files.GetValueOrDefault(name)
+                ?? (_missing.Contains(name) ? null : _folders.Select(f => Path.Combine(f, name + ".dll")).FirstOrDefault(File.Exists));
             return path is null ? null : LoadFromAssemblyPath(path);
         }
 

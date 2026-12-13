@@ -143,7 +143,10 @@ public sealed record ReproducedFrame
     /// </summary>
     public bool? Optimized { get; init; }
 
-    /// <summary>The arguments, <c>this</c> first; null when the frame is not on the thread's stack any more.</summary>
+    /// <summary>
+    /// The arguments, <c>this</c> first; null when the frame is not on the thread's stack any more, or the stack could
+    /// not be walked (<see cref="Outcome"/> says which).
+    /// </summary>
     public IReadOnlyList<ReproducedArgument>? Arguments { get; init; }
 
     /// <summary>What the rerun did.</summary>
@@ -220,7 +223,10 @@ public enum RerunOutcome
     /// <summary>It ran past the time limit and was stopped.</summary>
     TimedOut,
 
-    /// <summary>The dump does not hold every argument, as optimized code keeps few; the frame was not run.</summary>
+    /// <summary>
+    /// The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read
+    /// them; the frame was not run.
+    /// </summary>
     ArgumentsUnavailable,
 
     /// <summary>The frame is not on the thread's stack any more, as for an exception rethrown from an earlier stack; it was not run.</summary>

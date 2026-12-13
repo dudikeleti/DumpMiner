@@ -544,6 +544,58 @@ expected:
 - An instruction pointer of an exception's stack can be one byte lower than
   `pe` prints, as said above.
 
+### `reproduce <dump>`
+
+Runs the program's own frames of a dump's exception again, each with the
+arguments, objects and static fields the dump holds, and tells whether a rerun
+throws the dump's exception again: the same class and message, from the same
+frames, at the same IL offset. Frames run innermost first, until one throws it
+again; with `--fixed`, every frame runs, and each one that reproduces runs again
+with the fixed build, so that a fix in a caller shows too.
+
+The exception is the one of the thread the crash record names, else of the
+first thread that has one (`--thread` picks another). A frame runs only where
+the dump holds every argument. Unoptimized code (tier 0, or a module built for
+debugging) keeps each argument in its home on the stack; optimized code keeps an
+argument only while the method still needs it, and inlines callees, so its
+frames usually cannot run. The report gives each frame's code tier and which of
+its arguments the dump holds, and says why a frame did not run: its arguments
+are not held, it is no longer on the stack (as for an `async void` method whose
+exception is rethrown on another stack), or the dump's build of its assembly
+was not found.
+
+Code from a dump runs only in a sandbox: on Linux, an unprivileged user
+namespace with no network, every mount read-only but an empty temporary folder,
+its own process IDs, IPC and host name, an environment of only what the runtime
+needs, a time limit and a managed heap of at most 2 GiB. The clock is the real
+one. Where no sandbox can be made (Windows and macOS in this version, or Linux
+where unprivileged user namespaces are restricted, as Ubuntu restricts them from
+23.10), the frames are read but not run, and the report says why.
+
+The reruns load the dump's own build of the program: the same build of each
+assembly found on this machine, else the image the dump holds. Another build is
+never loaded in its place; `--program` names one to run instead. The runtime's
+own libraries come from the runtime DumpMiner runs on; where its version is not
+the dump's, only the program's own frames of a rerun's exception are compared.
+What cannot be rebuilt as the dump holds it, such as operating system handles
+and addresses of the dumped process, is set to null or zero and listed in the
+report's notes. A rerun that depends on time, on other threads or on resources
+of the dumped process, such as an `OutOfMemoryException`, may not throw again.
+
+| Option | Meaning |
+|---|---|
+| `--thread <id>` | Run the exception of the thread with this managed ID. |
+| `--program <folder>` | Run this build of the program instead of the dump's own. |
+| `--fixed <folder>` | Run each frame that throws the dump's exception again with this build too, and say whether it still throws. |
+| `--frame <n>` | Run only this frame, by its position in the exception's stack trace (0 is the innermost). |
+| `--time-limit <seconds>` | How long each rerun may take. Default: 20. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`reproduce-report.schema.json`](../schemas/0.2/reproduce-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`: 0 when frames were run, whether or not one reproduced.
+
 ### `object <dump> <address>`
 
 Shows one object of the heap: its type, its size, the part of the heap it is in,

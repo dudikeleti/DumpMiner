@@ -95,7 +95,9 @@ internal static class Reproduction
 
                 if (frame.Arguments is null)
                 {
-                    frames.Add(described with { Outcome = RerunOutcome.NotOnStack, Reason = "The frame is not on the thread's stack any more, so its arguments are gone." });
+                    frames.Add(frame.Walked
+                        ? described with { Outcome = RerunOutcome.NotOnStack, Reason = "The frame is not on the thread's stack any more, so its arguments are gone." }
+                        : described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = "The runtime's data access library could not walk the thread's stack, so no arguments were read; they are read from x64 dumps only." });
                     continue;
                 }
 
@@ -105,6 +107,12 @@ internal static class Reproduction
                         ? "the frame runs optimized code, which keeps an argument only while the method still needs it"
                         : "the runtime did not record where it lives at the frame's instruction";
                     frames.Add(described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = $"The dump does not hold argument {(missing.Name.Length == 0 ? "(unnamed)" : missing.Name)}: {why}." });
+                    continue;
+                }
+
+                if (options.ProgramFolder is null && frame.Module is { } module && read.State.Missing.Contains(module, StringComparer.OrdinalIgnoreCase))
+                {
+                    frames.Add(described with { Outcome = RerunOutcome.SetupFailed, Reason = $"The dump's build of {module} was not found on this machine, and the dump lacks part of its image; give the folder of that build to run the frame." });
                     continue;
                 }
 

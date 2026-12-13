@@ -56,7 +56,15 @@ internal sealed class FrameStateReader
         IReadOnlyList<string> Notes);
 
     /// <summary>A frame of the program's own code, as the report describes it before it is run.</summary>
-    internal sealed record ReadFrame(int Index, MethodRef Method, int? IlOffset, CodeTier? Tier, bool? Optimized, IReadOnlyList<ReproducedArgument>? Arguments);
+    /// <param name="Index">Position in the exception's stack trace.</param>
+    /// <param name="Method">The method.</param>
+    /// <param name="Module">The simple name of the method's assembly.</param>
+    /// <param name="IlOffset">The IL offset the frame stands at.</param>
+    /// <param name="Tier">The tier of the frame's code.</param>
+    /// <param name="Optimized">Whether that code is optimized.</param>
+    /// <param name="Arguments">The arguments; null when the frame is not on the stack or the stack was not walked.</param>
+    /// <param name="Walked">Whether the thread's stack was walked, so that a frame without arguments is not on it.</param>
+    internal sealed record ReadFrame(int Index, MethodRef Method, string? Module, int? IlOffset, CodeTier? Tier, bool? Optimized, IReadOnlyList<ReproducedArgument>? Arguments, bool Walked);
 
     /// <summary>The threads that have a managed exception, the crash's own first.</summary>
     internal static IReadOnlyList<ClrThread> ThreadsWithException(DumpSession session, ClrRuntime runtime)
@@ -121,10 +129,12 @@ internal sealed class FrameStateReader
                 program.Add(new ReadFrame(
                     i,
                     ClrMapping.Method(method),
+                    method.Type?.Module is { } owner ? DumpAssemblies.NameOf(owner) : null,
                     ilOffset,
                     tier,
                     optimized,
-                    arguments?.Select(a => new ReproducedArgument { Name = a.Name, Available = a.Available }).ToList()));
+                    arguments?.Select(a => new ReproducedArgument { Name = a.Name, Available = a.Available }).ToList(),
+                    walk is not null));
             }
 
             frames.Add(new StateFrame
@@ -152,7 +162,7 @@ internal sealed class FrameStateReader
             _notes.Add($"The arguments and static fields reach more than {MaxObjects} objects; those past the limit are rebuilt as null.");
         }
 
-        (List<StateAssembly> assemblies, List<ProgramAssembly> sources) = Assemblies(programFolder, imageFolder);
+        (List<StateAssembly> assemblies, List<ProgramAssembly> sources, List<string> missing) = Assemblies(programFolder, imageFolder);
         var state = new FrameState
         {
             ExceptionType = exception.Type?.Name ?? "?",
@@ -161,6 +171,7 @@ internal sealed class FrameStateReader
             Objects = _objects.Where(o => o.Value is not null).ToDictionary(o => StateValue.Hex(o.Key), o => o.Value!),
             Statics = statics,
             Assemblies = assemblies,
+            Missing = missing,
         };
         return new Result(thread, exception, state, program, sources, _notes);
     }
@@ -576,10 +587,11 @@ internal sealed class FrameStateReader
         module.Name is { Length: > 0 } path
         && (string.Equals(Path.GetDirectoryName(path), _runtimeDirectory, StringComparison.Ordinal) && IsFramework(module));
 
-    private (List<StateAssembly> Assemblies, List<ProgramAssembly> Sources) Assemblies(string? programFolder, string imageFolder)
+    private (List<StateAssembly> Assemblies, List<ProgramAssembly> Sources, List<string> Missing) Assemblies(string? programFolder, string imageFolder)
     {
         List<StateAssembly> assemblies = [];
         List<ProgramAssembly> sources = [];
+        List<string> missing = [];
         foreach (ClrModule module in _runtime.EnumerateModules().Where(m => !m.IsDynamic && !IsRuntimeLibrary(m)).DistinctBy(m => m.ImageBase))
         {
             if (DumpAssemblies.NameOf(module) is not { } name)
@@ -613,10 +625,11 @@ internal sealed class FrameStateReader
             }
             else
             {
-                _notes.Add($"Assembly {name}: {found.FileNote}");
+                missing.Add(name);
+                _notes.Add($"The dump's build of assembly {name} was not found: the dump lacks part of its image, and {found.FileNote} Code that needs it is not run; give the folder of that build to run it.");
             }
         }
 
-        return (assemblies, sources);
+        return (assemblies, sources, missing);
     }
 }
