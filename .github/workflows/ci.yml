@@ -309,12 +309,13 @@ jobs:
           fi
 
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
+  # The corpus tests are split in two jobs, the dumps' own tests and the tools' tests, which take about as long as
+  # each other on macOS, so that neither waits for the other.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take from 7 to 18 minutes for the MCP step alone, so the whole job can pass 30 minutes.
     timeout-minutes: 45
     strategy: *os-matrix
 
@@ -338,6 +339,31 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - name: Test the desktop host on the corpus
+        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+
+  corpus-tool-tests:
+    name: Tool tests on the corpus (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ${{ matrix.os }}
+    # Windows runners take from 7 to 18 minutes for the MCP step alone.
+    timeout-minutes: 45
+    strategy: *os-matrix
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      - *generate-corpus
+
       # SOS, as dotnet-dump runs it, is the reference for the heap lists. dotnet-dump does not read the macOS corpus.
       - name: Install dotnet-dump
         if: runner.os != 'macOS'
@@ -360,16 +386,11 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
 
-      - name: Test the desktop host on the corpus
-        run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-
   # The page on every corpus dump must show what the command-line tool reports. One browser covers the page; the app's
   # web views are covered by the launch test. macOS is left out because its runners are few: the host tests above cover
-  # it on its own corpus.
+  # it on its own corpus. Windows takes twice as long as Linux, so it runs the tests in two parts of half of them each.
   desktop-page-corpus:
-    name: Desktop page on the corpus (${{ matrix.os }})
+    name: Desktop page on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
@@ -377,7 +398,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+          - os: windows-latest
+            part: 1/2
+          - os: windows-latest
+            part: 2/2
 
     steps:
       - *checkout
@@ -404,8 +430,10 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           npm run build
-          npm run e2e
+          # With --fully-parallel a part can take some of a file's tests; one worker still runs them one at a time.
+          npm run e2e -- ${PART:+--shard="$PART" --fully-parallel}
         env:
+          PART: ${{ matrix.part }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
           DUMPMINER_E2E_EVERY_DUMP: '1'
           DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -606,7 +634,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    needs: [changes, build, desktop-page, desktop-app, corpus-tests, desktop-page-corpus, corpus-runs]
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, desktop-page-corpus, corpus-runs]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -636,5 +664,6 @@ jobs:
           check desktop-app "$DESKTOP"
           check desktop-page-corpus "$DESKTOP"
           check corpus-tests "$CORPUS"
+          check corpus-tool-tests "$CORPUS"
           check corpus-runs "$CORPUS"
           exit "$failed"
