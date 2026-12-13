@@ -9,7 +9,7 @@ import type { MemoryReport } from '../generated/memory-report';
 import type { RetainedReport } from '../generated/retained-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '3';
+export const PROTOCOL_VERSION = '4';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
 export type Statement = Explanation['statements'][number];
@@ -105,6 +105,55 @@ export interface AnalysisProgress {
     verdict: Verdict | null;
 }
 
+/** Parameters of the host's `models` method: the provider to ask, as for `explain`. */
+export interface ModelsParams {
+    provider?: 'ollama' | 'openai';
+    /** Only a server on this machine; left out for the provider's own. */
+    endpoint?: string;
+}
+
+/** A model a provider has. */
+export interface ListedModel {
+    name: string;
+    /** Its size on disk, for a model on this machine; null when the provider does not say. */
+    sizeBytes: number | null;
+    /** Whether DumpMiner was tested with it, or uses it by default. */
+    recommended: boolean;
+}
+
+/** Result of the host's `models` method. The API key itself never reaches the page. */
+export interface ModelList {
+    provider: 'ollama' | 'openai';
+    endpoint: string;
+    isLocal: boolean;
+    /** The environment variable the host reads the API key from; null when the provider gets no key. */
+    apiKeyVariable: string | null;
+    apiKeyFound: boolean;
+    /** Where the key was found, as messages name it, such as "the key saved in DumpMiner"; null without one. */
+    apiKeySource: string | null;
+    /** Recommended ones first; empty when the provider could not be asked. */
+    models: ListedModel[];
+    /** Why the provider could not be asked; null when it answered. */
+    error: ErrorDetail | null;
+}
+
+/** A step of a model download, from the `pullModel/progress` notification. */
+export interface PullProgress {
+    /** What Ollama is doing, such as "pulling manifest". */
+    status: string;
+    /** The part being downloaded; null when the step is not a download. The whole download is the sum of its parts. */
+    part: string | null;
+    /** Bytes of the current part so far; null when the step is not a download. */
+    completedBytes: number | null;
+    totalBytes: number | null;
+}
+
+/** Parameters of the `pullModel/progress` notification. */
+export interface PullModelProgress {
+    requestId: number | string;
+    step: PullProgress;
+}
+
 /** The `data` of a host error: the error detail of the command-line tool's error report. */
 export interface ErrorDetail {
     code: string;
@@ -119,9 +168,12 @@ export const Methods = {
     analyze: 'analyze',
     diff: 'diff',
     explain: 'explain',
+    models: 'models',
+    pullModel: 'pullModel',
     close: 'close',
     retained: 'retained',
     memory: 'memory',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
+    pullModelProgress: 'pullModel/progress',
 } as const;
