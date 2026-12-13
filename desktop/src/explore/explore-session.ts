@@ -5,6 +5,7 @@ import type {
     FinalizerQueueReport,
     HandleReport,
     LockReport,
+    MetadataReport,
     MethodReport,
     ModuleReport,
     ObjectComparison,
@@ -13,6 +14,7 @@ import type {
     ReferrerReport,
     RootPathReport,
     SegmentReport,
+    StackReport,
     ThreadReport,
     TypeReport,
     WhatIfReport,
@@ -25,6 +27,7 @@ import type {
 export type Query =
     | { readonly method: 'threads' }
     | { readonly method: 'locks' }
+    | { readonly method: 'stack'; readonly thread: number; readonly top: number }
     | { readonly method: 'modules' }
     | { readonly method: 'types'; readonly top: number; readonly nameContains: string }
     | { readonly method: 'objects'; readonly type: string; readonly skip: number }
@@ -35,6 +38,7 @@ export type Query =
     | { readonly method: 'whatif'; readonly cuts: readonly string[] }
     | { readonly method: 'method'; readonly address: string }
     | { readonly method: 'decompile'; readonly target: string }
+    | { readonly method: 'metadata'; readonly target: string; readonly name: string; readonly skip: number }
     | { readonly method: 'exceptions'; readonly skip: number }
     | { readonly method: 'finalizer'; readonly skip: number }
     | { readonly method: 'handles'; readonly skip: number }
@@ -43,6 +47,7 @@ export type Query =
 interface Results {
     threads: ThreadReport;
     locks: LockReport;
+    stack: StackReport;
     modules: ModuleReport;
     types: TypeReport;
     objects: ObjectListReport;
@@ -53,6 +58,7 @@ interface Results {
     whatif: WhatIfReport;
     method: MethodReport;
     decompile: DecompileReport;
+    metadata: MetadataReport;
     exceptions: ExceptionListReport;
     finalizer: FinalizerQueueReport;
     handles: HandleReport;
@@ -67,6 +73,9 @@ export const PAGE = 100;
 /** How many characters of a string the object view reads before the user asks for all of it. */
 export const TEXT_PREVIEW = 1024;
 
+/** How many frames of a thread's stack the threads view lists before the user asks for all of them. */
+export const STACK_PREVIEW = 100;
+
 /** How many roots of an object the object view lists before the user asks for all of them. */
 export const ROOT_PREVIEW = 10;
 
@@ -78,6 +87,7 @@ type QueryOf<M extends Query['method']> = Extract<Query, { method: M }>;
 export const ask = {
     threads: (): QueryOf<'threads'> => ({ method: 'threads' }),
     locks: (): QueryOf<'locks'> => ({ method: 'locks' }),
+    stack: (thread: number, top = STACK_PREVIEW): QueryOf<'stack'> => ({ method: 'stack', thread, top }),
     modules: (): QueryOf<'modules'> => ({ method: 'modules' }),
     types: (top: number, nameContains: string): QueryOf<'types'> => ({ method: 'types', top, nameContains: nameContains.trim() }),
     objects: (type: string, skip: number): QueryOf<'objects'> => ({ method: 'objects', type, skip }),
@@ -99,6 +109,7 @@ export const ask = {
     whatif: (cuts: readonly string[]): QueryOf<'whatif'> => ({ method: 'whatif', cuts }),
     method: (address: string): QueryOf<'method'> => ({ method: 'method', address: address.toLowerCase() }),
     decompile: (target: string): QueryOf<'decompile'> => ({ method: 'decompile', target }),
+    metadata: (target: string, name = '', skip = 0): QueryOf<'metadata'> => ({ method: 'metadata', target, name: name.trim(), skip }),
     exceptions: (skip: number): QueryOf<'exceptions'> => ({ method: 'exceptions', skip }),
     finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
     handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
@@ -229,6 +240,8 @@ export class ExploreSession {
                 return this.#client.threads({ handle }, signal);
             case 'locks':
                 return this.#client.locks({ handle }, signal);
+            case 'stack':
+                return this.#client.stack({ handle, thread: query.thread, top: query.top }, signal);
             case 'modules':
                 return this.#client.modules({ handle }, signal);
             case 'types':
@@ -263,6 +276,11 @@ export class ExploreSession {
                 return this.#client.method({ handle, address: query.address }, signal);
             case 'decompile':
                 return this.#client.decompile({ handle, target: query.target }, signal);
+            case 'metadata':
+                return this.#client.metadata(
+                    { handle, target: query.target, skip: query.skip, top: PAGE, ...(query.name === '' ? {} : { name: query.name }) },
+                    signal,
+                );
             case 'exceptions':
                 return this.#client.exceptions({ handle, skip: query.skip, top: PAGE }, signal);
             case 'finalizer':

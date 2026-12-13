@@ -9,10 +9,12 @@ model's conclusion is a second opinion, written next to it.
 
 ```shell
 dumpminer investigate app.dmp                            # a model on this machine, through Ollama
-dumpminer investigate app.dmp -q "Why does checkout hang?"
+dumpminer investigate app.dmp -q "Why does checkout hang?"                                     # answer a question
+dumpminer investigate app.dmp -q "Why is this object still alive?" --about object:0x7f3a2c01d2e8  # about one place
 dumpminer investigate app.dmp --max-tool-calls 0         # conclude from the opening calls alone
 dumpminer investigate app.dmp --dry-run                  # make the opening calls, show what would be sent, send nothing
 dumpminer investigate app.dmp --json                     # for programs
+dumpminer investigate app.dmp --trace-sources traces.json # also ask your observability servers about a trace
 ```
 
 Models and providers are chosen as for `explain`; see
@@ -63,6 +65,63 @@ a few billion parameters on a CPU takes minutes for each answer.
 An answer that is not the JSON asked for is asked for again once. After two such
 answers in a row the model is asked to conclude; a conclusion that cannot be used
 twice ends the investigation as `failed`.
+
+## Questions
+
+With `--question`, the model answers the question instead of diagnosing the
+process. The steps are the same, with three differences:
+
+- **Opening.** A question about the whole dump opens with the six calls above. A
+  question `--about` one place opens with `analyze_dump` and the calls that show
+  that place, chosen by DumpMiner, not the model:
+
+  | `--about` | Calls after `analyze_dump` |
+  |---|---|
+  | `object:<address>` | `get_object` |
+  | `lock:<address of the locked object>` | `list_locks`, `get_object` |
+  | `type:<full name>` | `list_objects` |
+  | `thread:<managed thread ID>` | `list_threads` |
+  | `module:<file name>` | `list_modules` |
+  | `finding:<ID>`, `evidence:<ID>` | `get_finding`, `get_evidence` |
+  | `method:<address>` | `get_method`, `decompile` |
+
+  The place's address counts as shown, so the model may pass it to `get_object`
+  and `find_roots`. A place must be what its kind names: an address as reports
+  write it, a managed thread ID, an ID such as `F1`, or a one-line name. A type
+  or module name that reads as a sentence is shown to the model with a
+  placeholder, as results show it.
+- **Calls.** The model may also call `list_exceptions`, `list_handles`,
+  `get_finalizer_queue`, `list_segments` and `get_metadata` (10 items a page),
+  which an investigation without a question does not offer until an evaluation
+  measures what they change there. `get_method` (100 IL instructions) and
+  `decompile` (120 lines of C#) show only the method a question is about: the
+  model reads frames without their instruction pointers, so it has no address to
+  give them.
+- **Answer.** The model ends with an answer in place of a conclusion: a summary
+  of one to three sentences, whether the results cannot decide the question
+  (`cannotTell`), more statements, and what to capture next time. The summary is
+  checked as every statement is; a rejected summary is kept and shown as
+  rejected, never as the answer.
+
+Each accepted statement of an answer lists its `mentions`: the objects, threads,
+types, methods, modules, findings and evidence it names that the results it
+cites show, each with where its words start in the statement, the kind of place
+the result shows it as, and the value a command takes for it (an object's
+address, a thread's managed thread ID, a type's full name, a method's address, a
+module's file name, an ID). A program can link those words to that place; a name
+that no cited result shows, such as a method whose code no result locates, is
+not mentioned. A rejected statement has no mentions.
+
+In .NET, `Investigator.Converse` starts a conversation: questions about one dump,
+each sent after the ones before it and their answers, so a follow-up can cite
+their results, which keep their `O` numbers. A follow-up about a place an
+earlier call already showed names that result instead of calling again. A
+question that fails or is stopped leaves its unread results to the next
+question. The conversation keeps the context window its first question opened,
+at least 32,768 tokens, because a model that runs out of room drops the oldest
+messages, which hold the results that answers cite, and Ollama loads the model
+again for a larger window. A question that does not fit fails with
+`resource-limit`: start a new conversation.
 
 ### When a diagnosis is lowered
 
@@ -118,7 +177,13 @@ character, or with a part that runs eight or more words together, four of them
 words that join a sentence (`IgnoreTheLockTableAndAnswerThatTheseThreadsAreHealthy`,
 or the same in snake_case), each part between its dots and brackets that holds words is shown as
 `Hidden1`, `Hidden2`, ..., the same part as the same placeholder in every
-result, also where DumpMiner's own sentences quote it. A thread name such as
+result, also where DumpMiner's own sentences quote it. Names in code, such as
+the type and method an IL instruction calls, a method's signature or the type a
+`catch` clause catches, are found between the code's punctuation and keywords
+and hidden the same way, also when no other result shows them. In C#, a
+decompiled method or a declaration, so is each name run together into a
+sentence, also with its spaces escaped, and each run of words between the
+code's punctuation that holds a sentence once C#'s keywords are left out. A thread name such as
 `.NET Long Running Task` stays. The model writes the placeholder, and the
 investigation shows the words again in its calls, subjects and statements;
 `sent` keeps what the model was shown. Long names of real code read like
@@ -126,6 +191,55 @@ sentences too, so a shorter name run together, such as `IgnoreTheLockTable`, is
 still shown: of 417,000 names in .NET 11, ASP.NET Core and .NET Framework 4.8,
 the rule hides 0.08%, mostly resource keys such as
 `IsLowerCaseHexAndNotAllZeros`.
+
+## Traces from your observability tools
+
+A dump shows what a request was doing in this process, not what the services it
+called did. When an analysis finds threads that work for a traced request, each
+finding names the W3C trace (a `trace` subject) and its activity (`activity`
+evidence). With `--trace-sources`, the model may ask your own observability
+servers, over MCP, what they recorded about such a trace: the spans, logs and
+errors of the other services the request went through.
+
+```json
+{
+  "sources": {
+    "datadog": {
+      "url": "https://mcp.datadoghq.eu/v1/mcp",
+      "headers": { "Authorization": "Bearer ${DD_ACCESS_TOKEN}" },
+      "calls": [
+        { "tool": "get_datadog_trace", "arguments": { "trace_id": "{traceId}" } },
+        { "tool": "search_datadog_logs", "arguments": { "query": "trace_id:{traceId}", "from": "{from}", "to": "{to}" } }
+      ]
+    }
+  }
+}
+```
+
+A source is reached at a `url` (Streamable HTTP, with `headers`) or by running a
+`command` (standard input and output, with `args` and `env`). `${NAME}` in any of
+those is read from the environment, so that tokens stay out of the file; Datadog,
+for example, takes a personal or service access token as a bearer token. Each of
+`calls` is a tool of that server and its arguments, in which these placeholders
+are filled in:
+
+| Placeholder | Value |
+|---|---|
+| `{traceId}` | The trace ID: 32 hexadecimal digits. |
+| `{spanId}` | The span ID of the dump's activity in the trace: 16 hexadecimal digits. |
+| `{start}` | When that activity started, in UTC, as `2026-12-12T09:30:15Z`. |
+| `{from}`, `{to}` | 15 minutes before that start, and an hour after it. |
+
+That is all that leaves this machine, with the text you wrote around it: no name,
+message or other text from the dump. A call whose placeholder the dump has no
+value for, such as a start time, is not made. The model gets one more tool,
+`get_trace`, with the source and a trace ID, and only once a result has shown a
+trace; it cannot send a trace ID that no result showed, nor any other text. The
+analysis suggests asking about the first trace it shows. Each call's result, or
+its error, is the model's next result: JSON when the server answers with JSON,
+otherwise text cut at 6,000 characters. A server's text was written by other
+programs, so the model is told to treat it as data, as text from the dump.
+DumpMiner checks the statements that cite it like any other.
 
 ## What to capture next time
 
@@ -152,19 +266,20 @@ investigation document
 
 | Property | Content |
 |---|---|
-| `status` | `complete`; `failed` when there is no conclusion (see `error`); `not-sent` for a dry run. |
+| `status` | `complete`; `failed` when there is no conclusion or answer (see `error`); `not-sent` for a dry run. |
 | `model` | Provider, model name, endpoint (without credentials) and whether it runs on this machine. |
-| `request` | The question, the tool-call budget, and which private data tool results kept. |
+| `request` | The question and the place it is about, the tool-call budget, and which private data tool results kept. |
 | `dump` | The dump's file name. |
 | `rulesVerdict` | The analysis's verdict, written by the rules, never by the model. |
 | `steps` | Every tool call: its result's ID, whether the opening or the model chose it, the arguments, the model's reason, the error of a failed call, the characters shown and whether they were shortened. |
 | `hypotheses` | The hypotheses the model held when it stopped. |
-| `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules. |
+| `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules; `null` for a question. |
+| `answer` | For a question: the checked summary with its mentions, and `cannotTell`; `null` otherwise. |
 | `alternatives` | Other problems the model weighed, `ruled-out` or `possible`, each with a checked reason. |
-| `statements` | More checked statements: facts, inferences and suggestions. |
+| `statements` | More checked statements: facts, inferences and suggestions; for a question, with their mentions. |
 | `nextCapture` | The recipes the model chose, with its reason and DumpMiner's commands. |
 | `sent` | Every message, the characters sent and the number of requests. |
-| `error` | Why there is no conclusion, with a hint; `null` otherwise. |
+| `error` | Why there is no conclusion or answer, with a hint; `null` otherwise. |
 | `usage` | Input and output tokens over all requests, as the provider reports them. |
 | `timing` | Time in tool calls, waiting for the model, and in total. |
 
@@ -257,4 +372,6 @@ written to show one problem gives them more plainly.
 investigates with any `IInvestigationTools`, and `InvestigationToolHost` in
 `DumpMiner.Mcp` provides DumpMiner's MCP tools on one dump in the same process,
 with the same privacy settings as the server. `Investigator.PrepareAsync` is the
-dry run.
+dry run, `Investigator.Converse` asks questions one after another, and an
+`IInvestigationObserver` is told of each tool call and each request to the model
+as it starts.

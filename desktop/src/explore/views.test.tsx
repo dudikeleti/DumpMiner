@@ -12,15 +12,31 @@ import goldenWhatIf from '../../../tests/golden/0.2/whatif-report.json';
 import goldenAnalysis from '../../../tests/golden/0.2/analysis-report.json';
 import goldenMethod from '../../../tests/golden/0.2/method-report.json';
 import goldenDecompile from '../../../tests/golden/0.2/decompile-report.json';
+import goldenMetadata from '../../../tests/golden/0.2/metadata-report.json';
 import goldenExceptions from '../../../tests/golden/0.2/exception-list-report.json';
 import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.json';
 import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
 import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
 import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
+import goldenStack from '../../../tests/golden/0.2/stack-report.json';
 import { setExpert } from '../app/expert';
 import { plural } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
-import type { AnalysisReport, LockReport, MethodReport, ModuleReport, ObjectComparison, ObjectField, ObjectReport, RootPath } from '../host/protocol';
+import type {
+    AnalysisReport,
+    DelegateInvocation,
+    MetadataReport,
+    LockReport,
+    MethodReport,
+    ModuleReport,
+    ObjectComparison,
+    ObjectField,
+    ObjectReport,
+    RootPath,
+    StackFrame,
+    StackReport,
+    StackRoot,
+} from '../host/protocol';
 import { EvidenceBody } from '../report/Evidence';
 import { ExploreContext, PlaceContext, useCurrentPlace, type Explorer } from './context';
 import { ask, ExploreSession, type Query } from './explore-session';
@@ -29,13 +45,15 @@ import { exceptionsSummary, finalizerVerdict } from './HeapLists';
 import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
-import { Value } from './ObjectView';
+import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
-import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
+import { memberCounts, methodCodeTarget } from './MetadataView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -60,12 +78,14 @@ const GOLDEN: Record<string, unknown> = {
     modules: goldenModules,
     method: goldenMethod,
     decompile: goldenDecompile,
+    metadata: goldenMetadata,
     exceptions: goldenExceptions,
     finalizer: goldenFinalizer,
     handles: goldenHandles,
     segments: goldenSegments,
     saveObject: goldenObject,
     compareObjects: goldenComparison,
+    stack: goldenStack,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -113,9 +133,9 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={null} />);
         expect(textOf(markup)).toContain('5 live .NET threads, in 3 groups: the threads of a group have the same stack.');
         expect(markup.match(/<details open="">/g)).toHaveLength(3);
-        expect(textOf(markup)).toContain('Threads 4, 5');
+        expect(textOf(markup)).toContain('Threads 4, 5 · press an ID for that thread’s own stack');
         expect(textOf(markup)).toContain(
-            '2 threads in Ledger.Transfer, in a call to Monitor.Enter In the deadlockAt the top of the stack: System.Threading.WaitSubsystem+ThreadWaitInfo.Wait.',
+            '2 threads in Ledger.Transfer, in a call to Monitor.Enter In the deadlockThe innermost frame is in .NET’s own code: System.Threading.WaitSubsystem+ThreadWaitInfo.Wait.',
         );
         expect(markup).not.toContain('class="here"');
     });
@@ -126,6 +146,135 @@ describe('ThreadsView', () => {
         expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
         expect(markup).toContain('class="thread-group focused"');
         expect(text(<ThreadsView thread={99} />)).toContain('Thread 99 is not among the live .NET threads of this dump.');
+    });
+
+    it("shows the thread gone to with its own stack: each frame's IL offset and source line, and the objects it keeps alive", async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('Thread 5’s own stack');
+        expect(shown).toContain('Thread 5 (OS thread 0x5f6). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
+        expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
+        expect(shown).toContain('1 frame outside your code');
+        expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
+        expect(markup).toContain('<span tabindex="-1" class="here">5</span>');
+        // The other threads of a group go to their own stacks.
+        expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
+    });
+
+    it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
+        const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
+        const roots = (goldenStack.frames.items[1] as StackFrame).roots ?? [];
+        const items = goldenStack.frames.items.map((f, i) =>
+            i === 1
+                ? {
+                      ...f,
+                      roots: roots.map((r, k) => ({
+                          ...r,
+                          target: { address: k === 0 ? (held?.lockObject.address ?? '') : (awaited?.lockObject.address ?? ''), type: 'Shop.Banking.Account' },
+                      })),
+                  }
+                : f,
+        );
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('Keeps alive Banking.Account 0x7f3a2c01e100: the lock this thread holds, which thread 4 waits for');
+        expect(shown).toContain('Keeps alive Banking.Account 0x7f3a2c01e0a8: the lock this thread waits for, held by thread 4');
+        setExpert(true);
+        expect(text(<ThreadsView thread={5} />)).toContain('the lock this thread holds, which thread 4 waits for, in rbp-0x30');
+    });
+
+    it('says why a frame has no IL offset or source line, and where a frame holds an object', () => {
+        const frame = goldenStack.frames.items[1] as StackFrame;
+        expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog', source: null, sourceNote: 'no-il-offset' })).toBe(
+            'In the prolog, before the method’s first IL instruction.',
+        );
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' })).toBe('At IL_002a.');
+        const enter: StackFrame = { ...frame, name: 'System.Threading.Monitor.Enter' };
+        expect(whereWords({ ...frame, source: null, sourceNote: 'pdb-not-found' }, enter)).toBe('At IL_002a, in its call to Monitor.Enter.');
+        expect(whereWords(frame, enter)).toBe('At IL_002a, line 28 of /src/Shop/Banking/Account.cs, in its call to Monitor.Enter.');
+        const runtime = goldenStack.frames.items[0] as StackFrame;
+        expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
+        expect(calleeOf([runtime, frame, enter], frame)).toBeNull();
+        expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
+            'At IL_002a; no source line for this instruction, as for code the compiler generated.',
+        );
+        const without = (module: string, sourceNote: StackFrame['sourceNote']): StackFrame => ({ ...frame, module, source: null, sourceNote });
+        expect(
+            sourceNotes([
+                without('Shop.dll', 'pdb-not-found'),
+                without('Shop.dll', 'pdb-not-found'),
+                without('System.Private.CoreLib.dll', 'pdb-not-found'),
+                without('Legacy.dll', 'windows-pdb'),
+            ]),
+        ).toEqual([
+            'The PDBs of Shop.dll and System.Private.CoreLib.dll, the symbol files that map code to source lines, were not found where they were built, next to the module or in the symbol cache, so their frames have no source line.',
+            'The PDB of Legacy.dll is a Windows PDB, which DumpMiner does not read; portable PDBs are read.',
+            'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
+        ]);
+        expect(sourceNotes([without('Gen.dll', 'no-pdb')])).toEqual([
+            'Gen.dll has no PDB, the symbol file that maps code to source lines, so its frames have no source line.',
+            'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
+        ]);
+        expect(sourceNotes([frame])).toEqual([]);
+        const unmapped: StackFrame = { ...frame, ilOffset: null, ilOffsetNote: 'map-not-read', source: null, sourceNote: 'no-il-offset' };
+        expect(whereWords(unmapped)).toBe('At an IL offset that is not known.');
+        expect(mapNotes([unmapped, unmapped, frame, { ...unmapped, ilOffsetNote: 'other-code' }])).toEqual([
+            'For 2 frames, the runtime’s map from native code to IL could not be read from the dump, so where they are in their method’s IL, and their source line, are not known.',
+            '1 frame runs another version of its method’s native code than the one the runtime maps to IL, such as the first, quickly compiled version or code that replaced a long-running loop, so where it is in its method’s IL, and its source line, is not known.',
+        ]);
+        expect(whereWords({ ...unmapped, ilOffsetNote: 'other-code' })).toBe('At an IL offset that is not known.');
+        expect(mapNotes([frame])).toEqual([]);
+        expect(whereWords(goldenStack.frames.items[0] as StackFrame)).toBe('');
+        const root: StackRoot = {
+            slot: '0x7f3a24ffdc00',
+            register: 'rbp-0x30',
+            target: { address: '0x7f3a29c0b088', type: 'Shop.Banking.Account' },
+            interior: false,
+            pinned: false,
+        };
+        const twice = [root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true }];
+        expect(heldWords(twice, true)).toBe('in rbp-0x30 and rbp-0x28, pointing inside it, as a ref or a span does');
+        expect(heldWords(twice, false)).toBe('pointing inside it, as a ref or a span does');
+        expect(heldWords([root], false)).toBe('');
+        expect(heldWords([{ ...root, slot: null, register: null, pinned: true }], true)).toBe('in register not named, pinned, as fixed does');
+        expect(foldWords([frame, frame])).toBe('2 frames outside your code, folded; they keep 2 objects alive');
+    });
+
+    it("says when a thread's roots were not read, and that the thread had ended", async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5, isAlive: false, isFinalizer: true },
+            rootsNote: 'exception-dispatch',
+            frames: { ...goldenStack.frames, items: goldenStack.frames.items.map((f) => ({ ...f, roots: null })) },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.',
+        );
+        expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
+        expect(shown).not.toContain('Keeps alive');
+        expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
+    });
+
+    it("says when a thread's stack cannot be walked, without frames to describe", async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            rootsNote: 'no-thread-context',
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
+        );
+        expect(shown).not.toContain('Each frame says');
+        expect(shown).not.toContain('0 frames');
     });
 
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
@@ -198,8 +347,14 @@ describe('HeapView', () => {
     it('once a search has run, shows the chains of references from each root, with the fixes it could take', async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
-        expect(text).toContain('One root reaches it. For each, the shortest chain of references from the root to it:');
-        expect(text).toContain('PriceFeed.PriceChanged');
+        expect(text).toContain(
+            'One root reaches it: a root is where the garbage collector starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain of references from the root to it:',
+        );
+        expect(text).toContain('static field Shop.Pricing.PriceFeed.PriceChanged, which lives as long as the program');
+        expect(text).toContain(
+            'System.EventHandler<System.Decimal> 0x7f3a30df9390: the delegate the event calls, which calls each subscriber in turn; press it for the methods it calls and the objects it calls them on',
+        );
+        expect(text).toContain("System.EventHandler<System.Decimal> 0x7f3a29c0c0c8: one subscriber's own delegate, an entry of that list");
         expect(text).toContain('._target → Pricing.PriceWidget 0x7f3a29c0b088');
         expect(text).toContain('What would be freed if the static field Shop.Pricing.PriceFeed.PriceChanged let go');
         expect(text).toContain('What would be freed if every System.EventHandler<System.Decimal> let go of its _target');
@@ -210,12 +365,12 @@ describe('HeapView', () => {
         const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
         const shown = text(<HeapView place={place} />);
         expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C#ModuleShop.Pricing.dll');
-        expect(shown).toContain(
-            'Lock and hash codeThread 7 holds its lock. It was taken on this object itself, by a lock statement or Monitor.Enter; .NET keeps its state in a System.Threading.Lock it made for the object, at 0x7f3a29c0b0e0.',
-        );
+        expect(shown).toContain('Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter.');
         expect(shown).not.toContain('Method table');
+        expect(shown).not.toContain('0x7f3a29c0b0e0');
         setExpert(true);
         const expert = text(<HeapView place={place} />);
+        expect(expert).toContain('.NET keeps the held lock’s state in a System.Threading.Lock it made for the object, at 0x7f3a29c0b0e0.');
         expect(expert).toContain('Method table0x7f3a3a206e18Type token0x02000014');
         expect(expert).toContain('Header word 0x08000003: the index of its sync block, sync block 3.');
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
@@ -273,6 +428,58 @@ describe('HeapView', () => {
         expect(text(<CompareWith address="0x1" type="Shop.Banking.Account" />)).not.toContain('the other locked');
     });
 
+    it('lists the methods a delegate calls, each with the object it is called on, a page at a time', async () => {
+        const object = {
+            ...goldenObject,
+            delegate: {
+                invocationCount: 3,
+                truncated: true,
+                invocations: [
+                    {
+                        index: 0,
+                        delegate: '0x7f3a29c0e000',
+                        method: { name: 'Shop.Orders.OnSaved', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+                        target: { address: '0x7f3a29c0b088', type: 'Shop.Orders' },
+                    },
+                    { index: 1, delegate: '0x7f3a29c0e040', method: null, target: null },
+                ],
+            },
+        } as ObjectReport;
+        const { text, render } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const shown = text(<HeapView place={place} />);
+        expect(shown).toContain('What it callsA multicast delegate: invoked, it calls 3 methods, in this order.');
+        expect(shown).toContain('1. Orders.OnSaved on Shop.Orders 0x7f3a29c0b088 (held by the delegate 0x7f3a29c0e000)');
+        expect(shown).toContain('2. a method the runtime cannot name, a static method (held by the delegate 0x7f3a29c0e040)');
+        expect(shown).not.toContain('listed here are');
+        expect(shown).toContain('Methods 1 to 2 of 3.');
+        expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
+        const single = { ...object, delegate: { invocationCount: 1, truncated: false, invocations: object.delegate?.invocations.slice(0, 1) } } as ObjectReport;
+        const one = (await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object: single })).text(<HeapView place={place} />);
+        expect(one).toContain('Invoked, it calls one method.');
+        expect(one).toContain('Orders.OnSaved on Shop.Orders 0x7f3a29c0b088');
+        expect(one).not.toContain('held by the delegate');
+    });
+
+    it('says what the listed calls of a delegate have in common when they all call one method', () => {
+        const call = (index: number, target: string | null, type = 'Shop.Pricing.PriceWidget'): DelegateInvocation => ({
+            index,
+            delegate: `0x7f3a29c0e0${String(index)}0`,
+            method: { name: 'Shop.Pricing.PriceWidget.OnPriceChanged', signature: null, module: 'Shop.dll', metadataToken: null, methodDesc: '0x7f3a3a207000' },
+            target: target === null ? null : { address: target, type },
+        });
+        const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
+            textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
+        expect(summary([call(0, '0x1'), call(1, '0x2')], 20000)).toBe(
+            'The 2 listed here are PriceWidget.OnPriceChanged, each on a different Pricing.PriceWidget.',
+        );
+        expect(summary([call(0, '0x1'), call(1, '0x1'), call(2, '0x2')])).toBe('All 3 are PriceWidget.OnPriceChanged, on 2 Pricing.PriceWidgets.');
+        expect(summary([call(0, '0x1'), call(1, '0x2', 'Shop.Other')])).toBe('All 2 are PriceWidget.OnPriceChanged, each on a different object.');
+        expect(summary([call(0, null), call(1, null)])).toBe('All 2 are PriceWidget.OnPriceChanged, a static method.');
+        expect(summary([call(0, '0x1')])).toBe('');
+        expect(summary([call(0, '0x1'), { ...call(1, '0x2'), method: null }])).toBe('');
+    });
+
     it("says that a monitor's Lock is not the one a field of the object refers to", async () => {
         const object = structuredClone(goldenObject) as unknown as ObjectReport;
         const monitor = object.header?.monitor;
@@ -284,7 +491,24 @@ describe('HeapView', () => {
         Object.assign(field, { name: 'Guard', objectType: 'System.Threading.Lock', address: '0x7f3a29c0dead' });
         const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
         expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
-            '. The held lock is not the Lock in its Guard field.',
+            'Monitor.Enter. The System.Threading.Lock in its Guard field is a different lock.',
+        );
+    });
+
+    it('names the threads that wait for an object’s lock, once the Threads view has read the locks', async () => {
+        const locks = structuredClone(goldenLocks) as unknown as LockReport;
+        const [first] = locks.locks;
+        if (first === undefined) {
+            throw new Error('The golden lock report changed: it has no lock.');
+        }
+        first.lockObject.address = '0x7f3a29c0b088';
+        first.waiters = [
+            { managedThreadId: 4, osThreadId: 6303 },
+            { managedThreadId: 9, osThreadId: 6309 },
+        ];
+        const { text } = await explorer([ask.object('0x7f3a29c0b088'), ask.locks()], { ...GOLDEN, locks });
+        expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
+            'Thread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter; threads 4 and 9 wait for it.',
         );
     });
 
@@ -440,7 +664,7 @@ describe('ModulesView', () => {
         );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
-        expect(shown).toContain('Shop.dll/app/Shop.dllyour program');
+        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesyour program');
     });
 
     it('marks the module gone to', async () => {
@@ -667,5 +891,112 @@ describe('CodeView', () => {
     it("asks for a method's address or a type's name before one is opened", async () => {
         const { text } = await explorer([]);
         expect(text(<CodeView target={null} />)).toContain("A method's address, or a type's full name");
+    });
+});
+
+describe('MetadataView', () => {
+    const module = 'DumpMiner.Corpus.dll';
+    const target = `${module}!DumpMiner.Corpus.Scenarios.Banking.Ledger`;
+
+    /** The golden module report made into the report of one type, as the engine answers `Module.dll!Type`. */
+    function typeReport(): MetadataReport {
+        const report = structuredClone(goldenMetadata) as unknown as MetadataReport;
+        const attribute = { type: 'System.Runtime.CompilerServices.NullableContextAttribute', arguments: '1' };
+        return {
+            ...report,
+            target,
+            item: { kind: 'type', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger', module, metadataToken: '0x02000011', method: null },
+            module: null,
+            references: null,
+            types: null,
+            type: {
+                token: '0x02000011',
+                name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger',
+                kind: 'class',
+                declaration: 'internal sealed class Ledger',
+                baseType: 'System.Object',
+                interfaces: [],
+                attributes: [attribute],
+                layout: { kind: 'auto', packing: 0, size: 0 },
+                methodTable: '0x7f49ac7f6e90',
+                fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
+                methods: [
+                    {
+                        token: '0x06000040',
+                        name: 'Transfer',
+                        declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
+                        rva: '0x2050',
+                        attributes: [],
+                        methodDesc: '0x7f49ac7f6f00',
+                        compiled: true,
+                    },
+                    {
+                        token: '0x06000041',
+                        name: 'Audit',
+                        declaration: 'private void Audit()',
+                        rva: '0x2090',
+                        attributes: [],
+                        methodDesc: '0x7f49ac7f6f18',
+                        compiled: false,
+                    },
+                ],
+                properties: [],
+                events: [],
+                nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+            },
+        };
+    }
+
+    it("lists a module's identity, references and types, a page at a time, each type a link to its members", async () => {
+        const { render } = await explorer([ask.metadata(module)]);
+        const markup = render(<ModulesView module={module} metadata={module} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('DumpMiner.Corpus.dll: what it defines and references');
+        expect(shown).toContain("Read from the module's file on this machine, the same build.");
+        expect(shown).toContain('AssemblyDumpMiner.Corpus, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null');
+        expect(shown).toContain('5 assembly attributes');
+        expect(shown).toContain('References 6 assemblies');
+        expect(shown).toContain('392 types in metadata order.');
+        expect(shown).toContain('<>z__ReadOnlyArray`1: System.Objectclass1 field, 32 methods, 11 propertiesyes');
+        expect(shown).toContain('Types 1 to 2 of 392.');
+        expect(shown).not.toContain('MVID');
+        expect(markup.match(/class="go mono"/g)?.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("shows a type's declaration and members, and opens a compiled method's native code and any other's C#", async () => {
+        const report = typeReport();
+        const { text } = await explorer([ask.metadata(target)], { ...GOLDEN, metadata: report });
+        const shown = text(<ModulesView module={module} metadata={target} />);
+        expect(shown).toContain('All modules › DumpMiner.Corpus.dll');
+        expect(shown).toContain('internal sealed class Ledger');
+        expect(shown).toContain('[System.Runtime.CompilerServices.NullableContextAttribute(1)]');
+        expect(shown).toContain('Loaded by the runtimeyes · Its live objects');
+        expect(shown).not.toContain('Kindclass');
+        expect(shown).toContain('Fields (1)private readonly object _gate');
+        expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
+        expect(shown).toContain('private void Audit() · not compiled');
+        expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
+        const [transfer, audit] = report.type?.methods ?? [];
+        expect(transfer && methodCodeTarget(module, transfer)).toBe('0x7f49ac7f6f00');
+        expect(audit && methodCodeTarget(module, audit)).toBe(`${module}!0x06000041`);
+        setExpert(true);
+        const expert = text(<ModulesView module={module} metadata={target} />);
+        expect(expert).toContain('method table 0x7f49ac7f6e90');
+        expect(expert).toContain('MethodDesc 0x7f49ac7f6f00');
+        expect(expert).toContain('dumpmt -md 0x7f49ac7f6e90');
+    });
+
+    it('names its places, and counts members in words', () => {
+        expect(metadataPlace(module)).toEqual({ tab: 'modules', module, metadata: module });
+        expect(moduleOf(target)).toBe(module);
+        expect(describePlace(metadataPlace(module))).toBe('the types of DumpMiner.Corpus.dll');
+        expect(describePlace(metadataPlace(target))).toBe('the members of Banking.Ledger');
+        const entry = (goldenMetadata as unknown as MetadataReport).types?.items[0];
+        expect(entry && memberCounts(entry)).toBe('no members');
+    });
+
+    it('gives each .NET module a link to its types', async () => {
+        const { render } = await explorer([ask.modules()]);
+        expect(textOf(render(<ModulesView module={null} />))).toContain('Its types');
     });
 });

@@ -9,8 +9,10 @@ import type { ExceptionListReport } from '../generated/exception-list-report';
 import type { Explanation } from '../generated/explanation';
 import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
+import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
+import type { MetadataReport } from '../generated/metadata-report';
 import type { MethodReport } from '../generated/method-report';
 import type { ModuleReport } from '../generated/module-report';
 import type { ObjectComparison } from '../generated/object-comparison';
@@ -20,16 +22,23 @@ import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
 import type { SegmentReport } from '../generated/segment-report';
+import type { StackReport } from '../generated/stack-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '6';
+export const PROTOCOL_VERSION = '7';
 
-export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
+export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
+export type InvestigationStep = Investigation['steps'][number];
+export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, ReferrerReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
-export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport };
+export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport, StackReport };
+export type { MetadataReport };
+export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
+export type MetadataType = NonNullable<MetadataReport['type']>;
+export type AttributeUse = MetadataType['attributes'][number];
 export type MethodRef = NonNullable<MethodReport['method']>;
 export type ILInstruction = NonNullable<MethodReport['il']>['instructions'][number];
 export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'][number];
@@ -42,6 +51,9 @@ export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][
 export type HeapSegment = SegmentReport['segments'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
+export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
+export type StackRoot = NonNullable<StackFrame['roots']>[number];
+export type DelegateInvocation = NonNullable<ObjectReport['delegate']>['invocations'][number];
 export type HeldLock = LockReport['locks'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
@@ -156,11 +168,34 @@ export interface MethodParams {
     address: string;
 }
 
+/** Parameters of the engine's `stack` method on an open dump. */
+export interface StackParams {
+    handle: string;
+    /** The thread's managed ID. */
+    thread: number;
+    skip?: number;
+    /** How many frames to list after `skip`; 0 for all. */
+    top?: number;
+}
+
 /** Parameters of the engine's `decompile` method on an open dump. */
 export interface DecompileParams {
     handle: string;
     /** 0x and a method descriptor or an address in a method's native code, or a type's full name. */
     target: string;
+}
+
+/** Parameters of the engine's `metadata` method on an open dump. */
+export interface MetadataParams {
+    handle: string;
+    /** A module's file name such as `App.dll`, or a type: its full name or its token (`0x02…`), optionally after `Module.dll!`. */
+    target: string;
+    /** Only a module's types whose full name contains this text, ignoring case. */
+    name?: string;
+    /** Matching types of a module to leave out before the first one listed. */
+    skip?: number;
+    /** Most types of a module listed; 0 for all. */
+    top?: number;
 }
 
 /** Parameters of the engine's `handles` method on an open dump. */
@@ -281,6 +316,47 @@ export interface ExplainParams extends ModelChoice {
     send?: boolean;
 }
 
+/**
+ * Parameters of the host's `ask` method: a question about an open dump, which a model answers with DumpMiner's tools on
+ * the dump's own engine. API keys never pass through the page.
+ */
+export interface AskParams extends ModelChoice {
+    handle: string;
+    /** At most 2,000 characters. */
+    question: string;
+    /** What the question is about; left out for the whole dump. */
+    place?: InvestigationPlace;
+    /** Whether the question follows the dump's conversation, with the model and privacy settings it started with. */
+    continue?: boolean;
+    /** The most tool calls the model may choose, from 0 to 24; 8 when left out. */
+    maxToolCalls?: number;
+    includePaths?: boolean;
+    includeExceptionMessages?: boolean;
+    includeObjectContents?: boolean;
+    /** Whether to ask the model; false prepares the first request of a new conversation and sends nothing. */
+    send?: boolean;
+}
+
+/** A tool call that starts, from the `ask/progress` notification. */
+export interface InvestigationCall {
+    observationId: string;
+    origin: InvestigationStep['origin'];
+    tool: string;
+    arguments: Record<string, unknown>;
+    /** Why the model asked for it; null for a call DumpMiner chose. */
+    reason: string | null;
+}
+
+/** Parameters of the `ask/progress` notification: exactly one of `calling`, `called` and `asking` is set. */
+export interface AskProgress {
+    requestId: number | string;
+    handle: string;
+    calling: InvestigationCall | null;
+    called: InvestigationStep | null;
+    /** The number, from 1, of the request to the model being sent for this question. */
+    asking: number | null;
+}
+
 /** Parameters of the `analyze/progress` notification: a rule that completed, or a stage that completed. */
 export interface AnalysisProgress {
     requestId: number | string;
@@ -354,6 +430,7 @@ export const Methods = {
     analyze: 'analyze',
     diff: 'diff',
     explain: 'explain',
+    ask: 'ask',
     saveModules: 'saveModules',
     saveObject: 'saveObject',
     models: 'models',
@@ -372,12 +449,15 @@ export const Methods = {
     exceptions: 'exceptions',
     object: 'object',
     compareObjects: 'compare-objects',
+    stack: 'stack',
     method: 'method',
     decompile: 'decompile',
+    metadata: 'metadata',
     roots: 'roots',
     referrers: 'referrers',
     whatif: 'whatif',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
     pullModelProgress: 'pullModel/progress',
+    askProgress: 'ask/progress',
 } as const;

@@ -14,6 +14,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
+using DumpMiner.Mcp;
 using DumpMiner.Modules;
 
 namespace DumpMiner.Desktop;
@@ -40,6 +41,12 @@ public sealed class HostServer : IAsyncDisposable
     // explains what the page shows. Kept by the host, not the registry, so a dump that the registry closed to open
     // another, while the page still shows it, can still be explained.
     private readonly ConcurrentDictionary<string, AnalysisReport> _reports = new(StringComparer.Ordinal);
+
+    // Each dump's conversation with a model, from the question that started it until a new one starts or the dump closes.
+    private readonly ConcurrentDictionary<string, Conversation> _conversations = new(StringComparer.Ordinal);
+
+    // The dumps a question is being answered about, or prepared for: one at a time per dump.
+    private readonly ConcurrentDictionary<string, byte> _asking = new(StringComparer.Ordinal);
 
     // The OpenAI key the person saved in the app, from the shell; null until the shell sends it.
     private volatile SavedKey? _savedKey;
@@ -86,6 +93,11 @@ public sealed class HostServer : IAsyncDisposable
         {
             try
             {
+                foreach (Conversation conversation in _conversations.Values)
+                {
+                    await conversation.DisposeAsync().ConfigureAwait(false);
+                }
+
                 await _dumps.DisposeAsync().ConfigureAwait(false);
             }
             finally
@@ -228,6 +240,8 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
                 case HostProtocol.Explain:
                     return Result(id, await ExplainAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ExplainParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Explanation);
+                case HostProtocol.Ask:
+                    return Result(id, await AskAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.AskParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Investigation);
                 case HostProtocol.Models:
                     return Result(id, await ListModelsAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ModelsParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.ModelList);
                 case HostProtocol.PullModel:
@@ -240,6 +254,11 @@ public sealed class HostServer : IAsyncDisposable
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
+                    if (_conversations.TryRemove(closed, out Conversation? ended))
+                    {
+                        await ended.DisposeAsync().ConfigureAwait(false);
+                    }
+
                     foreach (var folder in _objectFolders.Keys.Where(k => k.Handle == closed))
                     {
                         _objectFolders.TryRemove(folder, out _);
@@ -429,7 +448,7 @@ public sealed class HostServer : IAsyncDisposable
             throw new JsonRpcParamsException("findingIds has an empty finding ID.");
         }
 
-        ModelSettings model = ResolveModel(parameters);
+        ModelSettings model = ResolveModel(parameters.Provider, parameters.Model, parameters.Endpoint, parameters.Send);
         if (!_reports.TryGetValue(parameters.Handle, out AnalysisReport? report))
         {
             throw new JsonRpcParamsException($"There is no analysis of {parameters.Handle} to explain: analyze the dump first.");
@@ -452,6 +471,159 @@ public sealed class HostServer : IAsyncDisposable
         return parameters.Send
             ? await explainer.ExplainAsync(report, request, cancellationToken).ConfigureAwait(false)
             : explainer.Prepare(report, request);
+    }
+
+    private async Task<Investigation> AskAsync(JsonElement id, AskParams parameters, CancellationToken cancellationToken)
+    {
+        string question = parameters.Question.Trim();
+        if (question.Length == 0)
+        {
+            throw new JsonRpcParamsException("question is empty.");
+        }
+
+        if (question.Length > ExplainParams.MaxQuestionLength)
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"question has more than {ExplainParams.MaxQuestionLength} characters."));
+        }
+
+        if (parameters.MaxToolCalls is < 0 or > Investigator.MostToolCalls)
+        {
+            throw new JsonRpcParamsException(string.Create(CultureInfo.InvariantCulture, $"maxToolCalls must be from 0 to {Investigator.MostToolCalls}."));
+        }
+
+        InvestigationPlace? place = parameters.Place is { } given ? given with { Value = given.Value.Trim() } : null;
+        if (place is not null && Investigator.PlaceProblem(place) is { } problem)
+        {
+            throw new JsonRpcParamsException($"place: {problem}");
+        }
+
+        if (parameters.Continue && !parameters.Send)
+        {
+            throw new JsonRpcParamsException("Only a new conversation can be prepared without sending: leave out continue, or send.");
+        }
+
+        ModelSettings model = ResolveModel(parameters.Provider, parameters.Model, parameters.Endpoint, parameters.Send);
+        if (!_reports.TryGetValue(parameters.Handle, out AnalysisReport? report))
+        {
+            throw new JsonRpcParamsException($"There is no analysis of {parameters.Handle} to ask about: analyze the dump first.");
+        }
+
+        string dumpName = Path.GetFileName(report.Dump.Path);
+        var request = new InvestigationRequest
+        {
+            Question = question,
+            Place = place,
+            MaxToolCalls = parameters.MaxToolCalls,
+            IncludePaths = parameters.IncludePaths,
+            IncludeExceptionMessages = parameters.IncludeExceptionMessages,
+            IncludeObjectContents = parameters.IncludeObjectContents,
+        };
+        var terms = new ConversationTerms(model, request.IncludePaths, request.IncludeExceptionMessages, request.IncludeObjectContents);
+        if (!_asking.TryAdd(parameters.Handle, 0))
+        {
+            throw new JsonRpcParamsException($"A question about {parameters.Handle} is still being answered: stop it, or wait for its answer.");
+        }
+
+        try
+        {
+            if (!parameters.Send)
+            {
+                await using InvestigationToolHost tools = Tools(parameters.Handle, dumpName, request);
+                using var connection = ModelConnection.Create(model);
+                return await new Investigator(connection, _runner.Rules).PrepareAsync(tools, request, cancellationToken).ConfigureAwait(false);
+            }
+
+            Conversation conversation;
+            if (parameters.Continue)
+            {
+                if (!_conversations.TryGetValue(parameters.Handle, out Conversation? going))
+                {
+                    throw new JsonRpcParamsException($"There is no conversation about {parameters.Handle} to continue: ask without continue to start one.");
+                }
+
+                if (going.Terms != terms)
+                {
+                    throw new JsonRpcParamsException("The conversation continues only with the model and the privacy settings it started with: ask without continue to start a new one.");
+                }
+
+                conversation = going;
+            }
+            else
+            {
+                conversation = new Conversation(terms, Tools(parameters.Handle, dumpName, request), _runner.Rules);
+                if (_conversations.TryRemove(parameters.Handle, out Conversation? ended))
+                {
+                    await ended.DisposeAsync().ConfigureAwait(false);
+                }
+
+                _conversations[parameters.Handle] = conversation;
+            }
+
+            var observer = new AskObserver(this, id, parameters.Handle);
+            return await conversation.Questions.AskAsync(request, observer, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _asking.TryRemove(parameters.Handle, out _);
+        }
+    }
+
+    // The MCP server's tools on the dump's own engine, with the question's privacy settings; the analysis is the
+    // report the page shows.
+    private InvestigationToolHost Tools(string handle, string dumpName, InvestigationRequest request)
+    {
+        var settings = new McpServerSettings
+        {
+            Engine = _settings.Engine,
+            Log = _settings.Log,
+            IncludePaths = request.IncludePaths,
+            IncludeExceptionMessages = request.IncludeExceptionMessages,
+            IncludeObjectContents = request.IncludeObjectContents,
+            VerifyDacSignature = _settings.VerifyDacSignature,
+            SymbolServers = _settings.SymbolServers,
+            SymbolCache = _settings.SymbolCache,
+            Offline = _settings.Offline,
+        };
+        return InvestigationToolHost.Over(_dumps, handle, dumpName, () => _reports.GetValueOrDefault(handle), settings);
+    }
+
+    // What a conversation keeps from its first question: a question with other terms starts a new one.
+    private sealed record ConversationTerms(ModelSettings Model, bool IncludePaths, bool IncludeExceptionMessages, bool IncludeObjectContents);
+
+    private sealed class Conversation : IAsyncDisposable
+    {
+        private readonly InvestigationToolHost _tools;
+        private readonly ModelConnection _connection;
+
+        public Conversation(ConversationTerms terms, InvestigationToolHost tools, IEnumerable<RuleDescriptor> rules)
+        {
+            Terms = terms;
+            _tools = tools;
+            _connection = ModelConnection.Create(terms.Model);
+            Questions = new Investigator(_connection, rules).Converse(tools);
+        }
+
+        public ConversationTerms Terms { get; }
+
+        public Investigator.Conversation Questions { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            _connection.Dispose();
+            await _tools.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Tells the page of each step as it starts and ends, in order, on the investigation's own thread.
+    private sealed class AskObserver(HostServer host, JsonElement id, string handle) : IInvestigationObserver
+    {
+        public void Calling(InvestigationCall starting) => Notify(new AskProgress { RequestId = id, Handle = handle, Calling = starting });
+
+        public void Called(InvestigationStep ended) => Notify(new AskProgress { RequestId = id, Handle = handle, Called = ended });
+
+        public void Asking(int request) => Notify(new AskProgress { RequestId = id, Handle = handle, Asking = request });
+
+        private void Notify(AskProgress progress) => host.Notify(HostProtocol.AskProgressNotification, progress, HostJsonContext.Default.AskProgress);
     }
 
     private async Task<ModelList> ListModelsAsync(ModelsParams parameters, CancellationToken cancellationToken)
@@ -559,18 +731,18 @@ public sealed class HostServer : IAsyncDisposable
     /// machine or at api.openai.com: the page shows text from the dump, and a script that got into it must not be able to
     /// make the host send the report, or a key, to a server of its choosing.
     /// </summary>
-    private ModelSettings ResolveModel(ExplainParams parameters)
+    private ModelSettings ResolveModel(string? provider, string? model, string? endpoint, bool send)
     {
         try
         {
             // First without the key, so a destination the app does not send to is refused before a key is read for it.
-            ModelSettings settings = ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, ReadVariable, dryRun: true);
+            ModelSettings settings = ModelSettings.Resolve(provider, model, endpoint, apiKeyVariable: null, ReadVariable, dryRun: true);
             if (!IsAppDestination(settings.Endpoint))
             {
                 throw new EngineException(NotAppDestination(settings.Endpoint));
             }
 
-            return parameters.Send ? ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, ReadVariable) : settings;
+            return send ? ModelSettings.Resolve(provider, model, endpoint, apiKeyVariable: null, ReadVariable) : settings;
         }
         catch (ModelConfigurationException ex) when (IsMissingKey(ex) && _settings.ShellToken is not null)
         {

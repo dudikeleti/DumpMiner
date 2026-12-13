@@ -10,6 +10,7 @@ import { ask } from './explore-session';
 import { ViewSwitch } from './graphs/ViewSwitch';
 import { WaitForGraphs } from './graphs/WaitForGraph';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
+import { ThreadStack } from './StackView';
 import { groupHeadline, groupMatches, lockCycles } from './threads';
 
 /** How many thread IDs a group lists before the user asks for the rest. */
@@ -106,7 +107,8 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
-                    {report.locks.length > 0 && ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive.'}
+                    {report.locks.length > 0 &&
+                        ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive, and a thread’s ID for its own stack.'}
                 </p>
             )}
             {report.locks.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
@@ -240,7 +242,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                     ) : (
                         group.threads.some((t) => locks.waitsFor.has(t.managedThreadId)) && <span className="tag">Waits for a lock</span>
                     )}
-                    {top !== null && <span className="group-where small">At the top of the stack: {top}.</span>}
+                    {top !== null && <span className="group-where small">The innermost frame is in .NET’s own code: {top}.</span>}
                 </summary>
                 {open && (
                     <div className="group-body">
@@ -254,7 +256,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                             {t.managedThreadId}
                                         </span>
                                     ) : (
-                                        t.managedThreadId
+                                        <ThreadLink id={t.managedThreadId} />
                                     )}
                                     {expert && <span className="mute mono"> (OS 0x{t.osThreadId.toString(16)})</span>}
                                 </span>
@@ -267,6 +269,12 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                     </Button>
                                 </>
                             )}
+                            {ids.some((t) => t.managedThreadId !== focus) && (
+                                <span className="mute">
+                                    {' '}
+                                    · press {ids.length === 1 ? 'the' : 'an'} ID for {ids.length === 1 ? 'the' : 'that'} thread’s own stack
+                                </span>
+                            )}
                         </p>
                         <ThreadLocks threads={group.threads} locks={locks} />
                         {expert && (
@@ -274,7 +282,11 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                 Stack signature <code>{group.stackSignature}</code>, the same for this stack in another dump of the same code.
                             </p>
                         )}
-                        <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
+                        {focus === null ? (
+                            <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
+                        ) : (
+                            <ThreadStack key={focus} thread={focus} locks={{ holds: locks.holds.get(focus) ?? [], waits: locks.waitsFor.get(focus) }} />
+                        )}
                     </div>
                 )}
             </details>

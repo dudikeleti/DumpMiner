@@ -122,15 +122,19 @@ public sealed class StackReportTests
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
                 ClrMethod method = frames[frame.Index].Method!;
-                Assert.Equal(method.ILOffsetMap.IsDefaultOrEmpty, frame.IlOffsetNote == IlOffsetNote.MapNotRead);
-                // A frame that runs none of the code the method's map and its current native code cover runs another version.
                 ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
-                HotColdRegions code = method.HotColdInfo;
-                bool otherCode = !method.ILOffsetMap.IsDefaultOrEmpty
-                    && !method.ILOffsetMap.Any(e => e.StartAddress <= at && at < e.EndAddress)
-                    && !(code.HotStart <= at && at < code.HotStart + code.HotSize)
-                    && !(code.ColdStart <= at && at < code.ColdStart + code.ColdSize);
-                Assert.True(otherCode == (frame.IlOffsetNote == IlOffsetNote.OtherCode), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}) runs other code: {otherCode}, note {frame.IlOffsetNote}.");
+                // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
+                if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
+                {
+                    (int?, IlOffsetNote?) expected = entry.ILOffset switch
+                    {
+                        >= 0 => (entry.ILOffset, null),
+                        -2 => (null, IlOffsetNote.Prolog),
+                        -3 => (null, IlOffsetNote.Epilog),
+                        _ => (null, IlOffsetNote.NoMap),
+                    };
+                    Assert.True(expected == (frame.IlOffset, frame.IlOffsetNote), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}): the map gives {expected}, the report {frame.IlOffset} {frame.IlOffsetNote}.");
+                }
                 Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
                 if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
                 {
@@ -153,14 +157,10 @@ public sealed class StackReportTests
             .Where(f => f.Kind == FrameKind.Managed && Path.GetFileNameWithoutExtension(f.Module) == CorpusModule)];
         ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
-        // On heap dumps of Windows of .NET 10 no IL map of the program's methods is read, and then no frame has a line.
-        Assert.NotEmpty(program);
-        if (own.Length == 0)
-        {
-            Assert.All(program, f => Assert.Equal(IlOffsetNote.MapNotRead, f.IlOffsetNote));
-            return;
-        }
-
+        // The runtime's library maps every frame of the program, including those that run another version of the code,
+        // such as one compiled to replace a long-running loop.
+        Assert.All(program, f => Assert.False(f.IlOffsetNote is IlOffsetNote.MapNotRead or IlOffsetNote.OtherCode, $"{f.Name} at {f.InstructionPointer}: {f.IlOffsetNote}."));
+        Assert.NotEmpty(own);
         Assert.All(own, frame =>
         {
             SourceLocation source = Assert.IsType<SourceLocation>(frame.Source);
@@ -195,6 +195,24 @@ public sealed class StackReportTests
     }
 
     // Offline, as the corpus runs DumpMiner: only PDBs on this machine count.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_runtime_s_library_is_asked_for_IL_offsets_directly(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+
+        if (corpusCase.IsNetFramework)
+        {
+            Assert.Null(session.IlOffsets);
+            Assert.StartsWith("The runtime is older than .NET 5", session.IlOffsetsFailure, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.True(session.IlOffsets is not null, session.IlOffsetsFailure);
+        Assert.Null(session.IlOffsets.Find(0));
+    }
+
     private static DumpSession Open(CorpusCase corpusCase) =>
         DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
 

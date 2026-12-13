@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bytes, count, plural } from '../src/report/format';
+import { bytes, count, plural, shortName } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -66,8 +66,28 @@ interface CliDecompile {
     code: string | null;
 }
 
+interface CliMetadata {
+    status: string;
+    types: { total: number; items: { name: string }[] } | null;
+    type: {
+        name: string;
+        declaration: string;
+        fields: unknown[];
+        methods: { name: string; declaration: string; methodDesc: string | null; compiled: boolean | null }[];
+        properties: unknown[];
+    } | null;
+}
+
 interface CliThreadFrames {
     groups: { frames: { name: string; instructionPointer: string }[] }[];
+}
+
+interface CliStack {
+    frames: { items: { name: string; ilOffset: number | null; roots: { target: { address: string } | null }[] | null }[] };
+}
+
+interface CliDelegate {
+    delegate: { invocations: { method: { name: string } | null; target: { address: string } | null }[] } | null;
 }
 
 interface CliObjectDepth {
@@ -118,7 +138,8 @@ const forwardKey = process.platform === 'darwin' ? 'Meta+BracketRight' : 'Alt+Ar
 /** The ID of the selected tab, as the page names its views. */
 const selectedTab = (page: Page) => page.getByRole('tab', { selected: true });
 
-test.beforeAll(expectHost);
+// Before each test, not once per file: a beforeAll hook would keep the file's tests in one shard when CI splits them.
+test.beforeEach(expectHost);
 
 test.describe('the explorer', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
@@ -218,6 +239,55 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
+    });
+
+    test("deadlock.net11.0: a module's types and a type's members show what the command-line tool reads, and a compiled method opens its code", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const app = 'DumpMiner.Corpus.dll';
+        const ledger = 'DumpMiner.Corpus.Scenarios.Banking.Ledger';
+        const [module, type] = await Promise.all([
+            cliJson<CliMetadata>('metadata', dump, app, '--top', '100'),
+            cliJson<CliMetadata>('metadata', dump, `${app}!${ledger}`),
+            analyze(page, dump),
+        ]);
+
+        await page.getByRole('tab', { name: 'Modules' }).click();
+        const panel = await answered(page, 'Modules', 'modules');
+        await panel.getByLabel('Find modules by name or path').fill(app);
+        await panel
+            .getByRole('row', { name: new RegExp(`^${app.replace(/\./g, '\\.')}`) })
+            .getByRole('link', { name: 'Its types' })
+            .click();
+        await answered(page, 'Modules', 'metadata');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        await expect(panel.getByRole('status').filter({ hasText: 'in metadata order' })).toContainText(plural(module.types?.total ?? 0, 'type'));
+        await expect(panel.locator('table.metadata-types tbody tr th a, table.metadata-types tbody tr th [role="link"]')).toHaveText(
+            module.types?.items.map((t) => t.name) ?? [],
+        );
+        await expectReadsWell(page, "a module's types");
+
+        await panel.getByLabel('Find types by name').fill('Banking.Ledger');
+        await panel.getByRole('link', { name: ledger, exact: true }).click();
+        await answered(page, 'Modules', 'metadata');
+        await expect(panel.getByRole('heading', { level: 2 })).toHaveText(ledger);
+        await expect(panel.locator('pre.declaration')).toHaveText(type.type?.declaration ?? '');
+        await expect(panel.locator('section[aria-labelledby="metadata-methods"] ul.members > li')).toHaveCount(type.type?.methods.length ?? 0);
+        await expect(panel.locator('section[aria-labelledby="metadata-fields"] ul.members > li')).toHaveCount(type.type?.fields.length ?? 0);
+        await expectReadsWell(page, "a type's members");
+
+        // A compiled method opens its IL and native code in the code view.
+        const transfer = type.type?.methods.find((m) => m.name === 'Transfer');
+        expect(transfer?.compiled).toBe(true);
+        await panel.getByRole('link', { name: transfer?.declaration ?? '', exact: true }).click();
+        await expect(selectedTab(page)).toHaveText('Code');
+        const code = await answered(page, 'Code', 'code');
+        await expect(code.getByRole('heading', { level: 3 })).toContainText('Ledger.Transfer(');
+
+        await page.keyboard.press(backKey);
+        await expect(selectedTab(page)).toHaveText('Modules');
+        await expect(panel.getByRole('heading', { level: 2 })).toHaveText(ledger);
     });
 
     test("deadlock.net11.0: a lock's object names the thread that holds it, measures what it keeps alive and saves to a file, as the command-line tool does", async ({
@@ -405,6 +475,67 @@ test.describe('the explorer', () => {
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
         await heap.getByRole('navigation', { name: 'Where you are in the heap' }).getByRole('link', { name: 'All types' }).click();
         await expect(heap.getByLabel('Find types by name')).toHaveValue('PriceWidget');
+    });
+
+    test("deadlock.net11.0: a thread's own stack and a delegate's method, as the command-line tool reads them", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const transfer = 'System.Action<DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier>';
+        const [locks, actions] = await Promise.all([
+            cliJson<CliLocks>('locks', dump),
+            cliJson<CliObjects>('objects', dump, '--type', transfer),
+            analyze(page, dump),
+        ]);
+        const thread = String(locks.locks[0]?.owner?.managedThreadId ?? 0);
+        const action = actions.objects?.items[0]?.address ?? '';
+        const [stack, delegate] = await Promise.all([cliJson<CliStack>('stack', dump, '--thread', thread), cliJson<CliDelegate>('object', dump, action)]);
+        const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
+        const go = async (text: string, item: string) => {
+            await page.keyboard.press('Control+k');
+            await palette.fill(text);
+            await page.getByRole('menuitem', { name: item }).first().click();
+        };
+
+        // The thread's own stack: the tool's frames, each at its IL offset, and the objects they keep alive.
+        await go(thread, `Thread ${thread}`);
+        const own = page.locator('.thread-group.focused .thread-stack');
+        await expect(own.getByRole('heading', { level: 3 })).toHaveText(`Thread ${thread}’s own stack`);
+        await expect(own.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+        const every = own.getByRole('button', { name: 'Show every frame' });
+        if (await every.isVisible()) {
+            await every.click();
+        }
+
+        const frames = own.locator('ol.stack-frames > li');
+        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(stack.frames.items.map((f) => f.name));
+        for (const [i, frame] of stack.frames.items.entries()) {
+            if (frame.ilOffset !== null) {
+                await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+            }
+        }
+
+        const kept = [...new Set(stack.frames.items.flatMap((f) => (f.roots ?? []).flatMap((r) => (r.target === null ? [] : [r.target.address]))))];
+        const shown = (await own.locator('.frame-roots [role="link"]').allTextContents()).filter((text) => text.startsWith('0x'));
+        expect([...new Set(shown)].sort()).toEqual(kept.sort());
+        await expectAccessible(page);
+        if (kept.length > 0) {
+            await own.locator('.frame-roots').getByRole('link', { name: kept[0], exact: true }).first().click();
+            await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(kept[0] ?? '');
+        }
+
+        // A delegate names the method it calls and the object it calls it on.
+        await go(action, `Open the object at ${action}`);
+        await answered(page, 'Heap', 'object');
+        const calls = page.locator('section[aria-labelledby="calls"]');
+        const call = delegate.delegate?.invocations[0];
+        await expect(calls).toContainText('Invoked, it calls one method.');
+        await expect(calls.locator('li').first()).toContainText(shortName(call?.method?.name ?? ''));
+        if (call?.target != null) {
+            await expect(calls.getByRole('link', { name: call.target.address, exact: true })).toBeVisible();
+        }
+
+        await expectAccessible(page);
+        await calls.locator('li').first().getByRole('link').first().click();
+        await expect(selectedTab(page)).toHaveText('Code');
     });
 
     test('deadlock.net11.0: Ctrl K opens a thread, an object at an address, and a module', async ({ page }) => {
