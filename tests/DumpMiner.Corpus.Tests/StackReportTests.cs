@@ -139,7 +139,7 @@ public sealed class StackReportTests
             .Where(f => f.Kind == FrameKind.Managed && Path.GetFileNameWithoutExtension(f.Module) == CorpusModule)];
         ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
-        // A heap dump of Windows can lack the runtime's IL maps of the program's methods, and then no frame has a line.
+        // On heap dumps of Windows of .NET 10 no IL map of the program's methods is read, and then no frame has a line.
         Assert.NotEmpty(program);
         if (own.Length == 0)
         {

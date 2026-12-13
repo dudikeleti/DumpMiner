@@ -334,8 +334,8 @@ public enum IlOffsetNote
     NoMap,
 
     /// <summary>
-    /// The runtime's map from the method's native code to its IL could not be read, as when a heap dump of Windows lacks
-    /// the memory that holds it.
+    /// The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows
+    /// of .NET 10.
     /// </summary>
     MapNotRead,
 
