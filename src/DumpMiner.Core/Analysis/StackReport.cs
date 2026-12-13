@@ -75,8 +75,9 @@ public sealed record StackReport
             ?? throw new UnknownThreadException(managedThreadId);
         ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)];
         StackRootsNote? rootsNote = DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch : null;
+        IDataReader memory = runtime.DataTarget.DataReader;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
-            ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
+            ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
         using var sources = new SourceLines(session);
         var items = new List<ThreadFrame>();
@@ -128,6 +129,12 @@ public sealed record StackReport
 
     private const int FirstSafeMajorVersion = 11;
 
+    // A ref to a location on the stack, such as the this of a struct's method, is reported as an interior root, and the
+    // runtime's data access library names the object that location references. The location is the root, and the frame
+    // that owns it reports it; the ref keeps nothing alive itself, so it is left out.
+    private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
+        root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
+
     private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources)
     {
         Frame mapped = ClrMapping.Frame(frame)!;
@@ -157,11 +164,18 @@ public sealed record StackReport
         };
     }
 
-    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts.
+    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts. ClrMD reads
+    // the map of the method's current native code only: a frame that still runs another version, such as tier-0 code or
+    // code compiled to replace a long-running loop on the stack, lies outside it.
     private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip)
     {
         ImmutableArray<ILToNativeMap> map = method.ILOffsetMap;
-        foreach (ILToNativeMap entry in map.IsDefault ? [] : map)
+        if (map.IsDefaultOrEmpty)
+        {
+            return (null, IlOffsetNote.MapNotRead);
+        }
+
+        foreach (ILToNativeMap entry in map)
         {
             if (entry.StartAddress <= ip && ip < entry.EndAddress)
             {
@@ -175,8 +189,10 @@ public sealed record StackReport
             }
         }
 
-        return (null, IlOffsetNote.NoMap);
+        return (null, InCurrentCode(method.HotColdInfo, ip) ? IlOffsetNote.NoMap : IlOffsetNote.OtherCode);
     }
+
+    private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
 
     private const int Prolog = -2;
     private const int Epilog = -3;
@@ -316,6 +332,18 @@ public enum IlOffsetNote
 
     /// <summary>The runtime maps no IL to the instruction, as for a stub or code the JIT added.</summary>
     NoMap,
+
+    /// <summary>
+    /// The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows
+    /// of .NET 10.
+    /// </summary>
+    MapNotRead,
+
+    /// <summary>
+    /// The frame runs a version of the method's native code other than its current one, such as tier-0 code or code
+    /// compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read.
+    /// </summary>
+    OtherCode,
 }
 
 /// <summary>Why a frame's source line is not known. New values may be added; treat an unknown one as "not known".</summary>

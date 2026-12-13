@@ -105,11 +105,13 @@ public static class MarkdownStackWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
     }
 
-    // "IL_002a", "prolog", "no IL map".
+    // "IL_002a", "prolog", "no IL map", "IL map not read", "other code version".
     private static string IlText(ThreadFrame frame) => frame switch
     {
         { IlOffset: { } offset } => string.Create(Invariant, $"IL_{offset:x4}"),
         { IlOffsetNote: IlOffsetNote.NoMap } => "no IL map",
+        { IlOffsetNote: IlOffsetNote.MapNotRead } => "IL map not read",
+        { IlOffsetNote: IlOffsetNote.OtherCode } => "other code version",
         { IlOffsetNote: { } note } => Words(note),
         _ => string.Empty,
     };

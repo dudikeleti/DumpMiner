@@ -302,6 +302,14 @@
                 "description": "The runtime maps no IL to the instruction, as for a stub or code the JIT added."
               },
               {
+                "const": "map-not-read",
+                "description": "The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows of .NET 10."
+              },
+              {
+                "const": "other-code",
+                "description": "The frame runs a version of the method's native code other than its current one, such as tier-0 code or code compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read."
+              },
+              {
                 "type": "null"
               }
             ],

@@ -47,7 +47,7 @@ import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
-import { calleeOf, foldWords, heldWords, sourceNotes, whereWords } from './StackView';
+import { calleeOf, foldWords, heldWords, mapNotes, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
@@ -204,6 +204,14 @@ describe('ThreadsView', () => {
             'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
         ]);
         expect(sourceNotes([frame])).toEqual([]);
+        const unmapped: StackFrame = { ...frame, ilOffset: null, ilOffsetNote: 'map-not-read', source: null, sourceNote: 'no-il-offset' };
+        expect(whereWords(unmapped)).toBe('At an IL offset that is not known.');
+        expect(mapNotes([unmapped, unmapped, frame, { ...unmapped, ilOffsetNote: 'other-code' }])).toEqual([
+            'For 2 frames, the runtime’s map from native code to IL could not be read from the dump, so where they are in their method’s IL, and their source line, are not known.',
+            '1 frame runs another version of its method’s native code than the one the runtime maps to IL, such as the first, quickly compiled version or code that replaced a long-running loop, so where it is in its method’s IL, and its source line, is not known.',
+        ]);
+        expect(whereWords({ ...unmapped, ilOffsetNote: 'other-code' })).toBe('At an IL offset that is not known.');
+        expect(mapNotes([frame])).toEqual([]);
         expect(whereWords(goldenStack.frames.items[0] as StackFrame)).toBe('');
         const root: StackRoot = {
             slot: '0x7f3a24ffdc00',

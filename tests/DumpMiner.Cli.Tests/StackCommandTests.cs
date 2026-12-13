@@ -35,7 +35,8 @@ public sealed class StackCommandTests
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith($"# Stack of thread {thread} (OS 0x{report.Thread.OSThreadId:x})", markdown, StringComparison.Ordinal);
         Assert.Contains("| # | Frame | Stack pointer | IL offset | Source |", markdown, StringComparison.Ordinal);
-        Assert.Contains($"{own.Source!.File}:{own.Source.Line}", markdown, StringComparison.Ordinal);
+        // The text escapes the path's punctuation, such as the underscores of a deterministic build's "/_/".
+        Assert.Contains($"{Path.GetFileName(own.Source!.File)}:{own.Source.Line} |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]

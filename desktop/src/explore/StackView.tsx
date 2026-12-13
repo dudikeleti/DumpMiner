@@ -76,7 +76,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.
                 </p>
             )}
-            {sourceNotes(frames.items).map((note) => (
+            {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
                 <p key={note} className="small">
                     {note}
                 </p>
@@ -185,6 +185,27 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
     return frame.sourceNote === 'no-sequence-point'
         ? `${il}${call}; no source line for this instruction, as for code the compiler generated.`
         : `${il}${call}.`;
+}
+
+/** Why frames have no IL offset when no map of their native code to IL could be used, once for the stack, not on every frame. */
+export function mapNotes(frames: readonly StackFrame[]): string[] {
+    const count = (note: StackFrame['ilOffsetNote']): number => frames.filter((f) => f.kind === 'managed' && f.ilOffsetNote === note).length;
+    const notKnown = (n: number): string =>
+        `so where ${n === 1 ? 'it is in its' : 'they are in their'} method’s IL, and ${n === 1 ? 'its' : 'their'} source line, ${n === 1 ? 'is' : 'are'} not known.`;
+    const notes: string[] = [];
+    const unread = count('map-not-read');
+    if (unread > 0) {
+        notes.push(`For ${plural(unread, 'frame')}, the runtime’s map from native code to IL could not be read from the dump, ${notKnown(unread)}`);
+    }
+
+    const other = count('other-code');
+    if (other > 0) {
+        notes.push(
+            `${plural(other, 'frame')} ${other === 1 ? 'runs' : 'run'} another version of ${other === 1 ? 'its' : 'their'} method’s native code than the one the runtime maps to IL, such as the first, quickly compiled version or code that replaced a long-running loop, ${notKnown(other)}`,
+        );
+    }
+
+    return notes;
 }
 
 /** Why frames have no source line, once for each module whose PDB is missing, not on every frame of it. */

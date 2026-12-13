@@ -279,7 +279,13 @@ managed ID from `threads`, `locks` or a finding.
   but the innermost, the instruction is the call the frame made, as debuggers show
   it, not the instruction it returns to. An instruction in the method's prolog or
   epilog, or one the runtime maps to no IL, has no offset and `ilOffsetNote` says
-  which.
+  which. The map is read through the method's current native code, as ClrMD
+  offers it. On heap dumps of Windows of .NET 10 that read finds no map, and
+  every managed frame has `ilOffsetNote` `map-not-read` and no source line. A
+  frame that still runs another version of its method's code than the current
+  one, such as tier-0 code or code compiled to replace a long-running loop on the
+  stack, has `ilOffsetNote` `other-code`. In both cases SOS, which asks the
+  runtime for the offset of the frame's own instruction, can name the line.
 - The source line comes from the module's portable PDB, the last line that starts
   at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
   for where the module's debug directory says it was written, next to the module,
@@ -295,8 +301,12 @@ managed ID from `threads`, `locks` or a finding.
   the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
   inside the object or pins it. A catch or finally block runs as a separate frame
   and reports the locals of the method it belongs to, so its slots can lie in
-  that method's frame further out. Dumps of Linux and macOS do not record a
-  thread's stack bounds; `stackBase` and `stackLimit` are then null.
+  that method's frame further out. An argument can lie in the caller's frame,
+  where the caller passed it or, on Windows x64, where the callee stores it. A ref
+  to a location on the stack, such as the `this` of a struct's method, is not a
+  root: the frame that owns the location lists what it references. Dumps of Linux
+  and macOS do not record a thread's stack bounds; `stackBase` and `stackLimit`
+  are then null.
 
 On .NET 10 and earlier, the runtime's data access library crashes the reading
 process while it reports the references of a thread that throws an exception
@@ -310,9 +320,13 @@ dumpminer stack app.dmp --thread 7
 
 The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
-instruction pointers, methods and source lines. They also check that each root
-is one the runtime reports for the thread, and that its slot holds the object's
-address.
+instruction pointers, methods and source lines, but for the lines SOS alone
+names for frames whose note is `other-code` or `map-not-read`. The class of the
+runtime's IL stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as
+ClrMD names it. They also check
+that each root is one the runtime reports for the thread, that its slot holds
+the object's address, and that each ref to the stack the report leaves out is
+listed by the frame that owns the location.
 
 | Option | Meaning |
 |---|---|
@@ -591,7 +605,9 @@ reading the header as the runtime writes it, says 3 acquisitions. They also
 compare the target and method descriptor of each method a delegate calls with
 `dumpdelegate`, on dumps of .NET 10: `dumpdelegate` lists a multicast delegate's
 methods last first, prints none for the delegates of .NET 11, whose invocation
-list moved to other fields, and crashes on a delegate to a dynamic method.
+list moved to other fields, prints `(unknown)` for a method it cannot name, as
+when a heap dump of Windows lacks the stub a delegate calls through, and crashes
+on a delegate to a dynamic method.
 
 The address is where the object starts, `0x` and hexadecimal digits, as
 `objects`, findings, evidence and other objects' fields give it. An address inside an object,
@@ -704,11 +720,13 @@ The IL is read from the dump, at the address the runtime holds for it, so IL a
 profiler replaced while the process ran is what is shown. When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
-the runtime (see [Dump access](dump-access.md)); `il.source` says which. The
-names come from the module's metadata, read the same way; without it, tokens
-stand for them and `il.metadataSource` is null. A method with no IL, such as an
-abstract method or one the runtime implements, has `il` null and an `ilNote`
-that says why. A string literal is cut after 1,000 characters.
+the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
+the dump lacks even where the IL is, as a heap dump can for a method that never
+ran, the method's metadata gives it, and `il.address` is where the runtime reads
+it from the module's image. The names come from the module's metadata, read the
+same way; without it, tokens stand for them and `il.metadataSource` is null. A
+method with no IL, such as an abstract method or one the runtime implements, has
+`il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and

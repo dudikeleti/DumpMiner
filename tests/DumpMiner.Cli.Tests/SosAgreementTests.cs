@@ -145,10 +145,14 @@ public sealed partial class SosAgreementTests
             DelegateCalls calls = report.Delegate!;
             Assert.Equal(calls.InvocationCount, calls.Invocations.Count);
             // SOS names the delegate itself as the target of a static method that is bound to no argument, and lists the
-            // methods of a multicast delegate last first.
-            (ulong Target, ulong Method)[] sosRows = [.. DelegateRow().Matches(output).Select(m => (Parse(m.Groups["target"].Value), Parse(m.Groups["method"].Value))).Reverse()];
-            (ulong, ulong)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0))];
-            Assert.True(sosRows.SequenceEqual(rows), $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Item1:x16} {r.Item2:x16}"))}");
+            // methods of a multicast delegate last first. It prints "(unknown)" for a method it cannot name, as when a heap
+            // dump of Windows lacks the stub the delegate calls through: then only the target is compared.
+            (ulong Target, ulong? Method)[] sosRows = [.. DelegateRow().Matches(output)
+                .Select(m => (Parse(m.Groups["target"].Value), m.Groups["method"].Value == UnknownMethod ? (ulong?)null : Parse(m.Groups["method"].Value))).Reverse()];
+            (ulong Target, ulong Method)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
+            Assert.True(
+                sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
+                $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
         }
     }
 
@@ -184,11 +188,19 @@ public sealed partial class SosAgreementTests
                         continue;
                     }
 
-                    Assert.StartsWith(WithoutGenericArguments($"{frame.Name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
-                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
+                    // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
+                    string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
+                    Assert.StartsWith(WithoutGenericArguments($"{name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. SOS asks the runtime for the
+                    // IL offset of the instruction itself; ClrMD reads the map of the method's current code only, which a
+                    // frame that runs another version lies outside, and which a heap dump of Windows can lack. Such frames
+                    // have a line in SOS alone.
                     Match line = SourceLine().Match(site);
                     Assert.True(
-                        line.Success ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture) : frame.Source is null,
+                        line.Success
+                            ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                                || frame is { Source: null, IlOffsetNote: IlOffsetNote.OtherCode or IlOffsetNote.MapNotRead }
+                            : frame.Source is null,
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
                 }
@@ -485,8 +497,12 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
     private static partial Regex SourceLine();
 
-    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16})\s+\S", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16}(?=\s+\S)|\(unknown\))", RegexOptions.Multiline)]
     private static partial Regex DelegateRow();
+
+    private const string UnknownMethod = "(unknown)";
+
+    private const string DynamicClass = "(dynamicClass).";
 
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
