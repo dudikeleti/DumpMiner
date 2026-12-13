@@ -121,6 +121,15 @@ public enum ErrorCode
     /// </summary>
     UnknownObject,
 
+    /// <summary>
+    /// The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime
+    /// was found there.
+    /// </summary>
+    UnknownMethod,
+
+    /// <summary>No module of the dump defines a type of the name given, or the dump has no module of that name.</summary>
+    UnknownType,
+
     /// <summary>The dump's runtime has no thread with the managed ID given.</summary>
     UnknownThread,
 }

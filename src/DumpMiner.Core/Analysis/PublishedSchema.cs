@@ -78,6 +78,15 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.StackReport"/>.</summary>
     public static PublishedSchema StackReport { get; } = new("stack-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner thread stack report", typeof(StackReport));
 
+    /// <summary>The schema of <see cref="Analysis.MethodReport"/>.</summary>
+    public static PublishedSchema MethodReport { get; } = new("method-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner method report", typeof(MethodReport));
+
+    /// <summary>The schema of <see cref="Analysis.DecompileReport"/>.</summary>
+    public static PublishedSchema DecompileReport { get; } = new("decompile-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner decompile report", typeof(DecompileReport));
+
+    /// <summary>The schema of <see cref="Analysis.MetadataReport"/>.</summary>
+    public static PublishedSchema MetadataReport { get; } = new("metadata-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner metadata report", typeof(MetadataReport));
+
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
 
@@ -97,7 +106,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
