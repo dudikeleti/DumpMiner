@@ -242,6 +242,7 @@ internal sealed partial class CliApp
         FormattedCommand types = CreateTypes(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand objects = CreateObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand heapObject = CreateObject(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand method = CreateMethod(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand roots = CreateRoots(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand handles = CreateHandles(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand finalizer = CreateFinalizer(dumpArgument, dumpOptions, OpenOptions);
@@ -250,9 +251,9 @@ internal sealed partial class CliApp
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, roots.Command, handles.Command, finalizer.Command, segments.Command, exceptions.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, method.Command, roots.Command, handles.Command, finalizer.Command, segments.Command, exceptions.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, roots, handles, finalizer, segments, exceptions];
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, method, roots, handles, finalizer, segments, exceptions];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)

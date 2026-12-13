@@ -379,6 +379,10 @@
             {
               "const": "unknown-object",
               "description": "No object of the dump's managed heap starts at the address given: it is inside an object, in free space, or outside the heap."
+            },
+            {
+              "const": "unknown-method",
+              "description": "The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime was found there."
             }
           ],
           "x-dumpminer-open": true

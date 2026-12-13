@@ -120,4 +120,10 @@ public enum ErrorCode
     /// outside the heap.
     /// </summary>
     UnknownObject,
+
+    /// <summary>
+    /// The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime
+    /// was found there.
+    /// </summary>
+    UnknownMethod,
 }

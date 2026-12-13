@@ -27,6 +27,7 @@ public sealed class ToolListTests
         ["list_segments"] = McpSchemas.SegmentListView,
         ["list_exceptions"] = McpSchemas.ExceptionListView,
         ["get_object"] = McpSchemas.ObjectView,
+        ["get_method"] = McpSchemas.MethodView,
         ["find_roots"] = McpSchemas.RootPathView,
         ["get_memory"] = McpSchemas.MemoryView,
         ["get_retained"] = McpSchemas.RetainedView,
