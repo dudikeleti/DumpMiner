@@ -99,7 +99,7 @@ internal static class MethodBodyReader
         }
 
         using var pe = new PEReader(File.OpenRead(file.Path));
-        if (CodeAddress(method.Type.Module, pe, definition.RelativeVirtualAddress) is not { } address)
+        if (CodeAddress(method.Type.Module, sources.Layout(), pe, definition.RelativeVirtualAddress) is not { } address)
         {
             return (null, "The dump lacks the method's IL, and does not record where the module's image is in the process.");
         }
@@ -125,9 +125,9 @@ internal static class MethodBodyReader
     /// finds it: at that offset from the image base when the image is laid out as loaded, at the matching file offset
     /// when it is laid out as its file; null when the dump does not record the image base or its layout.
     /// </summary>
-    internal static ulong? CodeAddress(ClrModule module, PEReader file, int rva)
+    internal static ulong? CodeAddress(ClrModule module, ImageLayout? layout, PEReader file, int rva)
     {
-        if (module.ImageBase == 0 || PeImageRebuilder.LayoutOf(module.Layout) is not { } layout)
+        if (module.ImageBase == 0 || layout is null)
         {
             return null;
         }

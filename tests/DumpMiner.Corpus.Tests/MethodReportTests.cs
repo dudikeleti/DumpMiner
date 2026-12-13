@@ -110,11 +110,19 @@ public sealed class MethodReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
 
-        int located = 0, read = 0;
-        foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic && PeImageRebuilder.LayoutOf(m.Layout) is not null))
+        int located = 0, read = 0, noLayout = 0, noFile = 0;
+        foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic))
         {
-            if (new ModuleSources(session, module).File() is not { } file)
+            var sources = new ModuleSources(session, module);
+            if (sources.Layout() is not { } layout)
             {
+                noLayout++;
+                continue;
+            }
+
+            if (sources.File() is not { } file)
+            {
+                noFile++;
                 continue;
             }
 
@@ -134,7 +142,7 @@ public sealed class MethodReportTests
                 if (method.GetILInfo() is { Address: not 0 } info)
                 {
                     // Where the runtime says the IL is: the address computed for the IL the dump lacks must be the same.
-                    Assert.Equal(Hex.Address(info.Address), Hex.Address(MethodBodyReader.CodeAddress(module, pe, definition.RelativeVirtualAddress) ?? 0));
+                    Assert.Equal(Hex.Address(info.Address), Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress) ?? 0));
                     located++;
                     continue;
                 }
@@ -156,14 +164,14 @@ public sealed class MethodReportTests
                 Assert.Null(note);
                 MethodIL found = Assert.IsType<MethodIL>(il, exactMatch: true);
                 Assert.Equal(file.Source, found.Source);
-                Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, pe, definition.RelativeVirtualAddress) ?? 0), found.Address);
+                Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress) ?? 0), found.Address);
                 Assert.Equal(pe.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()!.Length, found.SizeBytes);
                 AssertInstructionsCoverTheCode(found);
                 read++;
             }
         }
 
-        Assert.True(located + read > 0, "No method of a module with a file on this machine was checked.");
+        Assert.True(located + read > 0, $"No method was checked: {noLayout} modules have no known layout, {noFile} no file of the same build on this machine.");
     }
 
     [Theory]
