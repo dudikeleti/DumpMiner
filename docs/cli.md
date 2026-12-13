@@ -1035,3 +1035,5 @@ program that expects JSON always gets it:
 | `unknown-handle`, `unknown-item` | Only in the results of the MCP server; see [Serving AI agents over MCP](mcp.md#results). |
 
 New codes may be added; treat an unknown code as a generic failure.
+
+Probe only: a change to the documentation alone.
