@@ -87,7 +87,19 @@ without claiming more than the evidence shows.
    alone keeps alive and which object (`dominator`) or root keeps it alive:
    follow `dominator` the same way to climb to what holds the memory. String
    text and the elements of arrays of numbers, characters and Booleans are
-   withheld unless the user started the server with `--include-object-contents`.
+   withheld unless the user started the server with
+   `--include-object-contents`. Likewise, `get_method(handle, address)` with a
+   frame's `instructionPointer` shows the
+   code of that frame's method: its IL, exception clauses, locals, and which
+   native code each IL offset became, or with `list` `native` its x64
+   instructions and the method each call reaches; its string literals are
+   withheld the same way. `decompile(handle, target)` with the same address,
+   or a type's full name, gives the C# the decompiler makes of it, which is
+   easier to read than IL; check what it says against the IL before you rely
+   on a detail, and read its `notes`. `get_metadata(handle, target)` with a
+   module's file name lists its references and types, and with a type's full
+   name its members with their tokens, C# declarations and attributes, and
+   which methods the runtime compiled.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's
