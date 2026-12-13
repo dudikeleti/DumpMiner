@@ -89,11 +89,23 @@ afterEach(() => setExpert(false));
 describe('ThreadsView', () => {
     it('names the threads that wait for each other in a cycle, and each lock with its holder and waiters', async () => {
         const { render } = await explorer([ask.threads(), ask.locks()]);
-        const markup = render(<ThreadsView thread={null} />);
+        const markup = render(<ThreadsView thread={null} locksTable />);
         expect(textOf(markup)).toContain('2 threads wait for a lock. Threads 4, 5 wait for each other in a cycle: a deadlock, so none of them can go on.');
         expect(markup).toContain('<tr class="growing"><th scope="row">');
         expect(textOf(markup)).toContain('0x7f3a2c01e100 Banking.Account · lock statement (Monitor)54');
         expect(textOf(markup)).toContain('0x7f3a2c01e0a8 Banking.Account · lock statement (Monitor)45');
+    });
+
+    it('draws the locks as a loop of the threads that wait for each other, unless the table is asked for', async () => {
+        const { render } = await explorer([ask.threads(), ask.locks()]);
+        const markup = render(<ThreadsView thread={null} />);
+        expect(markup).toContain('data-graph="cycle" data-threads="4 5"');
+        expect(markup).toContain('data-lock="0x7f3a2c01e100" data-waiters="4" data-holder="5"');
+        expect(markup).toContain('data-lock="0x7f3a2c01e0a8" data-waiters="5" data-holder="4"');
+        expect(textOf(markup)).toContain('A red loop is a deadlock.');
+        expect(markup).not.toContain('<table');
+        expect(markup).toContain('aria-label="Show the locks as"');
+        expect(render(<ThreadsView thread={null} locksTable />)).not.toContain('data-graph');
     });
 
     it('groups the threads by stack, and opens every group when there are few', async () => {
