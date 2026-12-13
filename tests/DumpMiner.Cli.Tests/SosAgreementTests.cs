@@ -191,15 +191,11 @@ public sealed partial class SosAgreementTests
                     // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
                     string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
                     Assert.StartsWith(WithoutGenericArguments($"{name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
-                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. SOS asks the runtime for the
-                    // IL offset of the instruction itself; ClrMD reads the map of the method's current code only, which a
-                    // frame that runs another version lies outside, and which a heap dump of Windows can lack. Such frames
-                    // have a line in SOS alone.
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
                     Match line = SourceLine().Match(site);
                     Assert.True(
                         line.Success
                             ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
-                                || frame is { Source: null, IlOffsetNote: IlOffsetNote.OtherCode or IlOffsetNote.MapNotRead }
                             : frame.Source is null,
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
