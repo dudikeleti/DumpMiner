@@ -21,7 +21,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "5";
+    public const string Version = "6";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -53,6 +53,18 @@ public static class HostProtocol
     /// shows. Needs no engine, so it does not wait for the dump's other requests.
     /// </summary>
     public const string Explain = "explain";
+
+    /// <summary>
+    /// Asks a language model a question about an open dump, which it answers with DumpMiner's tools on the dump's own
+    /// engine, or prepares what would be sent without sending it: <see cref="AskParams"/> in, the
+    /// <see cref="Investigation"/> of <c>dumpminer investigate --question --json</c> out, and an
+    /// <see cref="AskProgressNotification"/> as each tool call and each request to the model starts and ends. The
+    /// opening shows the report the dump's last <see cref="Analyze"/> returned, so the model cites the findings and
+    /// evidence by the IDs the page shows. A question can continue the dump's conversation: the model then sees the
+    /// questions before it, their results and its answers. The dump's conversation ends when a new one starts or the
+    /// dump is closed. One question about a dump at a time.
+    /// </summary>
+    public const string Ask = "ask";
 
     /// <summary>
     /// Lists the models a provider has, and whether the API key it needs is set, so the page offers names that exist:
@@ -102,6 +114,9 @@ public static class HostProtocol
     /// <summary>Notification from the host while an analysis runs, with <see cref="AnalysisProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
 
+    /// <summary>Notification from the host while a question is answered, with <see cref="AskProgress"/>.</summary>
+    public const string AskProgressNotification = "ask/progress";
+
     /// <summary>Notification from the host while a model downloads, with <see cref="PullModelProgress"/>.</summary>
     public const string PullModelProgressNotification = "pullModel/progress";
 
@@ -119,7 +134,7 @@ public static class HostProtocol
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Models, PullModel, SaveModules, SaveObject, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -275,6 +290,77 @@ public sealed record ExplainParams
     public string? Endpoint { get; init; }
 }
 
+/// <summary>
+/// Parameters of <see cref="HostProtocol.Ask"/>: the question, what tool results may keep, and which model to ask, with
+/// the defaults of <c>dumpminer investigate</c>. API keys never come from the page.
+/// </summary>
+public sealed record AskParams
+{
+    /// <summary>The handle <see cref="HostProtocol.Open"/> returned; the dump must have been analysed.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The question, at most <see cref="ExplainParams.MaxQuestionLength"/> characters.</summary>
+    public required string Question { get; init; }
+
+    /// <summary>What the question is about, which the model is shown first; null for the whole dump.</summary>
+    public InvestigationPlace? Place { get; init; }
+
+    /// <summary>
+    /// Whether the question follows the dump's conversation; false starts a new one, which ends the one before. A
+    /// conversation continues only with the model and the privacy settings it started with.
+    /// </summary>
+    public bool Continue { get; init; }
+
+    /// <summary>The most tool calls the model may choose for this question, from 0 to 24.</summary>
+    public int MaxToolCalls { get; init; } = DumpMiner.AI.Investigator.DefaultMaxToolCalls;
+
+    /// <summary>Whether tool results keep file paths.</summary>
+    public bool IncludePaths { get; init; }
+
+    /// <summary>Whether tool results keep exception messages, which are text from the process's memory.</summary>
+    public bool IncludeExceptionMessages { get; init; }
+
+    /// <summary>Whether tool results keep the text of strings and the elements of arrays, which can hold secrets.</summary>
+    public bool IncludeObjectContents { get; init; }
+
+    /// <summary>
+    /// Whether to ask the model; false makes the opening calls and prepares the first request without sending it, and
+    /// starts no conversation. Only a new conversation can be prepared.
+    /// </summary>
+    public bool Send { get; init; }
+
+    /// <summary><c>ollama</c> or <c>openai</c>; null for the environment's choice, else Ollama.</summary>
+    public string? Provider { get; init; }
+
+    /// <summary>The model's name; null for the environment's choice, else the provider's default.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The API's base URL; null for the environment's choice. Only a model on this machine or api.openai.com.</summary>
+    public string? Endpoint { get; init; }
+}
+
+/// <summary>
+/// Parameters of <see cref="HostProtocol.AskProgressNotification"/>: a tool call that starts, one that ended, or a
+/// request to the model that is being sent; exactly one of them is set.
+/// </summary>
+public sealed record AskProgress
+{
+    /// <summary>The ID of the ask request this progress belongs to.</summary>
+    public required JsonElement RequestId { get; init; }
+
+    /// <summary>The dump the question is about.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>A tool call that starts, with the reason the model gave; null otherwise.</summary>
+    public InvestigationCall? Calling { get; init; }
+
+    /// <summary>A tool call that ended, as the investigation's steps list it; null otherwise.</summary>
+    public InvestigationStep? Called { get; init; }
+
+    /// <summary>The number, from 1, of the request to the model being sent for this question; null otherwise.</summary>
+    public int? Asking { get; init; }
+}
+
 /// <summary>Parameters of <see cref="HostProtocol.Models"/>: the provider to ask, as in <see cref="ExplainParams"/>.</summary>
 public sealed record ModelsParams
 {
@@ -362,6 +448,8 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(SaveModulesParams))]
 [JsonSerializable(typeof(SaveObjectParams))]
 [JsonSerializable(typeof(AnalysisProgress))]
+[JsonSerializable(typeof(AskParams))]
+[JsonSerializable(typeof(AskProgress))]
 [JsonSerializable(typeof(ModelsParams))]
 [JsonSerializable(typeof(ModelList))]
 [JsonSerializable(typeof(PullModelParams))]
