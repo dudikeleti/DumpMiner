@@ -25,7 +25,7 @@ public sealed class InvestigationToolHostTests
     public async Task An_unknown_hidden_rule_is_refused()
     {
         await Assert.ThrowsAsync<ArgumentException>(() => InvestigationToolHost.OpenAsync(
-            Path.Combine(Path.GetTempPath(), "no-such-dump.dmp"), Settings(), ["DM9999"], TestContext.Current.CancellationToken));
+            Path.Combine(Path.GetTempPath(), "no-such-dump.dmp"), Settings(), ["DM9999"], cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -210,12 +210,49 @@ public sealed class InvestigationToolHostTests
         Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task A_trace_that_a_result_shows_can_be_asked_of_the_users_sources_and_nothing_else_is_sent()
+    {
+        await using var server = new TraceSourcesTests.FakeServer();
+        await using var sources = new TraceSources([new TraceSource(
+            "apm",
+            [new TraceCall("get_trace", JsonNode.Parse("""{"trace_id": "{traceId}", "span": "{spanId}", "at": "{start}"}""")!.AsObject())],
+            server.ConnectAsync,
+            null)]);
+        await using InvestigationToolHost host = await Open("parked-threads.net11.0", traceSources: sources);
+        Assert.DoesNotContain("get_trace", host.Tools.Select(t => t.Name));
+
+        ToolObservation analysis = await host.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+
+        string[] traces = [.. analysis.Document!["findings"]!.AsArray().SelectMany(f => f!["subjects"]!.AsArray())
+            .Where(s => s!["kind"]!.GetValue<string>() == "trace").Select(s => s!["id"]!.GetValue<string>())];
+        Assert.NotEmpty(traces);
+        Assert.Single(host.Tools, t => t.Name == "get_trace");
+        JsonNode suggestion = Assert.Single(analysis.Document["next"]!.AsArray(), n => n!["tool"]!.GetValue<string>() == "get_trace")!;
+        Assert.Equal(traces[0], suggestion["arguments"]!["traceId"]!.GetValue<string>());
+        Assert.Empty(server.Received);
+
+        ToolObservation unseen = await host.CallAsync("get_trace", new JsonObject { ["source"] = "apm", ["traceId"] = "0af7651916cd43dd8448eb211c80319c" }, TestContext.Current.CancellationToken);
+        ToolObservation otherSource = await host.CallAsync("get_trace", new JsonObject { ["source"] = "datadog", ["traceId"] = traces[0] }, TestContext.Current.CancellationToken);
+        ToolObservation answered = await host.CallAsync("get_trace", new JsonObject { ["source"] = "apm", ["traceId"] = traces[0].ToUpperInvariant() }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorCode.InvalidArguments, unseen.Error?.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, otherSource.Error?.Code);
+        Assert.Null(answered.Error);
+        Assert.Equal("orders", answered.Document!["calls"]![0]!["result"]!["spans"]![0]!["service"]!.GetValue<string>());
+        string[] activities = [.. analysis.Document["evidence"]!.AsObject().Where(e => e.Value!["kind"]!.GetValue<string>() == "activity").Select(e => e.Key)];
+        ToolObservation read = await host.CallAsync("get_evidence", new JsonObject { ["evidenceIds"] = new JsonArray([.. activities.Select(id => JsonValue.Create(id))]) }, TestContext.Current.CancellationToken);
+        JsonNode activity = read.Document!["evidence"]!.AsObject().Select(e => e.Value!).First(e => e["traceId"]!.GetValue<string>() == traces[0]);
+        string start = DateTimeOffset.Parse(activity["startTime"]!.GetValue<string>(), CultureInfo.InvariantCulture).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        Assert.Equal([$$"""get_trace {"trace_id":"{{traces[0]}}","span":"{{activity["spanId"]}}","at":"{{start}}"}"""], server.Received);
+    }
+
     private static McpServerSettings Settings() => new() { Engine = DumpMinerProcess.Engine(), Log = _ => { }, Offline = true };
 
-    private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null)
+    private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null, TraceSources? traceSources = null)
     {
         string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id)
             ?? throw CorpusToolTests.SkipNoCorpus();
-        return InvestigationToolHost.OpenAsync(dump, Settings(), hiddenRules, TestContext.Current.CancellationToken);
+        return InvestigationToolHost.OpenAsync(dump, Settings(), hiddenRules, traceSources, TestContext.Current.CancellationToken);
     }
 }

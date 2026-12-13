@@ -69,6 +69,10 @@ internal sealed partial class CliApp
         {
             Description = "Also send the text of strings and the elements of arrays of numbers, characters and Booleans that the model reads. They are the process's data and can contain passwords, tokens and personal data.",
         };
+        var traceSources = new Option<FileInfo?>("--trace-sources")
+        {
+            Description = "A JSON file naming your observability MCP servers (such as Datadog's) and the tool calls that ask them about a trace. The model may then ask them about a trace the dump shows; only its trace ID, span ID and a time window around its start leave this machine. See docs/investigate.md.",
+        };
         var dryRun = new Option<bool>("--dry-run") { Description = "Make the opening tool calls and show exactly what would be sent to the model first, and send nothing." };
         var format = new Option<string>("--format")
         {
@@ -95,6 +99,7 @@ internal sealed partial class CliApp
             includePaths,
             includeExceptionMessages,
             includeObjectContents,
+            traceSources,
             dryRun,
             format,
             json,
@@ -141,6 +146,7 @@ internal sealed partial class CliApp
                 request,
                 settings,
                 dryRun => modelOptions.Resolve(parse, _environment, dryRun),
+                parse.GetValue(traceSources),
                 parse.GetValue(dryRun),
                 parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
                 parse.GetValue(output));
@@ -170,6 +176,7 @@ internal sealed partial class CliApp
         InvestigationRequest request,
         McpServerSettings tools,
         Func<bool, ModelSettings> resolveSettings,
+        FileInfo? traceSourcesFile,
         bool dryRun,
         bool json,
         FileInfo? output)
@@ -194,10 +201,24 @@ internal sealed partial class CliApp
             return Fail(ex.Code, ex.Message, ex.Hint, json);
         }
 
+        TraceSources? traceSources = null;
+        if (traceSourcesFile is not null)
+        {
+            try
+            {
+                traceSources = TraceSources.Load(traceSourcesFile.FullName, _environment, tools.Log);
+            }
+            catch (TraceSourceException ex)
+            {
+                return Fail(ErrorCode.InvalidArguments, ex.Message, "Fix --trace-sources as docs/investigate.md describes.", json);
+            }
+        }
+
+        await using TraceSources? sources = traceSources;
         Investigation investigation;
         try
         {
-            await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(dump.FullName, tools, null, _cancellationToken).ConfigureAwait(false);
+            await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(dump.FullName, tools, null, traceSources, _cancellationToken).ConfigureAwait(false);
             using var connection = ModelConnection.Create(settings);
             var investigator = new Investigator(connection, _runner.Rules);
             if (!dryRun)
