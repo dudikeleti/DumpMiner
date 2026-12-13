@@ -31,6 +31,10 @@ internal sealed partial class CliApp
         {
             Description = "Let tools write files into this folder: extract_modules writes a dump's modules, each call into a new folder inside it, and save_object writes objects into a folder for each dump. Without it, no tool writes files.",
         };
+        var allowReproduce = new Option<bool>("--allow-reproduce")
+        {
+            Description = "Offer reproduce_exception, which runs the program's code from a dump again in a sandbox (Linux: no network, no file writes outside an empty temporary folder, no other processes). Without it, no tool runs code from a dump.",
+        };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {
             Description = "Most dumps open at once, each in its own engine process; opening another closes the one used least recently.",
@@ -63,6 +67,7 @@ internal sealed partial class CliApp
             includeExceptionMessages,
             includeObjectContents,
             writeFilesTo,
+            allowReproduce,
             maxOpenDumps,
             callTimeLimit,
             noVerifyOption,
@@ -95,6 +100,7 @@ internal sealed partial class CliApp
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
                 IncludeObjectContents = parse.GetValue(includeObjectContents),
                 WriteFilesTo = filesFolder?.FullName,
+                Rerun = parse.GetValue(allowReproduce) ? Self(RerunCommand) : null,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),

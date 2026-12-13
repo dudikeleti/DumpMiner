@@ -211,7 +211,8 @@ call that runs past `--call-time-limit` (600 seconds by default) is stopped. Pat
 and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. No tool writes
 files unless `--write-files-to <folder>` is given, which offers the tools that
-write files, such as a dump's modules, into that folder. See
+write files, such as a dump's modules, into that folder. No tool runs code from
+a dump unless `--allow-reproduce` is given, which offers `reproduce_exception`. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
 ### `retained <dump>`

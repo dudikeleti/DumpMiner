@@ -54,7 +54,7 @@ internal sealed class Rerun
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return rerun.Attempt(AttemptOutcome.SetupFailed, $"{ex.GetType().Name}: {ex.Message}");
+            return rerun.Attempt(AttemptOutcome.SetupFailed, $"The rerun could not be set up{ProgramText.Failure(ex)}");
         }
     }
 
@@ -294,7 +294,7 @@ internal sealed class Rerun
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or MissingMethodException)
         {
-            _notes.Add($"A delegate of class {o.Type} is rebuilt as null: {ex.Message}");
+            _notes.Add($"A delegate of class {o.Type} is rebuilt as null{ProgramText.Failure(ex)}");
             return null;
         }
     }
@@ -320,7 +320,7 @@ internal sealed class Rerun
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FieldAccessException)
             {
-                _notes.Add($"Field {target.GetType().FullName}.{field.Name} was not set: {ex.Message}");
+                _notes.Add($"Field {target.GetType().FullName}.{field.Name} was not set{ProgramText.Failure(ex)}");
             }
         }
     }
@@ -436,7 +436,7 @@ internal sealed class Rerun
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FieldAccessException or TargetInvocationException or TypeInitializationException)
             {
-                _notes.Add($"Static field {s.Type}.{s.Field} was not set: {(ex.InnerException ?? ex).Message}");
+                _notes.Add($"Static field {s.Type}.{s.Field} was not set{ProgramText.Failure(ex.InnerException ?? ex)}");
             }
         }
     }
@@ -509,7 +509,7 @@ internal sealed class Rerun
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TargetInvocationException)
             {
-                _notes.Add($"A {TypeNames.Plain(type.FullName ?? type.Name)} rebuilt from the dump could not be filled again: {(ex.InnerException ?? ex).Message}");
+                _notes.Add($"A {TypeNames.Plain(type.FullName ?? type.Name)} rebuilt from the dump could not be filled again{ProgramText.Failure(ex.InnerException ?? ex)}");
             }
         }
     }

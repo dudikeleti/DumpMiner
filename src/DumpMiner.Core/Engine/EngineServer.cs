@@ -309,6 +309,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Memory:
                     await _rpc.WriteResultAsync(id, MeasureMemory(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MemoryOptions), cancellationToken), AnalysisJsonContext.Default.MemoryReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Reproduce:
+                    await _rpc.WriteResultAsync(id, Reproduce(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ReproduceRequest), cancellationToken), AnalysisJsonContext.Default.ReproduceReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Census:
                     await _rpc.WriteResultAsync(id, TakeCensus(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CensusRequest), cancellationToken), EngineJsonContext.Default.HeapCensus).ConfigureAwait(false);
                     break;
@@ -667,6 +670,49 @@ public sealed class EngineServer : IDisposable
     }
 
     // Each request measures the heap again: the graph depends on the cuts.
+    private ReproduceReport Reproduce(ReproduceRequest request, CancellationToken cancellationToken)
+    {
+        if (request.TimeLimitSeconds is < 1 or > 3600)
+        {
+            throw new JsonRpcParamsException("timeLimitSeconds must be from 1 to 3600.");
+        }
+
+        if (request.Frame is < 0)
+        {
+            throw new JsonRpcParamsException("frame must not be negative.");
+        }
+
+        return ReproduceReport.Read(
+            SessionOrFail(),
+            new ReproduceOptions
+            {
+                Worker = request.Worker,
+                ThreadId = request.Thread,
+                ProgramFolder = Folder(request.Program, "program"),
+                FixedFolder = Folder(request.Fixed, "fixed"),
+                Frame = request.Frame,
+                TimeLimit = TimeSpan.FromSeconds(request.TimeLimitSeconds),
+            },
+            cancellationToken);
+
+        static string? Folder(string? path, string name)
+        {
+            if (path is null)
+            {
+                return null;
+            }
+
+            if (!Path.IsPathFullyQualified(path))
+            {
+                throw new JsonRpcParamsException($"{name} must be a full path.");
+            }
+
+            return Directory.Exists(path)
+                ? path
+                : throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"There is no folder {path}.", $"Give {name} as the full path of a folder with the program's build."));
+        }
+    }
+
     private WhatIfReport MeasureWhatIf(WhatIfRequest request, CancellationToken cancellationToken)
     {
         ThrowIfNegative(request.Top, request.MinBytes);

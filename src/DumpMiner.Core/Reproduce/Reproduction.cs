@@ -304,7 +304,7 @@ internal static class Reproduction
 
         if (attempt is null)
         {
-            string tail = output.Trim() is { Length: > 0 } text ? $" It wrote: {text[^Math.Min(text.Length, 500)..]}" : string.Empty;
+            string tail = output.Trim() is { Length: > 0 } text ? ProgramText.Output(text[^Math.Min(text.Length, 500)..]) : string.Empty;
             return exitCode == -1
                 ? (RerunOutcome.TimedOut, "The rerun process ran past the time limit and was ended.", null, null)
                 : (RerunOutcome.Crashed, $"The rerun process ended with exit code {exitCode} and no result.{tail}", null, null);

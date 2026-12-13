@@ -155,6 +155,13 @@ public static class EngineProtocol
     public const string Memory = "memory";
 
     /// <summary>
+    /// Runs the program's own frames of an exception of the open dump again in a sandbox, as <c>dumpminer reproduce</c>
+    /// does: <see cref="ReproduceRequest"/> in, <see cref="ReproduceReport"/> out. Runs code from the dump, so only a
+    /// host the user let do that sends it, with the command that starts each rerun.
+    /// </summary>
+    public const string Reproduce = "reproduce";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -190,7 +197,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -315,6 +322,28 @@ public sealed record WhatIfRequest
 
     /// <summary>Fewest freed bytes for a type, or retained bytes for an owner, to be listed.</summary>
     public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Reproduce"/>.</summary>
+public sealed record ReproduceRequest
+{
+    /// <summary>How to start a rerun process: the DumpMiner command-line tool's <c>rerun</c> command.</summary>
+    public required EngineLaunch Worker { get; init; }
+
+    /// <summary>The managed ID of the thread whose exception to run again; null for the crash's thread, else the first with an exception.</summary>
+    public int? Thread { get; init; }
+
+    /// <summary>Full path of a folder with the program's build to run; null for the dump's own build.</summary>
+    public string? Program { get; init; }
+
+    /// <summary>Full path of a folder with a fixed build, to run each frame that reproduces again with; null for none.</summary>
+    public string? Fixed { get; init; }
+
+    /// <summary>The only frame to run, by position in the exception's stack trace; null for every frame of the program.</summary>
+    public int? Frame { get; init; }
+
+    /// <summary>Seconds each rerun may take.</summary>
+    public int TimeLimitSeconds { get; init; } = (int)ReproduceOptions.DefaultTimeLimit.TotalSeconds;
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.Census"/>.</summary>
@@ -485,6 +514,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
 [JsonSerializable(typeof(MemoryOptions))]
+[JsonSerializable(typeof(ReproduceRequest))]
 [JsonSerializable(typeof(CensusRequest))]
 [JsonSerializable(typeof(HeapCensus))]
 [JsonSerializable(typeof(AnalyzeProgress))]

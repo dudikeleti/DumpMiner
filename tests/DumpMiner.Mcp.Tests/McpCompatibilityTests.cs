@@ -761,12 +761,32 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.DiffView),
+            "mcp-reproduction" => Serialize(Reproduction(CliGolden<ReproduceReport>("reproduce-report"), redactor), McpJsonContext.Default.ReproductionView),
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No sample for this schema."),
         };
         return redactor.Finish(result);
     }
 
     private static JsonNode Serialize<T>(T document, JsonTypeInfo<T> type) => JsonSerializer.SerializeToNode(document, type)!;
+
+    private static ReproductionView Reproduction(ReproduceReport report, McpRedactor redactor) => new()
+    {
+        SchemaVersion = report.SchemaVersion,
+        Handle = Handle,
+        Status = report.Status,
+        ReasonCode = report.ReasonCode,
+        Reproduced = report.Reproduced,
+        FixConfirmed = report.FixConfirmed,
+        Thread = report.Thread,
+        Exception = redactor.Exception(report.Exception),
+        Frames = [.. report.Frames.Select(redactor.Reproduced)],
+        Program = [.. report.Program.Select(redactor.Assembly)],
+        Runtimes = report.Runtimes,
+        Sandbox = report.Sandbox,
+        Notes = [.. report.Notes.Select(redactor.ProgramText)],
+        Redactions = redactor.Redactions,
+        Next = [Next("decompile", "Read the code of the innermost frame that threw the exception again.", ("target", report.Frames[0].Method.MethodDesc))],
+    };
 
     private static MemoryCategoryNode Category(MemoryCategory category, ulong bytes, int? count = null, ulong? freeBytes = null, IReadOnlyList<MemoryCategoryNode>? children = null) =>
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
