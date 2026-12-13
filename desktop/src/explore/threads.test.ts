@@ -71,6 +71,9 @@ describe('groupHeadline', () => {
     });
 
     it("keeps the title of a stack with none of the program's own code", () => {
-        expect(groupHeadline(native)).toEqual({ headline: '2 threads in no managed code', top: null });
+        expect(groupHeadline(native)).toEqual({
+            headline: "2 threads with no .NET method on the stack: still .NET threads, the runtime's own or ones in native code",
+            top: null,
+        });
     });
 });
