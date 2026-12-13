@@ -17,8 +17,15 @@ dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing referenc
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer types app.dmp                     # the live objects by type, most bytes first
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
+dumpminer objects app.dmp --min-bytes 85000 # the largest live objects of every type
+dumpminer handles app.dmp                   # the GC handles: strong, pinned, weak, dependent, with their objects
+dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
+dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
+dumpminer exceptions app.dmp                # the exception objects on the heap, thrown, live and garbage
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
+dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
+dumpminer decompile app.dmp 0x7f3a80586868  # the C# of that method; a type by its name; a module with --project <folder>
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -65,7 +72,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `method`, `decompile`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -302,19 +309,22 @@ load contexts add up.
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
 
-### `objects <dump> --type <name>`
+### `objects <dump> --type <name>`, `objects <dump> --min-bytes <n>`
 
-Shows the live objects of one type, largest first, then by address: each
-object's address, size and the part of the heap it is in, for `object` and
-`roots`. The type is its full name as `types` lists it, such as
-`System.Byte[]`; objects of that name in several application domains or load
-contexts are listed together, and `(unknown type)` lists the objects whose type
-has no name. The objects are the live objects `types` counts, so they add up to
-the type's count and bytes there. A name no live object has lists none.
+Shows the live objects of one type, or of every type from a size on, largest
+first, then by address: each object's address, type, size and the part of the
+heap it is in, for `object` and `roots`. The type is its full name as `types`
+lists it, such as `System.Byte[]`; objects of that name in several application
+domains or load contexts are listed together, and `(unknown type)` lists the
+objects whose type has no name. The objects of a type are the live objects
+`types` counts, so they add up to the type's count and bytes there. A name no
+live object has lists none. `--min-bytes 85000` lists the objects of the large
+object heap and any other object of that size.
 
 | Option | Meaning |
 |---|---|
-| `--type <name>` | The full name of the type. Required. |
+| `--type <name>` | The full name of the type. Needed unless `--min-bytes` is above 0. |
+| `--min-bytes <n>` | List only objects of at least this many bytes, with their headers. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -323,6 +333,124 @@ the type's count and bytes there. A name no live object has lists none.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
+
+### `handles <dump>`
+
+Shows the GC handles of the dump, every one counted by kind, then one page of
+them in the order of the runtime's handle table: each handle's address, kind
+and the object it refers to; for a dependent handle, the object it keeps alive
+for as long as its own object lives (none once that object was let go of); for
+a reference-counted handle, its count. Strong and pinned handles keep their
+objects alive, and a pinned one keeps its object from moving; `roots` shows
+which handles keep an object alive. The kinds are `strong`, `pinned`,
+`async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`,
+`sized-ref` and `weak-win-rt`.
+
+| Option | Meaning |
+|---|---|
+| `--kind <kind>` | List only handles of this kind; repeat it for several kinds. |
+| `--type <name>` | List only handles whose object has this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`handle-report.schema.json`](../schemas/0.2/handle-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many handles; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many handles first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `gchandles` lists the same handles.
+
+### `finalizer <dump>`
+
+Shows the objects whose finalizers are still to run: how many the garbage
+collector found unreachable and queued for the finalizer thread, which stay in
+memory with everything they reference until their finalizers run, and how many
+are registered for finalization and not queued, because they are in use or no
+collection of their generation found them yet. An object whose finalizer
+`GC.SuppressFinalize` turned off stays registered. The types come with both
+counts, most objects first, then one page of the objects, the queued ones first
+in the order the finalizer thread takes them. Many queued objects mean the
+finalizer thread falls behind or is blocked: `threads` shows what it is doing,
+and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
+report it.
+
+| Option | Meaning |
+|---|---|
+| `--ready` | List only the objects queued for the finalizer thread. |
+| `--type <name>` | List only the objects of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`finalizer-queue-report.schema.json`](../schemas/0.2/finalizer-queue-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many objects first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `finalizequeue` counts and lists the same objects.
+
+### `segments <dump>`
+
+Shows the memory the garbage collector manages: whether the process ran the
+workstation or the server collector, with how many heaps, and whether the heap
+is made of regions (.NET 7 and later) or of segments; the segments or regions
+added up by kind; and each one's heap, kind, where its objects start and end,
+and the bytes it has allocated, committed and reserved. The kinds are `gen0`,
+`gen1` and `gen2` for the generations of regions, `ephemeral` for the
+segment of generations 0 and 1 before regions, `large` and `pinned` for the
+large and pinned object heaps, and `frozen` for segments the collector never
+frees, such as those of string literals. A segment is named by the address of
+the runtime's description of it, as SOS `eeheap -gc` names it.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/0.2/segment-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1,
+with a `failed` report, when no runtime could be opened (`no-runtime`); a
+minidump lists its segments, which the runtime describes, though not their
+objects.
+
+### `exceptions <dump>`
+
+Shows the exception objects on the heap, also those no rule reports: every one
+counted by type, then one page of them, those threads are throwing first, then
+live ones, then garbage ones, each by address. Each comes with its type,
+message, HRESULT, the thread throwing it, its throw site (the innermost frame of
+the stack it was thrown through), the number of frames of that stack, and the
+address of its inner exception; `object` shows one whole. The runtime allocates
+an `OutOfMemoryException`, a `StackOverflowException` and an
+`ExecutionEngineException` when it starts, so that it can throw them when it
+cannot allocate: every dump lists them, live and never thrown. The first call
+walks the heap.
+
+| Option | Meaning |
+|---|---|
+| `--live` | List only the exceptions that are still in use. |
+| `--type <name>` | List only the exceptions of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`exception-list-report.schema.json`](../schemas/0.2/exception-list-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many exceptions; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many exceptions first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `pe` shows the same type, message, HRESULT, inner exception and
+frames for each. Its instruction pointers are the addresses the runtime
+recorded; the throw site's here is, as ClrMD reads it, one byte lower when the
+runtime recorded a call's return address, so that it is always in the frame's
+own method.
+
+#### Where DumpMiner and SOS differ
+
+The CLI tests compare these lists with SOS, as `dotnet-dump analyze` prints
+them, on every corpus dump of .NET on Linux and Windows. Two differences are
+expected:
+
+- SOS's `dumpheap -live` and `gcroot` miss thread-static roots on .NET 9 and
+  later, so an object only a `[ThreadStatic]` field keeps alive is live to
+  DumpMiner and garbage to SOS.
+- An instruction pointer of an exception's stack can be one byte lower than
+  `pe` prints, as said above.
 
 ### `object <dump> <address>`
 
@@ -364,6 +492,110 @@ and a report whose status says why when the heap could not be read (for example
 `failed` with `heap-not-in-dump` for a minidump) or another runtime could not be
 opened; and with 2 for `unknown-object` or an address that is not `0x` and 1 to
 16 hexadecimal digits.
+
+### `method <dump> <address>`
+
+Shows one managed method of the dump:
+
+- the method: its name, signature, module, metadata token and method descriptor;
+- how the code that ran was made: by the JIT compiler, ahead of time (ReadyToRun
+  on .NET, NGen on .NET Framework), or not at all;
+- where its native code is: the hot part, and a cold part when the compiler
+  split it;
+- its IL as IL assembly writes it, with the names of the methods, fields, types
+  and strings its instructions use, the maximum stack depth, whether locals start
+  zeroed, the local variables with their types, and the exception handling
+  clauses (catch, filter, finally, fault) with their protected and handler ranges;
+- which native code each IL offset became, with the prolog, the epilogs and
+  code for no IL offset marked, from the runtime's debug information;
+- its native code as x64 or x86 instructions in MASM syntax, each call or jump
+  out of the method with what it reaches: a method, also when the call goes
+  through a precode or call counting stub (`throughStub`), or a JIT helper. In
+  Markdown, a comment line marks where the code of each IL offset starts.
+
+The address is the method descriptor (`methodDesc` of a method reference) or any
+address in the method's native code, such as a frame's `instructionPointer` in
+`threads` or in a finding's evidence. `foundBy` says which it was. An address
+that is neither is the error `unknown-method`. `codeNote` says why `code` is
+empty, or why it does not hold the address given: a frame can run an earlier
+version of the method's code than the one the runtime records, after tiered
+compilation or on-stack replacement compiled the method again. The IL-to-native
+map is given only when it is of the code in `code`; `ilToNativeNote` says why it
+is empty otherwise.
+
+The IL is read from the dump, at the address the runtime holds for it, so IL a
+profiler replaced while the process ran is what is shown. When the dump lacks
+it, as a Windows heap dump lacks module images, the same build of the module is
+used: the file on this machine, the symbol cache, or a symbol server for files of
+the runtime (see [Dump access](dump-access.md)); `il.source` says which. The
+names come from the module's metadata, read the same way; without it, tokens
+stand for them and `il.metadataSource` is null. A method with no IL, such as an
+abstract method or one the runtime implements, has `il` null and an `ilNote`
+that says why. A string literal is cut after 1,000 characters.
+
+The native code is read the same way; `disassembly.source` says where. Code for
+other processors, such as Arm64, is not decoded yet: `disassembly` is null and
+`disassemblyNote` says why, and the IL-to-native map still gives the ranges. A
+call target is named from what the dump holds. A call through a ReadyToRun
+import cell the dump lacks, as heap dumps lack module images, shows the cell
+only. A JIT helper is named only when the runtime names it from the dump; on
+Linux dumps it names none, so calls to helpers such as the allocator and the
+write barrier show their address only.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened or another
+runtime could not be; and with 2 for `unknown-method` or an address that is not
+`0x` and 1 to 16 hexadecimal digits.
+
+### `decompile <dump> <target>`
+
+Decompiles code of the dump into C#, with the [ILSpy](https://github.com/icsharpcode/ILSpy)
+decompiler library (ICSharpCode.Decompiler):
+
+- a method, by its method descriptor (`methodDesc` of a method reference) or any
+  address in its native code, such as a frame's `instructionPointer` in `threads`;
+- a type with its members and nested types, by its full name as reflection writes
+  it: `Namespace.Type`, `Namespace.Outer+Inner` for a nested type, `Namespace.List`1`
+  for a generic one, optionally after its module's file name and `!`, as
+  `App.dll!Namespace.Type`, when two modules define the same name;
+- a whole module, by its file name, such as `App.dll`, written as a C# project
+  into the folder given with `--project`: a project file, a C# file per type, and
+  a `references` folder with the assemblies it builds against that are not part of
+  the .NET runtime.
+
+The image is the module as the dump holds it. When the dump lacks pages of it,
+as a heap dump lacks the pages of module images, the same build of the module
+is used: the file on this machine, the symbol cache, or a symbol server for files
+of the runtime (see [Dump access](dump-access.md)); `source` says which. A module
+generated at run time with Reflection.Emit has no image to decompile: the report
+says so with the reason `image-not-found`.
+
+The decompiler resolves the assemblies the code references from the dump first,
+then from this machine: the folder of the module's file, and the same build of the
+runtime. `notes` says which it read on this machine and which neither holds; the
+code then names their types as the module refers to them, and may read less well.
+The C# is what the decompiler makes of the IL: names of local variables, and
+constructs the compiler lowered (such as `async` methods, iterators, and pattern
+matching), can differ from the source.
+
+| Option | Meaning |
+|---|---|
+| `--project <folder>` | Write the module the target names as a project into this new or empty folder. A folder that holds anything is the error `output-not-writable`, before the dump is read. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`decompile-report.schema.json`](../schemas/0.2/decompile-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened, another
+runtime could not be, or the module's image was not found; and with 2 for
+`unknown-method`, `unknown-type`, a module without `--project`, or a type name two
+modules define.
 
 ### `roots <dump> <address>`
 
@@ -552,9 +784,11 @@ program that expects JSON always gets it:
 | `unknown-rule` | A rule given with `--rule` does not exist in this version. |
 | `corpus-not-found` | The corpus folder given to `eval` does not exist. |
 | `corpus-invalid` | The corpus folder has no `labels.json` or `series.json`, or one cannot be read. |
-| `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` is not empty or cannot be written. |
+| `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` or `--project` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object` or `roots`: it is inside an object, in free space, or outside the heap. |
+| `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
+| `unknown-type` | No module of the dump defines a type of the name given to `decompile`, or the dump's runtime has no module of the name given. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained`, `whatif` or `roots` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

@@ -72,14 +72,32 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ObjectReport"/>.</summary>
     public static PublishedSchema ObjectReport { get; } = new("object-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object report", typeof(ObjectReport));
 
+    /// <summary>The schema of <see cref="Analysis.MethodReport"/>.</summary>
+    public static PublishedSchema MethodReport { get; } = new("method-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner method report", typeof(MethodReport));
+
+    /// <summary>The schema of <see cref="Analysis.DecompileReport"/>.</summary>
+    public static PublishedSchema DecompileReport { get; } = new("decompile-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner decompile report", typeof(DecompileReport));
+
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
+
+    /// <summary>The schema of <see cref="Analysis.HandleReport"/>.</summary>
+    public static PublishedSchema HandleReport { get; } = new("handle-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner GC handle report", typeof(HandleReport));
+
+    /// <summary>The schema of <see cref="Analysis.FinalizerQueueReport"/>.</summary>
+    public static PublishedSchema FinalizerQueueReport { get; } = new("finalizer-queue-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner finalizer queue report", typeof(FinalizerQueueReport));
+
+    /// <summary>The schema of <see cref="Analysis.SegmentReport"/>.</summary>
+    public static PublishedSchema SegmentReport { get; } = new("segment-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap segment report", typeof(SegmentReport));
+
+    /// <summary>The schema of <see cref="Analysis.ExceptionListReport"/>.</summary>
+    public static PublishedSchema ExceptionListReport { get; } = new("exception-list-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner exception list", typeof(ExceptionListReport));
 
     /// <summary>The schema of <see cref="Analysis.Investigation"/>.</summary>
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, RootPathReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, MethodReport, DecompileReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

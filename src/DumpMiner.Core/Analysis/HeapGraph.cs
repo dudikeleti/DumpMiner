@@ -70,6 +70,7 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, HeapRoot> _largeObjectOwners = [];
     private readonly Dictionary<ulong, TypeTally>? _census;
     private readonly Func<ClrType, bool>? _collect;
+    private readonly ulong _collectMinSize;
     private readonly Dictionary<ulong, bool>? _collectedTypes;
     private readonly List<(ulong Address, ulong Size)>? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
@@ -89,8 +90,10 @@ internal sealed class HeapGraph
     /// <param name="cancellationToken">Cancels the walk and later queries.</param>
     /// <param name="takeCensus">Whether to count the live objects of each type, for <see cref="Census"/>.</param>
     /// <param name="collect">Which types' live objects to keep, for <see cref="Collected"/>; null for none.</param>
-    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null)
+    /// <param name="collectMinSize">The size from which <paramref name="collect"/> keeps an object, in bytes.</param>
+    internal HeapGraph(ClrRuntime runtime, CancellationToken cancellationToken, bool takeCensus = false, Func<ClrType, bool>? collect = null, ulong collectMinSize = 0)
     {
+        _collectMinSize = collectMinSize;
         _heap = runtime.Heap;
         _census = takeCensus ? [] : null;
         _collect = collect;
@@ -775,7 +778,7 @@ internal sealed class HeapGraph
                     tally = known ? tally with { Count = tally.Count + 1, Bytes = tally.Bytes + (long)size } : new TypeTally(type, 1, (long)size);
                 }
 
-                if (_collected is not null && Collects(type))
+                if (_collected is not null && size >= _collectMinSize && Collects(type))
                 {
                     _collected.Add((address, size));
                 }
