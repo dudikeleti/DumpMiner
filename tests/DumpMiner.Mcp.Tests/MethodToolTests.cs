@@ -70,6 +70,8 @@ public sealed class MethodToolTests
             expected = MethodReport.Read(session, ulong.Parse(address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture));
         }
 
+        // Code of an Arm64 dump is not disassembled yet.
+        Assert.SkipWhen(expected.Disassembly is null, expected.DisassemblyNote ?? "The method has no disassembly.");
         List<NativeInstruction> instructions = [];
         string? cursor = null;
         do

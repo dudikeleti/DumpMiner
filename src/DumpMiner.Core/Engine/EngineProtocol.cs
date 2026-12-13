@@ -91,6 +91,12 @@ public static class EngineProtocol
     public const string ReadObject = "object";
 
     /// <summary>
+    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
+    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string CompareObjects = "compare-objects";
+
+    /// <summary>
     /// Reads one method of the open dump: <see cref="MethodRequest"/> in, <see cref="MethodReport"/> out. An address
     /// that is neither a method descriptor nor in a method's native code fails with <see cref="ErrorCode.UnknownMethod"/>.
     /// </summary>
@@ -104,10 +110,10 @@ public static class EngineProtocol
     public const string Decompile = "decompile";
 
     /// <summary>
-    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
-    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// Reads the metadata of a module or a type of the open dump: <see cref="MetadataRequest"/> in,
+    /// <see cref="MetadataReport"/> out. A name that is no module or type fails with <see cref="ErrorCode.UnknownType"/>.
     /// </summary>
-    public const string CompareObjects = "compare-objects";
+    public const string Metadata = "metadata";
 
     /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
@@ -171,7 +177,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, ReadMethod, Decompile, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, ReadMethod, Decompile, Metadata, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -309,6 +315,25 @@ public sealed record DecompileRequest
     public bool WithholdStrings { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
+public sealed record MetadataRequest
+{
+    /// <summary>A module's file name, or a type, as <see cref="MetadataReport.Read"/> takes it.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>Only a module's types whose full name contains this text, ignoring case; null for all.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Matching types of a module to leave out before the first one listed.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most types of a module listed; 0 for all.</summary>
+    public int Top { get; init; } = MetadataReport.DefaultTop;
+
+    /// <summary>Whether to replace string constants and string arguments of attributes with <see cref="DecompileReport.WithheldString"/>.</summary>
+    public bool WithholdStrings { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
 public sealed record ObjectRequest
 {
@@ -408,9 +433,10 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(MethodRequest))]
 [JsonSerializable(typeof(DecompileRequest))]
-[JsonSerializable(typeof(CompareObjectsRequest))]
+[JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]

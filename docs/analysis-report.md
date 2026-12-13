@@ -313,6 +313,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the decompile report, written by `dumpminer decompile --json`
   ([`decompile-report.schema.json`](../schemas/0.2/decompile-report.schema.json), described in
   [the command-line tool](cli.md#decompile-dump-target)): what the target was found to be, where the module's image came from, the decompiler, and the C# or the project written;
+- the metadata report, written by `dumpminer metadata --json`
+  ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json), described in
+  [the command-line tool](cli.md#metadata-dump-target)): a module's identity, references and types, or one type's members, with their tokens, C# declarations and attributes, and the method tables and method descriptors the runtime made for them;
 - the root path report, written by `dumpminer roots --json`
   ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
@@ -370,8 +373,8 @@ installed version. In .NET, `PublishedSchema` opens them.
 - The error report's `code` can be `unknown-handle` or `unknown-item`, which
   only the MCP server returns, or `engine-crashed`, `time-limit`,
   `resource-limit`, `unknown-object`, `unknown-method` or `unknown-type`.
-- `reasonCode` can be `image-not-found`, for a decompile report whose module
-  has no image in the dump or on this machine.
+- `reasonCode` can be `image-not-found`, for a decompile or metadata report whose
+  module has no image in the dump or on this machine.
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial
@@ -381,7 +384,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the root path
+  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the metadata report of `dumpminer metadata`, the root path
   report of `dumpminer roots`, and the results of the MCP server's tools,
   `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them
