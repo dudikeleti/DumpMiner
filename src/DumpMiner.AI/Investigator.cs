@@ -348,7 +348,7 @@ public sealed class Investigator
                 opening.Add(text);
             }
 
-            _prompt = InvestigationPrompt.CreateForQuestions(tools.Tools, owner._catalog);
+            _prompt = InvestigationPrompt.CreateForQuestions(tools.QuestionTools, owner._catalog);
             _answering = true;
             string pending = InvestigationPrompt.Question(_request.Question!, HiddenPlace(), tools.DumpName, opening, FirstInstruction());
             _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
@@ -666,7 +666,7 @@ public sealed class Investigator
                 return null;
             }
 
-            if (!tools.Tools.Any(t => t.Name == tool))
+            if (!(_answering ? tools.QuestionTools : tools.Tools).Any(t => t.Name == tool))
             {
                 answer.Problem = $"{tool} is not one of the tools you can call";
                 return null;

@@ -20,7 +20,15 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
-    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+    private static readonly string[] ModelTools =
+    [
+        "get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if",
+        "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_method",
+    ];
+
+    // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
+    // change there: every tool's description in a small model's prompt changes which tools it picks.
+    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_method");
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -36,6 +44,11 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_retained"] = [("maxItems", 5)],
         ["what_if"] = [("maxItems", 5)],
         ["list_modules"] = [("maxItems", 10)],
+        ["list_exceptions"] = [("maxItems", 10)],
+        ["list_handles"] = [("maxItems", 10)],
+        ["get_finalizer_queue"] = [("maxItems", 10)],
+        ["list_segments"] = [("maxItems", 10)],
+        ["get_method"] = [("maxItems", 100)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     // The most each limit takes. A model that wants everything asks for numbers such as 1000000000000000, which the
@@ -73,7 +86,14 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     /// Once <c>analyze_dump</c> has shown no findings, or no evidence, <c>get_finding</c> or <c>get_evidence</c> is
     /// not offered: there is no ID it could be given, and a model asked to choose a call invents one.
     /// </remarks>
-    public IReadOnlyList<InvestigationTool> Tools =>
+    public IReadOnlyList<InvestigationTool> Tools => [.. QuestionTools.Where(t => !QuestionOnly.Contains(t.Name))];
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The tools of an investigation, and the exceptions, GC handles, finalizer queue and segments of the heap, and a
+    /// method's IL and code.
+    /// </remarks>
+    public IReadOnlyList<InvestigationTool> QuestionTools =>
         [.. _offered.Where(t => !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> in an engine process.</summary>
@@ -155,6 +175,16 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             });
         }
 
+        if (tool == "get_method" && call["address"] is var code && !Shown(code))
+        {
+            return new ToolObservation(null, new ErrorDetail
+            {
+                Code = ErrorCode.InvalidArguments,
+                Message = $"No result of this investigation shows a method at {code?.ToJsonString() ?? "null"}.",
+                Hint = "Take a frame's instructionPointer or a method's methodDesc that a result shows: list_threads gives the frames of every thread, and findings and evidence give the frames they cite.",
+            });
+        }
+
         call["handle"] = _handle;
         foreach ((string name, int value) in Defaults.GetValueOrDefault(tool) ?? [])
         {
@@ -204,7 +234,8 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     /// <inheritdoc/>
     /// <remarks>
     /// An object or a lock shows as the object; a lock also with the table of locks, which names its owner and waiters.
-    /// A type shows as its largest objects, a thread among the stacks of every thread, and a module among the modules.
+    /// A type shows as its largest objects, a thread among the stacks of every thread, a module among the modules, and a
+    /// method as its IL and code.
     /// </remarks>
     public IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place)
     {
@@ -218,10 +249,11 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             PlaceKind.Module => [Call("list_modules")],
             PlaceKind.Finding => [Call("get_finding", ("findingId", place.Value))],
             PlaceKind.Evidence => [Call("get_evidence", ("evidenceIds", new JsonArray(place.Value)))],
+            PlaceKind.Method => [Call("get_method", ("address", place.Value))],
             _ => [],
         };
 
-        if (place.Kind is PlaceKind.HeapObject or PlaceKind.Lock && ObjectReport.TryParseAddress(place.Value, out ulong address))
+        if (place.Kind is PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method && ObjectReport.TryParseAddress(place.Value, out ulong address))
         {
             _shownAddresses.Add(address);
         }

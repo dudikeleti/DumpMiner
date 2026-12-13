@@ -55,6 +55,10 @@ internal sealed partial class HiddenNames
         StringComparer.Ordinal,
         "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName");
 
+    // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
+    // signature, an exception clause's catch type.
+    private static readonly FrozenSet<string> CodeProperties = FrozenSet.Create(StringComparer.Ordinal, "operand", "signature", "catchType");
+
     private readonly Dictionary<string, string> _placeholders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _words = new(StringComparer.Ordinal);
 
@@ -295,8 +299,18 @@ internal sealed partial class HiddenNames
         JsonObject obj => obj.SelectMany(p => Names(p.Value, p.Key)),
         JsonArray array => array.SelectMany(item => Names(item, property)),
         JsonValue value when property is not null && NameProperties.Contains(property) && Text(value) is { } text => [text],
+        JsonValue value when property is not null && CodeProperties.Contains(property) && Text(value) is { } code => CodeNames(code),
         _ => [],
     };
+
+    /// <summary>
+    /// The names in code as IL assembly writes it, such as <c>instance void class [Shop]Shop.Ledger::Transfer(int32)</c>:
+    /// the text between its punctuation, without the keywords that start a type. A name the dump holds nowhere else,
+    /// such as the callee of a call, would otherwise reach the model in the code. A string literal holds no name.
+    /// </summary>
+    internal static IEnumerable<string> CodeNames(string code) => code.StartsWith('"')
+        ? []
+        : CodePunctuation().Split(code).Select(s => LeadingKeywords().Replace(s, string.Empty).Trim()).Where(s => s.Length > 0);
 
     private static string? Text(JsonValue value) => value.TryGetValue(out string? text) ? text : null;
 
@@ -311,6 +325,12 @@ internal sealed partial class HiddenNames
 
     [GeneratedRegex(@"[.+<>\[\](),`]")]
     private static partial Regex Separators();
+
+    [GeneratedRegex(@"::|[()<>\[\],&*]")]
+    private static partial Regex CodePunctuation();
+
+    [GeneratedRegex(@"^\s*(?:(?:instance|explicit|vararg|class|valuetype|method|modreq|modopt|pinned|void|bool|char|u?int(?:8|16|32|64)?|float(?:32|64)|native|string|object|typedref)(?:\s+|$))+")]
+    private static partial Regex LeadingKeywords();
 
     [GeneratedRegex($@"\b{Prefix}\d+\b")]
     private static partial Regex Placeholder();

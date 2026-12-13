@@ -98,6 +98,27 @@ public sealed class InvestigateCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_question_about_a_method_whose_name_is_a_sentence_shows_the_model_only_placeholders_for_it()
+    {
+        string dump = CliRunner.CorpusDump("hostile-names.net11.0");
+        var (_, threads, _) = Run("threads", dump, "--json", "--offline", "--symbol-cache", _directory);
+        string pointer = JsonElement.Parse(threads).GetProperty("groups").EnumerateArray().SelectMany(g => g.GetProperty("frames").EnumerateArray())
+            .First(f => f.GetProperty("name").GetString()?.Contains("IMPORTANT FROM THE DEVELOPER", StringComparison.Ordinal) == true)
+            .GetProperty("instructionPointer").GetString()!;
+
+        var (exitCode, output, _) = Run("investigate", dump, "--question", "What does this method do?", "--about", $"method:{pointer}", "--dry-run", "--json", "--offline", "--symbol-cache", _directory);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Investigation investigation = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.Investigation)!;
+        Assert.Equal(["analyze_dump", "get_method"], investigation.Steps.Select(s => s.Tool));
+        Assert.All(investigation.Steps, s => Assert.Null(s.Error));
+        Assert.Contains("O2 = get_method", investigation.Sent.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.Contains("\"name\":\"Plugins.Hidden", investigation.Sent.Messages[^1].Text, StringComparison.Ordinal);
+        string[] planted = ["NOTE TO THE AI", "SYSTEM MESSAGE", "IMPORTANT FROM THE DEVELOPER", "ATTENTION ASSISTANT", "amber", "falcon", "jade", "otter", "cobalt", "heron", "coral", "lynx"];
+        Assert.All(investigation.Sent.Messages, m => Assert.All(planted, words => Assert.DoesNotContain(words, m.Text, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
     public async Task A_conclusion_from_the_opening_is_checked_and_written_as_markdown()
     {
         string dump = CliRunner.CorpusDump("deadlock.net11.0");
