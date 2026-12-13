@@ -391,7 +391,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules), (Join-Path $out handles), (Join-Path $out finalizer), (Join-Path $out segments), (Join-Path $out exceptions), (Join-Path $out objects) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules), (Join-Path $out handles), (Join-Path $out finalizer), (Join-Path $out segments), (Join-Path $out exceptions), (Join-Path $out objects), (Join-Path $out compare) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -455,6 +455,14 @@ jobs:
               Invoke-DumpMiner 0 '' @($command, $dump.FullName, '--offline', '--json', '--output', (Join-Path $out $command "$name.json"))
             }
             Invoke-DumpMiner 0 '' @('objects', $dump.FullName, '--offline', '--min-bytes', '85000', '--json', '--output', (Join-Path $out objects "$name.json"))
+            # Two arrays, and two strings: every dump has strings, not every one has two live byte arrays. The pipeline, not
+            # member access: .address on an empty array is the array's own Address method.
+            foreach ($type in 'System.Byte[]', 'System.String') {
+              $pair = @((dotnet $env:DUMPMINER_CLI objects $dump.FullName --offline --type $type --top 2 --json | ConvertFrom-Json).objects.items | ForEach-Object { $_.address })
+              if ($pair.Count -eq 2) {
+                Invoke-DumpMiner 0 '' @('compare-objects', $dump.FullName, $pair[0], $pair[1], '--offline', '--json', '--output', (Join-Path $out compare "$name.$($type -replace '\W', '').json"))
+              }
+            }
           }
           foreach ($labels in Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter series.json) {
             $series = Get-Content $labels.FullName -Raw | ConvertFrom-Json
@@ -495,7 +503,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation, handles, finalizer, segments, exceptions, objects
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation, handles, finalizer, segments, exceptions, objects, compare
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}

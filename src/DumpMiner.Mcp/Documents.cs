@@ -742,6 +742,64 @@ public sealed record ObjectView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// Result of <c>compare_objects</c>: two objects of the dump's heap compared, their fields by name, two arrays' differing
+/// elements one page at a time, or two strings' lengths and first difference.
+/// </summary>
+public sealed record ObjectComparisonView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the objects were not compared, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The first object, with its method table; null when not read.</summary>
+    public required ComparedObject? Left { get; init; }
+
+    /// <summary>The second object, with its method table; null when not read.</summary>
+    public required ComparedObject? Right { get; init; }
+
+    /// <summary>Whether both have the same type (method table); null when not read.</summary>
+    public required bool? SameType { get; init; }
+
+    /// <summary>What was compared: fields, elements, text, or none when the objects are of kinds that do not compare; null when not read.</summary>
+    public required ComparedContent? Compared { get; init; }
+
+    /// <summary>True when nothing differs and everything was compared, false when something differs or nothing compares, null when some of it could not be compared.</summary>
+    public required bool? Equal { get; init; }
+
+    /// <summary>Fields, elements or characters that differ, over the whole objects; null when nothing was compared.</summary>
+    public required long? Differences { get; init; }
+
+    /// <summary>Fields, elements or characters the dump lacks the memory of, or structs whose fields are not listed; null when nothing was compared.</summary>
+    public required long? NotCompared { get; init; }
+
+    /// <summary>Every field of either object, side by side, with whether it holds the same bytes; null unless fields were compared.</summary>
+    public required IReadOnlyList<FieldComparison>? Fields { get; init; }
+
+    /// <summary>Where this page is among the differing elements of two arrays; null for any other comparison.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The arrays' lengths and the differing elements on this page; null unless elements were compared.</summary>
+    public required ElementComparison? Elements { get; init; }
+
+    /// <summary>The strings' lengths and the index where they first differ, never their text; null unless text was compared.</summary>
+    public required TextComparison? Text { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>The result of <c>find_roots</c>: one page of the roots that keep an object alive, each with a shortest chain.</summary>
 public sealed record RootPathView
 {

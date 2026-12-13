@@ -98,9 +98,9 @@ internal sealed partial class CliApp
     }
 
     // The address of an object, as findings, paths and fields give it: 0x and hexadecimal digits.
-    private static Argument<ulong> AddressArgument() => new("address")
+    private static Argument<ulong> AddressArgument(string name = "address", string description = "Where the object starts") => new(name)
     {
-        Description = "Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.",
+        Description = $"{description}, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.",
         CustomParser = result =>
         {
             string text = result.Tokens is [var token] ? token.Value : "";

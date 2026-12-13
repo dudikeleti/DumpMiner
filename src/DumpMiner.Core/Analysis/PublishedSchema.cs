@@ -72,6 +72,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ObjectReport"/>.</summary>
     public static PublishedSchema ObjectReport { get; } = new("object-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object report", typeof(ObjectReport));
 
+    /// <summary>The schema of <see cref="Analysis.ObjectComparison"/>.</summary>
+    public static PublishedSchema ObjectComparison { get; } = new("object-comparison", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object comparison", typeof(ObjectComparison));
+
     /// <summary>The schema of <see cref="Analysis.MethodReport"/>.</summary>
     public static PublishedSchema MethodReport { get; } = new("method-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner method report", typeof(MethodReport));
 
@@ -100,7 +103,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, MethodReport, DecompileReport, MetadataReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

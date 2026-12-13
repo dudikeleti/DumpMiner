@@ -68,6 +68,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.ObjectView"/>, the result of <c>get_object</c>.</summary>
     public static PublishedSchema ObjectView { get; } = new("mcp-object-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_object result", typeof(ObjectView));
 
+    /// <summary>The schema of <see cref="Mcp.ObjectComparisonView"/>, the result of <c>compare_objects</c>.</summary>
+    public static PublishedSchema ObjectComparisonView { get; } = new("mcp-object-comparison", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP compare_objects result", typeof(ObjectComparisonView));
+
     /// <summary>The schema of <see cref="Mcp.RootPathView"/>, the result of <c>find_roots</c>.</summary>
     public static PublishedSchema RootPathView { get; } = new("mcp-root-path-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP find_roots result", typeof(RootPathView));
 
@@ -84,5 +87,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, SavedObjectView, MethodView, DecompileView, MetadataView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, MethodView, DecompileView, MetadataView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
 }
