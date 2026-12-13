@@ -1,0 +1,177 @@
+import { shortName } from '../report/format';
+
+/** Where in the heap view the user is: a type's objects, one object, or what cutting references would free. */
+export type HeapPlace =
+    | { readonly kind: 'types' }
+    | { readonly kind: 'objects'; readonly type: string; readonly skip: number }
+    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number }
+    | { readonly kind: 'whatif'; readonly cuts: readonly string[] };
+
+/**
+ * A place in the views of one dump, which back and forward return to. Every address, type, thread and module the page
+ * shows is a way to one of these.
+ */
+export type Place =
+    | { readonly tab: 'report' }
+    | { readonly tab: 'memory' }
+    | { readonly tab: 'compare' }
+    | { readonly tab: 'threads'; readonly thread: number | null }
+    | { readonly tab: 'heap'; readonly heap: HeapPlace }
+    | { readonly tab: 'modules'; readonly module: string | null };
+
+export type Tab = Place['tab'];
+
+export const TABS: readonly Tab[] = ['report', 'memory', 'compare', 'threads', 'heap', 'modules'];
+
+export const isTab = (key: unknown): key is Tab => TABS.includes(key as Tab);
+
+/** Where a tab opens the first time. */
+export function tabStart(tab: Tab): Place {
+    switch (tab) {
+        case 'threads':
+            return { tab, thread: null };
+        case 'heap':
+            return { tab, heap: { kind: 'types' } };
+        case 'modules':
+            return { tab, module: null };
+        default:
+            return { tab };
+    }
+}
+
+export const objectPlace = (address: string): Place => ({ tab: 'heap', heap: { kind: 'object', address, elementOffset: 0 } });
+
+export const typePlace = (type: string): Place => ({ tab: 'heap', heap: { kind: 'objects', type, skip: 0 } });
+
+export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
+
+export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });
+
+const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** A place in words, as back and forward name where they go. */
+export function describePlace(place: Place): string {
+    switch (place.tab) {
+        case 'report':
+            return 'the report';
+        case 'memory':
+            return 'the memory view';
+        case 'compare':
+            return 'the comparison';
+        case 'threads':
+            return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
+        case 'modules':
+            return place.module === null ? 'the modules' : `module ${place.module}`;
+        case 'heap':
+            switch (place.heap.kind) {
+                case 'types':
+                    return 'the heap by type';
+                case 'objects':
+                    return `the ${shortName(place.heap.type)} objects`;
+                case 'object':
+                    return `the object at ${place.heap.address}`;
+                case 'whatif':
+                    return 'what a fix would free';
+            }
+    }
+}
+
+export interface NavigationState {
+    readonly current: Place;
+    /** Whether the move here takes focus to the view, as a link does; a tab keeps focus on itself. */
+    readonly focus: boolean;
+    /** Where back goes; null when there is nowhere to go back to. */
+    readonly back: Place | null;
+    readonly forward: Place | null;
+}
+
+const LIMIT = 200;
+
+/**
+ * The places the user went to in the views of one dump, in order, so that back and forward work as in a browser. A
+ * tab opens where the user last was in it.
+ */
+export class Navigation {
+    readonly #listeners = new Set<() => void>();
+    #places: Place[];
+    #index = 0;
+    readonly #lastInTab = new Map<Tab, Place>();
+    #focus = false;
+    #state: NavigationState;
+
+    constructor(start: Place = { tab: 'report' }) {
+        this.#places = [start];
+        this.#state = this.#snapshot();
+        this.#lastInTab.set(start.tab, start);
+    }
+
+    get current(): Place {
+        return this.#state.current;
+    }
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.#listeners.add(listener);
+        return () => {
+            this.#listeners.delete(listener);
+        };
+    };
+
+    readonly getSnapshot = (): NavigationState => this.#state;
+
+    /**
+     * Goes to a place; the places after the current one are forgotten, as in a browser. `focus` false keeps focus where
+     * it is, as on a tab the user picked.
+     */
+    go(place: Place, focus = true): void {
+        if (samePlace(place, this.current)) {
+            return;
+        }
+
+        this.#places = [...this.#places.slice(0, this.#index + 1), place].slice(-LIMIT);
+        this.#index = this.#places.length - 1;
+        this.#changed(focus);
+    }
+
+    /** Changes the current place without a step back to the one before, as turning a page of a list does. */
+    replace(place: Place): void {
+        if (samePlace(place, this.current)) {
+            return;
+        }
+
+        this.#places[this.#index] = place;
+        this.#changed(false);
+    }
+
+    /** Where a tab opens: where the user last was in it. */
+    placeInTab(tab: Tab): Place {
+        return this.#lastInTab.get(tab) ?? tabStart(tab);
+    }
+
+    back(): void {
+        if (this.#index > 0) {
+            this.#index--;
+            this.#changed(true);
+        }
+    }
+
+    forward(): void {
+        if (this.#index < this.#places.length - 1) {
+            this.#index++;
+            this.#changed(true);
+        }
+    }
+
+    #snapshot(): NavigationState {
+        const current = this.#places[this.#index] ?? { tab: 'report' };
+        return { current, focus: this.#focus, back: this.#places[this.#index - 1] ?? null, forward: this.#places[this.#index + 1] ?? null };
+    }
+
+    #changed(focus: boolean): void {
+        this.#focus = focus;
+        this.#state = this.#snapshot();
+        this.#lastInTab.set(this.#state.current.tab, this.#state.current);
+        for (const listener of this.#listeners) {
+            listener();
+        }
+    }
+}
