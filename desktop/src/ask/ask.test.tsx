@@ -259,6 +259,9 @@ describe('Places to ask about', () => {
         ).toEqual([{ text: 'Thread 4', start: 0, kind: 'thread', value: '4' }, ' holds ', { text: '0x10', start: 15, kind: 'object', value: '0x10' }, '.']);
         expect(stepWords('get_object', { address: OBJECT })).toBe(`Read the object at ${OBJECT}`);
         expect(stepWords('get_evidence', { evidenceIds: ['E1', 'E2'] })).toBe('Read evidence E1, E2');
+        expect(stepWords('get_method', { address: '0x7f2000' })).toBe('Read the IL of the method at 0x7f2000');
+        expect(stepWords('decompile', { target: '0x7f2000' })).toBe('Decompile the method at 0x7f2000 into C#');
+        expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Banking.Ledger');
         expect(stepWords('unknown_tool', {})).toBe('unknown_tool');
     });
 });

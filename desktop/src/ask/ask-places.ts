@@ -144,6 +144,20 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>)
             return 'Measure what cutting references would free';
         case 'list_modules':
             return 'List the modules';
+        case 'list_exceptions':
+            return 'List the exceptions on the heap';
+        case 'list_handles':
+            return 'List the GC handles';
+        case 'get_finalizer_queue':
+            return 'Read the finalizer queue';
+        case 'list_segments':
+            return 'List the heap’s segments';
+        case 'get_metadata':
+            return text(args.target) === null ? 'Read metadata' : `Read the metadata of ${shortName(String(args.target))}`;
+        case 'get_method':
+            return `Read the IL of the method at ${text(args.address) ?? '?'}`;
+        case 'decompile':
+            return `Decompile ${text(args.target) === null ? 'the method' : `the method at ${String(args.target)}`} into C#`;
         case 'get_trace':
             return `Read trace ${text(args.traceId) ?? ''}`.trim();
         default:
