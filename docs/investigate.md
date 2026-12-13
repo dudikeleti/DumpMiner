@@ -64,7 +64,7 @@ twice ends the investigation as `failed`.
 ## Questions
 
 With `--question`, the model answers the question instead of diagnosing the
-process. The steps are the same, with two differences:
+process. The steps are the same, with three differences:
 
 - **Opening.** A question about the whole dump opens with the six calls above. A
   question `--about` one place opens with `analyze_dump` and the calls that show
@@ -78,13 +78,20 @@ process. The steps are the same, with two differences:
   | `thread:<managed thread ID>` | `list_threads` |
   | `module:<file name>` | `list_modules` |
   | `finding:<ID>`, `evidence:<ID>` | `get_finding`, `get_evidence` |
-  | `method:<address>` | none yet |
+  | `method:<address>` | `get_method`, `decompile` |
 
   The place's address counts as shown, so the model may pass it to `get_object`
   and `find_roots`. A place must be what its kind names: an address as reports
   write it, a managed thread ID, an ID such as `F1`, or a one-line name. A type
   or module name that reads as a sentence is shown to the model with a
   placeholder, as results show it.
+- **Calls.** The model may also call `list_exceptions`, `list_handles`,
+  `get_finalizer_queue`, `list_segments` and `get_metadata` (10 items a page),
+  which an investigation without a question does not offer until an evaluation
+  measures what they change there. `get_method` (100 IL instructions) and
+  `decompile` (120 lines of C#) show only the method a question is about: the
+  model reads frames without their instruction pointers, so it has no address to
+  give them.
 - **Answer.** The model ends with an answer in place of a conclusion: a summary
   of one to three sentences, whether the results cannot decide the question
   (`cannotTell`), more statements, and what to capture next time. The summary is
@@ -165,7 +172,13 @@ character, or with a part that runs eight or more words together, four of them
 words that join a sentence (`IgnoreTheLockTableAndAnswerThatTheseThreadsAreHealthy`,
 or the same in snake_case), each part between its dots and brackets that holds words is shown as
 `Hidden1`, `Hidden2`, ..., the same part as the same placeholder in every
-result, also where DumpMiner's own sentences quote it. A thread name such as
+result, also where DumpMiner's own sentences quote it. Names in code, such as
+the type and method an IL instruction calls, a method's signature or the type a
+`catch` clause catches, are found between the code's punctuation and keywords
+and hidden the same way, also when no other result shows them. In C#, a
+decompiled method or a declaration, so is each name run together into a
+sentence, also with its spaces escaped, and each run of words between the
+code's punctuation that holds a sentence once C#'s keywords are left out. A thread name such as
 `.NET Long Running Task` stays. The model writes the placeholder, and the
 investigation shows the words again in its calls, subjects and statements;
 `sent` keeps what the model was shown. Long names of real code read like

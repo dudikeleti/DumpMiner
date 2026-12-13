@@ -54,6 +54,20 @@ public static class RetainedAnalysis
     }
 
     /// <summary>
+    /// The retained report of dominators computed earlier, in <paramref name="graphMs"/>, which count as graph time;
+    /// <paramref name="dominators"/> stay usable.
+    /// </summary>
+    internal static RetainedReport Measure(DumpSummary dump, HeapDominators dominators, double graphMs, RetainedOptions options, CancellationToken cancellationToken)
+    {
+        Validate(options);
+        long start = Stopwatch.GetTimestamp();
+        HeapOwners owners = HeapOwners.Compute(dominators, cancellationToken);
+        Measured measured = List(dominators, owners, dominators.Graph.Heap, options, cancellationToken);
+        double listMs = Elapsed(start);
+        return Report(dump, options, shortfall: null, measured, new RetainedTiming(graphMs + listMs, graphMs, listMs));
+    }
+
+    /// <summary>
     /// The report that measuring with <paramref name="options"/> gives, except for its timing, which is that of
     /// <paramref name="report"/>: listed from <paramref name="report"/>, which was measured with no limit on the items
     /// and a minimum of at most that of <paramref name="options"/>. The items are sorted largest first, so those that
