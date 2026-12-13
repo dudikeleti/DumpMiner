@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Tests.Cli.CliRunner;
 
 namespace DumpMiner.Tests.Cli;
@@ -34,6 +35,9 @@ public sealed partial class SosAgreementTests
     // dumpmt, and dumpobj where SOS can, for this many objects of different types per dump at most.
     private const int MaxObjects = 12;
 
+    // dumpdelegate for this many delegates of single methods per dump at most.
+    private const int MaxDelegates = 40;
+
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
@@ -57,16 +61,7 @@ public sealed partial class SosAgreementTests
     [MemberData(nameof(Cases))]
     public void DumpMiner_lists_what_sos_prints(string id)
     {
-        string? sos = Environment.GetEnvironmentVariable(Variable);
-        Assert.SkipWhen(string.IsNullOrEmpty(sos), $"Set {Variable} to a dotnet-dump executable to compare with SOS.");
-        string dump = CorpusDump(id);
-        DumpInfo info = Read(AnalysisJsonContext.Default.DumpInfo, "info", dump, "--offline");
-        RuntimeSummary runtime = Assert.Single(info.Dump.Runtimes);
-        // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
-        // written on the machine that tests it, so the runtime's own directory holds it.
-        Assert.SkipWhen(runtime.Kind != RuntimeKind.Core, $"{id} is a dump of {runtime.Kind}, which dotnet-dump does not read.");
-        string runtimeDirectory = Path.GetDirectoryName(runtime.RuntimeModulePath)!;
-        Assert.SkipUnless(Directory.Exists(runtimeDirectory), $"The runtime of {id} is not installed in {runtimeDirectory}.");
+        (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
 
         HandleReport handles = Read(AnalysisJsonContext.Default.HandleReport, "handles", dump, "--offline", "--top", "0");
         FinalizerQueueReport finalizer = Read(AnalysisJsonContext.Default.FinalizerQueueReport, "finalizer", dump, "--offline", "--top", "0");
@@ -97,7 +92,7 @@ public sealed partial class SosAgreementTests
             .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
         ];
-        string[] outputs = Sos(sos!, dump, runtimeDirectory, commands);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, commands);
 
         AssertSameHandles(handles, outputs[0]);
         AssertSameFinalizationQueues(finalizer, outputs[1]);
@@ -125,6 +120,72 @@ public sealed partial class SosAgreementTests
             AssertSameException(exception, output);
         }
     }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Delegates_call_the_methods_sos_names(string id)
+    {
+        (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
+        Assert.SkipWhen(
+            runtime.Version is { } version && Version.Parse(version).Major >= 11,
+            "dumpdelegate of this SOS lists no method for the delegates of .NET 11, whose invocation list moved to other fields.");
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // dumpdelegate of this SOS crashes on a delegate to a dynamic method, which DumpMiner leaves unnamed.
+        ClrObject[] delegates = [.. session.Runtime!.Heap.EnumerateObjects()
+            .Where(o => o is { IsValid: true, Type: { } type } && IsDelegate(type) && o.ReadObjectField("_methodBase").Type?.Name != "System.Reflection.Emit.DynamicMethod")];
+        // Two of each delegate type, and the first two multicast delegates with every method of their invocation lists.
+        ObjectReport[] reports = [.. delegates.GroupBy(d => d.Type!.MethodTable).SelectMany(g => g.Take(2)).Take(MaxDelegates)
+            .Concat(delegates.Where(d => d.ReadObjectField(InvocationList(d.Type!)) is { IsValid: true, IsArray: true }).Take(2))
+            .Select(d => ObjectReport.Read(session, d.Address, new ObjectOptions { MaxElements = 0 }, TestContext.Current.CancellationToken))];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(r => $"dumpdelegate {r.Target!.Address}")]);
+
+        foreach ((ObjectReport report, string output) in reports.Zip(outputs))
+        {
+            DelegateCalls calls = report.Delegate!;
+            Assert.Equal(calls.InvocationCount, calls.Invocations.Count);
+            // SOS names the delegate itself as the target of a static method that is bound to no argument, and lists the
+            // methods of a multicast delegate last first. It prints "(unknown)" for a method it cannot name, as when a heap
+            // dump of Windows lacks the stub the delegate calls through: then only the target is compared.
+            (ulong Target, ulong? Method)[] sosRows = [.. DelegateRow().Matches(output)
+                .Select(m => (Parse(m.Groups["target"].Value), m.Groups["method"].Value == UnknownMethod ? (ulong?)null : Parse(m.Groups["method"].Value))).Reverse()];
+            (ulong Target, ulong Method)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
+            Assert.True(
+                sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
+                $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
+        }
+    }
+
+    // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
+    // written on the machine that tests it, so the runtime's own directory holds it.
+    private static (string Sos, string Dump, RuntimeSummary Runtime, string RuntimeDirectory) SosCase(string id)
+    {
+        string? sos = Environment.GetEnvironmentVariable(Variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(sos), $"Set {Variable} to a dotnet-dump executable to compare with SOS.");
+        string dump = CorpusDump(id);
+        DumpInfo info = Read(AnalysisJsonContext.Default.DumpInfo, "info", dump, "--offline");
+        RuntimeSummary runtime = Assert.Single(info.Dump.Runtimes);
+        Assert.SkipWhen(runtime.Kind != RuntimeKind.Core, $"{id} is a dump of {runtime.Kind}, which dotnet-dump does not read.");
+        string runtimeDirectory = Path.GetDirectoryName(runtime.RuntimeModulePath)!;
+        Assert.SkipUnless(Directory.Exists(runtimeDirectory), $"The runtime of {id} is not installed in {runtimeDirectory}.");
+        return (sos, dump, runtime, runtimeDirectory);
+    }
+
+    private static bool IsDelegate(ClrType type)
+    {
+        for (ClrType? baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
+        {
+            if (baseType.Name == "System.MulticastDelegate")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Up to .NET 10 the invocation list of a multicast delegate.
+    private static string InvocationList(ClrType type) => type.GetFieldByName("_invocationList") is null ? "_helperObject" : "_invocationList";
 
     // syncblk: one row per held monitor: Index SyncBlock MonitorHeld Recursion, then the owner's Thread address, OS
     // thread ID and debugger thread number, then the object and its type. Recursion counts every entry: 1 is once.
@@ -369,6 +430,11 @@ public sealed partial class SosAgreementTests
     private static ulong Address(string text) => Convert.ToUInt64(text, 16);
 
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16}(?=\s+\S)|\(unknown\))", RegexOptions.Multiline)]
+    private static partial Regex DelegateRow();
+
+    private const string UnknownMethod = "(unknown)";
 
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();

@@ -72,6 +72,10 @@ DecompileView.status                     generated
 DecompileView.target                     generated        # the target the caller gave
 DecompilerInfo.name                      generated
 DecompilerInfo.version                   generated
+DelegateCalls.invocationCount            dump-name
+DelegateCalls.truncated                  generated
+DelegateInvocation.delegate              dump-name
+DelegateInvocation.index                 generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated

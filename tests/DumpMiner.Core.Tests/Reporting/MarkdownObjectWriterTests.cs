@@ -105,6 +105,23 @@ public sealed class MarkdownObjectWriterTests
         Assert.Contains("System.OutOfMemoryException: (no message) (HRESULT 0x8007000e), never thrown or its stack was cleared", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_delegate_lists_each_method_it_calls_and_the_object_it_calls_it_on()
+    {
+        var handler = new MethodRef { Name = "Shop.Widget.OnPriceChanged", Signature = null, Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f40" };
+        var calls = new DelegateCalls(20_000, true,
+        [
+            new DelegateInvocation(0, "0x100", handler, new ObjectRef { Address = "0x200", Type = "Shop.Widget" }),
+            new DelegateInvocation(1, "0x140", null, null),
+        ]);
+
+        string markdown = Write(Report(new HeapObject("0x20", "System.EventHandler<System.Decimal>", 56, ObjectGeneration.Gen2)) with { Delegate = calls });
+
+        Assert.Contains("Calls 20,000 methods, in this order, 0 to 1 shown.", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 0 | Shop.Widget.OnPriceChanged (Shop.dll) | 0x200 (Shop.Widget) |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 1 | not named by the runtime (a dynamic method or a stub) | no object (static) |", markdown, StringComparison.Ordinal);
+    }
+
     // Lone surrogates cannot be attribute arguments, so the cases are built here.
     [Fact]
     public void Half_of_a_surrogate_pair_becomes_the_replacement_character()
@@ -135,6 +152,7 @@ public sealed class MarkdownObjectWriterTests
         Header = null,
         Saved = null,
         Exception = null,
+        Delegate = null,
         Retained = null,
         Fields = null,
         Elements = null,
