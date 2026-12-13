@@ -495,7 +495,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
         }
         catch (ObjectSaveException ex)
         {
@@ -634,7 +634,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
         }
     }
 
