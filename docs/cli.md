@@ -276,17 +276,21 @@ module, the stack pointer and instruction pointer, where the frame stands in its
 method's IL and source, and the objects the frame keeps alive. Take the thread's
 managed ID from `threads`, `locks` or a finding.
 
-- The IL offset is the runtime's own map from native code to IL. For every frame
-  but the innermost, the instruction is the call the frame made, as debuggers show
-  it, not the instruction it returns to. An instruction in the method's prolog or
-  epilog, or one the runtime maps to no IL, has no offset and `ilOffsetNote` says
-  which. The map is read through the method's current native code, as ClrMD
-  offers it. On heap dumps of Windows of .NET 10 that read finds no map, and
-  every managed frame has `ilOffsetNote` `map-not-read` and no source line. A
-  frame that still runs another version of its method's code than the current
-  one, such as tier-0 code or code compiled to replace a long-running loop on the
-  stack, has `ilOffsetNote` `other-code`. In both cases SOS, which asks the
-  runtime for the offset of the frame's own instruction, can name the line.
+- The IL offset is the runtime's own map from native code to IL, asked of the
+  runtime's data access library for the frame's instruction, as SOS and debuggers
+  ask it. So a frame that still runs another version of its method's code than
+  the current one, such as tier-0 code or code compiled to replace a long-running
+  loop on the stack, has the offset of the code it runs. For every frame but the
+  innermost, the instruction is the call the frame made, as debuggers show it, not
+  the instruction it returns to. An instruction in the method's prolog or epilog,
+  or one the runtime maps to no IL, has no offset and `ilOffsetNote` says which.
+  Where the library has no map for the instruction, as for the precompiled
+  marshalling code of some platform calls, the map of the method's current native
+  code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is
+  `map-not-read`, or `other-code` when the frame runs another version. Runtimes
+  older than .NET 5, .NET Framework among them, only have that map read: their
+  library can answer with the statement before the instruction, and SOS reads
+  their map too.
 - The source line comes from the module's portable PDB, the last line that starts
   at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
   for where the module's debug directory says it was written, next to the module,
@@ -325,10 +329,9 @@ dumpminer stack app.dmp --thread 7
 
 The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
-instruction pointers, methods and source lines, but for the lines SOS alone
-names for frames whose note is `other-code` or `map-not-read`. The class of the
-runtime's IL stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as
-ClrMD names it. They also check
+instruction pointers, methods and source lines. The class of the runtime's IL
+stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as ClrMD names
+it. They also check
 that each root is one the runtime reports for the thread, that its slot holds
 the object's address, and that each ref to the stack the report leaves out is
 listed by the frame that owns the location.
