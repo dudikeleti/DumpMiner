@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bytes, count, plural, shortName } from '../src/report/format';
@@ -16,6 +16,9 @@ import {
     expectThreads,
 } from './explorer';
 import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+
+// The host names folders by their full path, which on Windows spells out the short 8.3 names the runner's temp path uses.
+const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpdir(), 'dumpminer-e2e-')));
 
 interface CliMethod {
     status: string;
@@ -195,7 +198,7 @@ test.describe('the explorer', () => {
         page,
     }) => {
         const dump = corpusDump('deadlock.net11.0');
-        const folder = await mkdtemp(join(tmpdir(), 'dumpminer-e2e-'));
+        const folder = await tempFolder();
         try {
             const locks = await cliJson<CliLocks>('locks', dump);
             const lock = locks.locks[0]?.lockObject.address ?? '';
@@ -310,7 +313,7 @@ test.describe('the explorer', () => {
 
     test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
-        const folder = await mkdtemp(join(tmpdir(), 'dumpminer-e2e-'));
+        const folder = await tempFolder();
         try {
             await analyze(page, dump);
             await page.getByRole('tab', { name: 'Modules' }).click();
