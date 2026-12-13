@@ -581,7 +581,10 @@ its own process IDs, IPC and host name, an environment of only what the runtime
 needs, a time limit and a managed heap of at most 2 GiB. The clock is the real
 one. Where no sandbox can be made (Windows and macOS in this version, or Linux
 where unprivileged user namespaces are restricted, as Ubuntu restricts them from
-23.10), the frames are read but not run, and the report says why.
+23.10), the frames are read but not run, and the report says why. On Ubuntu,
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts the
+restriction for every program until the next restart; an AppArmor profile that
+allows `userns` for `unshare` lifts it for that program alone.
 
 The reruns load the dump's own build of the program: the same build of each
 assembly found on this machine, else the image the dump holds. Another build is

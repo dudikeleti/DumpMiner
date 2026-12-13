@@ -364,6 +364,12 @@ jobs:
 
       - *generate-corpus
 
+      # Ubuntu lets a program make an unprivileged user namespace, which the sandbox of `reproduce` needs, only where
+      # AppArmor allows it; the runner is thrown away after the job, so every program may.
+      - name: Allow the reproduce sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # SOS, as dotnet-dump runs it, is the reference for the heap lists. dotnet-dump does not read the macOS corpus.
       - name: Install dotnet-dump
         if: runner.os != 'macOS'
@@ -373,12 +379,14 @@ jobs:
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Serve the corpus to an agent over MCP
         run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
           # Every tool's results on every corpus dump, validated against the published schemas below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 

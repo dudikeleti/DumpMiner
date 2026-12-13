@@ -46,6 +46,7 @@ public sealed class ReproduceToolTests
         string expected = redactor.Finish(JsonSerializer.SerializeToNode<IReadOnlyList<ReproducedFrame>>([.. cli.Frames.Select(redactor.Reproduced)], McpJsonContext.Default.IReadOnlyListReproducedFrame)!).ToJsonString();
         Assert.Equal(expected, JsonNode.Parse(result.GetProperty("frames").GetRawText())!.ToJsonString());
         Assert.Equal(cli.Reproduced, result.GetProperty("reproduced").GetBoolean());
+        Assert.True(cli.Reproduced || Environment.GetEnvironmentVariable("DUMPMINER_REQUIRE_SANDBOX") != "1", $"This machine must make the sandbox: {cli.Sandbox.Unavailable}");
         Assert.Equal(includeMessages ? cli.Exception?.Message : null, result.GetProperty("exception").GetProperty("message").GetString());
         Assert.Equal(includeMessages ? 0 : 1 + cli.Frames.Count(f => f.Thrown?.Message is not null), result.GetProperty("redactions").GetProperty("exceptionMessages").GetInt32());
         Assert.All(result.GetProperty("program").EnumerateArray(), a => Assert.DoesNotContain('/', a.GetProperty("path").GetString() ?? string.Empty));

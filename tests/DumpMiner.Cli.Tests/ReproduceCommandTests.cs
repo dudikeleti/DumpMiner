@@ -16,6 +16,10 @@ public sealed class ReproduceCommandTests
 {
     private const string Apply = "DumpMiner.Corpus.Scenarios.Orders.OrderService.Apply";
 
+    // Set where the machine is known to make the sandbox, as CI's Linux runners do, so that a sandbox that cannot be
+    // made fails the tests instead of leaving the frames not run.
+    private static bool SandboxRequired => Environment.GetEnvironmentVariable("DUMPMINER_REQUIRE_SANDBOX") == "1";
+
     [Theory]
     [InlineData("unhandled-exception.net11.0")]
     [InlineData("unhandled-exception.net10.0")]
@@ -37,6 +41,7 @@ public sealed class ReproduceCommandTests
         Assert.All(failing.Arguments!, a => Assert.True(a.Available, a.Name));
         if (report.Sandbox.Unavailable is not null)
         {
+            Assert.False(SandboxRequired, $"This machine must make the sandbox: {report.Sandbox.Unavailable}");
             Assert.Equal((AnalysisStatus.Failed, OutcomeReason.SandboxUnavailable, false), (report.Status, report.ReasonCode, report.Reproduced));
             Assert.All(report.Frames, f => Assert.Equal(RerunOutcome.NotRun, f.Outcome));
             return;

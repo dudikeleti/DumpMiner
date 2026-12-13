@@ -19,20 +19,28 @@ internal sealed class Sandbox
     internal const long HeapLimitBytes = 2L << 30;
 
     // Mounts the work folder on itself so that it stays writable, makes every other mount read-only, keeping the flags
-    // a user namespace may not drop, and runs the command in the work folder.
+    // a user namespace may not drop, and runs the command in the work folder. A mount that another one hides, such as
+    // the host's /proc/sys/fs/binfmt_misc under the new /proc, cannot be remounted and is reached by no path: its path
+    // opens on another mount (the mnt_id of the open file), so it is passed over. Any other mount that stays writable
+    // stops the script.
     private const string Script = """
         set -eu
         work=$1
         shift
         mount --bind "$work" "$work"
-        while read -r _ _ _ _ point options _; do
+        while read -r id _ _ _ point options _; do
           point=$(printf '%b' "$point")
           [ "$point" = "$work" ] && continue
           keep=ro
           for o in $(echo "$options" | tr ',' ' '); do
             case $o in nosuid|nodev|noexec|noatime|nodiratime|relatime|strictatime) keep="$keep,$o";; esac
           done
-          mount -o "remount,bind,$keep" "$point" 2>/dev/null || { echo "DumpMiner sandbox: $point could not be made read-only." >&2; exit 97; }
+          if ! mount -o "remount,bind,$keep" "$point" 2>/dev/null; then
+            at=$( (exec 3<"$point" && sed -n 's/^mnt_id:[[:space:]]*//p' /proc/self/fdinfo/3) 2>/dev/null || true)
+            [ -n "$at" ] && [ "$at" != "$id" ] && continue
+            echo "DumpMiner sandbox: $point could not be made read-only." >&2
+            exit 97
+          fi
         done < /proc/self/mountinfo
         cd "$work"
         exec "$@"
