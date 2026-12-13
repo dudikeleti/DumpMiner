@@ -7,7 +7,7 @@ export const holderOf = (path: RootPath, i: number): string | null => (i === 0 |
 const DELEGATE = /^System\.(EventHandler|Action|Func|Delegate|MulticastDelegate)\b/;
 
 /** What a step of a chain is, for the steps whose runtime type or field names say little to someone who did not write .NET itself. */
-export function stepGloss(holder: string | null, step: RootPath['steps'][number]): string | null {
+export function stepGloss(holder: string | null, step: Pick<RootPath['steps'][number], 'type' | 'field'>): string | null {
     if (step.type.endsWith('Delegate+Wrapper[]') || (holder !== null && DELEGATE.test(holder) && step.field === '_invocationList')) {
         return "the list of an event's subscribers, one entry for each +=";
     }

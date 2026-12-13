@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, shortName } from '../../report/format';
@@ -6,7 +6,7 @@ import { holderOf, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
-import { hiddenColumns, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
+import { hiddenColumns, NODE_HEIGHT, objectKey, referenceGraph, scrollToEnd, type Opened, type RefNode, type Way } from './references';
 import './graphs.css';
 
 /** What the user opened the graph to: each object's referrers or references, with how many of them to draw. */
@@ -49,6 +49,33 @@ function useAnswers(session: ExploreSession | null, queries: readonly Query[]): 
     return answers;
 }
 
+/** The width the page can give a graph, as .graph.bleed does: the width of its column, or of the window less 2rem. */
+function useRoom(figure: RefObject<HTMLElement | null>): number | undefined {
+    const [room, setRoom] = useState<number>();
+    useEffect(() => {
+        const column = figure.current?.parentElement;
+        if (column === null || column === undefined) {
+            return undefined;
+        }
+
+        const measure = () => {
+            const style = getComputedStyle(column);
+            const inside = column.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+            setRoom(Math.max(inside, window.innerWidth - 2 * rem));
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(column);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [figure]);
+    return room;
+}
+
 /**
  * The objects around one object as a graph: the chains from the roots that keep it alive, once searched, and whatever
  * the user opens, box by box, to what references it or what it references.
@@ -74,7 +101,9 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
             ? [{ address: opening.address, way: 'referrers', report: answer.result as ReferrerReport }]
             : [{ address: opening.address, way: 'references', report: answer.result as ObjectReport, shown: opening.count }];
     });
-    const graph = referenceGraph({ address, type: target.target.type }, roots?.status === 'done' ? (roots.result as RootPathReport) : null, opened);
+    const figure = useRef<HTMLElement>(null);
+    const room = useRoom(figure);
+    const graph = referenceGraph({ address, type: target.target.type }, roots?.status === 'done' ? (roots.result as RootPathReport) : null, opened, room);
     const selected = graph.nodes.find((node) => node.key === state.selected) ?? graph.nodes.find((node) => node.key === objectKey(address));
     const waiting = state.opened.flatMap((opening, i) => {
         const answer = answers[i];
@@ -82,16 +111,23 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
     });
 
     // The box picked, at first the object itself, in the middle of a graph wider than the window; once the chains from
-    // the roots are drawn, the object at the right, so that as much of the chains that lead to it shows as fits.
+    // the roots are drawn, the chains from their start, as far as the object.
     const scroller = useRef<HTMLDivElement>(null);
     const picked = selected?.key;
     const chains = roots?.status === 'done';
-    const [hidden, setHidden] = useState({ left: 0, right: 0, roots: false });
+    const [hidden, setHidden] = useState<ReturnType<typeof hiddenColumns>>({ left: 0, right: 0, roots: false, leftNodes: [], rightNodes: [] });
     const measure = () => {
         const view = scroller.current;
         if (view !== null) {
             const now = hiddenColumns(graph, view.scrollLeft, view.clientWidth);
-            if (now.left !== hidden.left || now.right !== hidden.right || now.roots !== hidden.roots) {
+            const same = (a: readonly RefNode[], b: readonly RefNode[]) => a.map((n) => n.key).join() === b.map((n) => n.key).join();
+            if (
+                now.left !== hidden.left ||
+                now.right !== hidden.right ||
+                now.roots !== hidden.roots ||
+                !same(now.leftNodes, hidden.leftNodes) ||
+                !same(now.rightNodes, hidden.rightNodes)
+            ) {
                 setHidden(now);
             }
         }
@@ -100,10 +136,10 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
         const view = scroller.current;
         const box = view?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
         if (view !== null && box !== null && box !== undefined) {
-            view.scrollLeft =
-                chains && picked === objectKey(address)
-                    ? box.offsetLeft + box.offsetWidth - view.clientWidth + 8
-                    : box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
+            // With the chains drawn, the roots at the left, where the chains start, as far as the object.
+            const end = chains && picked === objectKey(address) ? scrollToEnd(graph, picked, view.clientWidth) : null;
+            const inset = box.offsetLeft - (graph.nodes.find((node) => node.key === picked)?.x ?? box.offsetLeft);
+            view.scrollLeft = end === null ? box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2 : end + inset;
         }
 
         measure();
@@ -173,17 +209,18 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                 </p>
             ))}
             {/* Wider than its column, the graph takes the width of the window (see .graph.bleed), so that a chain of a few objects shows whole. */}
-            <figure className="graph bleed" data-graph="references" style={{ '--graph-width': `${String(graph.width)}px` } as CSSProperties}>
+            <figure ref={figure} className="graph bleed" data-graph="references" style={{ '--graph-width': `${String(graph.width)}px` } as CSSProperties}>
                 {(hidden.left > 0 || hidden.right > 0) && (
                     <div className="graph-ends">
                         {hidden.left > 0 && (
                             <Button className="react-aria-Button quiet" onPress={() => scrollTo('left')}>
-                                ← Show the {plural(hidden.left, 'column')} to the left{hidden.roots ? ', where the chains start' : ''}
+                                ← Show {hidden.leftNodes.length > 0 ? boxesText(hidden.leftNodes) : `the ${plural(hidden.left, 'column')}`} to the left
+                                {hidden.roots ? ', where the chains start' : ''}
                             </Button>
                         )}
                         {hidden.right > 0 && (
                             <Button className="react-aria-Button quiet end" onPress={() => scrollTo('right')}>
-                                Show the {plural(hidden.right, 'column')} to the right →
+                                Show {hidden.rightNodes.length > 0 ? boxesText(hidden.rightNodes) : `the ${plural(hidden.right, 'column')}`} to the right →
                             </Button>
                         )}
                     </div>
@@ -216,7 +253,7 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                                 data-key={node.key}
                                 isSelected={node.key === selected?.key}
                                 onChange={() => setState({ ...state, selected: node.key })}
-                                style={{ insetInlineStart: node.x, insetBlockStart: node.y, inlineSize: NODE_WIDTH, blockSize: NODE_HEIGHT }}
+                                style={{ insetInlineStart: node.x, insetBlockStart: node.y, inlineSize: graph.nodeWidth, blockSize: NODE_HEIGHT }}
                             >
                                 <NodeText node={node} />
                             </ToggleButton>
@@ -305,6 +342,23 @@ function ChainWords({ path }: { path: RootPath }) {
     );
 }
 
+/** The boxes of one column out of view, named as a button that brings them into view says them: at most two by name. */
+function boxesText(nodes: readonly RefNode[]): string {
+    const name = (node: RefNode): string => {
+        switch (node.kind) {
+            case 'object':
+                return shortName(node.type);
+            case 'root':
+                return `${rootKind(node.rootKind)} ${shortName(node.name)}`;
+            case 'left-out':
+                return plural(node.objects, 'object');
+            case 'more':
+                return moreText(node).replace(/^M/, 'm');
+        }
+    };
+    return nodes.length <= 2 ? nodes.map(name).join(' and ') : plural(nodes.length, 'box', 'boxes');
+}
+
 function moreText(node: Extract<RefNode, { kind: 'more' }>): string {
     const what = node.way === 'referrers' ? 'that reference it' : 'it references';
     return node.total === null ? `More objects ${what}` : `${plural(node.total, 'more object')} ${what}`;
@@ -324,7 +378,10 @@ function NodeText({ node }: { node: RefNode }) {
         case 'root':
             return (
                 <>
-                    <span className="small clip">{rootKind(node.rootKind)}</span> <span className="node-title mono clip">{shortName(node.name)}</span>
+                    <span className="small clip">{rootKind(node.rootKind)}</span>{' '}
+                    <span className="node-title mono two-lines">
+                        <Breakable text={shortName(node.name)} />
+                    </span>
                 </>
             );
         case 'left-out':

@@ -1,5 +1,5 @@
 import { HostError, type HostClient } from '../host/client';
-import type { DiffReport, DumpSummary } from '../host/protocol';
+import type { DiffReport, DumpFolder, DumpSummary } from '../host/protocol';
 
 /** Most dumps one comparison takes: as many as the host keeps open by default, the dump of the report included. */
 export const MAX_DUMPS = 8;
@@ -18,6 +18,8 @@ export interface CompareDump {
     readonly capturedAt: string | null;
     /** The app the dump is of; null when the dump does not name it, or while it opens. */
     readonly app: string | null;
+    /** When the file was last written, for a dump in the folder of the report's dump; null when not known. */
+    readonly modifiedAt: string | null;
 }
 
 /** What the host says about where a dump came from. */
@@ -52,6 +54,26 @@ export function againstTime(dumps: readonly CompareDump[]): { readonly listedFir
     return null;
 }
 
+/**
+ * For dumps that do not record when they were written, the first one listed before a dump whose file was written
+ * earlier, with that one: a hint only, since copying a file changes its time. Null when the file times agree with the
+ * list, or are not known for every dump.
+ */
+export function againstFileTimes(dumps: readonly CompareDump[]): { readonly listedFirst: CompareDump; readonly writtenFirst: CompareDump } | null {
+    if (allTimed(dumps) || dumps.some((dump) => dump.modifiedAt === null)) {
+        return null;
+    }
+
+    for (let i = 1; i < dumps.length; i++) {
+        const [before, after] = [dumps[i - 1], dumps[i]];
+        if (before !== undefined && after !== undefined && Date.parse(before.modifiedAt ?? '') > Date.parse(after.modifiedAt ?? '')) {
+            return { listedFirst: before, writtenFirst: after };
+        }
+    }
+
+    return null;
+}
+
 /** The apps of the dumps when they are not all one, each once; empty when they are or the dumps do not name them. */
 export function apps(dumps: readonly CompareDump[]): string[] {
     const named = [...new Set(dumps.map((dump) => dump.app).filter((app) => app !== null))];
@@ -79,6 +101,10 @@ export interface CompareState {
     /** Whether the last comparison was stopped before it ended. */
     readonly stopped: boolean;
     readonly error: CompareFailure | null;
+    /** The other dumps in the folder of the report's dump; null while the host lists them, or when it could not. */
+    readonly beside: DumpFolder | null;
+    /** Why the folder could not be listed. */
+    readonly besideError: CompareFailure | null;
 }
 
 const failure = (error: unknown): CompareFailure =>
@@ -101,13 +127,33 @@ export class CompareSession {
         this.#client = client;
         this.#state = {
             phase: 'idle',
-            dumps: [{ path, handle, own: true, capturedAt: origin?.capturedAt ?? null, app: origin?.entryAssembly ?? null }],
+            dumps: [{ path, handle, own: true, capturedAt: origin?.capturedAt ?? null, app: origin?.entryAssembly ?? null, modifiedAt: null }],
             addError: null,
             report: null,
             stale: false,
             stopped: false,
             error: null,
+            beside: null,
+            besideError: null,
         };
+        void this.#listBeside(handle);
+    }
+
+    async #listBeside(handle: string): Promise<void> {
+        try {
+            const beside = await this.#client.dumpsBeside(handle);
+            if (!this.#closed) {
+                this.#update({ beside, dumps: this.#state.dumps.map((d) => ({ ...d, modifiedAt: this.#fileTime(d.path, beside) })) });
+            }
+        } catch (error) {
+            if (!this.#closed) {
+                this.#update({ besideError: failure(error) });
+            }
+        }
+    }
+
+    #fileTime(path: string, beside: DumpFolder | null = this.#state.beside): string | null {
+        return beside === null ? null : ([beside.dump, ...beside.dumps].find((file) => file.path === path)?.modifiedAt ?? null);
     }
 
     readonly subscribe = (listener: () => void): (() => void) => {
@@ -141,7 +187,11 @@ export class CompareSession {
             return;
         }
 
-        this.#update({ phase: 'opening', addError: null, dumps: [...this.#state.dumps, { path, handle: null, own: false, capturedAt: null, app: null }] });
+        this.#update({
+            phase: 'opening',
+            addError: null,
+            dumps: [...this.#state.dumps, { path, handle: null, own: false, capturedAt: null, app: null, modifiedAt: this.#fileTime(path) }],
+        });
         try {
             const { handle, info } = await this.#client.open(path);
             if (this.#closed) {

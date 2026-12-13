@@ -53,6 +53,9 @@ public sealed record HostSettings
     /// </summary>
     public TimeSpan CallTimeLimit { get; init; } = TimeSpan.FromSeconds(DefaultCallTimeLimitSeconds);
 
+    /// <summary>What to do about a handle that names no open dump.</summary>
+    internal const string UnknownHandleHint = "Open the dump again: it was closed, or the app closed it to open another because too many were open.";
+
     internal DumpRegistrySettings ToRegistrySettings() => new()
     {
         Engine = Engine,
@@ -60,7 +63,7 @@ public sealed record HostSettings
         MaxOpenDumps = MaxOpenDumps,
         CallTimeLimit = CallTimeLimit,
         Owner = "app",
-        UnknownHandleHint = "Open the dump again: it was closed, or the app closed it to open another because too many were open.",
+        UnknownHandleHint = HostSettings.UnknownHandleHint,
         TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The rules that finished before the limit still hold.",
     };
 }

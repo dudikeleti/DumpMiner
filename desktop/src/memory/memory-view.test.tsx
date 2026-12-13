@@ -47,6 +47,15 @@ describe('Composition', () => {
         expect(topLevelParts(markup)).toEqual(['native-unclaimed', 'images', 'stacks', 'runtime', 'managed-heap', 'mapped-files']);
     });
 
+    it('says that the stacks count every thread, native ones too, and that a Linux stack counts in full', () => {
+        const text = textOf(renderToStaticMarkup(<Composition report={memory()} />));
+        expect(text).toContain('It counts every thread of the process, native ones too, where the Report counts the 3 threads .NET knows.');
+        expect(text).toContain('On Linux a stack counts in full');
+        const windows = memory();
+        windows.dump.os = 'windows';
+        expect(textOf(renderToStaticMarkup(<Composition report={windows} />))).not.toContain('On Linux');
+    });
+
     it('says how much of the native memory holds data', () => {
         expect(textOf(renderToStaticMarkup(<Composition report={memory()} />))).toContain('257.8 MiB of it holds data.');
     });
@@ -121,6 +130,7 @@ describe('the graphs of the memory view', () => {
             ['shared', '', 18518],
         ]);
         expect(drawn).not.toContain('class="owner"');
+        expect(drawn).toContain('AuditEntry: 9.3 MiB, 94% of the live heap · 9,000 objects"');
         expect(textOf(drawn)).toContain('The static field AuditTrail.Entries keeps 9.7 MiB alive');
 
         const listed = explored(<Owners report={retained()} />, { tab: 'memory', owners: 'list' });
@@ -139,6 +149,17 @@ describe('Owners', () => {
     it('names the root that keeps the most alive, and its share of the live heap', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'The static field AuditTrail.Entries keeps 9.7 MiB alive: 99.3% of the 9.8 MiB in 18,566 live objects.',
+        );
+    });
+
+    it('says what each size of the heap counts, and why a check of the Report says at least', () => {
+        const alone = textOf(renderToStaticMarkup(<Owners report={retained()} />));
+        expect(alone).toContain('Sizes of the heap count different things: the live objects, 9.8 MiB, are those still in use. An owner');
+        expect(alone).toContain('Where a check of the Report says “at least”, it counts only objects that a single reference holds');
+        const composition = memory();
+        Object.assign(composition.categories.find((c) => c.category === 'managed-heap') ?? {}, { bytes: 12 * 1024 * 1024 });
+        expect(textOf(renderToStaticMarkup(<Owners report={retained()} composition={composition} />))).toContain(
+            'the live objects, 9.8 MiB, are those still in use; the GC holds 12.0 MiB, with objects it has not freed yet, free space and its own tables.',
         );
     });
 

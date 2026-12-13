@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using DumpMiner.AI;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
+using DumpMiner.Dumps;
 using DumpMiner.Engine;
 
 namespace DumpMiner.Desktop;
@@ -21,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "7";
+    public const string Version = "8";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -121,6 +122,13 @@ public static class HostProtocol
     public const string PullModelProgressNotification = "pullModel/progress";
 
     /// <summary>
+    /// Lists the other dumps in the folder of an open dump, found by their first bytes whatever their names, so the page
+    /// offers them to compare instead of asking for their paths: <see cref="HandleParams"/> in, a
+    /// <see cref="DumpFolder"/> out. Needs no engine, so it does not wait for the dump's other requests.
+    /// </summary>
+    public const string DumpsBeside = "dumpsBeside";
+
+    /// <summary>
     /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
     /// added, and the result is the engine's document (docs/engine.md). They only read the dump: the engine's
     /// <c>extract</c> and <c>object</c>'s <c>save</c>, which write files, come through <see cref="SaveModules"/> and
@@ -134,7 +142,7 @@ public static class HostProtocol
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, DumpsBeside, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -447,6 +455,7 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(ExplainParams))]
 [JsonSerializable(typeof(SaveModulesParams))]
 [JsonSerializable(typeof(SaveObjectParams))]
+[JsonSerializable(typeof(DumpFolder))]
 [JsonSerializable(typeof(AnalysisProgress))]
 [JsonSerializable(typeof(AskParams))]
 [JsonSerializable(typeof(AskProgress))]

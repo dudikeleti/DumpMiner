@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
-import { hiddenColumns, moreKey, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, referencesOf, rootKey, type RefGraph } from './references';
+import {
+    hiddenColumns,
+    MIN_NODE_WIDTH,
+    moreKey,
+    NODE_HEIGHT,
+    NODE_WIDTH,
+    objectKey,
+    referenceGraph,
+    referencesOf,
+    rootKey,
+    scrollToEnd,
+    type RefGraph,
+} from './references';
 
 const target = { address: '0x100', type: 'Shop.Widget' };
 
@@ -43,7 +55,7 @@ const column = (graph: RefGraph, key: string) => graph.nodes.find((n) => n.key =
 
 function overlaps(graph: RefGraph): boolean {
     return graph.nodes.some((a, i) =>
-        graph.nodes.some((b, j) => i < j && a.x < b.x + NODE_WIDTH && b.x < a.x + NODE_WIDTH && a.y < b.y + NODE_HEIGHT && b.y < a.y + NODE_HEIGHT),
+        graph.nodes.some((b, j) => i < j && a.x < b.x + graph.nodeWidth && b.x < a.x + graph.nodeWidth && a.y < b.y + NODE_HEIGHT && b.y < a.y + NODE_HEIGHT),
     );
 }
 
@@ -188,12 +200,87 @@ describe('hiddenColumns', () => {
     const xs = [...new Set(graph.nodes.map((n) => n.x))].sort((a, b) => a - b);
 
     it('counts nothing when the whole graph is in view', () => {
-        expect(hiddenColumns(graph, 0, graph.width)).toEqual({ left: 0, right: 0, roots: false });
+        expect(hiddenColumns(graph, 0, graph.width)).toMatchObject({ left: 0, right: 0, roots: false, leftNodes: [], rightNodes: [] });
     });
 
-    it('counts a column cut by either edge of the view as hidden, and says when the roots are out of view', () => {
+    it('counts a column cut by either edge of the view as hidden, says when the roots are out of view, and names the boxes of a lone column', () => {
         const [, second = 0, third = 0] = xs;
-        expect(hiddenColumns(graph, second, third - second + NODE_WIDTH)).toEqual({ left: 1, right: 1, roots: true });
-        expect(hiddenColumns(graph, second + 10, third - second + NODE_WIDTH)).toEqual({ left: 2, right: 1, roots: true });
+        const cut = hiddenColumns(graph, second, third - second + graph.nodeWidth);
+        expect(cut).toMatchObject({ left: 1, right: 1, roots: true });
+        expect(cut.leftNodes.map((n) => n.key)).toEqual([rootKey('static-field', 'Shop.Feed.Changed')]);
+        expect(cut.rightNodes.map((n) => n.kind)).toEqual(['object']);
+        const two = hiddenColumns(graph, second + 10, third - second + graph.nodeWidth);
+        expect(two).toMatchObject({ left: 2, right: 1, roots: true, leftNodes: [] });
+    });
+});
+
+describe('scrollToEnd', () => {
+    // A root, two objects on the way and the target, which references one object of its own.
+    const graph = referenceGraph(
+        target,
+        roots([
+            {
+                root: 'Shop.Feed.Changed',
+                steps: [step('0x1', 'System.EventHandler', null), step('0x2', 'System.Object[]', '_invocationList'), step('0x100', 'Shop.Widget', '[3]')],
+            },
+        ]),
+        [{ address: '0x100', way: 'references', shown: 10, report: object([{ name: '_buffer', address: '0x200', objectType: 'System.Byte[]' }]) }],
+    );
+    const at = (key: string) => graph.nodes.find((n) => n.key === key)?.x ?? NaN;
+
+    const [box, end] = [at(objectKey('0x100')), at(objectKey('0x200')) + graph.nodeWidth];
+
+    it('shows the chains from their start, where the root is, whenever the object fits in the view from there', () => {
+        expect(box).toBeGreaterThan(0);
+        expect(scrollToEnd(graph, objectKey('0x100'), end + 8)).toBe(0);
+        expect(scrollToEnd(graph, objectKey('0x100'), box + graph.nodeWidth + 8)).toBe(0);
+    });
+
+    it('ends the view at the column of what the object references when the object lies beyond the view from the start', () => {
+        const view = end - box + 8;
+        expect(view).toBeLessThan(box + graph.nodeWidth + 8);
+        expect(scrollToEnd(graph, objectKey('0x100'), view)).toBe(box);
+    });
+
+    it('ends the view at the object when the column after it does not fit beside it', () => {
+        const view = graph.nodeWidth + 10;
+        expect(scrollToEnd(graph, objectKey('0x100'), view)).toBe(box + graph.nodeWidth - view + 8);
+    });
+});
+
+describe('the width of a graph', () => {
+    // A root, a handler, its array of handlers ('._invocationList', a long label) and the target ('[3]', a short one).
+    const chain = roots([
+        {
+            root: 'Shop.Feed.Changed',
+            steps: [step('0x1', 'System.EventHandler', null), step('0x2', 'System.Object[]', '_invocationList'), step('0x100', 'Shop.Widget', '[3]')],
+        },
+    ]);
+    const xs = (graph: RefGraph) => [...new Set(graph.nodes.map((n) => n.x))].sort((a, b) => a - b);
+    const gaps = (graph: RefGraph) => xs(graph).flatMap((x, i, all) => (i === 0 ? [] : [x - (all[i - 1] ?? 0) - graph.nodeWidth]));
+
+    it('gives each gap between columns the width of the longest label in it, within a narrowest and a widest gap', () => {
+        const graph = referenceGraph(target, chain, []);
+        expect(graph.nodeWidth).toBe(NODE_WIDTH);
+        // The root's arrow has no label; '._invocationList' is longer than the widest gap; '[3]' is shorter than the narrowest.
+        expect(gaps(graph)).toEqual([56, 112, 56]);
+        expect(graph.width).toBe(4 * NODE_WIDTH + 56 + 112 + 56);
+        const labels = graph.edges.flatMap(({ edge, label }) => (label === null ? [] : [[edge.label, label.width]]));
+        expect(labels).toEqual([
+            ['._invocationList', 104],
+            ['[3]', 48],
+        ]);
+    });
+
+    it('narrows the boxes so that the graph fits its room, down to the narrowest box that holds a type name', () => {
+        const wide = referenceGraph(target, chain, []);
+        const room = wide.width - 40;
+        const fitted = referenceGraph(target, chain, [], room);
+        expect(fitted.nodeWidth).toBe(NODE_WIDTH - 10);
+        expect(fitted.width).toBeLessThanOrEqual(room);
+        expect(gaps(fitted)).toEqual(gaps(wide));
+        expect(overlaps(fitted)).toBe(false);
+        expect(referenceGraph(target, chain, [], 300).nodeWidth).toBe(MIN_NODE_WIDTH);
+        expect(referenceGraph(target, chain, [], wide.width + 500).nodeWidth).toBe(NODE_WIDTH);
     });
 });
