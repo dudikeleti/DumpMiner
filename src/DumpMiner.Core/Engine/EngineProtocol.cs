@@ -30,6 +30,14 @@ public static class EngineProtocol
     /// <summary>Lists the open dump's modules: <see cref="ModulesRequest"/> in, <see cref="Modules.ModuleReport"/> out.</summary>
     public const string Modules = "modules";
 
+    /// <summary>
+    /// Writes the open dump's modules as files, as <c>dumpminer modules --extract</c> does: <see cref="ExtractRequest"/>
+    /// in, <see cref="Modules.ModuleReport"/> out with one extraction per module. The folder must be missing or empty,
+    /// so no file is ever replaced. A module written with missing pages, or not written, is listed with its notes; only
+    /// a folder that cannot be written to fails the request. A cancelled request leaves the files written so far.
+    /// </summary>
+    public const string Extract = "extract";
+
     /// <summary>Reads the open dump's live managed threads grouped by stack: no parameters, <see cref="ThreadReport"/> out.</summary>
     public const string Threads = "threads";
 
@@ -83,6 +91,18 @@ public static class EngineProtocol
     public const string ReadObject = "object";
 
     /// <summary>
+    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
+    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string CompareObjects = "compare-objects";
+
+    /// <summary>
+    /// Reads one thread's stack: <see cref="StackRequest"/> in, <see cref="StackReport"/> out. A managed thread ID the
+    /// dump does not have fails with <see cref="ErrorCode.UnknownThread"/>.
+    /// </summary>
+    public const string Stack = "stack";
+
+    /// <summary>
     /// Reads one method of the open dump: <see cref="MethodRequest"/> in, <see cref="MethodReport"/> out. An address
     /// that is neither a method descriptor nor in a method's native code fails with <see cref="ErrorCode.UnknownMethod"/>.
     /// </summary>
@@ -107,6 +127,13 @@ public static class EngineProtocol
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
     public const string Roots = "roots";
+
+    /// <summary>
+    /// Lists what references one object of the open dump: <see cref="ReferrersRequest"/> in, <see cref="ReferrerReport"/>
+    /// out. It shares the walk of <see cref="Roots"/>: the first of either request walks the heap, and later ones reuse
+    /// the walk until <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string Referrers = "referrers";
 
     /// <summary>
     /// Measures what keeps the open dump's live objects alive: <see cref="RetainedOptions"/> in,
@@ -163,7 +190,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, ReadMethod, Decompile, Metadata, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -238,6 +265,16 @@ public sealed record ModulesRequest
     public IReadOnlyList<string> Names { get; init; } = [];
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Extract"/>.</summary>
+public sealed record ExtractRequest
+{
+    /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// <summary>Full path of the folder to write the modules into: missing, which creates it, or empty.</summary>
+    public required string Folder { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Roots"/>.</summary>
 public sealed record RootsRequest
 {
@@ -249,6 +286,22 @@ public sealed record RootsRequest
 
     /// <summary>Most steps listed of each chain; 0 for all.</summary>
     public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Referrers"/>.</summary>
+public sealed record ReferrersRequest
+{
+    /// <summary>Where the object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Only referrers of this type, by its full name; null for every type.</summary>
+    public string? Type { get; init; }
+
+    /// <summary>Number of matching referrers to skip.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most referrers listed; 0 for all.</summary>
+    public int Top { get; init; } = ReferrerOptions.DefaultTop;
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.WhatIf"/>.</summary>
@@ -330,6 +383,41 @@ public sealed record ObjectRequest
     /// the result until the dump closes, so later objects and retained reports cost little.
     /// </summary>
     public bool Retained { get; init; }
+
+    /// <summary>
+    /// Where to save the object, and how: a full path to a file that does not exist. A file that exists or cannot be
+    /// written fails the request with <c>output-not-writable</c>, and nothing is written.
+    /// </summary>
+    public ObjectSave? Save { get; init; }
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.CompareObjects"/>.</summary>
+public sealed record CompareObjectsRequest
+{
+    /// <summary>Where the first object starts: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Left { get; init; }
+
+    /// <summary>Where the second object starts, as <see cref="Left"/>; it can be the same object.</summary>
+    public required string Right { get; init; }
+
+    /// <summary>The index from which differing elements of two arrays are listed.</summary>
+    public int ElementOffset { get; init; }
+
+    /// <summary>Most differing elements listed; 0 for all. Every element is compared.</summary>
+    public int MaxElements { get; init; } = ComparisonOptions.DefaultMaxElements;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Stack"/>.</summary>
+public sealed record StackRequest
+{
+    /// <summary>The thread's managed ID.</summary>
+    public required int Thread { get; init; }
+
+    /// <summary>Number of frames to leave out first, from the innermost.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most frames listed; 0 for all.</summary>
+    public int Top { get; init; } = StackOptions.DefaultTop;
 }
 
 /// <summary>
@@ -380,16 +468,20 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(OpenRequest))]
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
+[JsonSerializable(typeof(ExtractRequest))]
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(CompareObjectsRequest))]
+[JsonSerializable(typeof(StackRequest))]
 [JsonSerializable(typeof(MethodRequest))]
 [JsonSerializable(typeof(DecompileRequest))]
 [JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RootsRequest))]
+[JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
 [JsonSerializable(typeof(MemoryOptions))]

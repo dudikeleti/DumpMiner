@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 # The schema of each kind. Under mcp, each subfolder is named after the schema of the tool results in it.
 $schemas = @{
     analysis = 'analysis-report'
+    compare = 'object-comparison'
     diff = 'diff-report'
     error = 'error-report'
     evaluation = 'evaluation-report'
@@ -34,6 +35,7 @@ $schemas = @{
     roots = 'root-path-report'
     rules = 'rule-catalog'
     segments = 'segment-report'
+    stack = 'stack-report'
     threads = 'thread-report'
     types = 'type-report'
     whatif = 'whatif-report'

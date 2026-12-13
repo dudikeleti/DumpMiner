@@ -91,7 +91,8 @@ internal sealed class LargeRetentionRule : IRule
             Holder holder = FindHolder(heap, dominators, node, dominators.Retained(node));
             if ((holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
             {
-                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself through {holdingField}, which {findingId} already reports."));
+                string through = holdingField == root.Name ? "" : $" through {holdingField}";
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself{through}, which {findingId} already reports."));
                 if (!cited.Contains(findingId))
                 {
                     cited.Add(findingId);
@@ -205,7 +206,8 @@ internal sealed class LargeRetentionRule : IRule
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },
             ],
             subjects: [.. FieldSubjects(holder.Field, root), .. dominant is null ? [] : new[] { Subject.Type(dominant) }],
-            evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)]);
+            evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)],
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }
 
     /// <param name="Nodes">The root's graph nodes: one, or one per thread for a thread-static field, the largest first.</param>

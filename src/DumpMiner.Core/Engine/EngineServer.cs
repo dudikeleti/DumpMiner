@@ -249,6 +249,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Modules:
                     await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Extract:
+                    await _rpc.WriteResultAsync(id, ExtractModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExtractRequest), cancellationToken), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Threads:
                     await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
@@ -276,6 +279,12 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.CompareObjects:
+                    await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Stack:
+                    await _rpc.WriteResultAsync(id, ReadStack(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.StackRequest), cancellationToken), AnalysisJsonContext.Default.StackReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadMethod:
                     await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
                     break;
@@ -287,6 +296,9 @@ public sealed class EngineServer : IDisposable
                     break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Referrers:
+                    await _rpc.WriteResultAsync(id, FindReferrers(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ReferrersRequest), cancellationToken), AnalysisJsonContext.Default.ReferrerReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Retained:
                     await _rpc.WriteResultAsync(id, MeasureRetained(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RetainedOptions), cancellationToken), AnalysisJsonContext.Default.RetainedReport).ConfigureAwait(false);
@@ -473,7 +485,12 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
-        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained };
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained, Save = request.Save };
         try
         {
             // The dominator tree is kept for the next object, so a host that walks from object to object measures once.
@@ -482,6 +499,46 @@ public sealed class EngineServer : IDisposable
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
+        }
+    }
+
+    private ObjectComparison CompareObjects(CompareObjectsRequest request, CancellationToken cancellationToken)
+    {
+        ulong left = AddressOf(request.Left, "left");
+        ulong right = AddressOf(request.Right, "right");
+        if (request.ElementOffset < 0 || request.MaxElements < 0)
+        {
+            throw new JsonRpcParamsException("elementOffset and maxElements must be 0 or more.");
+        }
+
+        try
+        {
+            return ObjectComparison.Compare(SessionOrFail(), left, right, new ComparisonOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements }, cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+    }
+
+    private StackReport ReadStack(StackRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
+
+        try
+        {
+            return StackReport.Read(SessionOrFail(), request.Thread, new StackOptions { Skip = request.Skip, Top = request.Top }, cancellationToken);
+        }
+        catch (UnknownThreadException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownThread, ex.Message));
         }
     }
 
@@ -564,6 +621,24 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("maxPaths and maxSteps must be 0 or more.");
         }
 
+        return SearchReferences(address, index => index.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken), cancellationToken);
+    }
+
+    private ReferrerReport FindReferrers(ReferrersRequest request, CancellationToken cancellationToken)
+    {
+        ulong address = AddressOf(request.Address);
+        if (request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
+
+        var options = new ReferrerOptions { Type = request.Type, Skip = request.Skip, Top = request.Top };
+        return SearchReferences(address, index => index.Referrers(address, options, cancellationToken), cancellationToken);
+    }
+
+    // Roots and referrers share one index of who references each live object, built by the first of them.
+    private T SearchReferences<T>(ulong address, Func<RootIndex, T> search, CancellationToken cancellationToken)
+    {
         DumpSession session = SessionOrFail();
         try
         {
@@ -575,7 +650,7 @@ public sealed class EngineServer : IDisposable
                     _roots = RootIndex.Build(session, cancellationToken);
                 }
 
-                return _roots.Find(address, new RootPathOptions { MaxPaths = request.MaxPaths, MaxSteps = request.MaxSteps }, cancellationToken);
+                return search(_roots);
             });
         }
         catch (UnknownObjectException ex)
@@ -649,8 +724,8 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private static ulong AddressOf(string text) =>
-        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+    private static ulong AddressOf(string text, string name = "address") =>
+        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"{name} must be {ObjectReport.AddressFormat}.");
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {
@@ -734,9 +809,33 @@ public sealed class EngineServer : IDisposable
 
     private ModuleReport ListModules(ModulesRequest request)
     {
+        var extractor = new ModuleExtractor(SessionOrFail());
+        return extractor.Report(extractor.Select(request.Names), []);
+    }
+
+    private ModuleReport ExtractModules(ExtractRequest request, CancellationToken cancellationToken)
+    {
         DumpSession session = SessionOrFail();
+        if (!Path.IsPathFullyQualified(request.Folder))
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "folder must be a full path: the engine's working folder is not the host's."));
+        }
+
+        if (ModuleExtractor.CannotExtractInto(request.Folder) is { } problem)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Refusing to extract into {request.Folder}: {problem}", "Choose a new or empty folder."));
+        }
+
         var extractor = new ModuleExtractor(session);
-        return ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, extractor.Select(request.Names), extractor.ModulesWithoutImage, []);
+        IReadOnlyList<DumpModule> selected = extractor.Select(request.Names);
+        try
+        {
+            return extractor.Report(selected, [.. extractor.Extract(selected, request.Folder, cancellationToken)]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Cannot write to {request.Folder}: {ex.Message}"));
+        }
     }
 
     private DumpSession SessionOrFail() =>

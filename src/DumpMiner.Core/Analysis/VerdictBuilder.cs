@@ -58,7 +58,9 @@ internal static class VerdictBuilder
             .ThenByDescending(f => f.Confidence)
             .ThenByDescending(f => f.Severity)
             .First();
-        string others = (findings.Count - 1) switch
+        // Another rule's finding about exactly the lead's subjects, such as one exception seen by two rules, is the same
+        // problem: counting it would send the reader looking for a second one.
+        string others = findings.Count(f => f != best && !SameSubjects(f, best)) switch
         {
             0 => string.Empty,
             1 => " There is 1 other finding.",
@@ -68,12 +70,20 @@ internal static class VerdictBuilder
 
         return best is { Role: FindingRole.Cause, Confidence: Confidence.High }
             ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
-            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. Best lead, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
+            : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
     }
 
-    // A lead reads like a diagnosis unless the verdict says what keeps it from being one.
+    private static bool SameSubjects(Finding a, Finding b) =>
+        a.Subjects.Count > 0 && a.Subjects.ToHashSet().SetEquals(b.Subjects);
+
+    // A cause the rule is not sure of is still the likely one: "inconclusive" before it read as if the checks knew nothing.
+    private static string LeadOf(Finding lead) => lead.Role == FindingRole.Cause ? "Likely cause" : "Best lead";
+
+    // A lead reads like a diagnosis unless the verdict says what keeps it from being one: the rule's own doubt, when it
+    // says.
     private static string WhyNotProven(Finding lead) => lead switch
     {
+        { Role: FindingRole.Cause, Doubt: { } doubt } => doubt,
         { Role: FindingRole.Cause, Confidence: Confidence.Low } => "It rests on a pattern that other explanations fit as well.",
         { Role: FindingRole.Cause } => "The evidence fits it, but does not rule out every other explanation.",
         { Role: FindingRole.Mechanism } => "It shows how the process failed, but no check found the cause.",

@@ -1,7 +1,13 @@
 import { expect, type Page } from '@playwright/test';
+import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bytes, count, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
+    lockArrow,
+    waitArrows,
     type CliLocks,
     type CliObject,
     type CliObjects,
@@ -12,6 +18,66 @@ import {
     expectThreads,
 } from './explorer';
 import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+
+interface CliAnalysis {
+    findings: { ruleId: string; subjects: { kind: string; id: string }[] }[];
+}
+
+// The host names folders by their full path, which on Windows spells out the short 8.3 names the runner's temp path uses.
+const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpdir(), 'dumpminer-e2e-')));
+
+interface CliMethod {
+    status: string;
+    method: { name: string; signature: string; methodDesc: string | null } | null;
+    il: { instructions: unknown[]; exceptionClauses: unknown[]; locals: unknown[] } | null;
+    disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
+}
+
+interface CliDecompile {
+    status: string;
+    code: string | null;
+}
+
+interface CliThreadFrames {
+    groups: { frames: { name: string; instructionPointer: string }[] }[];
+}
+
+interface CliObjectDepth {
+    header: { monitor: { owner: { managedThreadId: number } | null } | null } | null;
+    retained: { live: boolean; bytes: number; objects: number } | null;
+    saved: { path: string; bytes: number } | null;
+}
+
+interface CliComparison {
+    compared: string | null;
+    differences: number | null;
+    fields: { equal: boolean | null }[] | null;
+}
+
+interface CliExceptions {
+    types: unknown[];
+    exceptions: { total: number } | null;
+}
+
+interface CliFinalizer {
+    ready: number;
+    registered: number;
+    types: unknown[];
+    objects: { total: number } | null;
+}
+
+interface CliHandles {
+    kinds: unknown[];
+    handles: { total: number } | null;
+}
+
+interface CliSegments {
+    kinds: unknown[];
+    segments: unknown[];
+}
+
+/** How many items of a list the page shows on its first page. */
+const firstPage = (total: number): number => Math.min(total, 100);
 
 interface CliWhatIf {
     status: string;
@@ -63,7 +129,7 @@ test.describe('the explorer', () => {
         const heap = page.getByRole('tabpanel', { name: 'Heap' });
         await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
         await answered(page, 'Heap', 'object');
-        await expect(heap.locator('dl.facts dd').first()).toHaveText(object.target?.type ?? '');
+        await expect(heap.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(object.target?.type ?? '');
         await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
         await answered(page, 'Heap', 'object');
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
@@ -71,6 +137,200 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
+    });
+
+    test("deadlock.net11.0: a frame of a stack opens its method's C#, IL and native code, as the command-line tool reads them", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [threads] = await Promise.all([cliJson<CliThreadFrames>('threads', dump), analyze(page, dump)]);
+        const name = 'DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer';
+        const ip = threads.groups.flatMap((g) => g.frames).find((f) => f.name === name)?.instructionPointer ?? '';
+        const [method, csharp] = await Promise.all([cliJson<CliMethod>('method', dump, ip), cliJson<CliDecompile>('decompile', dump, ip)]);
+
+        await page.getByRole('tab', { name: 'Threads' }).click();
+        await answered(page, 'Threads', 'threads');
+        await page.getByRole('tabpanel', { name: 'Threads' }).getByRole('link', { name, exact: true }).first().click();
+        await expect(selectedTab(page)).toHaveText('Code');
+        const panel = await answered(page, 'Code', 'code');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+
+        // The C# comes first; without it, the IL, and the C# tab says why the decompiler could not make it.
+        await answered(page, 'Code', 'code');
+        await expect(panel.getByRole('tab', { name: csharp.code === null ? 'IL' : 'C#' })).toHaveAttribute('aria-selected', 'true');
+        await panel.getByRole('tab', { name: 'C#' }).click();
+        await answered(page, 'Code', 'code');
+        if (csharp.code === null) {
+            await expect(panel.locator('.banner')).toContainText('No C# on this machine.');
+        } else {
+            await expect(panel.locator('pre.code')).toHaveText(csharp.code);
+        }
+        await expectReadsWell(page, 'the C# of a method');
+
+        await panel.getByRole('tab', { name: 'IL' }).click();
+        await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);
+        await expect(panel.locator('ol.clauses > li')).toHaveCount(method.il?.exceptionClauses.length ?? 0);
+        await expect(panel.locator('ul.locals > li')).toHaveCount(method.il?.locals.length ?? 0);
+        await expectReadsWell(page, 'the IL of a method');
+
+        await panel.getByRole('tab', { name: 'Native code' }).click();
+        const native = panel.locator('table.native tbody tr:not(.part)');
+        await expect(native).toHaveCount(method.disassembly?.instructions.length ?? 0);
+        await expect(panel.locator('table.native tr.here')).toHaveCount(ip === '' ? 0 : 1);
+        await expectReadsWell(page, 'the native code of a method');
+
+        // A call opens the method it reaches.
+        const called = method.disassembly?.instructions.find((i) => i.target?.method != null)?.target?.method;
+        if (called != null) {
+            await panel.locator('table.native').getByRole('link').first().click();
+            await answered(page, 'Code', 'code');
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(called.signature);
+            await page.keyboard.press(backKey);
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        }
+
+        await page.keyboard.press(backKey);
+        await expect(selectedTab(page)).toHaveText('Threads');
+    });
+
+    test("deadlock.net11.0: a lock's object names the thread that holds it, measures what it keeps alive and saves to a file, as the command-line tool does", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await tempFolder();
+        try {
+            const locks = await cliJson<CliLocks>('locks', dump);
+            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const [cli] = await Promise.all([
+                cliJson<CliObjectDepth>('object', dump, lock, '--retained', '--save', join(folder, 'cli.bin')),
+                analyze(page, dump),
+            ]);
+
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+            await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+            const heap = await answered(page, 'Heap', 'object');
+            const owner = cli.header?.monitor?.owner?.managedThreadId;
+            expect(owner).toBeDefined();
+            await expect(heap.locator('section[aria-labelledby="header"]')).toContainText(`Thread ${String(owner)} holds its lock`);
+
+            await heap.getByRole('button', { name: 'Measure what it keeps alive' }).click();
+            await answered(page, 'Heap', 'object');
+            const retained = cli.retained;
+            expect(retained?.live).toBe(true);
+            await expect(heap.locator('section[aria-labelledby="retained"]')).toContainText(
+                `would free ${bytes(retained?.bytes ?? 0)} in ${plural(retained?.objects ?? 0, 'object')}`,
+            );
+
+            await heap.getByLabel('Full path of a folder on this machine').fill(folder);
+            await heap.getByRole('button', { name: 'Save it', exact: true }).click();
+            const saved = heap.locator('section[aria-labelledby="save"] [role="status"]');
+            await expect(saved).toContainText(`Wrote ${bytes(cli.saved?.bytes ?? 0)}, its memory as the heap stores it, to `);
+            const path = (await saved.locator('.mono').textContent()) ?? '';
+            expect(path.startsWith(folder)).toBe(true);
+            expect(Buffer.compare(await readFile(path), await readFile(cli.saved?.path ?? ''))).toBe(0);
+            await expectReadsWell(page, "a lock's object, measured and saved");
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
+    test('deadlock.net11.0: the two locked accounts compared field by field, as the command-line tool compares them', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const [left, right] = locks.locks.map((lock) => lock.lockObject.address);
+        expect(right).toBeDefined();
+        const [cli] = await Promise.all([cliJson<CliComparison>('compare-objects', dump, left ?? '', right ?? ''), analyze(page, dump)]);
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(left ?? '');
+        await page.getByRole('menuitem', { name: `Open the object at ${left ?? ''}` }).click();
+        let heap = await answered(page, 'Heap', 'object');
+        await heap.getByLabel('Address of the other object').fill(right ?? '');
+        await heap.getByRole('button', { name: 'Compare', exact: true }).click();
+        heap = await answered(page, 'Heap', 'compare');
+        await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
+        expect(cli.compared).toBe('fields');
+        const differing = cli.fields?.filter((f) => f.equal === false).length ?? 0;
+        await expect(heap.locator('p.verdict-line')).toHaveText(
+            differing === 0
+                ? 'They are equal: every field holds the same bytes.'
+                : `${plural(cli.differences ?? 0, 'field')} ${cli.differences === 1 ? 'differs' : 'differ'}.`,
+        );
+        await expect(heap.locator('table.compare-fields tr.differs')).toHaveCount(differing);
+        await expectReadsWell(page, 'two objects compared');
+
+        await page.keyboard.press(backKey);
+        await expect(heap.getByRole('heading', { level: 2 })).toContainText(left ?? '');
+    });
+
+    test("deadlock.net11.0: the heap's lists of exceptions, objects to finalize, GC handles and segments show what the command-line tool reports", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const [exceptions, finalizer, handles, segments] = await Promise.all([
+            cliJson<CliExceptions>('exceptions', dump),
+            cliJson<CliFinalizer>('finalizer', dump),
+            cliJson<CliHandles>('handles', dump),
+            cliJson<CliSegments>('segments', dump),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        const lists = page.getByRole('navigation', { name: "The heap's lists" });
+
+        await lists.getByRole('link', { name: 'Exceptions' }).click();
+        let heap = await answered(page, 'Heap', 'exceptions');
+        await expect(heap.locator('table.exception-types tbody tr')).toHaveCount(exceptions.types.length);
+        await expect(heap.locator('table.exceptions tbody tr')).toHaveCount(firstPage(exceptions.exceptions?.total ?? 0));
+        await expectReadsWell(page, 'the exceptions on the heap');
+
+        await lists.getByRole('link', { name: 'Finalizer queue' }).click();
+        heap = await answered(page, 'Heap', 'finalizer');
+        const verdict = heap.locator('p.verdict-line');
+        await expect(verdict).toContainText(finalizer.ready === 0 ? 'Nothing waits for the finalizer thread' : `${plural(finalizer.ready, 'object')} wait`);
+        await expect(verdict).toContainText(count(finalizer.registered));
+        await expect(heap.locator('table.finalizer-types tbody tr')).toHaveCount(finalizer.types.length);
+        await expect(heap.locator('table.finalizer-objects tbody tr')).toHaveCount(firstPage(finalizer.objects?.total ?? 0));
+        await expectAccessible(page);
+
+        await lists.getByRole('link', { name: 'GC handles' }).click();
+        heap = await answered(page, 'Heap', 'handles');
+        await expect(heap.locator('table.handle-kinds tbody tr')).toHaveCount(handles.kinds.length);
+        await expect(heap.locator('table.handles tbody tr')).toHaveCount(firstPage(handles.handles?.total ?? 0));
+        await expectAccessible(page);
+
+        await lists.getByRole('link', { name: 'Segments' }).click();
+        heap = await answered(page, 'Heap', 'segments');
+        await expect(heap.locator('table.segment-kinds tbody tr')).toHaveCount(segments.kinds.length);
+        await heap.locator('details.segment-list > summary').click();
+        await expect(heap.locator('table.segments tbody tr')).toHaveCount(firstPage(segments.segments.length));
+        await expectReadsWell(page, "the heap's segments");
+
+        await page.keyboard.press(backKey);
+        await expect(heap.getByRole('heading', { level: 2 })).toHaveText('GC handles');
+    });
+
+    test('deadlock.net11.0: saves the files of the modules a filter shows into a new folder', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await tempFolder();
+        try {
+            await analyze(page, dump);
+            await page.getByRole('tab', { name: 'Modules' }).click();
+            const panel = await answered(page, 'Modules', 'modules');
+            await panel.getByLabel('Find modules by name or path').fill('DumpMiner.Corpus');
+            const shown = await panel.locator('table.modules tbody tr').count();
+            expect(shown).toBeGreaterThan(0);
+            await panel.getByLabel('Full path of a folder on this machine').fill(folder);
+            await panel.getByRole('button', { name: `Save the ${plural(shown, 'module')} shown` }).click();
+            const saved = panel.locator('section[aria-labelledby="save-modules"] [role="status"]');
+            await expect(saved).toContainText(`Wrote ${String(shown)} of ${plural(shown, 'module')} into ${folder}`);
+            await expect(saved.locator('table.saved-modules tbody tr')).toHaveCount(shown);
+            const [made] = await readdir(folder);
+            expect(made).toBe('dump-modules');
+            expect(await readdir(join(folder, made ?? ''))).toHaveLength(shown);
+            await expectAccessible(page);
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
     });
 
     test('event-handler-leak.net11.0: from the types to an object, what keeps it alive, and what a fix would free, as the command-line tool does', async ({
@@ -95,7 +355,7 @@ test.describe('the explorer', () => {
 
         await heap.getByRole('link', { name: address, exact: true }).click();
         await answered(page, 'Heap', 'object');
-        await expect(heap.locator('dl.facts dd').first()).toHaveText(object.target?.type ?? '');
+        await expect(heap.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(object.target?.type ?? '');
         await heap.getByRole('button', { name: 'Find what keeps it alive' }).click();
         await answered(page, 'Heap', 'object');
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
@@ -153,6 +413,49 @@ test.describe('the explorer', () => {
             const dump = corpusDump(id);
             const [cli] = await Promise.all([exploreWithCli(dump), analyze(page, dump)]);
             await expectExplorer(page, cli);
+        });
+    }
+
+    // The cycles the graph draws are the deadlock the analysis finds, from the same lock table; a lock convoy is no cycle.
+    for (const id of ['deadlock.net11.0', 'deadlock-three-way.net11.0', 'threading-lock-deadlock.net11.0', 'hostile-names.net11.0', 'busy-lock.net11.0']) {
+        test(`${id}: the wait-for graph draws every lock the command-line tool reports, and its loop is the deadlock the analysis finds`, async ({ page }) => {
+            const dump = corpusDump(id);
+            const [locks, report] = await Promise.all([cliJson<CliLocks>('locks', dump), cliJson<CliAnalysis>('analyze', dump), analyze(page, dump)]);
+            const deadlocked = report.findings
+                .filter((f) => f.ruleId === 'DM0003')
+                .map((f) =>
+                    f.subjects
+                        .filter((s) => s.kind === 'thread')
+                        .map((s) => Number(s.id))
+                        .sort((a, b) => a - b)
+                        .join(' '),
+                );
+            await page.getByRole('tab', { name: 'Threads' }).click();
+            const panel = await answered(page, 'Threads', 'locks');
+            const section = panel.locator('section[aria-labelledby="locks"]');
+            expect(await waitArrows(section)).toEqual(locks.locks.map(lockArrow).sort());
+            const loops = await section.locator('figure.graph[data-graph="cycle"]').evaluateAll((figures) =>
+                figures.map((f) =>
+                    (f.getAttribute('data-threads') ?? '')
+                        .split(' ')
+                        .map(Number)
+                        .sort((a, b) => a - b)
+                        .join(' '),
+                ),
+            );
+            expect(loops.sort()).toEqual(deadlocked.sort());
+            expect(id === 'busy-lock.net11.0' ? loops : deadlocked).toHaveLength(id === 'busy-lock.net11.0' ? 0 : 1);
+
+            // Each thread drawn opens its stack.
+            const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
+            await expectReadsWell(page, `${id} wait-for graph`);
+            await expectKeyboardReachesEverything(page);
+            await section
+                .locator('.graph .node')
+                .getByRole('link', { name: String(first), exact: false })
+                .first()
+                .click();
+            await expect(page.locator('.thread-group.focused .here')).toHaveText(String(first));
         });
     }
 
