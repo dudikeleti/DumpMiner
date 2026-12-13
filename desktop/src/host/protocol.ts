@@ -26,7 +26,7 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '5';
+export const PROTOCOL_VERSION = '6';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };

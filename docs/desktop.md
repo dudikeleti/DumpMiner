@@ -321,7 +321,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"5","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","models","pullModel","saveModules","saveObject","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","roots","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"6","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","models","pullModel","saveModules","saveObject","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```
