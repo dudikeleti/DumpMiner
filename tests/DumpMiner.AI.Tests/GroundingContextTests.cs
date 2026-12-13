@@ -108,7 +108,7 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "address", "architecture", "confidence", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
+            "address", "architecture", "confidence", "doubt", "dump", "error", "evidence", "evidenceIds", "exception", "exceptionCode",
             "field", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "generation",
             "generations", "hResult", "heapCount", "id", "innerException", "isServerGC", "kind", "links", "lockObject", "locks",
             "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "name", "notChecked", "operationName", "os", "osThreadId",

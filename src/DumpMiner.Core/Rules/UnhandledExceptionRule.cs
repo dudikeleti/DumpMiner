@@ -207,7 +207,10 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
             ],
             subjects: subjects,
-            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()]);
+            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
+            doubt: confidence == Confidence.High
+                ? null
+                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
     }
 
     private static string Describe(CrashRecord crash) => crash.Kind == CrashRecordKind.Signal

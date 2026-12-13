@@ -31,12 +31,17 @@ const ROLE: Record<string, string> = {
 export const kindLabel = (kind: Verdict['kind']): string => KIND[kind] ?? kind;
 
 /**
- * The verdict in the few words of a status line. An inconclusive verdict says which kind it is: a lead that is not
- * proven, or no problem found while some checks could not decide.
+ * The verdict in the few words of a status line. An inconclusive verdict says which kind it is: a likely cause or another
+ * lead that is not proven, as the verdict's text calls it, or no problem found while some checks could not decide.
  */
-export function verdictStatus(verdict: Verdict): string {
+export function verdictStatus(verdict: Verdict, findings: readonly Finding[]): string {
     if (verdict.kind === 'inconclusive') {
-        return verdict.findingIds.length > 0 ? 'Best lead found, not proven' : 'No known problem found, but some checks could not decide';
+        if (verdict.findingIds.length === 0) {
+            return 'No known problem found, but some checks could not decide';
+        }
+
+        const lead = findings.find((f) => f.id === verdict.findingIds[0]);
+        return lead?.role === 'cause' ? 'Likely cause found, not proven' : 'Best lead found, not proven';
     }
 
     return kindLabel(verdict.kind);
@@ -51,7 +56,8 @@ export const roleLabel = (role: Finding['role']): string => ROLE[role] ?? role;
 
 /**
  * Whether the verdict's sentence opens with its kind, so that a label above it would say the same thing twice. Every
- * kind does but a diagnosis, whose sentence is the cause itself.
+ * kind does but a diagnosis, whose sentence is the cause itself; an inconclusive one that names a lead opens with
+ * "Likely cause, not proven" or "Best lead, not proven".
  */
 export const sentenceSaysKind = (kind: Verdict['kind']): boolean => kind === 'no-findings' || kind === 'inconclusive' || kind === 'not-analyzed';
 

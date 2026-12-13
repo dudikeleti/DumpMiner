@@ -630,7 +630,7 @@ test.describe('on the corpus', () => {
         await expect(page.getByRole('note')).toHaveCount(0);
     });
 
-    test('busy-lock.net11.0: a lead the checks could not prove does not look like a cause', async ({ page }) => {
+    test('busy-lock.net11.0: a likely cause the checks could not prove does not look like a proven cause', async ({ page }) => {
         const dump = join(corpus ?? '', 'busy-lock.net11.0', 'dump.dmp');
         const expected = analyzeWithCli(dump);
         expect(expected.verdict.kind).toBe('inconclusive');
@@ -639,7 +639,7 @@ test.describe('on the corpus', () => {
 
         const station = page.getByRole('region', { name: 'The finding' }).locator('.station');
         await expect(station).toHaveClass(/\blead\b/);
-        await expect(station).toContainText('Best lead, not proven');
+        await expect(station).toContainText('Likely cause, not proven');
         await expect(station).not.toContainText('Root cause');
         await expectAccessible(page);
     });

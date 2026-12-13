@@ -49,6 +49,7 @@
       "role": "cause",
       "severity": "critical",
       "confidence": "high",
+      "doubt": null,
       "message": {
         "text": "Threads 4 and 5 are deadlocked on two Shop.Account locks.",
         "template": "Threads {0} are deadlocked on two {1} locks.",
@@ -103,6 +104,7 @@
       "role": "contributing",
       "severity": "medium",
       "confidence": "low",
+      "doubt": "One dump cannot show whether the cache is meant to keep everything.",
       "message": {
         "text": "Shop.Cache holds 64 MB.",
         "template": "{0} holds 64 MB.",

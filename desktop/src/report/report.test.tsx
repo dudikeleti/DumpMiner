@@ -116,6 +116,19 @@ describe('Report', () => {
         expect(verdictOf('not-analyzed', 'The dump was not analysed: it was cut short.')).not.toContain('class="kind');
     });
 
+    it("says once what one dump can't show about a finding", () => {
+        const report = sample();
+        const doubt = report.findings[1]?.doubt;
+        if (doubt == null) {
+            throw new Error('The golden report changed: its second finding has no doubt.');
+        }
+
+        const count = (r: AnalysisReport) => textOf(renderToStaticMarkup(<Report report={r} catalog={catalog} />)).split(doubt).length - 1;
+        expect(count(report)).toBe(1);
+        Object.assign(report.verdict, { kind: 'inconclusive', text: `Best lead, not proven: Sentence. ${doubt}`, findingIds: ['F2'] });
+        expect(count(report)).toBe(1);
+    });
+
     it('says why a dump was not analysed instead of listing its checks as undecided', () => {
         const report = sample();
         Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });

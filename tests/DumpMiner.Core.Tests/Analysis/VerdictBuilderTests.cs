@@ -112,12 +112,20 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
-    public void An_unproven_cause_is_inconclusive_and_named_as_the_best_lead()
+    public void An_unproven_cause_is_inconclusive_and_named_as_the_likely_cause()
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.Low, Severity.Critical), Finding("F2", FindingRole.Cause, Confidence.Medium, Severity.Medium)], [], Heap);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
-        Assert.Equal("Inconclusive. Best lead, not proven: Sentence F2. The evidence fits it, but does not rule out every other explanation. There is 1 other finding.", verdict.Text);
+        Assert.Equal("Likely cause, not proven: Sentence F2. The evidence fits it, but does not rule out every other explanation. There is 1 other finding.", verdict.Text);
+    }
+
+    [Fact]
+    public void An_unproven_cause_says_what_its_rule_doubts()
+    {
+        Finding lead = Finding("F1", FindingRole.Cause, Confidence.Medium, Severity.High) with { Doubt = "One dump cannot show whether it is on purpose." };
+
+        Assert.Equal("Likely cause, not proven: Sentence F1. One dump cannot show whether it is on purpose.", VerdictBuilder.Build([lead], [], Heap).Text);
     }
 
     [Theory]
@@ -132,7 +140,7 @@ public sealed class VerdictBuilderTests
         var verdict = VerdictBuilder.Build([Finding("F1", role, confidence, Severity.High)], [], Heap);
 
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
-        Assert.Equal($"Inconclusive. Best lead, not proven: Sentence F1. {why}", verdict.Text);
+        Assert.Equal($"{(role == FindingRole.Cause ? "Likely cause" : "Best lead")}, not proven: Sentence F1. {why}", verdict.Text);
     }
 
     [Theory]
@@ -190,7 +198,7 @@ public sealed class VerdictBuilderTests
             new HeapState(0.98, true));
 
         Assert.Equal(
-            "Inconclusive. Best lead, not proven: Sentence F1. The evidence fits it, but does not rule out every other explanation. There is 1 other finding. "
+            "Likely cause, not proven: Sentence F1. The evidence fits it, but does not rule out every other explanation. There is 1 other finding. "
             + "1 of 2 problems could not be checked fully and may be present, because the dump lacks the contents of some objects, such as parts of large arrays "
             + "that were never written.",
             verdict.Text);

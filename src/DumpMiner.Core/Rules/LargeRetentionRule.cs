@@ -205,7 +205,8 @@ internal sealed class LargeRetentionRule : IRule
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },
             ],
             subjects: [.. FieldSubjects(holder.Field, root), .. dominant is null ? [] : new[] { Subject.Type(dominant) }],
-            evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)]);
+            evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)],
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }
 
     /// <param name="Nodes">The root's graph nodes: one, or one per thread for a thread-static field, the largest first.</param>

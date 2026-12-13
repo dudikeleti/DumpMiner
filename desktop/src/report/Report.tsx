@@ -271,7 +271,9 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             className={`station ${unproven ? 'lead' : finding.role}${finding.evidenceIds.some((e) => cited.has(e)) ? ' cited' : ''}`}
                         >
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
-                            <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
+                            <p className="small label">
+                                {unproven ? `${finding.role === 'cause' ? 'Likely cause' : 'Best lead'}, not proven` : roleLabel(finding.role)}
+                            </p>
                             <h3>{title(finding)}</h3>
                             {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
@@ -284,6 +286,8 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {/* What one dump can't show; the verdict already says it for its lead. */}
+                            {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
                             {rule?.whatToDo != null && (
                                 // The first station's advice is the one to act on; the others' stay folded.
                                 <details className="help what-to-do" open={station === 0}>

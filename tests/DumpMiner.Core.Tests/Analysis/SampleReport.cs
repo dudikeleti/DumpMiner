@@ -61,6 +61,7 @@ internal static class SampleReport
                 Role = FindingRole.Contributing,
                 Severity = Severity.Medium,
                 Confidence = Confidence.Low,
+                Doubt = "One dump cannot show whether the cache is meant to keep everything.",
                 Message = new FindingMessage { Text = "Shop.Cache holds 64 MB.", Template = "{0} holds 64 MB.", Arguments = [new() { Text = "Shop.Cache" }] },
                 Subjects = [Subject.Field("Shop.Cache.Items"), Subject.Module("Shop.dll")],
                 EvidenceIds = ["E3", "E4", "E5", "E6"],

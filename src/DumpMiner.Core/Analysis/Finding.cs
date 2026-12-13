@@ -33,6 +33,13 @@ public sealed record Finding
     /// <summary>How strongly the evidence supports the finding.</summary>
     public required Confidence Confidence { get; init; }
 
+    /// <summary>
+    /// What keeps the confidence below high, in a sentence or two: what one dump cannot show, such as whether the
+    /// program keeps objects alive on purpose, or which of the dump's parts the rule could not read. Null when the
+    /// confidence is high, and from rules that do not say.
+    /// </summary>
+    public string? Doubt { get; init; }
+
     /// <summary>The finding as a sentence, rendered from the rule's template.</summary>
     public required FindingMessage Message { get; init; }
 

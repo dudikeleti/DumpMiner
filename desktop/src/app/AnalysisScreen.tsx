@@ -227,9 +227,11 @@ function statusText(state: AnalysisState): string {
                 return 'Stopping: the checks that finished are kept.';
             }
 
-            return state.firstVerdict === null ? 'Checking the threads…' : `First verdict: ${verdictStatus(state.firstVerdict)}. Checking the heap…`;
+            return state.firstVerdict === null
+                ? 'Checking the threads…'
+                : `First verdict: ${verdictStatus(state.firstVerdict, state.findings)}. Checking the heap…`;
         case 'done':
-            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict)}.`;
+            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict, state.report.findings)}.`;
         case 'stopped':
             return 'Stopped before the checks started.';
         case 'failed':

@@ -504,7 +504,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             ],
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, .. new[] { pathId }.OfType<string>(), .. caveatIds],
-            messageFormat: format);
+            messageFormat: format,
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }
 
     /// <summary>
