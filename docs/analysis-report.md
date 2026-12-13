@@ -150,6 +150,12 @@ baggage are not: they can hold request data, such as URLs and user IDs, and
 the tracing system has them under the same trace ID. An operation name is
 usually fixed, but a program can build it from request data.
 
+`doubt` says, in a sentence or two, what keeps a finding's confidence below
+`high`: what one dump cannot show, such as whether a program keeps objects alive
+on purpose, or what the rule could not read. It is `null` for a `high` finding,
+and from rules that do not say. The verdict uses the doubt of the finding it
+names.
+
 `notChecked` lists problems the finding could also be that its rule did not
 check, and why, so a program can tell a stronger finding that was ruled out
 from one that was not looked at without reading `message.text`. An empty list
@@ -261,7 +267,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `kind` | When |
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many problems were not ruled out, why, and, when it helps, how to capture a dump that can decide. It names the rules that failed. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
 | `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
@@ -294,6 +300,9 @@ Other documents share the report's `schemaVersion` and conventions:
   ([`thread-report.schema.json`](../schemas/0.2/thread-report.schema.json), described in
   [the command-line tool](cli.md#threads-dump)), whose groups are `thread-group`
   evidence;
+- the stack report, written by `dumpminer stack --json`
+  ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json), described in
+  [the command-line tool](cli.md#stack-dump---thread-id));
 - the lock report, written by `dumpminer locks --json`
   ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json), described in
   [the command-line tool](cli.md#locks-dump)), whose locks are the entries of
@@ -307,6 +316,15 @@ Other documents share the report's `schemaVersion` and conventions:
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/0.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
+- the method report, written by `dumpminer method --json`
+  ([`method-report.schema.json`](../schemas/0.2/method-report.schema.json), described in
+  [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
+- the decompile report, written by `dumpminer decompile --json`
+  ([`decompile-report.schema.json`](../schemas/0.2/decompile-report.schema.json), described in
+  [the command-line tool](cli.md#decompile-dump-target)): what the target was found to be, where the module's image came from, the decompiler, and the C# or the project written;
+- the metadata report, written by `dumpminer metadata --json`
+  ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json), described in
+  [the command-line tool](cli.md#metadata-dump-target)): a module's identity, references and types, or one type's members, with their tokens, C# declarations and attributes, and the method tables and method descriptors the runtime made for them;
 - the root path report, written by `dumpminer roots --json`
   ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
@@ -356,6 +374,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   finding's threads were working for.
 - Each finding gives `notChecked`: the problems it could also be that its rule
   did not check, and why.
+- Each finding gives `doubt`: what keeps its confidence below `high`, or `null`.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
 - `reasonCode` can be `memory-map-not-in-dump` or `memory-not-in-dump`, for a
@@ -363,7 +382,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   report joins the documents that share the version.
 - The error report's `code` can be `unknown-handle` or `unknown-item`, which
   only the MCP server returns, or `engine-crashed`, `time-limit`,
-  `resource-limit` or `unknown-object`.
+  `resource-limit`, `unknown-object`, `unknown-method`, `unknown-type` or `unknown-thread`.
+- `reasonCode` can be `image-not-found`, for a decompile or metadata report whose
+  module has no image in the dump or on this machine.
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`
   and `failed` rules, and a cut-off analysis with no findings has verdict
   `inconclusive`. The command line and the MCP server then return the partial
@@ -373,7 +394,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   failing with `engine-crashed`.
 - New documents: the diff report of `dumpminer diff`, the retained report of
   `dumpminer retained`, the thread report of `dumpminer threads`, the type report
-  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the root path
+  of `dumpminer types`, the object list of `dumpminer objects`, the object report of `dumpminer object`, the method report of `dumpminer method`, the decompile report of `dumpminer decompile`, the metadata report of `dumpminer metadata`, the root path
   report of `dumpminer roots`, and the results of the MCP server's tools,
   `mcp-*.schema.json`.
 - Root kind `multiple`: several roots keep an object alive and none of them

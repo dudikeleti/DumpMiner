@@ -156,7 +156,8 @@ internal sealed class NativeMemoryRule : IRule
                 new MessageArgument { Text = Hex.Address(largest.Start), EvidenceId = largestId },
             ],
             subjects: [],
-            evidenceIds: [nativeId, shareId, managedId, largestId]);
+            evidenceIds: [nativeId, shareId, managedId, largestId],
+            doubt: "One dump cannot tell a leak from a native cache that works as intended: compare it with a dump taken later under the same load.");
         return new Detected([finding]);
     }
 }

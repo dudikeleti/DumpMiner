@@ -39,6 +39,39 @@ public sealed record ObjectReport
     /// <summary>The object; null when it was not read.</summary>
     public required HeapObject? Target { get; init; }
 
+    /// <summary>The address of the type's method table, the runtime's description of the type; null when the object was not read.</summary>
+    public required string? MethodTable { get; init; }
+
+    /// <summary>
+    /// File name of the module that defines the type, as <c>modules</c> lists it (for an array, the module of its
+    /// element type's definition, as the runtime records it); null when the object was not read or the runtime does not say.
+    /// </summary>
+    public required string? TypeModule { get; init; }
+
+    /// <summary>
+    /// The type's metadata token in <see cref="TypeModule"/>, as <c>0x</c> and 8 hexadecimal digits (a TypeDef,
+    /// <c>0x02...</c>); null for a type without one, such as an array, and when the object was not read.
+    /// </summary>
+    public required string? TypeToken { get; init; }
+
+    /// <summary>The object's header word, decoded; null when the object was not read or the dump lacks the memory in front of it.</summary>
+    public required ObjectHeader? Header { get; init; }
+
+    /// <summary>
+    /// The exception, its message, stack and inner exceptions, when the object is one; null for any other object. An
+    /// exception object that was never thrown has no stack.
+    /// </summary>
+    public required ExceptionDetail? Exception { get; init; }
+
+    /// <summary>The methods a delegate calls, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
+    /// <summary>What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.</summary>
+    public required ObjectRetained? Retained { get; init; }
+
+    /// <summary>The file the object was saved to, when asked; null otherwise.</summary>
+    public required SavedObject? Saved { get; init; }
+
     /// <summary>
     /// The fields of an object that is neither an array nor a string, those of its base types included; null otherwise.
     /// The fields of a struct the object holds inline follow as <c>field.inner</c>.
@@ -54,12 +87,21 @@ public sealed record ObjectReport
     /// <summary>Reads the object that starts at <paramref name="address"/> in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
-    /// <param name="options">How much of an array or a string to read.</param>
-    /// <param name="cancellationToken">Cancels reading the elements of a large array.</param>
+    /// <param name="options">How much of an array or a string to read, whether to measure what the object retains, and whether to save it to a file.</param>
+    /// <param name="cancellationToken">Cancels reading the elements of a large array, and measuring the heap.</param>
     /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
     /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="ObjectSaveException">The object was to be saved to a file that exists or cannot be written.</exception>
+    /// <exception cref="InvalidDataException">The object was to be saved, and the dump lacks part of it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    public static ObjectReport Read(DumpSession session, ulong address, ObjectOptions options, CancellationToken cancellationToken = default)
+    public static ObjectReport Read(DumpSession session, ulong address, ObjectOptions options, CancellationToken cancellationToken = default) =>
+        Read(session, address, options, dominators: null, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="Read(DumpSession, ulong, ObjectOptions, CancellationToken)"/>; when <paramref name="dominators"/> is
+    /// set, what the object retains is read from the dominators it gives, which stay the caller's.
+    /// </summary>
+    internal static ObjectReport Read(DumpSession session, ulong address, ObjectOptions options, Func<HeapDominators>? dominators, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         ObjectOptions.Validate(options);
@@ -74,15 +116,25 @@ public sealed record ObjectReport
                 Status = AnalysisStatus.Failed,
                 ReasonCode = shortfall,
                 Target = null,
+                MethodTable = null,
+                TypeModule = null,
+                TypeToken = null,
+                Header = null,
+                Exception = null,
+                Delegate = null,
+                Retained = null,
+                Saved = null,
                 Fields = null,
                 Elements = null,
                 Text = null,
             };
         }
 
-        ClrHeap heap = session.Runtime!.Heap;
+        ClrRuntime runtime = session.Runtime!;
+        ClrHeap heap = runtime.Heap;
         (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(heap, address) ?? throw new UnknownObjectException(address);
         var reader = new ObjectReader(heap, cancellationToken);
+        SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         return new ObjectReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -91,10 +143,29 @@ public sealed record ObjectReport
             Status = RetainedAnalysis.StatusOf(dump, measured: true),
             ReasonCode = null,
             Target = ObjectReader.Describe(obj, type, segment),
+            MethodTable = Hex.Address(type.MethodTable),
+            TypeModule = ClrMapping.FileName(type.Module?.Name),
+            TypeToken = Hex.Token(type.MetadataToken),
+            Header = ObjectHeaders.Read(runtime, obj),
+            Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception) : null,
+            Delegate = DelegateCallReader.Read(obj, type, options),
+            Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
+            Saved = saved,
             Fields = type.IsString || type.IsArray ? null : reader.Fields(type, address, interior: false),
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
         };
+    }
+
+    private static ObjectRetained Retention(DumpSession session, ulong address, Func<HeapDominators>? dominators, CancellationToken cancellationToken)
+    {
+        if (dominators is not null)
+        {
+            return dominators().Object(address);
+        }
+
+        using HeapDominators measured = HeapDominators.Compute(new HeapGraph(session.Runtime!, cancellationToken), cancellationToken);
+        return measured.Object(address);
     }
 
     /// <summary>How <see cref="TryParseAddress"/> wants an address written, for messages.</summary>
@@ -119,6 +190,23 @@ public sealed record ObjectReport
 /// <param name="Size">Its size in bytes, with its header, as the garbage collector counts it.</param>
 /// <param name="Generation">The part of the heap it is in; null when the dump does not say.</param>
 public sealed record HeapObject(string Address, string Type, long Size, ObjectGeneration? Generation);
+
+/// <summary>What an object keeps alive by itself, and what keeps it alive, from the heap's dominator tree.</summary>
+/// <param name="Live">Whether a root reaches the object; an object no root reaches retains nothing and has no holder.</param>
+/// <param name="Bytes">
+/// Bytes the garbage collector would free if nothing referenced the object: its own and those of every object that only
+/// it keeps alive.
+/// </param>
+/// <param name="Objects">Number of those objects, the object itself included.</param>
+/// <param name="Dominator">
+/// The nearest object that every path from a root to this object passes through: freeing it frees this object. Null
+/// when no object does, and then <see cref="Root"/> says what keeps the object alive.
+/// </param>
+/// <param name="Root">
+/// When no object dominates it, the root that alone keeps it alive, named as retained reports name roots, or
+/// <c>multiple</c> without a name when several roots reach it and none alone keeps it alive; null otherwise.
+/// </param>
+public sealed record ObjectRetained(bool Live, long Bytes, long Objects, ObjectRef? Dominator, OwnerRoot? Root);
 
 /// <summary>The part of the managed heap an object is in. New parts may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<ObjectGeneration>))]
@@ -166,6 +254,18 @@ public sealed record ObjectField
     /// type of the object it references, and when the dump does not describe the type.
     /// </summary>
     public required string? Type { get; init; }
+
+    /// <summary>
+    /// Where the field is, in bytes from where the object starts (its method table pointer), or, for a field of a
+    /// struct array element, from where the element starts.
+    /// </summary>
+    public required int Offset { get; init; }
+
+    /// <summary>
+    /// The field's metadata token (a FieldDef, <c>0x04...</c>) in the module of the type that declares it; null when the
+    /// runtime does not say.
+    /// </summary>
+    public required string? Token { get; init; }
 
     /// <summary>What the field holds.</summary>
     public required ObjectValueKind Kind { get; init; }
@@ -262,14 +362,23 @@ public sealed record ObjectOptions
     /// <summary>Default <see cref="MaxTextLength"/>.</summary>
     public const int DefaultMaxTextLength = 1024;
 
-    /// <summary>The first array element read.</summary>
+    /// <summary>The first array element read, or the first method of a delegate's invocation list.</summary>
     public int ElementOffset { get; init; }
 
-    /// <summary>Most array elements read; 0 for all.</summary>
+    /// <summary>Most array elements, or methods of a delegate, read; 0 for all.</summary>
     public int MaxElements { get; init; } = DefaultMaxElements;
 
     /// <summary>Most characters of a string read, and the only ones read from the dump; 0 for all.</summary>
     public int MaxTextLength { get; init; } = DefaultMaxTextLength;
+
+    /// <summary>
+    /// Whether to measure what the object keeps alive and what keeps it alive. This walks the whole heap and computes its
+    /// dominator tree, as a retained report does.
+    /// </summary>
+    public bool Retained { get; init; }
+
+    /// <summary>Where to save the object, and how; null not to save it.</summary>
+    public ObjectSave? Save { get; init; }
 
     internal static void Validate(ObjectOptions options)
     {

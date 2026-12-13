@@ -10,6 +10,13 @@ namespace DumpMiner.Analysis;
 internal readonly record struct SyncTableEntry(ulong Object, ulong LockObject);
 
 /// <summary>
+/// What one sync block holds. <see cref="ThinLock"/> is a monitor held without a <c>System.Threading.Lock</c>, in the
+/// header's thin-lock layout; <see cref="HashCode"/> is the object's hash code, 0 when it has none. Either is null when
+/// the runtime does not describe it.
+/// </summary>
+internal readonly record struct SyncBlockState(ulong Object, ulong LockObject, uint? ThinLock, uint? HashCode);
+
+/// <summary>
 /// Reads the runtime's sync block table through its data descriptor. From .NET 11 a monitor is a
 /// <c>System.Threading.Lock</c> held by the object's sync block, and the table is how to find the object a waited-for
 /// lock belongs to: ClrMD 4.2 lists no sync blocks in .NET 11 dumps from Linux, and on Windows it lists them without
@@ -23,45 +30,83 @@ internal static class SyncTable
     /// <summary>The entries that have an object; null when the runtime publishes no descriptor or the dump lacks it.</summary>
     public static IReadOnlyList<SyncTableEntry>? TryRead(ClrRuntime runtime)
     {
-        IDataReader memory = runtime.DataTarget.DataReader;
-        if (RuntimeDataDescriptor.TryRead(memory, runtime.ClrInfo.ContractDescriptorAddress) is not { } descriptor ||
-            !descriptor.TryGetGlobal("SyncTableEntries", out ulong tableVariable) ||
-            !descriptor.TryGetGlobal("SyncBlockCache", out ulong cacheVariable) ||
-            !descriptor.TryGetSize("SyncTableEntry", out int entrySize) ||
-            !descriptor.TryGetOffset("SyncTableEntry", "Object", out int objectOffset) ||
-            !descriptor.TryGetOffset("SyncTableEntry", "SyncBlock", out int syncBlockOffset) ||
-            !descriptor.TryGetOffset("SyncBlock", "Lock", out int lockOffset) ||
-            !descriptor.TryGetOffset("SyncBlockCache", "FreeSyncTableIndex", out int freeIndexOffset) ||
-            !memory.ReadPointer(tableVariable, out ulong table) || table == 0 ||
-            !memory.ReadPointer(cacheVariable, out ulong cache) || cache == 0 ||
-            !memory.Read(cache + (ulong)freeIndexOffset, out uint freeIndex))
+        if (Layout.TryRead(runtime) is not { } layout)
         {
             return null;
         }
 
         // Index 0 is never used; the runtime hands out indexes below FreeSyncTableIndex.
-        uint count = Math.Min(freeIndex, MaxEntries);
+        uint count = Math.Min(layout.FreeIndex, MaxEntries);
         List<SyncTableEntry> entries = [];
         for (uint index = 1; index < count; index++)
         {
-            ulong entry = table + (index * (ulong)entrySize);
-
-            // Bit 0 of the object pointer marks a free entry.
-            if (!memory.ReadPointer(entry + (ulong)objectOffset, out ulong obj) || obj == 0 || (obj & 1) != 0)
+            if (layout.Entry(index) is { } entry)
             {
-                continue;
+                entries.Add(new SyncTableEntry(entry.Object, entry.LockObject));
             }
-
-            ulong lockObject = 0;
-            if (memory.ReadPointer(entry + (ulong)syncBlockOffset, out ulong syncBlock) && syncBlock != 0 &&
-                memory.ReadPointer(syncBlock + (ulong)lockOffset, out ulong lockHandle) && lockHandle != 0)
-            {
-                memory.ReadPointer(lockHandle, out lockObject);
-            }
-
-            entries.Add(new SyncTableEntry(obj, lockObject));
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// The sync block of the entry at <paramref name="index"/>, as an object's header gives it; null when the runtime
+    /// publishes no descriptor, the dump lacks it, or the entry is free or out of range.
+    /// </summary>
+    public static SyncBlockState? TryReadEntry(ClrRuntime runtime, uint index) =>
+        Layout.TryRead(runtime) is { } layout && index > 0 && index < Math.Min(layout.FreeIndex, MaxEntries) ? layout.Entry(index) : null;
+
+    private sealed record Layout(
+        IDataReader Memory, ulong Table, uint FreeIndex, int EntrySize, int ObjectOffset, int SyncBlockOffset, int LockOffset, int? ThinLockOffset, int? HashCodeOffset)
+    {
+        public static Layout? TryRead(ClrRuntime runtime)
+        {
+            IDataReader memory = runtime.DataTarget.DataReader;
+            if (RuntimeDataDescriptor.TryRead(memory, runtime.ClrInfo.ContractDescriptorAddress) is not { } descriptor ||
+                !descriptor.TryGetGlobal("SyncTableEntries", out ulong tableVariable) ||
+                !descriptor.TryGetGlobal("SyncBlockCache", out ulong cacheVariable) ||
+                !descriptor.TryGetSize("SyncTableEntry", out int entrySize) ||
+                !descriptor.TryGetOffset("SyncTableEntry", "Object", out int objectOffset) ||
+                !descriptor.TryGetOffset("SyncTableEntry", "SyncBlock", out int syncBlockOffset) ||
+                !descriptor.TryGetOffset("SyncBlock", "Lock", out int lockOffset) ||
+                !descriptor.TryGetOffset("SyncBlockCache", "FreeSyncTableIndex", out int freeIndexOffset) ||
+                !memory.ReadPointer(tableVariable, out ulong table) || table == 0 ||
+                !memory.ReadPointer(cacheVariable, out ulong cache) || cache == 0 ||
+                !memory.Read(cache + (ulong)freeIndexOffset, out uint freeIndex))
+            {
+                return null;
+            }
+
+            return new Layout(
+                memory, table, freeIndex, entrySize, objectOffset, syncBlockOffset, lockOffset,
+                descriptor.TryGetOffset("SyncBlock", "ThinLock", out int thinLockOffset) ? thinLockOffset : null,
+                descriptor.TryGetOffset("SyncBlock", "HashCode", out int hashCodeOffset) ? hashCodeOffset : null);
+        }
+
+        public SyncBlockState? Entry(uint index)
+        {
+            ulong entry = Table + (index * (ulong)EntrySize);
+
+            // Bit 0 of the object pointer marks a free entry.
+            if (!Memory.ReadPointer(entry + (ulong)ObjectOffset, out ulong obj) || obj == 0 || (obj & 1) != 0)
+            {
+                return null;
+            }
+
+            if (!Memory.ReadPointer(entry + (ulong)SyncBlockOffset, out ulong syncBlock) || syncBlock == 0)
+            {
+                return new SyncBlockState(obj, 0, null, null);
+            }
+
+            ulong lockObject = 0;
+            if (Memory.ReadPointer(syncBlock + (ulong)LockOffset, out ulong lockHandle) && lockHandle != 0)
+            {
+                Memory.ReadPointer(lockHandle, out lockObject);
+            }
+
+            return new SyncBlockState(obj, lockObject, Field(syncBlock, ThinLockOffset), Field(syncBlock, HashCodeOffset));
+        }
+
+        private uint? Field(ulong syncBlock, int? offset) => offset is { } at && Memory.Read(syncBlock + (ulong)at, out uint value) ? value : null;
     }
 }

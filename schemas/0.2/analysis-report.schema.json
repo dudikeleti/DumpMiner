@@ -450,6 +450,13 @@
               }
             ]
           },
+          "doubt": {
+            "description": "What keeps the confidence below high, in a sentence or two: what one dump cannot show, such as whether the program keeps objects alive on purpose, or which of the dump's parts the rule could not read. Null when the confidence is high, and from rules that do not say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "message": {
             "description": "The finding as a sentence, rendered from the rule's template.",
             "type": "object",
@@ -609,6 +616,7 @@
           "role",
           "severity",
           "confidence",
+          "doubt",
           "message",
           "subjects",
           "evidenceIds",
@@ -1454,6 +1462,10 @@
               {
                 "const": "engine-crashed",
                 "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
+              },
+              {
+                "const": "image-not-found",
+                "description": "Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for a module generated at run time or a heap dump analysed away from the machine that wrote it."
               },
               {
                 "type": "null"

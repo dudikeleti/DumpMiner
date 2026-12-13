@@ -18,6 +18,9 @@ export function bytes(value: number): string {
     return unit === 0 ? `${count(value)} bytes` : `${scaled.toFixed(1)} ${units[unit] ?? ''}`;
 }
 
+/** An HRESULT as Windows shows it: 0x80131509. */
+export const hresult = (value: number): string => `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+
 /** A share in percent; one decimal near 100, so that a part short of the whole never reads as all of it. */
 export function share(part: number, whole: number): string {
     if (whole <= 0) {

@@ -52,7 +52,7 @@ internal sealed class UnhandledExceptionRule : IRule
         DispatchedException? dispatched = thread is not null && context.Dispatched?.TryGetValue(thread.Address, out var state) == true ? state : null;
         string crashId = context.AddEvidence(new CrashEvidence
         {
-            Title = string.Create(CultureInfo.InvariantCulture, $"{Describe(crash)} on OS thread {crash.OSThreadId}"),
+            Title = $"{Describe(crash)} on {OSThread(crash.OSThreadId)}",
             OSThreadId = crash.OSThreadId,
             Signal = crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
             ExceptionCode = crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash.Code) : null,
@@ -60,7 +60,7 @@ internal sealed class UnhandledExceptionRule : IRule
         });
         if (thread is null || context.ExceptionOf(thread) is not { } exception)
         {
-            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on OS thread {crash.OSThreadId}, which was not throwing a managed exception."))
+            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, which was not throwing a managed exception."))
             {
                 EvidenceIds = [crashId],
             };
@@ -68,7 +68,7 @@ internal sealed class UnhandledExceptionRule : IRule
 
         if (dispatched is { Unhandled: false })
         {
-            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on OS thread {crash.OSThreadId}, but the runtime had not marked its {exception.Exception.Type} unhandled."))
+            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, but the runtime had not marked its {exception.Exception.Type} unhandled."))
             {
                 EvidenceIds = [crashId, context.AddEvidence(exception)],
             };
@@ -100,8 +100,8 @@ internal sealed class UnhandledExceptionRule : IRule
             string crashId = context.AddEvidence(new CrashEvidence
             {
                 Title = recorded
-                    ? string.Create(CultureInfo.InvariantCulture, $"{Describe(crash)} on OS thread {thread.OSThreadId}, whose exception the runtime marked unhandled")
-                    : string.Create(CultureInfo.InvariantCulture, $"The runtime marked the exception on OS thread {thread.OSThreadId} unhandled"),
+                    ? string.Create(CultureInfo.InvariantCulture, $"The runtime marked the exception on thread {thread.ManagedThreadId} ({OSThread(thread.OSThreadId)}) unhandled, and the process stopped on {Describe(crash)}")
+                    : string.Create(CultureInfo.InvariantCulture, $"The runtime marked the exception on thread {thread.ManagedThreadId} ({OSThread(thread.OSThreadId)}) unhandled"),
                 OSThreadId = thread.OSThreadId,
                 Signal = recorded && crash.Kind == CrashRecordKind.Signal ? (int)crash.Code : null,
                 ExceptionCode = recorded && crash.Kind == CrashRecordKind.Exception ? ExceptionCode(crash.Code)
@@ -207,12 +207,29 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
             ],
             subjects: subjects,
-            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()]);
+            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
+            doubt: confidence == Confidence.High
+                ? null
+                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
     }
 
     private static string Describe(CrashRecord crash) => crash.Kind == CrashRecordKind.Signal
-        ? string.Create(CultureInfo.InvariantCulture, $"signal {crash.Code}")
+        ? string.Create(CultureInfo.InvariantCulture, $"signal {crash.Code}{SignalName(crash.Code)}")
         : $"exception {ExceptionCode(crash.Code)}";
+
+    // The signals that end a process and have the same number on Linux and macOS; the runtime raises SIGABRT for an
+    // unhandled exception.
+    private static string SignalName(uint signal) => signal switch
+    {
+        4 => " (SIGILL, an illegal instruction)",
+        6 => " (SIGABRT, an abort)",
+        8 => " (SIGFPE, an arithmetic error)",
+        11 => " (SIGSEGV, an access to memory it may not touch)",
+        _ => string.Empty,
+    };
+
+    // In hex, as the thread views and debuggers show OS thread IDs.
+    private static string OSThread(uint id) => string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{id:x}");
 
     private static string ExceptionCode(uint code) => string.Create(CultureInfo.InvariantCulture, $"0x{code:x8}");
 }

@@ -29,6 +29,13 @@ const documents = {
     'referrer-report': 'ReferrerReport',
     'whatif-report': 'WhatIfReport',
     'module-report': 'ModuleReport',
+    'method-report': 'MethodReport',
+    'decompile-report': 'DecompileReport',
+    'handle-report': 'HandleReport',
+    'finalizer-queue-report': 'FinalizerQueueReport',
+    'segment-report': 'SegmentReport',
+    'exception-list-report': 'ExceptionListReport',
+    'object-comparison': 'ObjectComparison',
 };
 
 await mkdir(output, { recursive: true });

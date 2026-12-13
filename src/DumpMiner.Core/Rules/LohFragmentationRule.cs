@@ -135,7 +135,10 @@ internal sealed class LohFragmentationRule : IRule
                 new MessageArgument { Text = separators?.Holder ?? "an unknown root", EvidenceId = pathId ?? separatorsId ?? holesId },
             ],
             subjects: separators is null ? [] : [Subject.Type(separators.Type), .. FieldSubjects(separators.Field, separators.Root)],
-            evidenceIds: [freeId, shareId, heapShareId, holesId, largestId, .. new[] { separatorsId, pathId, pinnedId }.OfType<string>(), .. exceptionIds]);
+            evidenceIds: [freeId, shareId, heapShareId, holesId, largestId, .. new[] { separatorsId, pathId, pinnedId }.OfType<string>(), .. exceptionIds],
+            doubt: outOfMemory.Count > 0
+                ? null
+                : "No OutOfMemoryException shows that the holes make allocations fail: the next allocations of the same size may fill them.");
 
         return new Detected([finding])
         {

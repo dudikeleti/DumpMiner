@@ -103,6 +103,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 new MessageArgument { Text = Bytes(retention.Bytes), EvidenceId = bytesId },
             ],
             subjects: [.. FieldSubjects(field, root), .. itemType is null ? [] : new[] { Subject.Type(itemType) }],
-            evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)]);
+            evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)],
+            doubt: DoubtGivenStackGaps(
+                "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows.",
+                heap.UnscannedThreads.Count));
     }
 }

@@ -59,6 +59,10 @@ public sealed class McpCompatibilityTests
         });
     }
 
+    // The CLI's golden document of the same data, which the tool's result pages through.
+    private static T CliGolden<T>(string name) =>
+        (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
+
     private static JsonNode Sample(string name)
     {
         AnalysisReport report = SampleReport.Create();
@@ -131,6 +135,29 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.ModuleList),
+            "mcp-extracted-modules" => Serialize(
+                new ExtractedModules
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Folder = redactor.Folder("/srv/extracted/app-modules"),
+                    Extractions =
+                    [
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.dll", ModuleFileSource.Dump, PagesMissing: 0, Error: null)),
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.Data.dll", "/app/Shop.Data.dll", "0x7f3a40100000", 131_072, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.Data.dll", ModuleFileSource.Dump, PagesMissing: 2, Error: null)
+                        {
+                            Notes = ["The dump lacks 2 of the module's 32 pages.", "No file of the same build was found.", "The missing pages were written as zeros."],
+                        }),
+                    ],
+                    ModulesWithoutImage = ["Shop.Plugins.Generated"],
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.ExtractedModules),
             "mcp-thread-list" => Serialize(
                 new ThreadList
                 {
@@ -186,6 +213,7 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Type = "Shop.CacheEntry",
+                    MinBytes = 0,
                     Heap = new LiveHeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000, TypeCount: 840, UnscannedThreadStacks: 0),
                     Bytes = 196_608,
                     Page = new Page { Total = 4_096, Truncated = true, NextCursor = "c3" },
@@ -197,11 +225,86 @@ public sealed class McpCompatibilityTests
                     Redactions = redactor.Redactions,
                     Next =
                     [
-                        Next("list_objects", "More objects follow.", ("type", "Shop.CacheEntry"), ("cursor", "c3"), ("maxItems", 2)),
+                        Next("list_objects", "More objects follow.", ("type", "Shop.CacheEntry"), ("minBytes", 0L), ("cursor", "c3"), ("maxItems", 2)),
                         Next("find_roots", "Find what keeps the largest object on this page alive.", ("address", "0x7f3a1c02d6e8")),
                     ],
                 },
                 McpJsonContext.Default.ObjectListView),
+            "mcp-handle-list" => Serialize(
+                new HandleListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Kinds = CliGolden<HandleReport>("handle-report").Kinds,
+                    Page = new Page { Total = 18, Truncated = true, NextCursor = "c3" },
+                    Handles = CliGolden<HandleReport>("handle-report").Handles!.Items,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_handles", "More handles follow.", ("kinds", new JsonArray("strong", "pinned", "dependent")), ("cursor", "c3"), ("maxItems", 3)),
+                        Next("get_object", "See the object of the first handle on this page.", ("address", "0x7f679d4022e8")),
+                    ],
+                },
+                McpJsonContext.Default.HandleListView),
+            "mcp-finalizer-queue" => Serialize(
+                new FinalizerQueueView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    FinalizerThread = CliGolden<FinalizerQueueReport>("finalizer-queue-report").FinalizerThread,
+                    Ready = 10_001,
+                    Registered = 36,
+                    Page = new Page { Total = 16, Truncated = true, NextCursor = "c2" },
+                    Types = [.. CliGolden<FinalizerQueueReport>("finalizer-queue-report").Types.Take(2)],
+                    Objects = null,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_finalizer_queue", "More types follow.", ("list", "types"), ("readyOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("get_finalizer_queue", "List the objects of the type with the most objects on this page.", ("list", "objects"), ("readyOnly", false), ("type", "Shop.NativeBuffer")),
+                        Next("list_threads", "See what the finalizer thread (managed thread 2) is doing while objects wait for it."),
+                    ],
+                },
+                McpJsonContext.Default.FinalizerQueueView),
+            "mcp-segment-list" => Serialize(
+                new SegmentListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Server = false,
+                    Regions = true,
+                    Heaps = 1,
+                    Kinds = CliGolden<SegmentReport>("segment-report").Kinds,
+                    Page = new Page { Total = 7, Truncated = true, NextCursor = "c2" },
+                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Take(2)],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.SegmentListView),
+            "mcp-exception-list" => Serialize(
+                new ExceptionListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Types = CliGolden<ExceptionListReport>("exception-list-report").Types,
+                    Page = new Page { Total = 4, Truncated = true, NextCursor = "c2" },
+                    Exceptions = [.. CliGolden<ExceptionListReport>("exception-list-report").Exceptions!.Items.Select(redactor.Exception)],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_exceptions", "More exceptions follow.", ("liveOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("get_object", "See the first exception on this page whole, with its fields.", ("address", "0x7f4935c0b440")),
+                    ],
+                },
+                McpJsonContext.Default.ExceptionListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
@@ -210,12 +313,19 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Target = new HeapObject("0x7f3a2c01d2e8", "Shop.CacheEntry", 48, ObjectGeneration.Gen2),
+                    MethodTable = "0x7f3a3a2071a0",
+                    TypeModule = "Shop.dll",
+                    TypeToken = "0x0200002a",
+                    Header = new ObjectHeader { Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
+                    Exception = null,
+                    Delegate = null,
+                    Retained = null,
                     Fields =
                     [
-                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
-                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
-                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
-                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "Key", DeclaringType = null, Type = null, Offset = 8, Token = "0x04000081", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = "0x7f3a2c01d318", ObjectType = "System.String" },
+                        new ObjectField { Name = "_state", DeclaringType = null, Type = "Shop.EntryState", Offset = 24, Token = "0x04000083", Kind = ObjectValueKind.Value, Value = "2", EnumMember = "Expired", Address = null, ObjectType = null },
+                        new ObjectField { Name = "Created._dateData", DeclaringType = null, Type = "System.UInt64", Offset = 32, Token = "0x04000452", Kind = ObjectValueKind.Value, Value = "5249575839128473600", EnumMember = null, Address = null, ObjectType = null },
+                        new ObjectField { Name = "_next", DeclaringType = null, Type = null, Offset = 16, Token = "0x04000082", Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = null, ObjectType = null },
                     ],
                     Page = null,
                     Elements = null,
@@ -224,6 +334,223 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.ObjectView),
+            "mcp-object-comparison" => Serialize(
+                new ObjectComparisonView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Left = new ComparedObject("0x7f3a2c4e1000", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen2),
+                    Right = new ComparedObject("0x7f3a2c4e2018", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen0),
+                    SameType = true,
+                    Compared = ComparedContent.Elements,
+                    Equal = false,
+                    Differences = 1_204,
+                    NotCompared = 0,
+                    Fields = null,
+                    Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
+                    Elements = redactor.Elements(
+                        new ElementComparison(4_096, 4_096, 17,
+                        [
+                            new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
+                            new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
+                        ]),
+                        "System.Byte[]"),
+                    Text = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("compare_objects", "More differing elements follow.", ("left", "0x7f3a2c4e1000"), ("right", "0x7f3a2c4e2018"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ObjectComparisonView),
+            "mcp-stack" => Serialize(
+                new StackView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Thread = new StackThread
+                    {
+                        ManagedThreadId = 7,
+                        OSThreadId = 1_526,
+                        Address = "0x55c41f503050",
+                        IsAlive = true,
+                        IsFinalizer = false,
+                        IsGc = false,
+                        StackBase = null,
+                        StackLimit = null,
+                        CurrentException = null,
+                    },
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    Frames =
+                    [
+                        redactor.Frame(new ThreadFrame
+                        {
+                            Index = 0,
+                            Kind = FrameKind.Managed,
+                            Name = "Shop.Banking.Account.Transfer",
+                            Module = "Shop.dll",
+                            InstructionPointer = "0x7f3a39b3d4f2",
+                            StackPointer = "0x7f3a24ffdbd0",
+                            Method = new MethodRef { Name = "Shop.Banking.Account.Transfer", Signature = "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f3a3a2071c8" },
+                            IlOffset = 42,
+                            IlOffsetNote = null,
+                            Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
+                            SourceNote = null,
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                        }),
+                    ],
+                    RootsNote = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_stack", "More frames follow, toward the thread's start.", ("thread", 7), ("cursor", "c1"), ("maxItems", 1))],
+                },
+                McpJsonContext.Default.StackView),
+            "mcp-saved-object" => Serialize(
+                new SavedObjectView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c4e1000", "System.Byte[]", 65_560, ObjectGeneration.Large),
+                    Saved = redactor.Saved(new SavedObject("/srv/saved/app-objects/0x7f3a2c4e1000-Byte.bin", SavedContent.Elements, 65_536)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedObjectView),
+            "mcp-method-view" => Serialize(
+                new MethodView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Address = "0x7f3a80586868",
+                    FoundBy = MethodFoundBy.InstructionPointer,
+                    Method = new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" },
+                    Compilation = MethodCompilation.Jit,
+                    Code = [new CodeRegion(CodeRegionKind.Hot, "0x7f3a80586820", 112)],
+                    CodeNote = null,
+                    Page = new Page { Total = 6, Truncated = true, NextCursor = "c4" },
+                    IL = new MethodIL
+                    {
+                        Source = ModuleFileSource.Dump,
+                        Address = "0x7f3a9c0d2250",
+                        SizeBytes = 21,
+                        MaxStack = 2,
+                        InitLocals = true,
+                        LocalSignature = "0x11000007",
+                        MetadataSource = ModuleFileSource.Dump,
+                        Instructions =
+                        [
+                            new ILInstruction(0, "ldarg.0", null, null),
+                            new ILInstruction(1, "ldstr", null, "0x70000123"),
+                            new ILInstruction(6, "call", "void [System.Console]System.Console::WriteLine(string)", "0x0a000019"),
+                            new ILInstruction(11, "leave.s", "IL_0014", null),
+                        ],
+                        ExceptionClauses = [new ExceptionClause(ExceptionClauseKind.Catch, 0, 13, 13, 7, "[System.Runtime]System.IO.IOException", null)],
+                        Locals = [new LocalVariable(0, "class Shop.CacheEntry", Pinned: false, ByRef: false)],
+                    },
+                    ILNote = null,
+                    ILToNative =
+                    [
+                        new ILToNative(null, ILToNativeKind.Prolog, "0x7f3a80586820", "0x7f3a80586830"),
+                        new ILToNative(0, ILToNativeKind.IL, "0x7f3a80586830", "0x7f3a80586868"),
+                        new ILToNative(null, ILToNativeKind.Epilog, "0x7f3a80586868", "0x7f3a80586890"),
+                    ],
+                    ILToNativeNote = null,
+                    Disassembly = null,
+                    DisassemblyNote = "Ask with list native for the native instructions.",
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next = [Next("get_method", "More IL instructions follow.", ("address", "0x7f3a80586868"), ("cursor", "c4"), ("maxItems", 4))],
+                },
+                McpJsonContext.Default.MethodView),
+            "mcp-decompile-view" => Serialize(
+                new DecompileView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "0x7f3a80586868",
+                    Item = new CodeItem(
+                        CodeItemKind.Method,
+                        "Shop.CacheEntry.Refresh",
+                        "Shop.dll",
+                        "0x0600002a",
+                        new MethodRef { Name = "Shop.CacheEntry.Refresh", Signature = "Shop.CacheEntry.Refresh(Int32)", Module = "Shop.dll", MetadataToken = "0x0600002a", MethodDesc = "0x7f3a80a1c3d8" }),
+                    Source = ModuleFileSource.Dump,
+                    Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
+                    Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+                    Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the module needs, so its types are known only by the names the module gives them, and declarations and code that use them may read less well."],
+                    Redactions = redactor.Redactions with { ObjectContents = 1 },
+                    Next =
+                    [
+                        Next("decompile", "More lines follow.", ("target", "0x7f3a80586868"), ("cursor", "c5"), ("maxLines", 5)),
+                        Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f3a80a1c3d8")),
+                    ],
+                },
+                McpJsonContext.Default.DecompileView),
+            "mcp-metadata-view" => Serialize(
+                new MetadataView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "Shop.dll!Shop.CacheEntry",
+                    Item = new CodeItem(CodeItemKind.Type, "Shop.CacheEntry", "Shop.dll", "0x02000011", null),
+                    Source = ModuleFileSource.Dump,
+                    Module = null,
+                    References = null,
+                    Page = new Page { Total = 9, Truncated = true, NextCursor = "c4" },
+                    Types = null,
+                    Type = new MetadataType
+                    {
+                        Token = "0x02000011",
+                        Name = "Shop.CacheEntry",
+                        Kind = MetadataTypeKind.Class,
+                        Declaration = "public sealed class CacheEntry",
+                        BaseType = "System.Object",
+                        Interfaces = ["System.IDisposable"],
+                        Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
+                        Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
+                        MethodTable = "0x7f3a80a1c450",
+                        Fields =
+                        [
+                            new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
+                            new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
+                        ],
+                        Methods =
+                        [
+                            new MetadataMethod
+                            {
+                                Token = "0x0600002a",
+                                Name = "Refresh",
+                                Declaration = "public void Refresh(int attempts)",
+                                Rva = "0x2104",
+                                Attributes = [],
+                                MethodDesc = "0x7f3a80a1c3d8",
+                                Compiled = true,
+                            },
+                        ],
+                        Properties =
+                        [
+                            new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
+                        ],
+                        Events = [],
+                        NestedTypes = [],
+                    },
+                    Notes = [],
+                    Redactions = redactor.Redactions with { ObjectContents = 2 },
+                    Next =
+                    [
+                        Next("get_metadata", "More members follow.", ("target", "Shop.dll!Shop.CacheEntry"), ("cursor", "c4"), ("maxItems", 4)),
+                        Next("decompile", "The type's C#.", ("target", "Shop.dll!Shop.CacheEntry")),
+                    ],
+                },
+                McpJsonContext.Default.MetadataView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {
@@ -389,7 +716,7 @@ public sealed class McpCompatibilityTests
                     Verdict = new DiffVerdict
                     {
                         Kind = DiffVerdictKind.Growth,
-                        Text = "1 type grew over the 3 dumps compared; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field Shop.Cache.Entries > System.Collections.Generic.List<Shop.CacheEntry>, by 3.8 MiB and 2,000 objects.",
+                        Text = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 3.8 MiB and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
                     },
                     SameProcess = true,
                     Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },
@@ -443,6 +770,9 @@ public sealed class McpCompatibilityTests
 
     private static MemoryCategoryNode Category(MemoryCategory category, ulong bytes, int? count = null, ulong? freeBytes = null, IReadOnlyList<MemoryCategoryNode>? children = null) =>
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
+
+    private static ArrayElement Byte(int index, string value) =>
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {

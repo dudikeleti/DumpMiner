@@ -35,7 +35,9 @@ dotnet format --verify-no-changes
 
 The build treats warnings as errors and enforces the code style in
 [`.editorconfig`](.editorconfig). CI runs the same steps on Linux, Windows and
-macOS. NuGet versions are managed centrally in
+macOS, for pull requests into `master` that are not drafts: mark a draft ready
+for review to run it, and a pull request stacked on another one runs once it
+targets `master` and gets a new push. NuGet versions are managed centrally in
 [`Directory.Packages.props`](Directory.Packages.props) and locked with
 `packages.lock.json` files: after changing a dependency, run `dotnet restore`,
 commit the updated lock files, and update

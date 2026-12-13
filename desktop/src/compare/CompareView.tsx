@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
+import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
 import { MAX_DUMPS, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
@@ -12,9 +13,6 @@ import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
 import { ownerChains } from './owner-chains';
-
-/** A full path on Windows (C:\ or C:/) or elsewhere (/). The host checks again and refuses network paths. */
-const isFullPath = (path: string): boolean => /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/');
 
 /** The file name of a path from any operating system. */
 const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;

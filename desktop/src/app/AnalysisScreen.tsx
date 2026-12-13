@@ -10,6 +10,7 @@ import { MemoryView } from '../memory/MemoryView';
 import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
 import { HeapView } from '../explore/HeapView';
 import { ModulesView } from '../explore/ModulesView';
+import { CodeView } from '../explore/CodeView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
 import { exploreItems, queryItems } from '../explore/palette';
 import { ThreadsView } from '../explore/ThreadsView';
@@ -21,7 +22,7 @@ import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert } from './expert';
 import { Palette, type PaletteItem } from './Palette';
-import { fileName, kindLabel, outcomeLabel, sentenceSaysKind } from './labels';
+import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator.userAgent);
 
@@ -137,7 +138,7 @@ export function AnalysisScreen({
         }
 
         const target =
-            place.tab === 'threads' || place.tab === 'heap' || place.tab === 'modules'
+            place.tab === 'threads' || place.tab === 'heap' || place.tab === 'modules' || place.tab === 'code'
                 ? document.querySelector<HTMLElement>('.react-aria-TabPanel h2[tabindex]')
                 : document.querySelector<HTMLElement>('.views [role="tab"][aria-selected="true"]');
         target?.focus();
@@ -275,6 +276,7 @@ export function AnalysisScreen({
                                 <Tab id="threads">Threads</Tab>
                                 <Tab id="heap">Heap</Tab>
                                 <Tab id="modules">Modules</Tab>
+                                <Tab id="code">Code</Tab>
                             </TabList>
                             <TabPanel id="report">
                                 <AiContext value={aiContext}>
@@ -301,6 +303,7 @@ export function AnalysisScreen({
                             </TabPanel>
                             <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
                             <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
+                            <TabPanel id="code">{place.tab === 'code' && <CodeView target={place.target} />}</TabPanel>
                         </Tabs>
                     </PlaceContext>
                 </ExploreContext>
@@ -348,9 +351,11 @@ function statusText(state: AnalysisState): string {
                 return 'Stopping: the checks that finished are kept.';
             }
 
-            return state.firstVerdict === null ? 'Checking the threads…' : `First verdict: ${kindLabel(state.firstVerdict.kind)}. Checking the heap…`;
+            return state.firstVerdict === null
+                ? 'Checking the threads…'
+                : `First verdict: ${verdictStatus(state.firstVerdict, state.findings)}. Checking the heap…`;
         case 'done':
-            return state.report === null ? '' : `Done. ${kindLabel(state.report.verdict.kind)}.`;
+            return state.report === null ? '' : `Done. ${verdictStatus(state.report.verdict, state.report.findings)}.`;
         case 'stopped':
             return 'Stopped before the checks started.';
         case 'failed':
@@ -368,6 +373,7 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
 }
 
 function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
+    const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
     const expert = useExpert();
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
@@ -390,16 +396,17 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                 return (
                                     <li key={rule.id} className={run === undefined ? 'pending' : run.outcome} data-rule={rule.id}>
                                         <span className="out">
-                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : outcomeLabel(run.outcome)}
+                                            {run === undefined ? (state.phase === 'analyzing' ? 'Waiting' : 'Not run') : checkLabel(run.outcome, findings)}
                                         </span>
                                         <span>
                                             {rule.title}
                                             {expert && <span className="mute small mono"> {rule.id}</span>}
-                                            {findings.map((finding) => (
-                                                <span key={finding.id} className="small mute found-text">
-                                                    {finding.message.text}
-                                                </span>
-                                            ))}
+                                            {run !== undefined &&
+                                                checkSentences(run, findings, titleOf).map((sentence) => (
+                                                    <span key={sentence} className="small mute found-text">
+                                                        {sentence}
+                                                    </span>
+                                                ))}
                                         </span>
                                     </li>
                                 );

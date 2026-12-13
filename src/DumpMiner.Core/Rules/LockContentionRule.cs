@@ -74,7 +74,8 @@ internal sealed class LockContentionRule : IRule
                 ],
                 subjects: subjects,
                 evidenceIds: evidenceIds,
-                messageFormat: ownerFree ? null : OwnerWaits));
+                messageFormat: ownerFree ? null : OwnerWaits,
+                doubt: "One dump shows one moment, so it cannot show whether threads queue for this lock over time or only at this instant."));
         }
 
         if (findings.Count > 0)
