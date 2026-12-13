@@ -37,7 +37,10 @@ The build treats warnings as errors and enforces the code style in
 [`.editorconfig`](.editorconfig). CI runs the same steps on Linux, Windows and
 macOS, for pull requests into `master` that are not drafts: mark a draft ready
 for review to run it, and a pull request stacked on another one runs once it
-targets `master` and gets a new push. NuGet versions are managed centrally in
+targets `master` and gets a new push. A pull request that changes only the
+desktop app or the documentation runs only the jobs those need, as
+[`ci_jobs.py`](.github/scripts/ci_jobs.py) decides, and the check "CI passed"
+says whether every job it needs passed. NuGet versions are managed centrally in
 [`Directory.Packages.props`](Directory.Packages.props) and locked with
 `packages.lock.json` files: after changing a dependency, run `dotnet restore`,
 commit the updated lock files, and update
