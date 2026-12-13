@@ -1,0 +1,134 @@
+import type { LockReport } from '../../host/protocol';
+import { ObjectLink, ThreadLink, TypeLink } from '../links';
+import { LABEL_HEIGHT, LABEL_WIDTH, NODE_HEIGHT, NODE_WIDTH, threadsOf, waitForGraphs, type WaitGraph, type WaitNode } from './wait-for';
+import './graphs.css';
+
+/** How many thread IDs a box of waiting threads names; the table names them all. */
+const IDS_SHOWN = 5;
+
+/** The locks of a lock report as graphs: who waits for whom, through which lock, with each cycle drawn as a loop. */
+export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | 'unknownWaiters'> }) {
+    const graphs = waitForGraphs(report);
+    return (
+        <div className="graphs wait-for">
+            <p className="small mute legend">
+                An arrow goes from threads to the thread that holds the lock they wait for; its label is the object locked.
+                {graphs.some((g) => g.kind === 'cycle') && <span className="cause-text"> A red loop is a deadlock.</span>}
+            </p>
+            {graphs.map((graph) => (
+                <Graph key={graph.nodes[0]?.item.key} graph={graph} named={graphs.length > 1} />
+            ))}
+        </div>
+    );
+}
+
+function caption(graph: WaitGraph): string {
+    const [head] = graph.threads;
+    if (graph.kind === 'cycle') {
+        return `Deadlock of threads ${graph.threads.join(', ')}`;
+    }
+
+    if (head === undefined) {
+        return 'Waiting for a lock no known thread holds';
+    }
+
+    const node = graph.nodes.find((n) => n.item.kind === 'thread' && n.item.thread === head)?.item;
+    return node?.kind === 'thread' && node.note === 'in-other-cycle'
+        ? `Waiting for thread ${String(head)}, in a deadlock`
+        : `Waiting for thread ${String(head)}`;
+}
+
+/** One graph; named when there are several, as the sentence above the graphs names a single one. */
+function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
+    return (
+        <figure className="graph" data-graph={graph.kind} data-threads={graph.threads.join(' ')}>
+            {named && <figcaption>{caption(graph)}</figcaption>}
+            {/* A graph wider than the window scrolls on its own; its links are what keyboard users move through. */}
+            <div className="graph-scroll">
+                <div className="graph-canvas" style={{ inlineSize: graph.width, blockSize: graph.height }}>
+                    <svg width={graph.width} height={graph.height} aria-hidden="true" focusable="false">
+                        {graph.edges.map(({ edge, path, head }) => (
+                            <g key={`${edge.from.key}>${edge.to.key}`} className={edge.inCycle ? 'edge cycle' : 'edge'}>
+                                <path d={path} />
+                                <polygon points={head} />
+                            </g>
+                        ))}
+                    </svg>
+                    {graph.nodes.map(({ item, x, y }) => (
+                        <div
+                            key={item.key}
+                            className={item.kind === 'thread' && (item.note === 'in-cycle' || item.note === 'in-other-cycle') ? 'node cycle' : 'node'}
+                            data-threads={threadsOf(item).join(' ')}
+                            style={{ insetInlineStart: x, insetBlockStart: y, inlineSize: NODE_WIDTH, blockSize: NODE_HEIGHT }}
+                        >
+                            <Node node={item} />
+                        </div>
+                    ))}
+                    {graph.edges.map(({ edge, label }) => (
+                        <div
+                            key={`${edge.from.key}>${edge.to.key}`}
+                            className={edge.inCycle ? 'edge-label cycle' : 'edge-label'}
+                            data-lock={edge.lock.lockObject.address}
+                            data-waiters={threadsOf(edge.from).join(' ')}
+                            data-holder={threadsOf(edge.to).join(' ')}
+                            style={{
+                                insetInlineStart: label.x - LABEL_WIDTH / 2,
+                                insetBlockStart: label.y - LABEL_HEIGHT / 2,
+                                inlineSize: LABEL_WIDTH,
+                                blockSize: LABEL_HEIGHT,
+                            }}
+                        >
+                            <span className="clamp">
+                                <TypeLink type={edge.lock.lockObject.type} />
+                            </span>
+                            <ObjectLink address={edge.lock.lockObject.address} />
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </figure>
+    );
+}
+
+const NOTES = {
+    'in-cycle': 'in the deadlock',
+    'in-other-cycle': 'in a deadlock',
+    holds: 'holds the lock',
+    'waits-unknown': 'waits for a lock not found',
+} as const;
+
+function Node({ node }: { node: WaitNode }) {
+    switch (node.kind) {
+        case 'thread':
+            return (
+                <>
+                    <span className="node-title">
+                        <ThreadLink id={node.thread}>Thread {node.thread}</ThreadLink>
+                    </span>
+                    {node.note !== null && <span className="node-sub small">{NOTES[node.note]}</span>}
+                </>
+            );
+        case 'waiters': {
+            const shown = node.threads.length > IDS_SHOWN + 1 ? node.threads.slice(0, IDS_SHOWN) : node.threads;
+            return (
+                <span className="node-title node-ids">
+                    {node.threads.length === 1 ? 'Thread ' : 'Threads '}
+                    {shown.map((id, i) => (
+                        <span key={id}>
+                            {i > 0 && ', '}
+                            <ThreadLink id={id} />
+                        </span>
+                    ))}
+                    {shown.length < node.threads.length && <> and {node.threads.length - shown.length} more</>}
+                </span>
+            );
+        }
+        case 'no-holder':
+            return (
+                <>
+                    <span className="node-title">No known holder</span>
+                    <span className="node-sub small">free, or not recorded</span>
+                </>
+            );
+    }
+}
