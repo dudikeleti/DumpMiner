@@ -18,6 +18,9 @@ export function bytes(value: number): string {
     return unit === 0 ? `${count(value)} bytes` : `${scaled.toFixed(1)} ${units[unit] ?? ''}`;
 }
 
+/** An HRESULT as Windows shows it: 0x80131509. */
+export const hresult = (value: number): string => `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+
 export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });

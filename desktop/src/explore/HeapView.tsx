@@ -7,13 +7,18 @@ import { bytes, count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, type Answer } from './explore-session';
+import { CompareView } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
-import { ObjectLink, TypeLink } from './links';
+import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
+import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { ObjectView } from './ObjectView';
-import type { HeapPlace } from './places';
+import { typeCodePlace, type HeapPlace } from './places';
 import { WhatIfView } from './WhatIfView';
 
-/** The heap: its objects by type, a type's objects, one object and what keeps it alive, and what a fix would free. */
+/**
+ * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, and the
+ * runtime's lists of exceptions, objects to finalize, GC handles and segments.
+ */
 export function HeapView({ place }: { place: HeapPlace }) {
     return (
         <div className="explore heap-view">
@@ -21,6 +26,11 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'objects' && <Objects type={place.type} skip={place.skip} />}
             {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} />}
             {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
+            {place.kind === 'compare' && <CompareView left={place.left} right={place.right} elementOffset={place.elementOffset} />}
+            {place.kind === 'exceptions' && <ExceptionsList skip={place.skip} />}
+            {place.kind === 'finalizer' && <FinalizerList skip={place.skip} />}
+            {place.kind === 'handles' && <HandlesList skip={place.skip} />}
+            {place.kind === 'segments' && <SegmentsList />}
         </div>
     );
 }
@@ -58,6 +68,7 @@ function Types() {
     const answer = useLastDone(current);
     return (
         <section aria-labelledby="types">
+            <HeapNav current="types" />
             <h2 id="types" tabIndex={-1}>
                 Objects on the heap, by type
             </h2>
@@ -149,16 +160,27 @@ function Objects({ type, skip }: { type: string; skip: number }) {
             <h2 id="objects" tabIndex={-1}>
                 <span className="mono">{shortName(type)}</span> objects
             </h2>
-            {shortName(type) !== type && <p className="small mute mono">{type}</p>}
+            <TypeFacts type={type} />
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
-                {(report) => <ObjectTable report={report} type={type} />}
+                {(report) => <ObjectTable type={type} report={report} />}
             </Answered>
             {expert && <Sos commands={[`dumpheap -type ${type}`]} />}
         </section>
     );
 }
 
-function ObjectTable({ report, type }: { report: ObjectListReport; type: string }) {
+/** A type's full name, when it is longer than the short one, and the way to its C#. */
+function TypeFacts({ type }: { type: string }) {
+    const code = typeCodePlace(type);
+    return (
+        <p className="small">
+            {shortName(type) !== type && <span className="mute mono">{type} </span>}
+            {code !== null && <PlaceLink to={code}>Read its C#</PlaceLink>}
+        </p>
+    );
+}
+
+function ObjectTable({ type, report }: { type: string; report: ObjectListReport }) {
     const explorer = useExplorer();
     const { objects } = report;
     const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'objects', type, skip } });
