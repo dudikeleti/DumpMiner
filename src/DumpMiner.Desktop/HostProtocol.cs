@@ -55,20 +55,6 @@ public static class HostProtocol
     public const string Explain = "explain";
 
     /// <summary>
-    /// Writes an open dump's modules into a new folder inside the folder the user chose: <see cref="SaveModulesParams"/>
-    /// in, the <see cref="Modules.ModuleReport"/> of <c>dumpminer modules --extract --json</c> out. The folder is named after the
-    /// dump, as <c>&lt;dump&gt;-modules</c>, <c>-2</c> and so on, so nothing the user has is replaced.
-    /// </summary>
-    public const string SaveModules = "saveModules";
-
-    /// <summary>
-    /// Writes one object of an open dump's heap to a new file, in a folder for the dump inside the folder the user chose:
-    /// <see cref="SaveObjectParams"/> in, the <see cref="ObjectReport"/> of <c>dumpminer object --save --json</c> out,
-    /// whose <c>saved</c> names the file. The file is named after the object's address and type and replaces nothing.
-    /// </summary>
-    public const string SaveObject = "saveObject";
-
-    /// <summary>
     /// Lists the models a provider has, and whether the API key it needs is set, so the page offers names that exist:
     /// <see cref="ModelsParams"/> in, a <see cref="ModelList"/> out. A provider that cannot be asked is reported in the
     /// list's error. The key, from <see cref="ShellApiKey"/> or the host's environment, is never returned.
@@ -81,6 +67,20 @@ public static class HostProtocol
     /// cannot fill the disk.
     /// </summary>
     public const string PullModel = "pullModel";
+
+    /// <summary>
+    /// Writes an open dump's modules into a new folder inside the folder the user chose: <see cref="SaveModulesParams"/>
+    /// in, the <see cref="Modules.ModuleReport"/> of <c>dumpminer modules --extract --json</c> out. The folder is named after the
+    /// dump, as <c>&lt;dump&gt;-modules</c>, <c>-2</c> and so on, so nothing the user has is replaced.
+    /// </summary>
+    public const string SaveModules = "saveModules";
+
+    /// <summary>
+    /// Writes one object of an open dump's heap to a new file, in a folder for the dump inside the folder the user chose:
+    /// <see cref="SaveObjectParams"/> in, the <see cref="ObjectReport"/> of <c>dumpminer object --save --json</c> out,
+    /// whose <c>saved</c> names the file. The file is named after the object's address and type and replaces nothing.
+    /// </summary>
+    public const string SaveObject = "saveObject";
 
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";

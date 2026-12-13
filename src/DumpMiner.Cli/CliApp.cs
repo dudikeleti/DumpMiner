@@ -242,10 +242,10 @@ internal sealed partial class CliApp
         FormattedCommand types = CreateTypes(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand objects = CreateObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand heapObject = CreateObject(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand compareObjects = CreateCompareObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand method = CreateMethod(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand decompile = CreateDecompile(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand metadata = CreateMetadata(dumpArgument, dumpOptions, OpenOptions);
-        FormattedCommand compareObjects = CreateCompareObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand roots = CreateRoots(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand handles = CreateHandles(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand finalizer = CreateFinalizer(dumpArgument, dumpOptions, OpenOptions);

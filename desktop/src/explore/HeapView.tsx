@@ -211,7 +211,7 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                                         <tr key={item.address}>
                                             <th scope="row">
                                                 <ObjectLink address={item.address} />
-                                                {item.type !== report.type && <span className="small mute mono"> {shortName(item.type)}</span>}
+                                                {item.type !== type && <span className="small mute mono"> {shortName(item.type)}</span>}
                                             </th>
                                             <td className="num">{bytes(item.size)}</td>
                                             <td>{generationText(item.generation)}</td>

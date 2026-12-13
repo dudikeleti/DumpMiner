@@ -228,15 +228,15 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
                 case HostProtocol.Explain:
                     return Result(id, await ExplainAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ExplainParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Explanation);
-                case HostProtocol.SaveModules:
-                    return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
-                case HostProtocol.SaveObject:
-                    return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
                 case HostProtocol.Models:
                     return Result(id, await ListModelsAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ModelsParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.ModelList);
                 case HostProtocol.PullModel:
                     await PullModelAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.PullModelParams), cancellationToken).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
+                case HostProtocol.SaveModules:
+                    return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
+                case HostProtocol.SaveObject:
+                    return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);

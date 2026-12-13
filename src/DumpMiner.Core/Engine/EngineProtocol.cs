@@ -91,6 +91,12 @@ public static class EngineProtocol
     public const string ReadObject = "object";
 
     /// <summary>
+    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
+    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
+    /// </summary>
+    public const string CompareObjects = "compare-objects";
+
+    /// <summary>
     /// Reads one method of the open dump: <see cref="MethodRequest"/> in, <see cref="MethodReport"/> out. An address
     /// that is neither a method descriptor nor in a method's native code fails with <see cref="ErrorCode.UnknownMethod"/>.
     /// </summary>
@@ -108,12 +114,6 @@ public static class EngineProtocol
     /// <see cref="MetadataReport"/> out. A name that is no module or type fails with <see cref="ErrorCode.UnknownType"/>.
     /// </summary>
     public const string Metadata = "metadata";
-
-    /// <summary>
-    /// Compares two objects of the open dump's heap: <see cref="CompareObjectsRequest"/> in, <see cref="ObjectComparison"/>
-    /// out. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
-    /// </summary>
-    public const string CompareObjects = "compare-objects";
 
     /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
@@ -433,10 +433,10 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(FinalizerQueueOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(MethodRequest))]
 [JsonSerializable(typeof(DecompileRequest))]
 [JsonSerializable(typeof(MetadataRequest))]
-[JsonSerializable(typeof(CompareObjectsRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]

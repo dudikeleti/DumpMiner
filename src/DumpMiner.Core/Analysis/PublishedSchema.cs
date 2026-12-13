@@ -72,6 +72,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ObjectReport"/>.</summary>
     public static PublishedSchema ObjectReport { get; } = new("object-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object report", typeof(ObjectReport));
 
+    /// <summary>The schema of <see cref="Analysis.ObjectComparison"/>.</summary>
+    public static PublishedSchema ObjectComparison { get; } = new("object-comparison", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object comparison", typeof(ObjectComparison));
+
     /// <summary>The schema of <see cref="Analysis.MethodReport"/>.</summary>
     public static PublishedSchema MethodReport { get; } = new("method-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner method report", typeof(MethodReport));
 
@@ -80,9 +83,6 @@ public sealed class PublishedSchema
 
     /// <summary>The schema of <see cref="Analysis.MetadataReport"/>.</summary>
     public static PublishedSchema MetadataReport { get; } = new("metadata-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner metadata report", typeof(MetadataReport));
-
-    /// <summary>The schema of <see cref="Analysis.ObjectComparison"/>.</summary>
-    public static PublishedSchema ObjectComparison { get; } = new("object-comparison", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object comparison", typeof(ObjectComparison));
 
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));

@@ -87,8 +87,9 @@ without claiming more than the evidence shows.
    alone keeps alive and which object (`dominator`) or root keeps it alive:
    follow `dominator` the same way to climb to what holds the memory. String
    text and the elements of arrays of numbers, characters and Booleans are
-   withheld unless the user started the server with `--include-object-contents`.
-   Likewise, `get_method(handle, address)` with a frame's `instructionPointer` shows the
+   withheld unless the user started the server with
+   `--include-object-contents`. Likewise, `get_method(handle, address)` with a
+   frame's `instructionPointer` shows the
    code of that frame's method: its IL, exception clauses, locals, and which
    native code each IL offset became, or with `list` `native` its x64
    instructions and the method each call reaches; its string literals are

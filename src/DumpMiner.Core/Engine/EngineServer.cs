@@ -279,6 +279,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.CompareObjects:
+                    await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadMethod:
                     await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
                     break;
@@ -287,9 +290,6 @@ public sealed class EngineServer : IDisposable
                     break;
                 case EngineProtocol.Metadata:
                     await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
-                    break;
-                case EngineProtocol.CompareObjects:
-                    await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
@@ -492,11 +492,30 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
         }
         catch (ObjectSaveException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
+        }
+    }
+
+    private ObjectComparison CompareObjects(CompareObjectsRequest request, CancellationToken cancellationToken)
+    {
+        ulong left = AddressOf(request.Left, "left");
+        ulong right = AddressOf(request.Right, "right");
+        if (request.ElementOffset < 0 || request.MaxElements < 0)
+        {
+            throw new JsonRpcParamsException("elementOffset and maxElements must be 0 or more.");
+        }
+
+        try
+        {
+            return ObjectComparison.Compare(SessionOrFail(), left, right, new ComparisonOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements }, cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
         }
     }
 
@@ -567,25 +586,6 @@ public sealed class EngineServer : IDisposable
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
         {
             throw new JsonRpcParamsException(ex.Message);
-        }
-    }
-
-    private ObjectComparison CompareObjects(CompareObjectsRequest request, CancellationToken cancellationToken)
-    {
-        ulong left = AddressOf(request.Left, "left");
-        ulong right = AddressOf(request.Right, "right");
-        if (request.ElementOffset < 0 || request.MaxElements < 0)
-        {
-            throw new JsonRpcParamsException("elementOffset and maxElements must be 0 or more.");
-        }
-
-        try
-        {
-            return ObjectComparison.Compare(SessionOrFail(), left, right, new ComparisonOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements }, cancellationToken);
-        }
-        catch (UnknownObjectException ex)
-        {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
         }
     }
 
