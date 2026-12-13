@@ -1,18 +1,28 @@
 import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { StackFrame, StackReport, StackRoot } from '../host/protocol';
-import { isUserFrame, plural } from '../report/format';
+import type { LockReport, StackFrame, StackReport, StackRoot } from '../host/protocol';
+import { isUserFrame, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { ilLabel } from './CodeView';
 import { useAnswer, useExplorer } from './context';
 import { ask, STACK_PREVIEW } from './explore-session';
-import { ObjectLink, PlaceLink, TypeLink } from './links';
+import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Quoted } from './ObjectView';
 import { codePlace } from './places';
 
+type HeldLock = LockReport['locks'][number];
+
+/** The locks a thread holds and the one it waits for, named where its frames keep their objects alive. */
+export interface ThreadLocks {
+    readonly holds: readonly HeldLock[];
+    readonly waits: HeldLock | undefined;
+}
+
+const NO_LOCKS: ThreadLocks = { holds: [], waits: undefined };
+
 /** One thread's own stack: where each frame is in its method's IL and source, and the objects each frame keeps alive. */
-export function ThreadStack({ thread }: { thread: number }) {
+export function ThreadStack({ thread, locks = NO_LOCKS }: { thread: number; locks?: ThreadLocks }) {
     const session = useExplorer()?.session ?? null;
     const [all, setAll] = useState(false);
     const query = ask.stack(thread, all ? 0 : STACK_PREVIEW);
@@ -21,13 +31,13 @@ export function ThreadStack({ thread }: { thread: number }) {
         <section className="thread-stack" aria-labelledby={`stack-${String(thread)}`}>
             <h3 id={`stack-${String(thread)}`}>Thread {thread}’s own stack</h3>
             <Answered answer={answer} query={query} doing={`Reading thread ${String(thread)}’s stack, its source lines and the objects it keeps alive`}>
-                {(report) => <Stack report={report} onAll={() => setAll(true)} />}
+                {(report) => <Stack report={report} locks={locks} onAll={() => setAll(true)} />}
             </Answered>
         </section>
     );
 }
 
-export function Stack({ report, onAll }: { report: StackReport; onAll: () => void }) {
+export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport; locks?: ThreadLocks; onAll: () => void }) {
     const expert = useExpert();
     const [expanded, setExpanded] = useState(expert);
     const { thread, frames } = report;
@@ -57,9 +67,8 @@ export function Stack({ report, onAll }: { report: StackReport; onAll: () => voi
                         It is throwing or handling <TypeLink type={thread.currentException.type} /> <ObjectLink address={thread.currentException.address} />.
                     </>
                 )}{' '}
-                Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source; for every frame but the first, that is the
-                call it made. Under a frame are the objects it keeps alive: the references in its stack slots and registers, which the garbage collector counts
-                as roots.
+                Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are the objects it keeps alive:
+                the references in its stack slots and registers, which the garbage collector counts as roots.
             </p>
             {report.rootsNote !== null && (
                 <p className="banner">
@@ -84,7 +93,9 @@ export function Stack({ report, onAll }: { report: StackReport; onAll: () => voi
             <ol className="frames stack-frames">
                 {runs.map((run, i) =>
                     run.user || expanded ? (
-                        run.frames.map((frame) => <Frame key={frame.index} frame={frame} user={run.user} />)
+                        run.frames.map((frame) => (
+                            <Frame key={frame.index} frame={frame} callee={calleeOf(frames.items, frame)} user={run.user} locks={locks} />
+                        ))
                     ) : (
                         <li key={`fold-${String(i)}`} className="fold small mute">
                             {foldWords(run.frames)}
@@ -117,9 +128,15 @@ export function foldWords(frames: readonly StackFrame[]): string {
     return `${plural(frames.length, 'frame')} outside your code${objects > 0 ? `, keeping ${plural(objects, 'object')} alive` : ''}`;
 }
 
-function Frame({ frame, user }: { frame: StackFrame; user: boolean }) {
+/** The frame a frame called, when it is the managed frame right above it; a runtime frame between them hides what the call was. */
+export const calleeOf = (frames: readonly StackFrame[], frame: StackFrame): StackFrame | null => {
+    const above = frames[frames.indexOf(frame) - 1];
+    return above?.kind === 'managed' ? above : null;
+};
+
+function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: StackFrame | null; user: boolean; locks: ThreadLocks }) {
     const expert = useExpert();
-    const where = whereWords(frame);
+    const where = whereWords(frame, callee);
     return (
         <li className={user ? 'user' : undefined}>
             {frame.kind === 'managed' ? (
@@ -138,13 +155,13 @@ function Frame({ frame, user }: { frame: StackFrame; user: boolean }) {
                 </span>
             )}
             {where !== '' && <div className="small">{where}</div>}
-            {frame.roots !== null && frame.roots.length > 0 && <Roots roots={frame.roots} />}
+            {frame.roots !== null && frame.roots.length > 0 && <Roots roots={frame.roots} locks={locks} />}
         </li>
     );
 }
 
-/** Where a frame is in its method's IL and source, in words; empty for a runtime frame, which runs no IL. */
-export function whereWords(frame: StackFrame): string {
+/** Where a frame is in its method's IL and source, and the call it is in, in words; empty for a runtime frame, which runs no IL. */
+export function whereWords(frame: StackFrame, callee: StackFrame | null = null): string {
     if (frame.kind !== 'managed') {
         return '';
     }
@@ -159,12 +176,15 @@ export function whereWords(frame: StackFrame): string {
                 : frame.ilOffsetNote === 'no-map'
                   ? 'At code the runtime maps to no IL, such as a stub'
                   : 'At an IL offset that is not known';
+    const call = callee === null ? '' : `, in its call to ${shortName(callee.name)}`;
     if (frame.source !== null) {
-        return `${il}, line ${String(frame.source.line)} of ${frame.source.file}.`;
+        return `${il}, line ${String(frame.source.line)} of ${frame.source.file}${call}.`;
     }
 
     // Why a module has no PDB is said once for the stack, under sourceNotes.
-    return frame.sourceNote === 'no-sequence-point' ? `${il}; no source line for this instruction, as for code the compiler generated.` : `${il}.`;
+    return frame.sourceNote === 'no-sequence-point'
+        ? `${il}${call}; no source line for this instruction, as for code the compiler generated.`
+        : `${il}${call}.`;
 }
 
 /** Why frames have no source line, once for each module whose PDB is missing, not on every frame of it. */
@@ -175,13 +195,15 @@ export function sourceNotes(frames: readonly StackFrame[]): string[] {
     const notes: string[] = [];
     const none = modules('no-pdb');
     if (none.length > 0) {
-        notes.push(`${listed(none)} ${none.length === 1 ? 'has' : 'have'} no PDB, so ${none.length === 1 ? 'its' : 'their'} frames have no source line.`);
+        notes.push(
+            `${listed(none)} ${none.length === 1 ? 'has' : 'have'} no PDB, the symbol file that maps code to source lines, so ${none.length === 1 ? 'its' : 'their'} frames have no source line.`,
+        );
     }
 
     const missing = modules('pdb-not-found');
     if (missing.length > 0) {
         notes.push(
-            `The ${missing.length === 1 ? 'PDB' : 'PDBs'} of ${listed(missing)} ${missing.length === 1 ? 'was' : 'were'} not found where ${missing.length === 1 ? 'it was' : 'they were'} built, next to the module or in the symbol cache, so ${missing.length === 1 ? 'its' : 'their'} frames have no source line.`,
+            `The ${missing.length === 1 ? 'PDB' : 'PDBs'} of ${listed(missing)}, the symbol ${missing.length === 1 ? 'file' : 'files'} that ${missing.length === 1 ? 'maps' : 'map'} code to source lines, ${missing.length === 1 ? 'was' : 'were'} not found where ${missing.length === 1 ? 'it was' : 'they were'} built, next to the module or in the symbol cache, so ${missing.length === 1 ? 'its' : 'their'} frames have no source line.`,
         );
     }
 
@@ -192,13 +214,15 @@ export function sourceNotes(frames: readonly StackFrame[]): string[] {
         );
     }
 
-    return notes;
+    // A missing source line reads as a damaged dump to someone who has not met PDBs.
+    return notes.length === 0 ? notes : [...notes, 'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.'];
 }
 
 const listed = (names: readonly string[]): string => (names.length === 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
 
-/** The objects a frame keeps alive, each once, with the slots and registers that hold it. */
-function Roots({ roots }: { roots: readonly StackRoot[] }) {
+/** The objects a frame keeps alive, each once, with the lock it is to the thread and, in the expert view, the slots and registers that hold it. */
+function Roots({ roots, locks }: { roots: readonly StackRoot[]; locks: ThreadLocks }) {
+    const expert = useExpert();
     const byTarget = new Map<string, StackRoot[]>();
     const invalid: StackRoot[] = [];
     for (const root of roots) {
@@ -213,11 +237,13 @@ function Roots({ roots }: { roots: readonly StackRoot[] }) {
         <ul className="plain small frame-roots" aria-label="Objects the frame keeps alive">
             {[...byTarget].map(([address, held]) => {
                 const type = held[0]?.target?.type ?? '';
+                const words = heldWords(held, expert);
                 return (
                     <li key={address}>
                         Keeps alive <TypeLink type={type} /> <ObjectLink address={address} />
                         {type === 'System.String' && <Quoted address={address} />}
-                        <span className="mute">, {heldWords(held)}</span>
+                        <LockRole address={address} locks={locks} />
+                        {words !== '' && <span className="mute">, {words}</span>}
                     </li>
                 );
             })}
@@ -226,10 +252,58 @@ function Roots({ roots }: { roots: readonly StackRoot[] }) {
     );
 }
 
-/** Where a frame holds an object: its slots and registers, and whether a reference points inside it or pins it. */
-export function heldWords(held: readonly StackRoot[]): string {
+/** Which lock of the thread's an object a frame keeps alive is: the one it holds, or the one it waits for. */
+function LockRole({ address, locks }: { address: string; locks: ThreadLocks }) {
+    const held = locks.holds.find((l) => l.lockObject.address === address);
+    if (held !== undefined) {
+        return (
+            <>
+                : the lock this thread holds
+                {held.waiters.length > 0 && (
+                    <>
+                        , which {held.waiters.length === 1 ? 'thread' : 'threads'} <Threads threads={held.waiters} />{' '}
+                        {held.waiters.length === 1 ? 'waits' : 'wait'} for
+                    </>
+                )}
+            </>
+        );
+    }
+
+    const waits = locks.waits;
+    if (waits?.lockObject.address !== address) {
+        return null;
+    }
+
+    return (
+        <>
+            : the lock this thread waits for
+            {waits.owner !== null && (
+                <>
+                    , held by thread <ThreadLink id={waits.owner.managedThreadId} />
+                </>
+            )}
+        </>
+    );
+}
+
+function Threads({ threads }: { threads: readonly { managedThreadId: number }[] }) {
+    return threads.map((t, i) => (
+        <span key={t.managedThreadId}>
+            {i > 0 && (i === threads.length - 1 ? ' and ' : ', ')}
+            <ThreadLink id={t.managedThreadId} />
+        </span>
+    ));
+}
+
+/**
+ * How a frame holds an object: whether a reference points inside it or pins it and, in the expert view, the slots and
+ * registers that hold it. Empty when there is nothing to say.
+ */
+export function heldWords(held: readonly StackRoot[], expert: boolean): string {
     const places = held.map((r) => (r.slot === null ? `register ${r.register ?? 'not named'}` : (r.register ?? `slot ${r.slot}`)));
-    const interior = held.some((r) => r.interior) ? ', pointing inside it, as a ref or a span does' : '';
-    const pinned = held.some((r) => r.pinned) ? ', pinned, as fixed does' : '';
-    return `in ${[...new Set(places)].join(' and ')}${interior}${pinned}`;
+    return [
+        ...(expert ? [`in ${[...new Set(places)].join(' and ')}`] : []),
+        ...(held.some((r) => r.interior) ? ['pointing inside it, as a ref or a span does'] : []),
+        ...(held.some((r) => r.pinned) ? ['pinned, as fixed does'] : []),
+    ].join(', ');
 }

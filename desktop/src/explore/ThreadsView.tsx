@@ -95,7 +95,8 @@ function Locks({ report }: { report: LockReport }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
-                    {report.locks.length > 0 && ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive.'}
+                    {report.locks.length > 0 &&
+                        ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive, and a thread’s ID for its own stack.'}
                 </p>
             )}
             {report.locks.length > 0 && (
@@ -162,7 +163,7 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                     {plural(report.threads, 'live .NET thread')}
                     {report.groups.length < report.threads && `, in ${plural(report.groups.length, 'group')}: the threads of a group have the same stack`}. Each
                     stack starts with the method the thread is in; the program's own code is marked. Press a method to read its code, at the point the thread is
-                    at, or a thread's ID for its own stack: the source line of each frame and the objects each frame keeps alive.
+                    at.
                 </p>
             )}
             {focus !== null && focusGroup < 0 && report.status !== 'failed' && (
@@ -227,7 +228,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                     ) : (
                         group.threads.some((t) => locks.waitsFor.has(t.managedThreadId)) && <span className="tag">Waits for a lock</span>
                     )}
-                    {top !== null && <span className="group-where small">At the top of the stack: {top}.</span>}
+                    {top !== null && <span className="group-where small">The innermost frame is in .NET’s own code: {top}.</span>}
                 </summary>
                 {open && (
                     <div className="group-body">
@@ -254,6 +255,12 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                                     </Button>
                                 </>
                             )}
+                            {ids.some((t) => t.managedThreadId !== focus) && (
+                                <span className="mute">
+                                    {' '}
+                                    · press {ids.length === 1 ? 'the' : 'an'} ID for {ids.length === 1 ? 'the' : 'that'} thread’s own stack
+                                </span>
+                            )}
                         </p>
                         <ThreadLocks threads={group.threads} locks={locks} />
                         {expert && (
@@ -264,7 +271,7 @@ function Group({ group, focus, startOpen, locks }: { group: ThreadGroup; focus: 
                         {focus === null ? (
                             <Frames frames={group.frames} total={group.frameCount} lowerBound={group.frameCountIsLowerBound} />
                         ) : (
-                            <ThreadStack key={focus} thread={focus} />
+                            <ThreadStack key={focus} thread={focus} locks={{ holds: locks.holds.get(focus) ?? [], waits: locks.waitsFor.get(focus) }} />
                         )}
                     </div>
                 )}
