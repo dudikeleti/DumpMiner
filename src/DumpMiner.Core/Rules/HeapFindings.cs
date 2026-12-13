@@ -52,6 +52,14 @@ internal static class HeapFindings
     public static Confidence GivenStackGaps(Confidence confidence, int unscannedStacks) =>
         unscannedStacks == 0 ? confidence : confidence == Confidence.High ? Confidence.Medium : Confidence.Low;
 
+    /// <summary>
+    /// The doubt of a finding whose confidence <see cref="GivenStackGaps"/> set: <paramref name="doubt"/>, the rule's
+    /// own, and what the missing stacks hide. Null when there is neither.
+    /// </summary>
+    public static string? DoubtGivenStackGaps(string? doubt, int unscannedStacks) => unscannedStacks == 0
+        ? doubt
+        : $"{(doubt is null ? "" : doubt + " ")}The dump lacks the stacks of {RuleSupport.Count(unscannedStacks, "thread", "threads")}, so the references on them are not counted.";
+
     /// <summary>Evidence that some thread stacks were not scanned; empty when every stack was.</summary>
     public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedThreads.Count is var missing and > 0
         ?

@@ -56,6 +56,17 @@ public sealed class MarkdownStackWriterTests
         Assert.DoesNotContain("Objects the frames keep alive:", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_thread_the_dump_holds_no_registers_for_says_why_it_has_no_frames()
+    {
+        StackReport report = Golden();
+
+        string markdown = Write(report with { Frames = new StackFrames(0, 0, false, []), RootsNote = StackRootsNote.NoThreadContext });
+
+        Assert.Contains("0 frames, innermost first.", markdown, StringComparison.Ordinal);
+        Assert.Contains("The stack was not walked: the dump holds no registers for this thread.", markdown, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(SourceNote.NoPdb, IlOffsetNote.Prolog, "| prolog | no PDB |")]
     [InlineData(SourceNote.PdbNotFound, IlOffsetNote.Epilog, "| epilog | PDB not found |")]

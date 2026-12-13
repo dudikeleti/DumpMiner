@@ -21,7 +21,7 @@ public sealed class TolerantReadingTests
         nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(GCHandleKind), nameof(HeaderContent), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LockKind),
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
-        nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
+        nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(ReferenceKind), nameof(RejectionCode), nameof(RootKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
         nameof(SavedContent), nameof(SegmentKind), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
     ];
 

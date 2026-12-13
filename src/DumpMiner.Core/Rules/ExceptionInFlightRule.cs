@@ -61,7 +61,8 @@ internal sealed class ExceptionInFlightRule : IRule
                 subjects: thrower is null
                     ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type)]
                     : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower],
-                evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId]));
+                evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
+                doubt: "One dump cannot show whether the exception was about to be caught."));
         }
 
         return findings.Count > 0
