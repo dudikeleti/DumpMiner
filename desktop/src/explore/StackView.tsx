@@ -125,7 +125,7 @@ function threadWords(thread: NonNullable<StackReport['thread']>): string {
 /** A run of frames outside the user's code, folded: how many, and how many objects they keep alive. */
 export function foldWords(frames: readonly StackFrame[]): string {
     const objects = new Set(frames.flatMap((f) => (f.roots ?? []).flatMap((r) => (r.target === null ? [] : [r.target.address])))).size;
-    return `${plural(frames.length, 'frame')} outside your code${objects > 0 ? `, keeping ${plural(objects, 'object')} alive` : ''}`;
+    return `${plural(frames.length, 'frame')} outside your code, folded${objects > 0 ? `; they keep ${plural(objects, 'object')} alive` : ''}`;
 }
 
 /** The frame a frame called, when it is the managed frame right above it; a runtime frame between them hides what the call was. */

@@ -323,7 +323,7 @@ export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['deleg
               : `, on ${plural(distinct, type ?? 'object')}`;
     return (
         <p className="small">
-            {which} call <MethodLink method={method} />
+            {which} are <MethodLink method={method} />
             {on}.
         </p>
     );

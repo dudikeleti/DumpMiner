@@ -217,7 +217,7 @@ describe('ThreadsView', () => {
         expect(heldWords(twice, false)).toBe('pointing inside it, as a ref or a span does');
         expect(heldWords([root], false)).toBe('');
         expect(heldWords([{ ...root, slot: null, register: null, pinned: true }], true)).toBe('in register not named, pinned, as fixed does');
-        expect(foldWords([frame, frame])).toBe('2 frames outside your code, keeping 2 objects alive');
+        expect(foldWords([frame, frame])).toBe('2 frames outside your code, folded; they keep 2 objects alive');
     });
 
     it("says when a thread's roots were not read, and that the thread had ended", async () => {
@@ -398,7 +398,7 @@ describe('HeapView', () => {
         expect(shown).toContain('What it callsA multicast delegate: invoked, it calls 3 methods, in this order.');
         expect(shown).toContain('1. Orders.OnSaved on Shop.Orders 0x7f3a29c0b088 (held by the delegate 0x7f3a29c0e000)');
         expect(shown).toContain('2. a method the runtime cannot name, a static method (held by the delegate 0x7f3a29c0e040)');
-        expect(shown).not.toContain('listed here call');
+        expect(shown).not.toContain('listed here are');
         expect(shown).toContain('Methods 1 to 2 of 3.');
         expect(render(<HeapView place={place} />).indexOf('id="calls"')).toBeLessThan(render(<HeapView place={place} />).indexOf('id="fields"'));
         const single = { ...object, delegate: { invocationCount: 1, truncated: false, invocations: object.delegate?.invocations.slice(0, 1) } } as ObjectReport;
@@ -418,11 +418,11 @@ describe('HeapView', () => {
         const summary = (invocations: DelegateInvocation[], invocationCount = invocations.length) =>
             textOf(renderToStaticMarkup(<CallsSummary calls={{ invocationCount, truncated: invocations.length < invocationCount, invocations }} />));
         expect(summary([call(0, '0x1'), call(1, '0x2')], 20000)).toBe(
-            'The 2 listed here call PriceWidget.OnPriceChanged, each on a different Pricing.PriceWidget.',
+            'The 2 listed here are PriceWidget.OnPriceChanged, each on a different Pricing.PriceWidget.',
         );
-        expect(summary([call(0, '0x1'), call(1, '0x1'), call(2, '0x2')])).toBe('All 3 call PriceWidget.OnPriceChanged, on 2 Pricing.PriceWidgets.');
-        expect(summary([call(0, '0x1'), call(1, '0x2', 'Shop.Other')])).toBe('All 2 call PriceWidget.OnPriceChanged, each on a different object.');
-        expect(summary([call(0, null), call(1, null)])).toBe('All 2 call PriceWidget.OnPriceChanged, a static method.');
+        expect(summary([call(0, '0x1'), call(1, '0x1'), call(2, '0x2')])).toBe('All 3 are PriceWidget.OnPriceChanged, on 2 Pricing.PriceWidgets.');
+        expect(summary([call(0, '0x1'), call(1, '0x2', 'Shop.Other')])).toBe('All 2 are PriceWidget.OnPriceChanged, each on a different object.');
+        expect(summary([call(0, null), call(1, null)])).toBe('All 2 are PriceWidget.OnPriceChanged, a static method.');
         expect(summary([call(0, '0x1')])).toBe('');
         expect(summary([call(0, '0x1'), { ...call(1, '0x2'), method: null }])).toBe('');
     });
