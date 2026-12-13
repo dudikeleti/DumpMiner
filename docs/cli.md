@@ -143,10 +143,11 @@ withheld by default, and `--dry-run` makes the opening calls and shows exactly
 what would be sent first. `--question` asks a question instead, which the model
 answers with the evidence it rests on, and `--about <kind>:<value>` says what it
 is about (`object`, `lock`, `type`, `thread`, `module`, `finding`, `evidence` or
-`method`), so DumpMiner shows the model that place first. The model options are
-`explain`'s, and the dump options are `analyze`'s but `--dac` and `--time-limit`.
-[Investigations by a language model](investigate.md) describes the steps, the
-check, the output and the errors.
+`method`), so DumpMiner shows the model that place first. `--trace-sources`
+names your observability MCP servers, which the model may then ask about a trace
+the dump shows. The model options are `explain`'s, and the dump options are
+`analyze`'s but `--dac` and `--time-limit`. [Investigations by a language
+model](investigate.md) describes the steps, the check, the output and the errors.
 
 ### `info <dump>`
 
