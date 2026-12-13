@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","locks","types","objects","object","method","decompile","metadata","roots","retained","whatif","memory","census","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","method","decompile","metadata","roots","retained","whatif","memory","census","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -40,7 +40,11 @@ started with.
 | `threads` | none | The [thread report](../schemas/0.2/thread-report.schema.json) of `dumpminer threads --json`. The engine reads the stacks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `locks` | none | The [lock report](../schemas/0.2/lock-report.schema.json) of `dumpminer locks --json`. The engine reads the locks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine keeps the first count of the live objects on the open dump (see [Shared walks](#shared-walks)) and lists it again with each request's parameters. |
-| `objects` | `type` (its full name, as the type report names it), `skip` (default 0), `top` (0 for all; default 50) | The [object list](../schemas/0.2/object-list-report.schema.json) of `dumpminer objects --json`. The engine walks the heap once for each new type and lists the last type's objects again with each request's `skip` and `top`, so a host can page through them with one request per page. |
+| `objects` | `type` (its full name, as the type report names it), `minBytes` (default 0; above 0 without `type`), `skip` (default 0), `top` (0 for all; default 50) | The [object list](../schemas/0.2/object-list-report.schema.json) of `dumpminer objects --json`. The engine walks the heap once for each new type and size and lists the last ones' objects again with each request's `skip` and `top`, so a host can page through them with one request per page. |
+| `handles` | `kinds` (all when empty), `type`, `skip` (default 0), `top` (0 for all; default 50) | The [handle report](../schemas/0.2/handle-report.schema.json) of `dumpminer handles --json`. The engine reads the handle table once per open dump and lists it again with each request's parameters. |
+| `finalizer` | `readyOnly` (default false), `type`, `skip` (default 0), `top` (0 for all; default 50) | The [finalizer queue report](../schemas/0.2/finalizer-queue-report.schema.json) of `dumpminer finalizer --json`. The engine reads the finalization queues once per open dump and lists them again with each request's parameters. |
+| `segments` | none | The [segment report](../schemas/0.2/segment-report.schema.json) of `dumpminer segments --json`, read once per open dump. |
+| `exceptions` | `type`, `liveOnly` (default false), `skip` (default 0), `top` (0 for all; default 50) | The [exception list](../schemas/0.2/exception-list-report.schema.json) of `dumpminer exceptions --json`. The engine walks the heap once per open dump and lists its exceptions again with each request's parameters. A heap too large to index fails with `resource-limit`. |
 | `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. |
 | `method` | `address` (`0x` and hexadecimal digits: a method descriptor, or an address in the method's native code) | The [method report](../schemas/0.2/method-report.schema.json) of `dumpminer method --json`, unredacted. An address that is neither fails with `unknown-method`. |
 | `decompile` | `target` (as `dumpminer decompile` takes it: `0x` and a method descriptor or an address in a method's native code, or a type's full name optionally after `Module.dll!`), `withholdStrings` (replace string literals and the text of interpolated strings with `<withheld>`; default false) | The [decompile report](../schemas/0.2/decompile-report.schema.json) of `dumpminer decompile --json`. An address that is no method fails with `unknown-method`, a name that is no type with `unknown-type`; a module's file name (a project is files, and the engine writes none) and a type name two modules define fail with -32602. |
@@ -91,7 +95,8 @@ timing included.
 - A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
   Without one, it walks the heap and measures every owner itself; once it has,
   `retained` requests with a `minBytes` of 1048576 or more do not measure again.
-- `analyze`, `roots`, `whatif` and `memory` do not share these walks.
+- `analyze`, `roots`, `whatif`, `memory` and `exceptions` do not share these
+  walks.
 
 ## Versions
 
@@ -144,7 +149,7 @@ A request that cannot be served gets a JSON-RPC error. For the codes -32602 and
 | -32700, -32600 | The line is not JSON, or not a JSON-RPC request. No `data`. |
 | -32601 | The engine does not serve the method. No `data`. |
 | -32602 | The parameters are not valid, including unknown properties and an empty `rules` list (`invalid-arguments`). |
-| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `unknown-method`, `unknown-type`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `objects`, `object`, `method`, `decompile`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
+| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `unknown-method`, `unknown-type`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `method`, `decompile`, `metadata`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
 
 When the engine process ends while requests wait for an answer, `EngineClient`
 fails them with `EngineCrashedException`: the error code `engine-crashed`, the exit
