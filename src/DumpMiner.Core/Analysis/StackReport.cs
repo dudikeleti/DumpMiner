@@ -161,7 +161,12 @@ public sealed record StackReport
     private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip)
     {
         ImmutableArray<ILToNativeMap> map = method.ILOffsetMap;
-        foreach (ILToNativeMap entry in map.IsDefault ? [] : map)
+        if (map.IsDefaultOrEmpty)
+        {
+            return (null, IlOffsetNote.MapNotRead);
+        }
+
+        foreach (ILToNativeMap entry in map)
         {
             if (entry.StartAddress <= ip && ip < entry.EndAddress)
             {
@@ -316,6 +321,12 @@ public enum IlOffsetNote
 
     /// <summary>The runtime maps no IL to the instruction, as for a stub or code the JIT added.</summary>
     NoMap,
+
+    /// <summary>
+    /// The runtime's map from the method's native code to its IL could not be read, as when a heap dump of Windows lacks
+    /// the memory that holds it.
+    /// </summary>
+    MapNotRead,
 }
 
 /// <summary>Why a frame's source line is not known. New values may be added; treat an unknown one as "not known".</summary>

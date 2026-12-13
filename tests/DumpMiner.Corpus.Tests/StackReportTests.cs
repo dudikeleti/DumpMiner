@@ -51,15 +51,18 @@ public sealed class StackReportTests
             }
 
             // Every root the runtime reports for the thread belongs to one frame, and a slot holds the object's address,
-            // or an address inside it for an interior reference. A slot lies in its frame's part of the stack, unless the
-            // frame is a funclet, such as a catch block, which reports the locals of its parent frame further out.
+            // or an address inside it for an interior reference. A managed frame's slot lies in its own part of the stack
+            // or, for an argument, in its caller's: passed on the stack, or homed in the space the Windows x64 calling
+            // convention reserves there. A funclet, such as a catch block, reports the locals of its parent frame further
+            // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
             ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
             Assert.Equal(roots.Length, items.Sum(f => f.Roots!.Count));
             for (int i = 0; i < items.Length; i++)
             {
-                ulong low = Address(items[i].StackPointer);
-                ulong? high = items.Skip(i + 1).Where(f => f.Kind == FrameKind.Managed && Address(f.StackPointer) > low).Select(f => (ulong?)Address(f.StackPointer)).FirstOrDefault();
-                foreach (StackRoot root in items[i].Roots!)
+                ThreadFrame frame = items[i];
+                ulong low = Address(frame.StackPointer);
+                ulong[] outer = [.. items.Skip(i + 1).Where(f => f.Kind == FrameKind.Managed).Select(f => Address(f.StackPointer)).Where(sp => sp > low).Take(2)];
+                foreach (StackRoot root in frame.Roots!)
                 {
                     Assert.True(root.Slot is not null || root.Register is not null, $"A root of frame {i} of thread {thread.ManagedThreadId} says neither where nor how it is held.");
                     if (root is not { Slot: { } slot, Target: { } target })
@@ -68,10 +71,12 @@ public sealed class StackReportTests
                     }
 
                     ulong address = Address(slot);
-                    Assert.True(address >= low, $"Slot {slot} of frame {i} of thread {thread.ManagedThreadId} is below the frame.");
-                    if (address >= high)
+                    if (frame.Kind == FrameKind.Managed)
                     {
-                        Assert.Contains(items.Skip(i + 1), f => f.Method is { } parent && parent == items[i].Method && Address(f.StackPointer) <= address);
+                        Assert.True(address >= low, $"Slot {slot} of frame {i} ({frame.Name}, {frame.StackPointer}) of thread {thread.ManagedThreadId} is below the frame.");
+                        Assert.True(
+                            outer.Length < 2 || address < outer[1] || items.Skip(i + 1).Any(f => f.Method is { } parent && parent == frame.Method && Address(f.StackPointer) <= address),
+                            $"Slot {slot} of frame {i} ({frame.Name}, {frame.StackPointer}) of thread {thread.ManagedThreadId} is beyond its caller's part of the stack.");
                     }
 
                     ulong held = memory.ReadPointer(address);
@@ -97,6 +102,7 @@ public sealed class StackReportTests
                 }
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
+                Assert.Equal(frames[frame.Index].Method!.ILOffsetMap.IsDefaultOrEmpty, frame.IlOffsetNote == IlOffsetNote.MapNotRead);
                 Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
                 if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
                 {
@@ -114,11 +120,19 @@ public sealed class StackReportTests
         using DumpSession session = Open(corpusCase);
         using OpenDump dump = corpusCase.Open();
 
-        ThreadFrame[] own = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
+        ThreadFrame[] program = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
             .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items)
-            .Where(f => Path.GetFileNameWithoutExtension(f.Module) == CorpusModule && f.IlOffset is not null)];
+            .Where(f => f.Kind == FrameKind.Managed && Path.GetFileNameWithoutExtension(f.Module) == CorpusModule)];
+        ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
-        Assert.NotEmpty(own);
+        // A heap dump of Windows can lack the runtime's IL maps of the program's methods, and then no frame has a line.
+        Assert.NotEmpty(program);
+        if (own.Length == 0)
+        {
+            Assert.All(program, f => Assert.Equal(IlOffsetNote.MapNotRead, f.IlOffsetNote));
+            return;
+        }
+
         Assert.All(own, frame =>
         {
             SourceLocation source = Assert.IsType<SourceLocation>(frame.Source);

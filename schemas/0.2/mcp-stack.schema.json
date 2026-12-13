@@ -302,6 +302,10 @@
                 "description": "The runtime maps no IL to the instruction, as for a stub or code the JIT added."
               },
               {
+                "const": "map-not-read",
+                "description": "The runtime's map from the method's native code to its IL could not be read, as when a heap dump of Windows lacks the memory that holds it."
+              },
+              {
                 "type": "null"
               }
             ],
