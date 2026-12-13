@@ -601,7 +601,9 @@ reading the header as the runtime writes it, says 3 acquisitions. They also
 compare the target and method descriptor of each method a delegate calls with
 `dumpdelegate`, on dumps of .NET 10: `dumpdelegate` lists a multicast delegate's
 methods last first, prints none for the delegates of .NET 11, whose invocation
-list moved to other fields, and crashes on a delegate to a dynamic method.
+list moved to other fields, prints `(unknown)` for a method it cannot name, as
+when a heap dump of Windows lacks the stub a delegate calls through, and crashes
+on a delegate to a dynamic method.
 
 The address is where the object starts, `0x` and hexadecimal digits, as
 `objects`, findings, evidence and other objects' fields give it. An address inside an object,
