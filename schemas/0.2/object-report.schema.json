@@ -708,6 +708,121 @@
         "innerException"
       ]
     },
+    "delegate": {
+      "description": "The methods a delegate calls, and the objects it calls them on; null for any other object.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "invocationCount": {
+          "description": "Number of methods the delegate calls; 1 when it is not multicast.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether the invocation list goes on past Invocations.",
+          "type": "boolean"
+        },
+        "invocations": {
+          "description": "The methods it calls, in the order it calls them, from the requested position.",
+          "type": "array",
+          "items": {
+            "description": "One method a delegate calls.",
+            "type": "object",
+            "properties": {
+              "index": {
+                "description": "Position in the invocation list, from 0.",
+                "type": "integer"
+              },
+              "delegate": {
+                "description": "Address of the delegate that holds the method: the delegate itself when it is not multicast, else the entry of its invocation list.",
+                "type": "string"
+              },
+              "method": {
+                "description": "The method; null when the runtime cannot name the code the delegate points at.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "Namespace.Type.Method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "module": {
+                    "description": "File name of the module that defines the method; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadataToken": {
+                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "methodDesc": {
+                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "signature",
+                  "module",
+                  "metadataToken",
+                  "methodDesc"
+                ]
+              },
+              "target": {
+                "description": "The object the method is called on, or the first argument a static method is bound to; null for a static method that is not.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "address": {
+                    "description": "The object's address.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "Full name of the object's type.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address",
+                  "type"
+                ]
+              }
+            },
+            "required": [
+              "index",
+              "delegate",
+              "method",
+              "target"
+            ]
+          }
+        }
+      },
+      "required": [
+        "invocationCount",
+        "truncated",
+        "invocations"
+      ]
+    },
     "retained": {
       "description": "What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.",
       "type": [
@@ -1103,6 +1218,7 @@
     "typeToken",
     "header",
     "exception",
+    "delegate",
     "retained",
     "saved",
     "fields",

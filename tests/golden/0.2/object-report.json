@@ -64,6 +64,7 @@
     }
   },
   "exception": null,
+  "delegate": null,
   "retained": {
     "live": true,
     "bytes": 1104,

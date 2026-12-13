@@ -282,6 +282,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.CompareObjects:
                     await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Stack:
+                    await _rpc.WriteResultAsync(id, ReadStack(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.StackRequest), cancellationToken), AnalysisJsonContext.Default.StackReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadMethod:
                     await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
                     break;
@@ -492,7 +495,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
         }
         catch (ObjectSaveException ex)
         {
@@ -515,7 +518,24 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+    }
+
+    private StackReport ReadStack(StackRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
+
+        try
+        {
+            return StackReport.Read(SessionOrFail(), request.Thread, new StackOptions { Skip = request.Skip, Top = request.Top }, cancellationToken);
+        }
+        catch (UnknownThreadException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownThread, ex.Message));
         }
     }
 
