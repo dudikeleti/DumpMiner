@@ -1,0 +1,174 @@
+/* With Ask AI open, the views and the panel sit side by side where the window is wide enough. */
+.screen.analysis.with-ask {
+    max-width: 1380px;
+}
+
+.with-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.ask {
+    position: sticky;
+    top: 0.5rem;
+    max-height: calc(100vh - 1rem);
+    overflow: auto;
+    border-left: 3px solid var(--claim);
+    background: var(--panel);
+    border-radius: 0 6px 6px 0;
+    padding: 0.5rem 1rem 1rem;
+    font-size: 0.95rem;
+}
+
+@media (max-width: 1099px) {
+    .with-panel {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ask {
+        position: static;
+        max-height: none;
+    }
+}
+
+.ask-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.ask-head h2 {
+    margin: 0.25rem 0;
+}
+
+.ask .exchange {
+    border-bottom: 1px solid var(--line);
+    padding: 0.5rem 0 0.75rem;
+}
+
+.ask .asked {
+    margin: 0.25rem 0 0.5rem;
+}
+
+.ask .about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: center;
+    margin: 0.75rem 0 0.5rem;
+}
+
+.ask .about .react-aria-Label {
+    font-weight: 600;
+}
+
+.ask .suggestions li {
+    padding: 0.15rem 0;
+}
+
+.ask .react-aria-Button.suggestion {
+    color: var(--ink);
+    background: var(--bg);
+    border-color: var(--line);
+    text-align: left;
+    width: 100%;
+}
+
+.ask .react-aria-Button.suggestion[data-hovered] {
+    border-color: var(--claim);
+}
+
+.ask .react-aria-Button.suggestion[data-disabled] {
+    color: var(--mute);
+    cursor: default;
+}
+
+.ask-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    margin: 0.5rem 0;
+}
+
+.ask .steps li {
+    padding: 0.15rem 0;
+}
+
+.ask .steps .reason {
+    display: block;
+    margin-left: 1.25rem;
+}
+
+.ask .steps .failed .step-mark {
+    color: var(--cause);
+}
+
+.ask .steps .read .step-mark {
+    color: var(--ok);
+}
+
+.ask .answer-text {
+    margin: 0.5rem 0;
+}
+
+.ask .rests {
+    overflow-wrap: anywhere;
+}
+
+.ask .struck {
+    text-decoration: line-through;
+}
+
+.ask .capture code.command {
+    display: block;
+    margin: 0.25rem 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.ask .rejected,
+.ask .read {
+    margin: 0.5rem 0;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* The button that opens Ask AI looks like the screen's other buttons, and filled while the panel is open. */
+.ask-toggle {
+    font: inherit;
+    color: var(--claim);
+    background: transparent;
+    border: 1px solid var(--claim);
+    border-radius: 4px;
+    padding: 0.35rem 0.9rem;
+    cursor: pointer;
+}
+
+.ask-toggle[data-selected] {
+    color: var(--bg);
+    background: var(--claim);
+}
+
+.ask-toggle[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.ask h3 {
+    margin: 0.75rem 0 0.25rem;
+}
+
+.ask p {
+    margin: 0.25rem 0;
+}

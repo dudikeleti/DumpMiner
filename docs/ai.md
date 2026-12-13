@@ -216,12 +216,14 @@ document
 
 ## In the desktop app
 
-The [desktop app](desktop.md) shows an explanation as a note next to the
-verdict or the finding it explains, once AI notes are turned on in its header.
-It asks the same way and checks the same statements: before each note, it shows
-exactly what will be sent, as `--dry-run` does, with the question and the choice
-to include exception messages and file paths, and sends nothing until the user
-does.
+The [desktop app](desktop.md) answers questions in its Ask AI panel, once AI
+help is turned on in its header, as [`dumpminer investigate --question`](investigate.md)
+does: the model reads the report and calls DumpMiner's tools on the dump, and each
+statement is checked the same way. Explain this verdict and Explain this finding,
+in its report, ask that panel about the finding. Before a conversation's first
+question goes to OpenAI, it shows exactly what will be sent, as `--dry-run` does,
+with the choice to include exception messages, file paths and object contents,
+and sends nothing until the user does.
 
 The app sends only to a model on this machine or to OpenAI, and its settings
 list the models each of them really has, to pick from rather than type:

@@ -820,11 +820,7 @@ kbd {
     background: var(--panel2);
 }
 
-/* AI notes: off until turned on. A note sits in the margin of what it explains; its citations are marker yellow. */
-:root {
-    --mark: light-dark(#fff0a0, #4d4100);
-}
-
+/* AI help: the header's settings button, and the report's Explain buttons, which ask in the Ask AI panel. */
 .header-button {
     font-size: 0.87rem;
     padding: 0.15rem 0.7rem;
@@ -839,33 +835,6 @@ kbd {
     margin-top: 0.5rem;
 }
 
-.note {
-    border-left: 3px solid var(--claim);
-    background: var(--panel);
-    margin: 0.75rem 0;
-    padding: 0.5rem 1rem 0.75rem;
-    border-radius: 0 6px 6px 0;
-    max-width: 72ch;
-    font-size: 0.95rem;
-}
-
-.note .meta {
-    margin: 0 0 0.25rem;
-    color: var(--mute);
-}
-
-.note .meta b {
-    color: var(--ink);
-}
-
-.note h3 {
-    margin: 0.75rem 0 0.25rem;
-}
-
-.note p {
-    margin: 0.25rem 0;
-}
-
 .note-wait,
 .note-actions,
 .preview-actions {
@@ -874,45 +843,6 @@ kbd {
     gap: 0.75rem;
     align-items: center;
     margin: 0.5rem 0;
-}
-
-.note .struck {
-    text-decoration: line-through;
-}
-
-.cite {
-    font: inherit;
-    font-size: 0.8rem;
-    color: var(--ink);
-    background: var(--mark);
-    border: 0;
-    border-radius: 3px;
-    padding: 0 0.3rem;
-    margin: 0 0.15rem;
-    cursor: pointer;
-}
-
-span.cite {
-    cursor: default;
-}
-
-.cite[data-hovered] {
-    text-decoration: underline;
-}
-
-.cite[data-focus-visible] {
-    outline: 2px solid var(--claim);
-    outline-offset: 2px;
-}
-
-.claim.cited {
-    color: var(--ink);
-    background: var(--mark);
-}
-
-.station.cited {
-    outline: 3px solid var(--mark);
-    outline-offset: 2px;
 }
 
 pre.sent {
