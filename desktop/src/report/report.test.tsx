@@ -4,7 +4,7 @@ import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
 import { EvidenceBody } from './Evidence';
-import { when } from './format';
+import { ruleGloss, when } from './format';
 import { Report } from './Report';
 
 const catalog = goldenCatalog as unknown as RuleCatalog;
@@ -116,6 +116,19 @@ describe('Report', () => {
         expect(verdictOf('not-analyzed', 'The dump was not analysed: it was cut short.')).not.toContain('class="kind');
     });
 
+    it("says once what one dump can't show about a finding", () => {
+        const report = sample();
+        const doubt = report.findings[1]?.doubt;
+        if (doubt == null) {
+            throw new Error('The golden report changed: its second finding has no doubt.');
+        }
+
+        const count = (r: AnalysisReport) => textOf(renderToStaticMarkup(<Report report={r} catalog={catalog} />)).split(doubt).length - 1;
+        expect(count(report)).toBe(1);
+        Object.assign(report.verdict, { kind: 'inconclusive', text: `Best lead, not proven: Sentence. ${doubt}`, findingIds: ['F2'] });
+        expect(count(report)).toBe(1);
+    });
+
     it('says why a dump was not analysed instead of listing its checks as undecided', () => {
         const report = sample();
         Object.assign(report.verdict, { kind: 'not-analyzed', findingIds: [], text: 'The dump was not analysed.' });
@@ -189,6 +202,15 @@ describe('Report', () => {
         expect(text).toContain('Partial: 4 of the 8 checks could not finish or decide.');
         expect(text).toContain('Not ruled out');
         expect(text).toContain('Ruled out 1 of 8 checks');
+    });
+
+    it('says in plain words what each ruled-out check looks for', () => {
+        const report = sample();
+        const rule = catalog.rules.find((r) => r.id === 'DM0005');
+        report.rules = report.rules.map((r) => (r.outcome === 'ruled-out' ? { ...r, ruleId: 'DM0005', title: 'Blocked finalizer' } : r));
+        const text = textOf(renderToStaticMarkup(<Report report={report} catalog={catalog} />));
+        expect(text).toContain(`Blocked finalizer: ${ruleGloss(rule?.description ?? 'missing')}`);
+        expect(text).toContain('Blocked finalizer: A finalizer thread that is blocked in a finalizer');
     });
 
     it('shows text from the dump as text, never as markup', () => {

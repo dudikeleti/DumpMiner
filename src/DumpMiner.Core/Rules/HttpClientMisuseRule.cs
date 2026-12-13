@@ -172,7 +172,10 @@ internal sealed class HttpClientMisuseRule : IRule
         }
 
         Confidence confidence = GivenStackGaps(unreadable.Total > 0 ? Confidence.Medium : Confidence.High, heap.UnscannedThreads.Count);
-        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence))]);
+        string? doubt = DoubtGivenStackGaps(
+            unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
+            heap.UnscannedThreads.Count);
+        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt))]);
     }
 
     /// <summary>Whether a handler counts, from its pool manager, its connections and the last stage of its handler, and who it connects as.</summary>
@@ -412,7 +415,7 @@ internal sealed class HttpClientMisuseRule : IRule
         return value.Type?.GetFieldByName(CapturedThis) is { IsObjectReference: true } ? value.ReadObjectField(CapturedThis) : null;
     }
 
-    private static Finding Report(RuleContext context, string origin, string identity, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence)
+    private static Finding Report(RuleContext context, string origin, string identity, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence, string? doubt)
     {
         string count = Count(group.Dropped.Count);
         string countId = context.AddEvidence(new CounterEvidence
@@ -462,7 +465,8 @@ internal sealed class HttpClientMisuseRule : IRule
                 new MessageArgument { Text = identity.Length == 0 ? origin : $"{origin} (as one user or with one client certificate)", EvidenceId = countId },
             ],
             subjects: [Subject.Type(ClrHttp.HttpClientType), .. running.Select(static m => Subject.Method(m.Key))],
-            evidenceIds: evidenceIds);
+            evidenceIds: evidenceIds,
+            doubt: doubt);
     }
 
     // Handlers that connect as a user or with a client certificate are counted only with those that connect the same way.
