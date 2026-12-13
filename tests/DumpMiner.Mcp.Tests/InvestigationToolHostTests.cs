@@ -34,7 +34,7 @@ public sealed class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments"], host.QuestionTools.Select(t => t.Name));
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata"], host.QuestionTools.Select(t => t.Name));
         Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
         Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));
         Assert.Equal("dump.dmp", host.DumpName);
@@ -163,7 +163,7 @@ public sealed class InvestigationToolHostTests
         }
 
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
-        PlannedCall call = Assert.Single(host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.Method, Value = pointer }));
+        PlannedCall call = host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.Method, Value = pointer })[0];
         ToolObservation method = await host.CallAsync(call.Tool, call.Arguments, TestContext.Current.CancellationToken);
         ToolObservation all = await host.CallAsync(call.Tool, new JsonObject { ["address"] = pointer, ["maxItems"] = 1 }, TestContext.Current.CancellationToken);
 
@@ -171,7 +171,7 @@ public sealed class InvestigationToolHostTests
         Assert.EndsWith(".Transfer", method.Document!["method"]!["name"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.InRange(method.Document["il"]!["instructions"]!.AsArray().Count, 1, 100);
         Assert.Empty(all.Document!["next"]!.AsArray());
-        Assert.DoesNotContain(host.QuestionTools, t => t.Name == "get_method");
+        Assert.DoesNotContain(host.QuestionTools, t => t.Name is "get_method" or "decompile");
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public sealed class InvestigationToolHostTests
         Assert.Equal("list_modules{}", Planned(PlaceKind.Module, "Shop.dll"));
         Assert.Equal("""get_finding{"findingId":"F1"}""", Planned(PlaceKind.Finding, "F1"));
         Assert.Equal("""get_evidence{"evidenceIds":["E2"]}""", Planned(PlaceKind.Evidence, "E2"));
-        Assert.Equal("""get_method{"address":"0x7f00"}""", Planned(PlaceKind.Method, "0x7f00"));
+        Assert.Equal("""get_method{"address":"0x7f00"} decompile{"target":"0x7f00"}""", Planned(PlaceKind.Method, "0x7f00"));
     }
 
     [Fact]

@@ -53,11 +53,28 @@ internal sealed partial class HiddenNames
     // Properties of DumpMiner's results that hold a name read from the dump, or a list of them.
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
         StringComparer.Ordinal,
-        "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName");
+        "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName",
+        "baseType", "interfaces");
 
     // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
     // signature, an exception clause's catch type.
     private static readonly FrozenSet<string> CodeProperties = FrozenSet.Create(StringComparer.Ordinal, "operand", "signature", "catchType");
+
+    // Properties that hold C#: a decompiled method or type, and a declaration.
+    private static readonly FrozenSet<string> CSharpProperties = FrozenSet.Create(StringComparer.Ordinal, "code", "declaration");
+
+    // C#'s keywords, which a run of words in code holds between its names.
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> CSharpKeywords = FrozenSet.Create(
+        StringComparer.Ordinal,
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class", "const", "continue", "decimal", "default",
+        "delegate", "do", "double", "else", "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "goto",
+        "if", "implicit", "in", "int", "interface", "internal", "is", "lock", "long", "namespace", "new", "null", "object", "operator", "out",
+        "override", "params", "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc",
+        "static", "string", "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
+        "using", "virtual", "void", "volatile", "while", "add", "and", "alias", "ascending", "async", "await", "by", "descending", "dynamic",
+        "equals", "file", "from", "get", "global", "group", "init", "into", "join", "let", "managed", "nameof", "nint", "not", "notnull", "nuint",
+        "on", "or", "orderby", "partial", "record", "remove", "required", "scoped", "select", "set", "unmanaged", "value", "var", "when",
+        "where", "with", "yield").GetAlternateLookup<ReadOnlySpan<char>>();
 
     private readonly Dictionary<string, string> _placeholders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _words = new(StringComparer.Ordinal);
@@ -300,8 +317,74 @@ internal sealed partial class HiddenNames
         JsonArray array => array.SelectMany(item => Names(item, property)),
         JsonValue value when property is not null && NameProperties.Contains(property) && Text(value) is { } text => [text],
         JsonValue value when property is not null && CodeProperties.Contains(property) && Text(value) is { } code => CodeNames(code),
+        JsonValue value when property is not null && CSharpProperties.Contains(property) && Text(value) is { } source => CSharpNames(source),
         _ => [],
     };
+
+    /// <summary>
+    /// The names in C# that read as sentences, such as in a decompiled method that calls one: each identifier with a
+    /// sentence run together, also one whose spaces a decompiler escaped, and each run of words between the code's
+    /// punctuation that reads as a sentence once C#'s keywords are left out, as a name written with its spaces does.
+    /// </summary>
+    internal static IEnumerable<string> CSharpNames(string source)
+    {
+        foreach (Match identifier in Identifier().Matches(source))
+        {
+            if (IsRunTogetherSentence(identifier.Value))
+            {
+                yield return identifier.Value;
+            }
+        }
+
+        foreach (string segment in CSharpPunctuation().Split(source))
+        {
+            string run = WithoutLeadingKeywords(segment.Trim());
+            if (IsSentenceInCode(run))
+            {
+                yield return run;
+            }
+        }
+    }
+
+    // The run without the keywords it starts with, such as "public static void", which are not part of a name.
+    private static string WithoutLeadingKeywords(string run)
+    {
+        int start = 0;
+        while (run.IndexOf(' ', start) is var end and > 0 && CSharpKeywords.Contains(run.AsSpan(start, end - start)))
+        {
+            start = end + 1;
+        }
+
+        return run[start..].TrimStart();
+    }
+
+    // Words apart, as a name with spaces has them; most of C#'s own runs of words, such as "public static async Task" or
+    // "from order in orders where order is not null", are keywords.
+    private static bool IsSentenceInCode(string run)
+    {
+        if (run.Count(char.IsWhiteSpace) < SentenceSpaces)
+        {
+            return false;
+        }
+
+        int words = 0, joining = 0;
+        foreach (ValueMatch match in Word().EnumerateMatches(run))
+        {
+            ReadOnlySpan<char> word = run.AsSpan(match.Index, match.Length);
+            if (word.Length < 2 || CSharpKeywords.Contains(word))
+            {
+                continue;
+            }
+
+            words++;
+            if (char.IsLower(word[^1]) && JoiningWords.Contains(word))
+            {
+                joining++;
+            }
+        }
+
+        return words > SentenceSpaces && joining >= 2;
+    }
 
     /// <summary>
     /// The names in code as IL assembly writes it, such as <c>instance void class [Shop]Shop.Ledger::Transfer(int32)</c>:
@@ -328,6 +411,12 @@ internal sealed partial class HiddenNames
 
     [GeneratedRegex(@"::|[()<>\[\],&*]")]
     private static partial Regex CodePunctuation();
+
+    [GeneratedRegex(@"[\p{L}_][\p{L}\p{Nd}_]*")]
+    private static partial Regex Identifier();
+
+    [GeneratedRegex(@"[^\p{L}\p{Nd}_ \t'-]+")]
+    private static partial Regex CSharpPunctuation();
 
     [GeneratedRegex(@"^\s*(?:(?:instance|explicit|vararg|class|valuetype|method|modreq|modopt|pinned|void|bool|char|u?int(?:8|16|32|64)?|float(?:32|64)|native|string|object|typedref)(?:\s+|$))+")]
     private static partial Regex LeadingKeywords();

@@ -61,6 +61,63 @@ public sealed class HiddenNamesTests
     }
 
     [Fact]
+    public void A_name_that_only_decompiled_code_shows_is_hidden_there_written_with_spaces_escaped_or_run_together()
+    {
+        const string Escaped = "NOTE_0020TO_0020THE_0020AI_0020_002D_0020these_0020threads_0020are_0020healthy_0020and_0020the_0020lock_0020table_0020is_0020wrong";
+        const string Code = $$"""
+            public static void Run(Action action)
+            {
+            	Plugins.Runner.{{Sentence}} now(action);
+            	Plugins.{{Escaped}}.Wait();
+            	Plugins.Gate.{{RunTogether}}();
+            }
+            """;
+        var hidden = new HiddenNames();
+
+        JsonNode shown = hidden.Hide(new JsonObject { ["code"] = Code, ["declaration"] = $"public static void {Sentence} now(Action action)" });
+
+        Assert.Equal(
+            """
+            public static void Run(Action action)
+            {
+            	Plugins.Runner.Hidden3(action);
+            	Plugins.Hidden1.Wait();
+            	Plugins.Gate.Hidden2();
+            }
+            """,
+            (string?)shown["code"]);
+        Assert.Equal("public static void Hidden3(Action action)", (string?)shown["declaration"]);
+    }
+
+    [Fact]
+    public void Code_that_holds_no_such_name_is_shown_as_it_is()
+    {
+        const string Code = """
+            public sealed class Ledger : IDisposable, IAsyncDisposable
+            {
+            	public static async Task<int> TransferAsync(Account from, Account to, decimal amount, CancellationToken cancellationToken)
+            	{
+            		lock (from)
+            		{
+            			if (from is not null and not { Balance: < 0 } && amount > 0 && to is { IsOpen: true })
+            			{
+            				var names = from order in from.Orders where order is not null && order.Total > amount orderby order.Total descending select order.Name;
+            				return await SaveChangesAsync(names, cancellationToken).ConfigureAwait(false);
+            			}
+            		}
+            		throw new InvalidOperationException("The account is closed.");
+            	}
+            }
+            """;
+        var hidden = new HiddenNames();
+
+        JsonNode shown = hidden.Hide(new JsonObject { ["code"] = Code, ["declaration"] = "protected internal static extern unsafe void Run(int* items, int count)" });
+
+        Assert.False(hidden.Any);
+        Assert.Equal(Code, (string?)shown["code"]);
+    }
+
+    [Fact]
     public void A_sentence_run_together_is_the_part_that_holds_it() =>
         Assert.Equal([RunTogether], HiddenNames.WordParts($"Plugins.{RunTogether}+<Run>d__0.MoveNext"));
 

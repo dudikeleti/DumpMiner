@@ -23,16 +23,17 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     private static readonly string[] ModelTools =
     [
         "get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if",
-        "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_method",
+        "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "get_method", "decompile",
     ];
 
     // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
     // change there: every tool's description in a small model's prompt changes which tools it picks.
-    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments");
+    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata");
 
     // Tools that only DumpMiner calls, to show the place a question is about. A model reads frames without their
-    // instruction pointers, so it has no address to give get_method.
-    private static readonly FrozenSet<string> PlaceOnly = FrozenSet.Create(StringComparer.Ordinal, "get_method");
+    // instruction pointers, so it has no address to give get_method; decompile waits for a check on code that calls a
+    // method whose name is a sentence.
+    private static readonly FrozenSet<string> PlaceOnly = FrozenSet.Create(StringComparer.Ordinal, "get_method", "decompile");
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -52,7 +53,9 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["list_handles"] = [("maxItems", 10)],
         ["get_finalizer_queue"] = [("maxItems", 10)],
         ["list_segments"] = [("maxItems", 10)],
+        ["get_metadata"] = [("maxItems", 10)],
         ["get_method"] = [("maxItems", 100)],
+        ["decompile"] = [("maxLines", 120)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     // The most each limit takes. A model that wants everything asks for numbers such as 1000000000000000, which the
@@ -63,6 +66,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["maxFrames"] = Limits.MaxFrames,
         ["maxSteps"] = Limits.MaxSteps,
         ["maxTextLength"] = Limits.MaxTextLength,
+        ["maxLines"] = Limits.MaxLines,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly DumpMinerTools _tools;
@@ -94,7 +98,8 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The tools of an investigation, and the exceptions, GC handles, finalizer queue and segments of the heap.
+    /// The tools of an investigation, the exceptions, GC handles, finalizer queue and segments of the heap, and the
+    /// metadata of a module or type.
     /// </remarks>
     public IReadOnlyList<InvestigationTool> QuestionTools =>
         [.. _offered.Where(t => !PlaceOnly.Contains(t.Name) && !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
@@ -238,7 +243,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     /// <remarks>
     /// An object or a lock shows as the object; a lock also with the table of locks, which names its owner and waiters.
     /// A type shows as its largest objects, a thread among the stacks of every thread, a module among the modules, and a
-    /// method as its IL and code.
+    /// method as its IL and code, and as C#.
     /// </remarks>
     public IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place)
     {
@@ -252,7 +257,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             PlaceKind.Module => [Call("list_modules")],
             PlaceKind.Finding => [Call("get_finding", ("findingId", place.Value))],
             PlaceKind.Evidence => [Call("get_evidence", ("evidenceIds", new JsonArray(place.Value)))],
-            PlaceKind.Method => [Call("get_method", ("address", place.Value))],
+            PlaceKind.Method => [Call("get_method", ("address", place.Value)), Call("decompile", ("target", place.Value))],
             _ => [],
         };
 
