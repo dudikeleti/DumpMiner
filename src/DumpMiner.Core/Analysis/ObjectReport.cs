@@ -63,8 +63,14 @@ public sealed record ObjectReport
     /// </summary>
     public required ExceptionDetail? Exception { get; init; }
 
+    /// <summary>The methods a delegate calls, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
     /// <summary>What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.</summary>
     public required ObjectRetained? Retained { get; init; }
+
+    /// <summary>The file the object was saved to, when asked; null otherwise.</summary>
+    public required SavedObject? Saved { get; init; }
 
     /// <summary>
     /// The fields of an object that is neither an array nor a string, those of its base types included; null otherwise.
@@ -81,10 +87,12 @@ public sealed record ObjectReport
     /// <summary>Reads the object that starts at <paramref name="address"/> in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
-    /// <param name="options">How much of an array or a string to read, and whether to measure what the object retains.</param>
+    /// <param name="options">How much of an array or a string to read, whether to measure what the object retains, and whether to save it to a file.</param>
     /// <param name="cancellationToken">Cancels reading the elements of a large array, and measuring the heap.</param>
     /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
     /// <exception cref="UnknownObjectException">No object of the managed heap starts at <paramref name="address"/>.</exception>
+    /// <exception cref="ObjectSaveException">The object was to be saved to a file that exists or cannot be written.</exception>
+    /// <exception cref="InvalidDataException">The object was to be saved, and the dump lacks part of it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static ObjectReport Read(DumpSession session, ulong address, ObjectOptions options, CancellationToken cancellationToken = default) =>
         Read(session, address, options, dominators: null, cancellationToken);
@@ -113,7 +121,9 @@ public sealed record ObjectReport
                 TypeToken = null,
                 Header = null,
                 Exception = null,
+                Delegate = null,
                 Retained = null,
+                Saved = null,
                 Fields = null,
                 Elements = null,
                 Text = null,
@@ -124,6 +134,7 @@ public sealed record ObjectReport
         ClrHeap heap = runtime.Heap;
         (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(heap, address) ?? throw new UnknownObjectException(address);
         var reader = new ObjectReader(heap, cancellationToken);
+        SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         return new ObjectReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -137,7 +148,9 @@ public sealed record ObjectReport
             TypeToken = Hex.Token(type.MetadataToken),
             Header = ObjectHeaders.Read(runtime, obj),
             Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception) : null,
+            Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
+            Saved = saved,
             Fields = type.IsString || type.IsArray ? null : reader.Fields(type, address, interior: false),
             Elements = type.IsArray ? reader.Elements(obj, options) : null,
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
@@ -349,10 +362,10 @@ public sealed record ObjectOptions
     /// <summary>Default <see cref="MaxTextLength"/>.</summary>
     public const int DefaultMaxTextLength = 1024;
 
-    /// <summary>The first array element read.</summary>
+    /// <summary>The first array element read, or the first method of a delegate's invocation list.</summary>
     public int ElementOffset { get; init; }
 
-    /// <summary>Most array elements read; 0 for all.</summary>
+    /// <summary>Most array elements, or methods of a delegate, read; 0 for all.</summary>
     public int MaxElements { get; init; } = DefaultMaxElements;
 
     /// <summary>Most characters of a string read, and the only ones read from the dump; 0 for all.</summary>
@@ -363,6 +376,9 @@ public sealed record ObjectOptions
     /// dominator tree, as a retained report does.
     /// </summary>
     public bool Retained { get; init; }
+
+    /// <summary>Where to save the object, and how; null not to save it.</summary>
+    public ObjectSave? Save { get; init; }
 
     internal static void Validate(ObjectOptions options)
     {

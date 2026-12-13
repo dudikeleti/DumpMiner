@@ -166,6 +166,12 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         while (cursor is not null);
         AssertSameThreadsAsCli(dump, threads, groups);
 
+        // The stack of a thread that runs managed code, 20 frames; StackToolTests checks get_stack against the command line.
+        if (groups.FirstOrDefault(g => g!["frames"]!.AsArray().Any(f => f!["kind"]!.GetValue<string>() == "managed")) is { } running)
+        {
+            await Call("get_stack", McpSchemas.StackView.Name, new { handle, thread = running["threads"]![0]!["managedThreadId"]!.GetValue<int>(), maxItems = 20 });
+        }
+
         // One lock a page, so that a lock with waiters takes more than one.
         var locks = new JsonArray();
         cursor = null;
@@ -292,6 +298,12 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             }
 
             AssertSameObjectAsCli(dump, address, view, elements);
+        }
+
+        // The first two objects the analysis cites, compared; CompareObjectsToolTests checks the result against the command line.
+        if (objects.Distinct().Take(2).ToArray() is [var left, var right])
+        {
+            await Call("compare_objects", McpSchemas.ObjectComparisonView.Name, new { handle, left, right });
         }
 
         // What the first cited object retains, and what keeps it alive, as the command line measures it; the next call

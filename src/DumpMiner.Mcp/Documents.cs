@@ -162,6 +162,72 @@ public sealed record ModuleList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>extract_modules</c>: the modules of the dump written as files into a new folder.</summary>
+public sealed record ExtractedModules
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// The new folder the files were written into, inside the folder the user gave the server with
+    /// <c>--write-files-to</c>. Only its name unless the server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required string Folder { get; init; }
+
+    /// <summary>
+    /// One result per module, by address: the file written, which is only a file name unless the server runs with
+    /// <c>--include-paths</c>, where its bytes came from, and how many of its pages the dump lacked.
+    /// </summary>
+    public required IReadOnlyList<ModuleExtraction> Extractions { get; init; }
+
+    /// <summary>
+    /// Names of modules that match but that the runtime lists without a PE image in memory, such as those emitted at
+    /// run time. They cannot be extracted.
+    /// </summary>
+    public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>save_object</c>: the object and the file it was saved to.</summary>
+public sealed record SavedObjectView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Whether the object could be read; <c>failed</c> with a reason code when the dump does not hold the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the status is not <c>completed</c>; null when it is.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object: its address, type, size and generation; null when the status is <c>failed</c>.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>
+    /// The file written, inside a folder for this dump in the folder the user gave the server with
+    /// <c>--write-files-to</c>; its path is only the file name unless the server runs with <c>--include-paths</c>.
+    /// Null when the status is <c>failed</c>.
+    /// </summary>
+    public required SavedObject? Saved { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_threads</c>: one page of the dump's live managed threads, grouped by identical stack.</summary>
 public sealed record ThreadList
 {
@@ -654,13 +720,16 @@ public sealed record ObjectView
     /// <summary>The exception, when the object is one: its message withheld unless the server includes exception messages, its stack cut to maxFrames.</summary>
     public required ExceptionDetail? Exception { get; init; }
 
+    /// <summary>The methods a delegate calls on this page, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
     /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
     public required ObjectRetained? Retained { get; init; }
 
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 
-    /// <summary>Where this page is in an array's elements; null for any other object.</summary>
+    /// <summary>Where this page is in an array's elements or a delegate's methods; null for any other object.</summary>
     public required Page? Page { get; init; }
 
     /// <summary>The elements of an array on this page; null for any other object.</summary>
@@ -668,6 +737,98 @@ public sealed record ObjectView
 
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>get_stack</c>: one thread and one page of its frames.</summary>
+public sealed record StackView
+{
+    /// <summary>Version of the JSON format.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The dump's handle.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial or failed, as the stack report says.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the stack was not read; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread; null when the stack was not read.</summary>
+    public required StackThread? Thread { get; init; }
+
+    /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The frames on this page, innermost first, with source files reduced to their names unless the server includes paths.</summary>
+    public required IReadOnlyList<ThreadFrame>? Frames { get; init; }
+
+    /// <summary>Why the frames' roots were not read, and each frame's <c>roots</c> is null; null when they were read.</summary>
+    public required StackRootsNote? RootsNote { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that go further.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>compare_objects</c>: two objects of the dump's heap compared, their fields by name, two arrays' differing
+/// elements one page at a time, or two strings' lengths and first difference.
+/// </summary>
+public sealed record ObjectComparisonView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the objects were not compared, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The first object, with its method table; null when not read.</summary>
+    public required ComparedObject? Left { get; init; }
+
+    /// <summary>The second object, with its method table; null when not read.</summary>
+    public required ComparedObject? Right { get; init; }
+
+    /// <summary>Whether both have the same type (method table); null when not read.</summary>
+    public required bool? SameType { get; init; }
+
+    /// <summary>What was compared: fields, elements, text, or none when the objects are of kinds that do not compare; null when not read.</summary>
+    public required ComparedContent? Compared { get; init; }
+
+    /// <summary>True when nothing differs and everything was compared, false when something differs or nothing compares, null when some of it could not be compared.</summary>
+    public required bool? Equal { get; init; }
+
+    /// <summary>Fields, elements or characters that differ, over the whole objects; null when nothing was compared.</summary>
+    public required long? Differences { get; init; }
+
+    /// <summary>Fields, elements or characters the dump lacks the memory of, or structs whose fields are not listed; null when nothing was compared.</summary>
+    public required long? NotCompared { get; init; }
+
+    /// <summary>Every field of either object, side by side, with whether it holds the same bytes; null unless fields were compared.</summary>
+    public required IReadOnlyList<FieldComparison>? Fields { get; init; }
+
+    /// <summary>Where this page is among the differing elements of two arrays; null for any other comparison.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The arrays' lengths and the differing elements on this page; null unless elements were compared.</summary>
+    public required ElementComparison? Elements { get; init; }
+
+    /// <summary>The strings' lengths and the index where they first differ, never their text; null unless text was compared.</summary>
+    public required TextComparison? Text { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }

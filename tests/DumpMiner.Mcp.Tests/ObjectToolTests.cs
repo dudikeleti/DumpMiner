@@ -112,9 +112,40 @@ public sealed class ObjectToolTests
         Assert.Equal(objects.GetProperty("objects")[0].GetProperty("address").GetString(), Hint(objects, "find_roots").GetProperty("address").GetString());
     }
 
+    [Fact]
+    public async Task An_event_lists_its_subscribers_methods_a_page_at_a_time_as_the_command_line_does()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "event-handler-leak.net11.0")
+            ?? throw CorpusToolTests.SkipNoCorpus();
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+        string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
+        // The event's delegate: the first step of the path the leak finding cites.
+        string @event = Analyze(dump, "DM0100").Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[0].Address;
+
+        JsonElement first = await server.CallOkAsync("get_object", new { handle, address = @event, maxItems = 3 });
+        DelegateCalls calls = first.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!;
+        Assert.Equal((20_000L, true), (calls.InvocationCount, calls.Truncated));
+        Assert.Equal([0, 1, 2], calls.Invocations.Select(i => i.Index));
+        Assert.Equal((20_000, true), (first.GetProperty("page").GetProperty("total").GetInt32(), first.GetProperty("page").GetProperty("truncated").GetBoolean()));
+        Assert.Equal(calls.Invocations[0].Target!.Address, Hint(first, "get_object", "See the object the delegate calls its first method on.").GetProperty("address").GetString());
+
+        JsonElement more = Hint(first, "get_object", "More methods follow.");
+        JsonElement second = await server.CallOkAsync("get_object", new { handle, address = @event, maxItems = 3, cursor = more.GetProperty("cursor").GetString() });
+        DelegateCalls page = second.GetProperty("delegate").Deserialize(AnalysisJsonContext.Default.DelegateCalls)!;
+        DelegateCalls cli = CliObject(dump, @event, "--max-elements", "3", "--element-offset", "3").Delegate!;
+        Assert.Equal((cli.InvocationCount, cli.Truncated), (page.InvocationCount, page.Truncated));
+        Assert.Equal(cli.Invocations, page.Invocations);
+        Assert.Equal([3, 4, 5], page.Invocations.Select(i => i.Index));
+        Assert.All(page.Invocations, i => Assert.Equal("DumpMiner.Corpus.Scenarios.Pricing.PriceWidget.OnPriceChanged", i.Method!.Name));
+    }
+
     // The arguments of the one call of this tool that a result suggests next.
     private static JsonElement Hint(JsonElement view, string tool) =>
         view.GetProperty("next").EnumerateArray().Single(h => h.GetProperty("tool").GetString() == tool).GetProperty("arguments");
+
+    // The arguments of the call of this tool that a result suggests next for this reason.
+    private static JsonElement Hint(JsonElement view, string tool, string reason) =>
+        view.GetProperty("next").EnumerateArray().Single(h => h.GetProperty("tool").GetString() == tool && h.GetProperty("reason").GetString() == reason).GetProperty("arguments");
 
     private static JsonElement Field(JsonElement view, string name) =>
         view.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == name);
@@ -123,14 +154,21 @@ public sealed class ObjectToolTests
         entry.GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "key").GetProperty("address").GetString()!;
 
     // The dictionary the analysis cites, read with the command-line tool.
-    private static string Dictionary(string dump)
+    private static string Dictionary(string dump) => Analyze(dump, "DM0101").Evidence.Values.OfType<ObjectPathEvidence>().Single().Steps[0].Address;
+
+    private static AnalysisReport Analyze(string dump, string rule) =>
+        JsonSerializer.Deserialize(Cli("analyze", dump, "--json", "--rule", rule), AnalysisJsonContext.Default.AnalysisReport)!;
+
+    private static ObjectReport CliObject(string dump, string address, params string[] options) =>
+        JsonSerializer.Deserialize(Cli(["object", dump, address, "--json", .. options]), AnalysisJsonContext.Default.ObjectReport)!;
+
+    private static string Cli(params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        int exitCode = CliApp.Run(["analyze", dump, "--json", "--rule", "DM0101"], output, error, TestContext.Current.CancellationToken);
+        int exitCode = CliApp.Run(args, output, error, TestContext.Current.CancellationToken);
         Assert.True(exitCode == CliApp.Success, error.ToString());
-        AnalysisReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.AnalysisReport)!;
-        return report.Evidence.Values.OfType<ObjectPathEvidence>().Single().Steps[0].Address;
+        return output.ToString();
     }
 
     private static string Dump() =>

@@ -300,6 +300,9 @@ Other documents share the report's `schemaVersion` and conventions:
   ([`thread-report.schema.json`](../schemas/0.2/thread-report.schema.json), described in
   [the command-line tool](cli.md#threads-dump)), whose groups are `thread-group`
   evidence;
+- the stack report, written by `dumpminer stack --json`
+  ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json), described in
+  [the command-line tool](cli.md#stack-dump---thread-id));
 - the lock report, written by `dumpminer locks --json`
   ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json), described in
   [the command-line tool](cli.md#locks-dump)), whose locks are the entries of
@@ -379,7 +382,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   report joins the documents that share the version.
 - The error report's `code` can be `unknown-handle` or `unknown-item`, which
   only the MCP server returns, or `engine-crashed`, `time-limit`,
-  `resource-limit`, `unknown-object`, `unknown-method` or `unknown-type`.
+  `resource-limit`, `unknown-object`, `unknown-method`, `unknown-type` or `unknown-thread`.
 - `reasonCode` can be `image-not-found`, for a decompile or metadata report whose
   module has no image in the dump or on this machine.
 - `rules[].reasonCode` can be `time-limit` or `engine-crashed`, on `cancelled`

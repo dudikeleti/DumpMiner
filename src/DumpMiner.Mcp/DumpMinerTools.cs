@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -35,6 +36,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private readonly DumpRegistry _dumps;
     private readonly AnalysisRunner _runner = AnalysisRunner.CreateDefault();
     private readonly Dictionary<string, ToolDefinition> _tools;
+    private readonly ConcurrentDictionary<string, string> _objectFolders = new(StringComparer.Ordinal);
 
     // The last decompilation, which the next pages of the same target reuse.
     private Decompilation? _lastDecompile;
@@ -63,6 +65,15 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_modules", "List modules",
                 "List the PE modules loaded in the dumped process, by address, with their size and whether the OS loader and the .NET runtime list them. Paged.",
                 McpArgumentsContext.Default.ListModulesArguments, McpSchemas.ModuleList, openWorld: online, ListModulesAsync),
+            .. (settings.WriteFilesTo is null ? (ToolDefinition[])[] :
+            [
+                Define("extract_modules", "Write modules as files",
+                    "Write modules of an open dump as files, such as the program's own assemblies to decompile them or check their version. Each module is rebuilt from the dump's memory; when the dump lacks some of its pages, a file of the same build is taken from this machine, the symbol cache or a symbol server, else the missing pages are written as zeros and counted. A file rebuilt from a loaded image lacks its signature, and the parts of a native or ahead-of-time compiled image that the process writes hold the process's values (dataWrittenByProcess). Each call writes into a new folder inside the folder the user started the server with (--write-files-to), and never replaces a file. The result names that folder and the files without their paths unless the user started the server with --include-paths.",
+                    McpArgumentsContext.Default.ExtractModulesArguments, McpSchemas.ExtractedModules, openWorld: online, ExtractModulesAsync) with { WritesFiles = true },
+                Define("save_object", "Save an object to a file",
+                    "Write one object of an open dump's heap to a file, such as a byte array that holds a file, an image or a message, or a long string: a string's text as UTF-8, the elements of an array of numbers, characters or Booleans as they are in memory, or any other object as the heap stores it (raw does that for strings and arrays too). Strings and such arrays are the process's data, so they are saved only when the user also started the server with --include-object-contents. The file goes into a folder for the dump inside the folder the user started the server with (--write-files-to), named after the object's address and type, and never replaces a file. The result names the file without its path unless the user started the server with --include-paths.",
+                    McpArgumentsContext.Default.SaveObjectArguments, McpSchemas.SavedObjectView, openWorld: online, SaveObjectAsync) with { WritesFiles = true },
+            ]),
             Define("list_threads", "List threads",
                 "List the live managed threads of an open dump, grouped by identical stack, most threads first, with each group's stack innermost first. Shows what every thread was doing, also where no rule found a problem. Paged.",
                 McpArgumentsContext.Default.ListThreadsArguments, McpSchemas.ThreadList, openWorld: online, ListThreadsAsync),
@@ -90,6 +101,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
+            Define("compare_objects", "Compare two objects",
+                "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
+                McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
+            Define("get_stack", "Show a thread's stack",
+                "Show one thread's stack by its managed thread ID, innermost frame first: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
+                McpArgumentsContext.Default.GetStackArguments, McpSchemas.StackView, openWorld: online, GetStackAsync),
             Define("get_method", "Show a method's IL and native code",
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
@@ -316,6 +333,124 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ModuleList, redactor);
     }
 
+    private async Task<ToolResult> ExtractModulesAsync(ExtractModulesArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("extract_modules is only offered with --write-files-to.");
+        InRange(arguments.Names.Count, 1, Limits.MaxExtractNames, "the number of names");
+        if (arguments.Names.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("names holds an empty text, which would match every module.");
+        }
+
+        int maxModules = InRange(arguments.MaxModules, 1, Limits.MaxItems, "maxModules");
+        (string folder, ModuleReport report) = await _dumps.UseAsync(
+            arguments.Handle,
+            async (dump, engine, budget) =>
+            {
+                ModuleReport matching = await engine.RequestAsync(EngineProtocol.Modules, new ModulesRequest { Names = arguments.Names }, EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token).ConfigureAwait(false);
+                if (matching.Modules.Count == 0)
+                {
+                    throw new ArgumentException(WithoutImage(matching.ModulesWithoutImage, arguments.Names) is [_, ..] emitted
+                        ? $"No module with a PE image matches names: {string.Join(", ", emitted)} have none in the dump, such as modules emitted at run time, so they cannot be extracted."
+                        : "No module's file name contains any of names; list_modules lists them.");
+                }
+
+                if (matching.Modules.Count > maxModules)
+                {
+                    throw new ArgumentException($"{matching.Modules.Count} modules match names, more than maxModules ({maxModules}), so nothing was written. Name the modules more closely (list_modules with nameContains shows which match), or raise maxModules up to {Limits.MaxItems}.");
+                }
+
+                string created;
+                try
+                {
+                    created = ModuleExtractor.CreateFolder(root, dump.Path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
+                }
+
+                var request = new ExtractRequest { Names = arguments.Names, Folder = created };
+                return (created, await engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, null, budget.Token).ConfigureAwait(false));
+            },
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new ExtractedModules
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Folder = redactor.Folder(folder),
+            Extractions = [.. report.Extractions.Select(redactor.Extraction)],
+            ModulesWithoutImage = WithoutImage(report.ModulesWithoutImage, arguments.Names),
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.ExtractedModules, redactor);
+
+        static string[] WithoutImage(IReadOnlyList<string> modules, IReadOnlyList<string> names) =>
+            [.. modules.Where(m => names.Any(n => m.Contains(n, StringComparison.OrdinalIgnoreCase)))];
+    }
+
+    private async Task<ToolResult> SaveObjectAsync(SaveObjectArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string root = _settings.WriteFilesTo ?? throw new InvalidOperationException("save_object is only offered with --write-files-to.");
+        string address = AddressOf(arguments.Address);
+        var read = new ObjectRequest { Address = address, MaxElements = 1, MaxTextLength = 1 };
+        ObjectReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            async (dump, engine, budget) =>
+            {
+                ObjectReport target = await engine.RequestAsync(EngineProtocol.ReadObject, read, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token).ConfigureAwait(false);
+                if (target.Target is not { } heapObject)
+                {
+                    return target;
+                }
+
+                string? elementType = target.Elements?.ElementType;
+                if (ObjectFile.HoldsContents(heapObject.Type, elementType) && !_settings.IncludeObjectContents)
+                {
+                    throw new EngineException(new ErrorDetail
+                    {
+                        Code = ErrorCode.InvalidArguments,
+                        Message = $"{heapObject.Address} is a {heapObject.Type}{(elementType is null ? string.Empty : $" of {elementType}")}, whose contents this server withholds, so it was not saved.",
+                        Hint = "The user can allow strings and arrays of numbers, characters and Booleans with --include-object-contents when starting the server.",
+                    });
+                }
+
+                string path;
+                try
+                {
+                    string folder = ObjectFolder(dump);
+                    Directory.CreateDirectory(folder);
+                    path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, ObjectFile.ContentOf(heapObject.Type, elementType, arguments.Raw));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new EngineException(new ErrorDetail { Code = ErrorCode.OutputNotWritable, Message = $"Cannot create a folder in {root}: {ex.Message}", Hint = "The user can choose another folder with --write-files-to when starting the server." });
+                }
+
+                var save = read with { Save = new ObjectSave { Path = path, Raw = arguments.Raw } };
+                return await engine.RequestAsync(EngineProtocol.ReadObject, save, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        var document = new SavedObjectView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Saved = report.Saved is { } saved ? redactor.Saved(saved) : null,
+            Redactions = redactor.Redactions,
+            Next = [],
+        };
+        return Success(document, McpJsonContext.Default.SavedObjectView, redactor);
+
+        // One folder per open dump, made on its first save, so files of dumps with the same name stay apart.
+        string ObjectFolder(RegisteredDump dump) => _objectFolders.GetOrAdd(dump.Handle, _ => OutputFolder.Create(root, dump.Path, "objects"));
+    }
+
     private async Task<ToolResult> ListThreadsAsync(ListThreadsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
@@ -339,9 +474,15 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Groups = page,
             Redactions = redactor.Redactions,
-            Next = position.NextCursor is { } cursor
-                ? [Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
-                : [],
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_threads", arguments.Handle, "More groups of threads follow.", ("cursor", cursor), ("maxItems", maxItems), ("maxFrames", maxFrames))]
+                    : Array.Empty<NextCall>(),
+                .. report.Groups.Skip(offset).Take(page.Length).FirstOrDefault(g => g.Frames.Any(f => f.Kind == FrameKind.Managed)) is { Threads: [var first, ..] }
+                    ? [Next("get_stack", arguments.Handle, "See a thread of the largest group that runs managed code frame by frame, with source lines and the objects each frame keeps alive.", ("thread", first.ManagedThreadId))]
+                    : Array.Empty<NextCall>(),
+            ],
         };
         return Success(document, McpJsonContext.Default.ThreadList, redactor);
     }
@@ -640,6 +781,11 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             _ when !ReferenceEquals(elements, report.Elements) => new Page { Total = elements.Length, Truncated = false },
             _ => Paging.PageOf(elements.Length, offset, elements.Items.Count, query),
         };
+        if (report.Delegate is { } calls)
+        {
+            position = Paging.PageOf((int)Math.Min(calls.InvocationCount, int.MaxValue), offset, calls.Invocations.Count, query);
+        }
+
         var document = new ObjectView
         {
             SchemaVersion = report.SchemaVersion,
@@ -652,6 +798,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             TypeToken = report.TypeToken,
             Header = report.Header,
             Exception = report.Exception is { } exception ? redactor.Exception(exception, maxFrames) : null,
+            Delegate = report.Delegate,
             Retained = report.Retained,
             Fields = report.Fields,
             Page = position,
@@ -661,14 +808,101 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next =
             [
                 .. position?.NextCursor is { } cursor
-                    ? [Next("get_object", arguments.Handle, "More elements follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
+                    ? [Next("get_object", arguments.Handle, report.Delegate is null ? "More elements follow." : "More methods follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
                     : Array.Empty<NextCall>(),
+                .. (report.Delegate?.Invocations ?? []).Select(i => i.Target).OfType<ObjectRef>().Take(1)
+                    .Select(t => Next("get_object", arguments.Handle, "See the object the delegate calls its first method on.", ("address", t.Address))),
                 .. report.Retained?.Dominator is { } dominator
                     ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
                     : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
+    }
+
+    private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string left = AddressOf(arguments.Left);
+        string right = AddressOf(arguments.Right);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
+        ObjectComparison comparison = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        Page? position = comparison.Elements is { } elements
+            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
+            : null;
+        var document = new ObjectComparisonView
+        {
+            SchemaVersion = comparison.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = comparison.Status,
+            ReasonCode = comparison.ReasonCode,
+            Left = comparison.Left,
+            Right = comparison.Right,
+            SameType = comparison.SameType,
+            Compared = comparison.Compared,
+            Equal = comparison.Equal,
+            Differences = comparison.Differences,
+            NotCompared = comparison.NotCompared,
+            Fields = comparison.Fields,
+            Page = position,
+            Elements = comparison.Left is { } first ? redactor.Elements(comparison.Elements, first.Type) : comparison.Elements,
+            Text = comparison.Text,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                // Two references to different objects of one type: what sets those apart is often the reason.
+                .. (comparison.Fields ?? [])
+                    .Where(f => f is { Equal: false, Left: { Kind: ObjectValueKind.Reference, Address: { } }, Right: { Kind: ObjectValueKind.Reference, Address: { } } } && f.Left.ObjectType == f.Right.ObjectType)
+                    .Take(3)
+                    .Select(f => Next("compare_objects", arguments.Handle, $"Compare what {f.Name} references in each.", ("left", f.Left!.Address), ("right", f.Right!.Address))),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ObjectComparisonView, redactor);
+    }
+
+    private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new StackRequest { Thread = arguments.Thread, Skip = offset, Top = maxItems };
+        StackReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        Page? position = report.Frames is { } frames ? Paging.PageOf(frames.Total, offset, frames.Items.Count, query) : null;
+        var document = new StackView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Thread = report.Thread,
+            Page = position,
+            Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
+            RootsNote = report.RootsNote,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. report.Thread?.CurrentException is { } exception
+                    ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]
+                    : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.StackView, redactor);
     }
 
     private async Task<ToolResult> GetMethodAsync(GetMethodArguments arguments, ToolCall call, CancellationToken cancellationToken)
@@ -1263,6 +1497,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
             ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
+            ErrorCode.UnknownThread => error with { Hint = "Use a managed thread ID as list_threads, list_locks and findings give it." },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
             ErrorCode.InternalError when !_settings.IncludeExceptionMessages => Logged(error) with { Message = "DumpMiner failed unexpectedly; the server's log on standard error has the details." },
@@ -1411,7 +1646,11 @@ internal sealed record ToolDefinition(
     JsonElement InputSchema,
     JsonElement OutputSchema,
     bool OpenWorld,
-    Func<JsonElement?, ToolCall, CancellationToken, Task<ToolResult>> Invoke);
+    Func<JsonElement?, ToolCall, CancellationToken, Task<ToolResult>> Invoke)
+{
+    /// <summary>Whether the tool writes files the user sees, so that calling it twice writes twice.</summary>
+    public bool WritesFiles { get; init; }
+}
 
 /// <summary>What a tool call can report back while it runs.</summary>
 /// <param name="Progress">Receives progress, total when known, and a message; null when the client asked for none.</param>

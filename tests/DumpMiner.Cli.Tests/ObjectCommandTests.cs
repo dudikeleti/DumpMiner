@@ -186,6 +186,63 @@ public sealed class ObjectCommandTests
         Assert.Contains(string.Create(CultureInfo.InvariantCulture, $" in {retained.Objects:N0} objects, kept alive "), markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Save_writes_the_object_to_a_new_file_and_never_replaces_one()
+    {
+        string dump = CorpusDump("event-handler-leak.net11.0");
+        var (_, analysis, _) = Run("analyze", dump, "--json");
+        string address = JsonSerializer.Deserialize(analysis, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[^1].Address;
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-cli-save-");
+        try
+        {
+            string file = Path.Combine(folder.FullName, "object.bin");
+
+            ObjectReport report = Read(dump, address, "--save", file);
+            var (markdownExit, markdown, _) = Run("object", dump, address, "--save", Path.Combine(folder.FullName, "again.bin"));
+            var (replaceExit, replace, _) = Run("object", dump, address, "--save", file, "--json");
+            var (rawExit, raw, _) = Run("object", dump, address, "--raw", "--json");
+            var (sameExit, same, _) = Run("object", dump, address, "--save", Path.Combine(folder.FullName, "same.bin"), "--output", Path.Combine(folder.FullName, "same.bin"), "--json");
+
+            Assert.Equal((file, SavedContent.Memory, report.Target!.Size), (report.Saved!.Path, report.Saved.Content, report.Saved.Bytes));
+            Assert.Equal(report.Target.Size, new FileInfo(file).Length);
+            Assert.Null(Read(dump, address).Saved);
+            Assert.Equal(CliApp.Success, markdownExit);
+            Assert.Contains($"- Saved: {report.Target.Size:N0} bytes of its memory as the heap stores it, header word first to ", markdown, StringComparison.Ordinal);
+            Assert.Equal((CliApp.UsageError, ErrorCode.OutputNotWritable), (replaceExit, ErrorIn(replace)));
+            Assert.Equal(report.Target.Size, new FileInfo(file).Length);
+            Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (rawExit, ErrorIn(raw)));
+            Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (sameExit, ErrorIn(same)));
+            Assert.False(File.Exists(Path.Combine(folder.FullName, "same.bin")));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+
+        static ErrorCode ErrorIn(string json) => JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code;
+    }
+
+    [Fact]
+    public void Compare_objects_compares_two_objects_and_names_an_address_where_none_starts()
+    {
+        string dump = CorpusDump("event-handler-leak.net11.0");
+        var (_, analysis, _) = Run("analyze", dump, "--json");
+        string address = JsonSerializer.Deserialize(analysis, AnalysisJsonContext.Default.AnalysisReport)!.Evidence.Values.OfType<ObjectPathEvidence>().First().Steps[^1].Address;
+
+        var (jsonExit, json, _) = Run("compare-objects", dump, address, address, "--json");
+        var (markdownExit, markdown, _) = Run("compare-objects", dump, address, address);
+        var (unknownExit, unknown, _) = Run("compare-objects", dump, address, "0x1000", "--json");
+        var (malformedExit, malformed, _) = Run("compare-objects", dump, "1000", address, "--json");
+
+        ObjectComparison comparison = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectComparison)!;
+        Assert.Equal(CliApp.Success, jsonExit);
+        Assert.Equal((true, true, 0L), (comparison.SameType, comparison.Equal, comparison.Differences));
+        Assert.Equal(CliApp.Success, markdownExit);
+        Assert.Contains("- Result: equal (same type)", markdown, StringComparison.Ordinal);
+        Assert.Equal((CliApp.UsageError, ErrorCode.UnknownObject), (unknownExit, JsonSerializer.Deserialize(unknown, AnalysisJsonContext.Default.ErrorReport)!.Error.Code));
+        Assert.Equal((CliApp.UsageError, ErrorCode.InvalidArguments), (malformedExit, JsonSerializer.Deserialize(malformed, AnalysisJsonContext.Default.ErrorReport)!.Error.Code));
+    }
+
     [Theory]
     [InlineData("1000")]
     [InlineData("0x")]

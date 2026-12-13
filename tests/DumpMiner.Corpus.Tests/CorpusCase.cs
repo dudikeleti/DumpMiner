@@ -281,7 +281,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         var (list, count) = @delegate.Type!.GetFieldByName("_invocationList") is null
             ? ("_helperObject", "_extraData")
             : ("_invocationList", "_invocationCount");
-        return @delegate.ReadObjectField(list).IsArray ? @delegate.ReadField<nint>(count) : 1;
+        return @delegate.ReadObjectField(list) is { IsNull: false, IsArray: true } ? @delegate.ReadField<nint>(count) : 1;
     }
 
     public ClrType? Type(string fullName) =>
