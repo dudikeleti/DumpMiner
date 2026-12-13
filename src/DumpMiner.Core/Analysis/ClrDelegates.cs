@@ -35,23 +35,30 @@ internal static class ClrDelegates
     public static long InvocationCount(ClrObject @delegate, DelegateLayout layout) => List(@delegate, layout) is { } list ? list.Count : 1;
 
     /// <summary>The delegates a multicast delegate calls, in order; the delegate itself when it is not multicast.</summary>
-    public static IEnumerable<ClrObject> Invocations(ClrObject @delegate, DelegateLayout layout)
+    public static IEnumerable<ClrObject> Invocations(ClrObject @delegate, DelegateLayout layout) =>
+        Entries(@delegate, layout, offset: 0).Select(e => e.Delegate).Where(d => d.IsValid);
+
+    /// <summary>
+    /// The entries of a multicast delegate's invocation list from <paramref name="offset"/>, with their positions, valid
+    /// or not; the delegate itself, at position 0, when it is not multicast.
+    /// </summary>
+    public static IEnumerable<(int Index, ClrObject Delegate)> Entries(ClrObject @delegate, DelegateLayout layout, int offset)
     {
         if (List(@delegate, layout) is not { } list)
         {
-            yield return @delegate;
+            if (offset == 0)
+            {
+                yield return (0, @delegate);
+            }
+
             yield break;
         }
 
         ClrArray array = list.Array.AsArray();
         bool wrapped = list.Array.Type?.Name == WrapperArray;
-        for (int i = 0; i < list.Count; i++)
+        for (int i = offset; i < list.Count; i++)
         {
-            ClrObject entry = wrapped ? array.GetStructValue(i).ReadObjectField("Value") : array.GetObjectValue(i);
-            if (entry.IsValid)
-            {
-                yield return entry;
-            }
+            yield return (i, wrapped ? array.GetStructValue(i).ReadObjectField("Value") : array.GetObjectValue(i));
         }
     }
 

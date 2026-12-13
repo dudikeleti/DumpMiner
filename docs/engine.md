@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","method","decompile","metadata","roots","retained","whatif","memory","census","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"3","schemaVersion":"0.2","methods":["initialize","open","analyze","modules","extract","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","retained","whatif","memory","census","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -37,6 +37,7 @@ started with.
 | `open` | `path`, and optionally `dacPath`, `verifyDacSignature`, `symbolServers`, `symbolCache`, `offline`, as the [command-line options](dump-access.md) | The [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. An engine has one dump open at a time. |
 | `analyze` | `rules` (IDs; all when left out), `maxCost` (`stacks` or `heap`, default `heap`), `timeLimitSeconds` (more than 0; no limit when left out) | The [analysis report](analysis-report.md) of `dumpminer analyze --json`. Rules still running when the time limit passes, and the rules after them, are `cancelled` with `reasonCode` `time-limit`. |
 | `modules` | `names` (file name parts; all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --json`, without extraction. |
+| `extract` | `folder` (a full path), `names` (file name parts; all when empty) | The module report of `dumpminer modules --extract <folder> --json`: the modules written as files into `folder`, which must be missing or empty, with one extraction per module ([Extracting modules](modules.md)). A folder that is not empty, is a file or cannot be written to fails with `output-not-writable`, and a relative `folder` with `invalid-arguments`; a module that could not be written complete is listed with its notes. A cancelled request leaves the files it wrote. A host that lets the user pick any folder writes into a new one inside it, as `ModuleExtractor.CreateFolder` makes them. |
 | `threads` | none | The [thread report](../schemas/0.2/thread-report.schema.json) of `dumpminer threads --json`. The engine reads the stacks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `locks` | none | The [lock report](../schemas/0.2/lock-report.schema.json) of `dumpminer locks --json`. The engine reads the locks once per open dump and returns the same report again, so a host can page through it with one request per page. |
 | `types` | `top` (0 for all; default 50), `minBytes` (default 0), `nameContains` | The [type report](../schemas/0.2/type-report.schema.json) of `dumpminer types --json`. The engine keeps the first count of the live objects on the open dump (see [Shared walks](#shared-walks)) and lists it again with each request's parameters. |
@@ -45,7 +46,9 @@ started with.
 | `finalizer` | `readyOnly` (default false), `type`, `skip` (default 0), `top` (0 for all; default 50) | The [finalizer queue report](../schemas/0.2/finalizer-queue-report.schema.json) of `dumpminer finalizer --json`. The engine reads the finalization queues once per open dump and lists them again with each request's parameters. |
 | `segments` | none | The [segment report](../schemas/0.2/segment-report.schema.json) of `dumpminer segments --json`, read once per open dump. |
 | `exceptions` | `type`, `liveOnly` (default false), `skip` (default 0), `top` (0 for all; default 50) | The [exception list](../schemas/0.2/exception-list-report.schema.json) of `dumpminer exceptions --json`. The engine walks the heap once per open dump and lists its exceptions again with each request's parameters. A heap too large to index fails with `resource-limit`. |
-| `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. |
+| `object` | `address` (`0x` and hexadecimal digits), `elementOffset` (default 0; the first array element or delegate method), `maxElements` (0 for all; default 100), `maxTextLength` (0 for all; default 1024), `retained` (default false), `save` (`path`, a full path to a new file, and `raw`, default false) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --json`, unredacted. An address where no object starts fails with `unknown-object`. With `save`, the engine also writes the object to that file as `object --save` does; a file that exists or cannot be written fails with `output-not-writable` and nothing is left behind. With `retained`, the report also says what the object keeps alive and what keeps it alive: the first such request computes the heap's dominator tree, which the engine keeps until the dump closes (see [Shared walks](#shared-walks)); a heap too large to index fails with `resource-limit`. |
+| `compare-objects` | `left`, `right` (addresses, as for `object`), `elementOffset` (default 0), `maxElements` (0 for all; default 100) | The [object comparison](../schemas/0.2/object-comparison.schema.json) of `dumpminer compare-objects --json`, unredacted. An address where no object starts fails with `unknown-object`. |
+| `stack` | `thread` (a managed thread ID), `skip` (default 0), `top` (0 for all; default 100) | The [stack report](../schemas/0.2/stack-report.schema.json) of `dumpminer stack --json`, unredacted. A thread the runtime does not have fails with `unknown-thread`. Unless the dump was opened `offline`, the engine can download the PDBs of the runtime's own modules into the symbol cache. |
 | `method` | `address` (`0x` and hexadecimal digits: a method descriptor, or an address in the method's native code) | The [method report](../schemas/0.2/method-report.schema.json) of `dumpminer method --json`, unredacted. An address that is neither fails with `unknown-method`. |
 | `decompile` | `target` (as `dumpminer decompile` takes it: `0x` and a method descriptor or an address in a method's native code, or a type's full name optionally after `Module.dll!`), `withholdStrings` (replace string literals and the text of interpolated strings with `<withheld>`; default false) | The [decompile report](../schemas/0.2/decompile-report.schema.json) of `dumpminer decompile --json`. An address that is no method fails with `unknown-method`, a name that is no type with `unknown-type`; a module's file name (a project is files, and the engine writes none) and a type name two modules define fail with -32602. |
 | `metadata` | `target` (as `dumpminer metadata` takes it: a module's file name, or a type's full name or `Module.dll!0x02…` token), `name` and `skip` and `top` (filter and page a module's types; `top` 0 for all, default 100), `withholdStrings` (replace string constants and string attribute arguments with `<withheld>`; default false) | The [metadata report](../schemas/0.2/metadata-report.schema.json) of `dumpminer metadata --json`. A name that is no module or type fails with `unknown-type`; a method, an address and a type name two modules define with `invalid-arguments`. |
@@ -84,7 +87,7 @@ order. The engine serves one request at a time, in the order they arrive.
 
 ## Shared walks
 
-`types`, `objects`, `retained` and `census` share the walks of the open dump's
+`types`, `objects`, `retained`, `census` and `object` with `retained` share the walks of the open dump's
 heap, which take seconds on a large dump. A shared result is the one that the
 request would have got at the time of the walk or measurement it comes from, its
 timing included.
@@ -95,6 +98,10 @@ timing included.
 - A `census` with `owners` reuses a `retained` measurement with `minBytes` 0.
   Without one, it walks the heap and measures every owner itself; once it has,
   `retained` requests with a `minBytes` of 1048576 or more do not measure again.
+- The first `object` request with `retained` computes the heap's dominator tree
+  and keeps it, with its temporary files, until the dump closes: every later
+  `object` with `retained` reads from it, and a `retained` request lists from it
+  instead of measuring again.
 - `analyze`, `roots`, `whatif`, `memory` and `exceptions` do not share these
   walks.
 
@@ -149,7 +156,7 @@ A request that cannot be served gets a JSON-RPC error. For the codes -32602 and
 | -32700, -32600 | The line is not JSON, or not a JSON-RPC request. No `data`. |
 | -32601 | The engine does not serve the method. No `data`. |
 | -32602 | The parameters are not valid, including unknown properties and an empty `rules` list (`invalid-arguments`). |
-| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `unknown-method`, `unknown-type`, `resource-limit`, `cancelled`, `internal-error`, or `invalid-arguments` for a second `open` or for `analyze`, `modules`, `threads`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `method`, `decompile`, `metadata`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
+| -32000 | The request failed: `dump-not-found`, `dump-unreadable`, `unknown-rule`, `unknown-object`, `unknown-method`, `unknown-type`, `unknown-thread`, `resource-limit`, `cancelled`, `internal-error`, `output-not-writable` for an `extract` folder that cannot take the modules or an `object` `save` file that exists or cannot be written, or `invalid-arguments` for a second `open`, for a relative `extract` folder, or for `analyze`, `modules`, `extract`, `threads`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `compare-objects`, `stack`, `method`, `decompile`, `metadata`, `roots`, `retained`, `whatif`, `memory` and `census` before `open`, or for a `whatif` cut that matches no reference. |
 
 When the engine process ends while requests wait for an answer, `EngineClient`
 fails them with `EngineCrashedException`: the error code `engine-crashed`, the exit

@@ -166,6 +166,12 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         while (cursor is not null);
         AssertSameThreadsAsCli(dump, threads, groups);
 
+        // The stack of a thread that runs managed code, 20 frames; StackToolTests checks get_stack against the command line.
+        if (groups.FirstOrDefault(g => g!["frames"]!.AsArray().Any(f => f!["kind"]!.GetValue<string>() == "managed")) is { } running)
+        {
+            await Call("get_stack", McpSchemas.StackView.Name, new { handle, thread = running["threads"]![0]!["managedThreadId"]!.GetValue<int>(), maxItems = 20 });
+        }
+
         // One lock a page, so that a lock with waiters takes more than one.
         var locks = new JsonArray();
         cursor = null;
@@ -292,6 +298,27 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             }
 
             AssertSameObjectAsCli(dump, address, view, elements);
+        }
+
+        // The first two objects the analysis cites, compared; CompareObjectsToolTests checks the result against the command line.
+        if (objects.Distinct().Take(2).ToArray() is [var left, var right])
+        {
+            await Call("compare_objects", McpSchemas.ObjectComparisonView.Name, new { handle, left, right });
+        }
+
+        // What the first cited object retains, and what keeps it alive, as the command line measures it; the next call
+        // leads to that holder.
+        if (objects.FirstOrDefault() is { } measured)
+        {
+            JsonElement view = await Call("get_object", McpSchemas.ObjectView.Name, new { handle, address = measured, maxItems = 1, retained = true });
+            ObjectReport cli = CliObject(dump, measured, "--retained");
+            Assert.Equal(cli.Retained, view.GetProperty("retained").Deserialize(AnalysisJsonContext.Default.ObjectRetained));
+            JsonElement[] holders = [.. view.GetProperty("next").EnumerateArray().Where(n => n.GetProperty("arguments").TryGetProperty("retained", out _))];
+            Assert.Equal(cli.Retained!.Dominator is null ? 0 : 1, holders.Length);
+            if (cli.Retained.Dominator is { } dominator)
+            {
+                AssertHint(holders[0], "get_object", new JsonObject { ["handle"] = handle, ["address"] = dominator.Address, ["retained"] = true });
+            }
         }
 
         // What keeps the objects at the end of the first cited paths alive, one root a page, so that most take pages.
@@ -617,14 +644,18 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     // get_object reads what the CLI's object command reads; string text and the elements of arrays of primitives are withheld.
     private static void AssertSameObjectAsCli(string dump, string address, JsonElement lastPage, List<ArrayElement> elements)
     {
-        using var output = new StringWriter();
-        using var error = new StringWriter();
-        int exitCode = CliApp.Run(["object", dump, address, "--json", "--max-elements", "100"], output, error, TestContext.Current.CancellationToken);
-        Assert.Equal(CliApp.Success, exitCode);
-        ObjectReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ObjectReport)!;
+        ObjectReport report = CliObject(dump, address, "--max-elements", "100");
         var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
 
         Assert.Equal(report.Target, lastPage.GetProperty("target").Deserialize(AnalysisJsonContext.Default.HeapObject));
+        Assert.Equal(
+            (report.MethodTable, report.TypeModule, report.TypeToken),
+            (lastPage.GetProperty("methodTable").GetString(), lastPage.GetProperty("typeModule").GetString(), lastPage.GetProperty("typeToken").GetString()));
+        Assert.Equal(report.Header, lastPage.GetProperty("header").Deserialize(AnalysisJsonContext.Default.ObjectHeader));
+        Assert.Equal(
+            JsonSerializer.Serialize(report.Exception is { } exception ? redactor.Exception(exception, Limits.DefaultFrames) : null, AnalysisJsonContext.Default.ExceptionDetail),
+            JsonSerializer.Serialize(lastPage.GetProperty("exception").Deserialize(AnalysisJsonContext.Default.ExceptionDetail), AnalysisJsonContext.Default.ExceptionDetail));
+        Assert.Equal(JsonValueKind.Null, lastPage.GetProperty("retained").ValueKind);
         Assert.Equal(
             JsonSerializer.Serialize(report.Fields, AnalysisJsonContext.Default.IReadOnlyListObjectField),
             JsonSerializer.Serialize(lastPage.GetProperty("fields").Deserialize(AnalysisJsonContext.Default.IReadOnlyListObjectField), AnalysisJsonContext.Default.IReadOnlyListObjectField));
@@ -633,6 +664,15 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             JsonSerializer.Serialize<IReadOnlyList<ArrayElement>>(elements, AnalysisJsonContext.Default.IReadOnlyListArrayElement));
         Assert.Equal(redactor.Text(report.Text), lastPage.GetProperty("text").Deserialize(AnalysisJsonContext.Default.StringText));
         Assert.Equal(redactor.Redactions.ObjectContents, lastPage.GetProperty("redactions").GetProperty("objectContents").GetInt32());
+    }
+
+    private static ObjectReport CliObject(string dump, string address, params string[] options)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(["object", dump, address, "--json", .. options], output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode == CliApp.Success, error.ToString());
+        return JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.ObjectReport)!;
     }
 
     // Exception messages are free text the dumped program wrote; the server withholds them by default.

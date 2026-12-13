@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describePlace, Navigation, objectPlace, tabStart, threadPlace, typePlace, whatIfPlace } from './places';
+import { describePlace, heapListPlace, Navigation, objectPlace, tabStart, threadPlace, typeCodePlace, typeDefinition, typePlace, whatIfPlace } from './places';
 
 describe('Navigation', () => {
     it('starts on the report, with nowhere to go back or forward to', () => {
@@ -101,5 +101,26 @@ describe('describePlace', () => {
         expect(describePlace(objectPlace('0x7f3a29c0b088'))).toBe('the object at 0x7f3a29c0b088');
         expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
         expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
+    });
+});
+
+describe('typeDefinition', () => {
+    it('names a generic type by its arity, as the decompiler does, and gives no definition for an array', () => {
+        expect(typeDefinition('Shop.Pricing.PriceWidget')).toBe('Shop.Pricing.PriceWidget');
+        expect(typeDefinition('System.Collections.Generic.Dictionary<System.String, System.Collections.Generic.List<System.Int32>>')).toBe(
+            'System.Collections.Generic.Dictionary`2',
+        );
+        expect(typeDefinition('Shop.Cache<System.String>+Entry<Shop.Item>')).toBe('Shop.Cache`1+Entry`1');
+        expect(typeDefinition('System.Byte[]')).toBeNull();
+        expect(typeDefinition('System.Collections.Generic.List<System.Byte[]>')).toBe('System.Collections.Generic.List`1');
+        expect(typeCodePlace('System.String[]')).toBeNull();
+        expect(typeCodePlace('Shop.Cache<System.String>')).toEqual({ tab: 'code', target: 'Shop.Cache`1' });
+    });
+
+    it('starts each list of the heap at its first page, and names it for back and forward', () => {
+        expect(heapListPlace('exceptions')).toEqual({ tab: 'heap', heap: { kind: 'exceptions', skip: 0 } });
+        expect(heapListPlace('segments')).toEqual({ tab: 'heap', heap: { kind: 'segments' } });
+        expect(describePlace(heapListPlace('finalizer'))).toBe('the finalizer queue');
+        expect(describePlace(heapListPlace('handles'))).toBe('the GC handles');
     });
 });

@@ -107,6 +107,14 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
             }
+            catch (UnknownThreadException ex)
+            {
+                return Fail(ErrorCode.UnknownThread, ex.Message, StackThreadHint, json);
+            }
+            catch (ObjectSaveException ex)
+            {
+                return Fail(ErrorCode.OutputNotWritable, ex.Message, null, json);
+            }
             catch (UnknownMethodException ex)
             {
                 return Fail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint, json);

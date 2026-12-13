@@ -47,6 +47,11 @@ CodeItem.name                      dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
+ComparedObject.address                   dump-name
+ComparedObject.generation                generated
+ComparedObject.methodTable               dump-name
+ComparedObject.size                      dump-name
+ComparedObject.type                      dump-name
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -67,6 +72,10 @@ DecompileView.status                     generated
 DecompileView.target                     generated        # the target the caller gave
 DecompilerInfo.name                      generated
 DecompilerInfo.version                   generated
+DelegateCalls.invocationCount            dump-name
+DelegateCalls.truncated                  generated
+DelegateInvocation.delegate              dump-name
+DelegateInvocation.index                 generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated
@@ -95,6 +104,11 @@ DumpSummary.entryAssembly                dump-name        # an assembly's file n
 DumpSummary.os                           generated
 DumpSummary.path                         path
 DumpSummary.symbolNotes                  generated-text
+ElementComparison.leftLength             dump-name
+ElementComparison.nextElement            generated
+ElementComparison.rightLength            dump-name
+ElementDifference.equal                  generated
+ElementDifference.index                  generated
 ErrorDetail.code                         generated
 ErrorDetail.hint                         generated-text
 ErrorDetail.message                      generated-text   # can quote the dump reader's own error text, paths in it become <path>
@@ -133,6 +147,13 @@ ExceptionListView.status                 generated
 ExceptionTypeCount.count                 generated
 ExceptionTypeCount.live                  generated
 ExceptionTypeCount.type                  dump-name
+ExtractedModules.folder                  path             # the new folder inside the one the user gave with --extract-to; its name unless --include-paths
+ExtractedModules.handle                  generated
+ExtractedModules.modulesWithoutImage     dump-name
+ExtractedModules.schemaVersion           generated
+FieldComparison.declaringType            dump-name
+FieldComparison.equal                    generated
+FieldComparison.name                     dump-name
 FinalizableObject.address                dump-name
 FinalizableObject.generation             generated
 FinalizableObject.ready                  generated
@@ -325,6 +346,14 @@ MethodView.ilToNativeNote                generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
 MethodView.status                        generated
+ModuleExtraction.dataWrittenByProcess    generated
+ModuleExtraction.error                   generated-text
+ModuleExtraction.isComplete              generated
+ModuleExtraction.notes                   generated-text
+ModuleExtraction.outputPath              path             # the file written; its name unless --include-paths
+ModuleExtraction.pagesMissing            generated
+ModuleExtraction.signatureOmitted        generated
+ModuleExtraction.source                  generated
 ModuleList.handle                        generated
 ModuleList.modulesWithoutImage           dump-name
 ModuleList.schemaVersion                 generated
@@ -341,14 +370,31 @@ NextCall.reason                          generated-text
 NextCall.tool                            generated
 NotCheckedProblem.problem                generated
 NotCheckedProblem.reasonCode             generated
+ObjectComparisonView.compared            generated
+ObjectComparisonView.differences         generated
+ObjectComparisonView.equal               generated
+ObjectComparisonView.handle              generated
+ObjectComparisonView.notCompared         generated
+ObjectComparisonView.reasonCode          generated
+ObjectComparisonView.sameType            generated
+ObjectComparisonView.schemaVersion       generated
+ObjectComparisonView.status              generated
 ObjectField.address                      dump-name
 ObjectField.declaringType                dump-name
 ObjectField.enumMember                   dump-name
 ObjectField.kind                         generated
 ObjectField.name                         dump-name
 ObjectField.objectType                   dump-name
+ObjectField.offset                       dump-name
+ObjectField.token                        dump-name
 ObjectField.type                         dump-name
 ObjectField.value                        dump-name
+ObjectHeader.content                     generated
+ObjectHeader.finalizerSuppressed         dump-name
+ObjectHeader.hashCode                    dump-name
+ObjectHeader.hashCodeKnown               generated
+ObjectHeader.syncBlockIndex              dump-name
+ObjectHeader.value                       dump-name
 ObjectListView.bytes                     generated
 ObjectListView.handle                    generated
 ObjectListView.minBytes                  generated
@@ -356,13 +402,22 @@ ObjectListView.reasonCode                generated
 ObjectListView.schemaVersion             generated
 ObjectListView.status                    generated
 ObjectListView.type                      dump-name
+ObjectMonitor.acquisitions               dump-name
+ObjectMonitor.lock                       dump-name
+ObjectMonitor.ownerThreadId              dump-name
 ObjectPathEvidence.signature             generated
 ObjectRef.address                        dump-name
 ObjectRef.type                           dump-name
+ObjectRetained.bytes                     generated
+ObjectRetained.live                      generated
+ObjectRetained.objects                   generated
 ObjectView.handle                        generated
+ObjectView.methodTable                   dump-name
 ObjectView.reasonCode                    generated
 ObjectView.schemaVersion                 generated
 ObjectView.status                        generated
+ObjectView.typeModule                    dump-name
+ObjectView.typeToken                     dump-name
 OpenedDump.handle                        generated
 OpenedDump.schemaVersion                 generated
 OwnerChange.bytes                        generated
@@ -455,6 +510,13 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+SavedObject.bytes                        generated
+SavedObject.content                      generated
+SavedObject.path                         path             # the file written; its name unless --include-paths
+SavedObjectView.handle                   generated
+SavedObjectView.reasonCode               generated
+SavedObjectView.schemaVersion            generated
+SavedObjectView.status                   generated
 SegmentKindTotal.allocatedBytes          generated
 SegmentKindTotal.committedBytes          generated
 SegmentKindTotal.count                   generated
@@ -467,11 +529,43 @@ SegmentListView.regions                  generated
 SegmentListView.schemaVersion            generated
 SegmentListView.server                   generated
 SegmentListView.status                   generated
+SourceLocation.column                    dump-name        # read from the module's PDB
+SourceLocation.file                      path             # the path the compiler recorded in the PDB
+SourceLocation.line                      dump-name        # read from the module's PDB
+StackRoot.interior                       dump-name
+StackRoot.pinned                         dump-name
+StackRoot.register                       dump-name
+StackRoot.slot                           dump-name
+StackThread.address                      dump-name
+StackThread.isAlive                      dump-name
+StackThread.isFinalizer                  dump-name
+StackThread.isGc                         dump-name
+StackThread.managedThreadId              dump-name
+StackThread.osThreadId                   dump-name
+StackThread.stackBase                    dump-name
+StackThread.stackLimit                   dump-name
+StackView.handle                         generated
+StackView.reasonCode                     generated
+StackView.rootsNote                      generated
+StackView.schemaVersion                  generated
+StackView.status                         generated
 StringText.length                        dump-name
 StringText.truncated                     generated
 StringText.value                         dump-contents
 Subject.id                               dump-name
 Subject.kind                             generated
+TextComparison.firstDifference           generated        # an index, never the text
+TextComparison.leftLength                dump-name
+TextComparison.rightLength               dump-name
+ThreadFrame.ilOffset                     dump-name
+ThreadFrame.ilOffsetNote                 generated
+ThreadFrame.index                        generated
+ThreadFrame.instructionPointer           dump-name
+ThreadFrame.kind                         generated
+ThreadFrame.module                       dump-name
+ThreadFrame.name                         dump-name
+ThreadFrame.sourceNote                   generated
+ThreadFrame.stackPointer                 dump-name
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated
 ThreadGroupEvidence.stackSignature       generated

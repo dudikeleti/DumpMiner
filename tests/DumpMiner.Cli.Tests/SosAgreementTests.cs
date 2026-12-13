@@ -10,13 +10,15 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Tests.Cli.CliRunner;
 
 namespace DumpMiner.Tests.Cli;
 
 /// <summary>
-/// The handles, finalization queues, heap segments, large objects and exceptions that DumpMiner lists for each corpus
-/// dump of .NET are those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped unless
+/// The handles, finalization queues, heap segments, large objects, exceptions and held monitors that DumpMiner lists for
+/// each corpus dump of .NET, and the method tables, type tokens, modules and field offsets of objects it reads, are
+/// those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped unless
 /// <see cref="Variable"/> names a <c>dotnet-dump</c> executable and <c>DUMPMINER_CORPUS</c> a generated corpus.
 /// </summary>
 public sealed partial class SosAgreementTests
@@ -29,6 +31,12 @@ public sealed partial class SosAgreementTests
 
     // pe for this many exceptions per dump at most.
     private const int MaxExceptions = 10;
+
+    // dumpmt, and dumpobj where SOS can, for this many objects of different types per dump at most.
+    private const int MaxObjects = 12;
+
+    // dumpdelegate for this many delegates of single methods per dump at most.
+    private const int MaxDelegates = 40;
 
     public static TheoryData<string> Cases()
     {
@@ -53,16 +61,7 @@ public sealed partial class SosAgreementTests
     [MemberData(nameof(Cases))]
     public void DumpMiner_lists_what_sos_prints(string id)
     {
-        string? sos = Environment.GetEnvironmentVariable(Variable);
-        Assert.SkipWhen(string.IsNullOrEmpty(sos), $"Set {Variable} to a dotnet-dump executable to compare with SOS.");
-        string dump = CorpusDump(id);
-        DumpInfo info = Read(AnalysisJsonContext.Default.DumpInfo, "info", dump, "--offline");
-        RuntimeSummary runtime = Assert.Single(info.Dump.Runtimes);
-        // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
-        // written on the machine that tests it, so the runtime's own directory holds it.
-        Assert.SkipWhen(runtime.Kind != RuntimeKind.Core, $"{id} is a dump of {runtime.Kind}, which dotnet-dump does not read.");
-        string runtimeDirectory = Path.GetDirectoryName(runtime.RuntimeModulePath)!;
-        Assert.SkipUnless(Directory.Exists(runtimeDirectory), $"The runtime of {id} is not installed in {runtimeDirectory}.");
+        (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
 
         HandleReport handles = Read(AnalysisJsonContext.Default.HandleReport, "handles", dump, "--offline", "--top", "0");
         FinalizerQueueReport finalizer = Read(AnalysisJsonContext.Default.FinalizerQueueReport, "finalizer", dump, "--offline", "--top", "0");
@@ -70,6 +69,17 @@ public sealed partial class SosAgreementTests
         ObjectListReport large = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--min-bytes", LargeObject.ToString(CultureInfo.InvariantCulture), "--top", "0");
         ExceptionListReport exceptions = Read(AnalysisJsonContext.Default.ExceptionListReport, "exceptions", dump, "--offline", "--top", MaxExceptions.ToString(CultureInfo.InvariantCulture));
 
+        // Objects of different types: what handles, the finalizer queue, exceptions and large objects point at.
+        ObjectReport[] objects = [.. handles.Handles!.Items.Select(h => h.Target).OfType<ObjectRef>()
+            .Concat(finalizer.Objects!.Items.Select(o => new ObjectRef { Address = o.Address, Type = o.Type }))
+            .Concat(exceptions.Exceptions!.Items.Select(e => new ObjectRef { Address = e.Address, Type = e.Type }))
+            .Concat(large.Objects!.Items.Select(o => new ObjectRef { Address = o.Address, Type = o.Type }))
+            .DistinctBy(o => o.Type)
+            .Take(MaxObjects)
+            .Select(o => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, o.Address, "--offline", "--max-elements", "1"))];
+
+        // dumpobj of this SOS crashes on .NET 10 dumps of Linux (a segmentation fault); dumpmt does not.
+        bool dumpObj = runtime.Version is { } version && Version.Parse(version).Major >= 11;
         string[] commands =
         [
             "gchandles",
@@ -77,9 +87,12 @@ public sealed partial class SosAgreementTests
             "eeheap -gc",
             $"dumpheap -live -min {LargeObject} -short",
             $"dumpheap -min {LargeObject} -short",
+            "syncblk",
+            .. objects.Select(o => $"dumpmt {o.MethodTable}"),
+            .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
         ];
-        string[] outputs = Sos(sos!, dump, runtimeDirectory, commands);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, commands);
 
         AssertSameHandles(handles, outputs[0]);
         AssertSameFinalizationQueues(finalizer, outputs[1]);
@@ -90,9 +103,207 @@ public sealed partial class SosAgreementTests
         HashSet<ulong> listed = [.. large.Objects!.Items.Select(o => Address(o.Address))];
         Assert.Subset(listed, Addresses(outputs[3]).ToHashSet());
         Assert.Subset(Addresses(outputs[4]).ToHashSet(), listed);
-        foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[5..]))
+        AssertSameMonitors(outputs[5], HoldsMonitors(id), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
+        int next = 6;
+        foreach (ObjectReport obj in objects)
+        {
+            AssertSameType(obj, outputs[next++]);
+        }
+
+        foreach (ObjectReport obj in dumpObj ? objects : [])
+        {
+            AssertSameObject(obj, outputs[next++]);
+        }
+
+        foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[next..]))
         {
             AssertSameException(exception, output);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Delegates_call_the_methods_sos_names(string id)
+    {
+        (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
+        Assert.SkipWhen(
+            runtime.Version is { } version && Version.Parse(version).Major >= 11,
+            "dumpdelegate of this SOS lists no method for the delegates of .NET 11, whose invocation list moved to other fields.");
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // dumpdelegate of this SOS crashes on a delegate to a dynamic method, which DumpMiner leaves unnamed.
+        ClrObject[] delegates = [.. session.Runtime!.Heap.EnumerateObjects()
+            .Where(o => o is { IsValid: true, Type: { } type } && IsDelegate(type) && o.ReadObjectField("_methodBase").Type?.Name != "System.Reflection.Emit.DynamicMethod")];
+        // Two of each delegate type, and the first two multicast delegates with every method of their invocation lists.
+        ObjectReport[] reports = [.. delegates.GroupBy(d => d.Type!.MethodTable).SelectMany(g => g.Take(2)).Take(MaxDelegates)
+            .Concat(delegates.Where(d => d.ReadObjectField(InvocationList(d.Type!)) is { IsValid: true, IsArray: true }).Take(2))
+            .Select(d => ObjectReport.Read(session, d.Address, new ObjectOptions { MaxElements = 0 }, TestContext.Current.CancellationToken))];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(r => $"dumpdelegate {r.Target!.Address}")]);
+
+        foreach ((ObjectReport report, string output) in reports.Zip(outputs))
+        {
+            DelegateCalls calls = report.Delegate!;
+            Assert.Equal(calls.InvocationCount, calls.Invocations.Count);
+            // SOS names the delegate itself as the target of a static method that is bound to no argument, and lists the
+            // methods of a multicast delegate last first. It prints "(unknown)" for a method it cannot name, as when a heap
+            // dump of Windows lacks the stub the delegate calls through: then only the target is compared.
+            (ulong Target, ulong? Method)[] sosRows = [.. DelegateRow().Matches(output)
+                .Select(m => (Parse(m.Groups["target"].Value), m.Groups["method"].Value == UnknownMethod ? (ulong?)null : Parse(m.Groups["method"].Value))).Reverse()];
+            (ulong Target, ulong Method)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
+            Assert.True(
+                sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
+                $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Thread_stacks_have_the_frames_and_source_lines_sos_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        // Neither looks a PDB up on a symbol server or in a symbol cache: both read the PDBs the build left on this machine.
+        DirectoryInfo cache = Directory.CreateTempSubdirectory("dumpminer-sos-stack-");
+        try
+        {
+            using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true, CacheDirectory = cache.FullName } }, TestContext.Current.CancellationToken);
+            string output = Sos(sos, dump, runtimeDirectory, ["setsymbolserver -disable", "clrstack -all"])[1];
+            // SOS breaks the row of a method of a dynamic module with a warning before its name.
+            string[] blocks = output.Replace("SOS Warning: Loading symbols for dynamic assemblies is not yet supported\n", string.Empty, StringComparison.Ordinal).Split("OS Thread Id: 0x")[1..];
+            Assert.NotEmpty(blocks);
+            int lines = 0;
+            foreach (string block in blocks)
+            {
+                uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
+                ThreadFrame[] frames = [.. StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+                Match[] rows = StackRow().Matches(block).ToArray();
+                Assert.True(rows.Length == frames.Length, $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}:\n{block}");
+                foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
+                {
+                    string site = row.Groups["site"].Value.TrimEnd();
+                    Assert.Equal((Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)), (Address(frame.StackPointer), Address(frame.InstructionPointer)));
+                    if (frame.Kind == FrameKind.Runtime)
+                    {
+                        Assert.StartsWith($"[{frame.Name}: ", site, StringComparison.Ordinal);
+                        continue;
+                    }
+
+                    // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
+                    string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
+                    Assert.StartsWith(WithoutGenericArguments($"{name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. SOS asks the runtime for the
+                    // IL offset of the instruction itself; ClrMD reads the map of the method's current code only, which a
+                    // frame that runs another version lies outside, and which a heap dump of Windows can lack. Such frames
+                    // have a line in SOS alone.
+                    Match line = SourceLine().Match(site);
+                    Assert.True(
+                        line.Success
+                            ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                                || frame is { Source: null, IlOffsetNote: IlOffsetNote.OtherCode or IlOffsetNote.MapNotRead }
+                            : frame.Source is null,
+                        $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
+                    lines += line.Success ? 1 : 0;
+                }
+            }
+
+            // The corpus program's frames have lines: the comparison covers them.
+            Assert.True(lines > 0, $"SOS printed no source line for {id}.");
+        }
+        finally
+        {
+            cache.Delete(recursive: true);
+        }
+    }
+
+    // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
+    // written on the machine that tests it, so the runtime's own directory holds it.
+    private static (string Sos, string Dump, RuntimeSummary Runtime, string RuntimeDirectory) SosCase(string id)
+    {
+        string? sos = Environment.GetEnvironmentVariable(Variable);
+        Assert.SkipWhen(string.IsNullOrEmpty(sos), $"Set {Variable} to a dotnet-dump executable to compare with SOS.");
+        string dump = CorpusDump(id);
+        DumpInfo info = Read(AnalysisJsonContext.Default.DumpInfo, "info", dump, "--offline");
+        RuntimeSummary runtime = Assert.Single(info.Dump.Runtimes);
+        Assert.SkipWhen(runtime.Kind != RuntimeKind.Core, $"{id} is a dump of {runtime.Kind}, which dotnet-dump does not read.");
+        string runtimeDirectory = Path.GetDirectoryName(runtime.RuntimeModulePath)!;
+        Assert.SkipUnless(Directory.Exists(runtimeDirectory), $"The runtime of {id} is not installed in {runtimeDirectory}.");
+        return (sos, dump, runtime, runtimeDirectory);
+    }
+
+    private static bool IsDelegate(ClrType type)
+    {
+        for (ClrType? baseType = type.BaseType; baseType is not null; baseType = baseType.BaseType)
+        {
+            if (baseType.Name == "System.MulticastDelegate")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Up to .NET 10 the invocation list of a multicast delegate.
+    private static string InvocationList(ClrType type) => type.GetFieldByName("_invocationList") is null ? "_helperObject" : "_invocationList";
+
+    // syncblk: one row per held monitor: Index SyncBlock MonitorHeld Recursion, then the owner's Thread address, OS
+    // thread ID and debugger thread number, then the object and its type. Recursion counts every entry: 1 is once.
+    private static void AssertSameMonitors(string output, bool heldInScenario, Func<string, ObjectReport> read)
+    {
+        Match[] rows = SyncBlockRow().Matches(output).ToArray();
+        foreach (Match row in rows)
+        {
+            ObjectReport report = read($"0x{row.Groups["object"].Value}");
+            ObjectHeader header = report.Header!;
+            Assert.Equal(HeaderContent.SyncBlock, header.Content);
+            Assert.Equal(int.Parse(row.Groups["index"].Value, CultureInfo.InvariantCulture), header.SyncBlockIndex);
+            ObjectMonitor monitor = Assert.IsType<ObjectMonitor>(header.Monitor);
+            Assert.Equal(int.Parse(row.Groups["recursion"].Value, CultureInfo.InvariantCulture), monitor.Acquisitions);
+            Assert.Equal(uint.Parse(row.Groups["os"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), monitor.Owner?.OSThreadId);
+        }
+
+        if (heldInScenario)
+        {
+            Assert.NotEmpty(rows);
+        }
+    }
+
+    // Scenarios that hold monitors while the dump is written, so the comparison is not empty there. Others may hold some
+    // too, such as a finalizer waiting for a lock.
+    private static bool HoldsMonitors(string id) => id.Split('.')[0] is "deadlock" or "busy-lock" or "deadlock-three-way";
+
+    // dumpmt: the type's token and the file of its module.
+    private static void AssertSameType(ObjectReport report, string output)
+    {
+        string[] lines = output.Split('\n');
+        string Field(string name) => lines.Single(l => l.StartsWith($"{name}:", StringComparison.Ordinal))[(name.Length + 1)..].Trim();
+        int token = unchecked((int)ulong.Parse(Field("mdToken"), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+        Assert.Equal((token & 0xFFFFFF) == 0 ? null : $"0x{token:x8}", report.TypeToken);
+        string file = Field("File");
+        Assert.Equal(file[(file.LastIndexOfAny(['/', '\\']) + 1)..], report.TypeModule);
+    }
+
+    // dumpobj: the method table and size, and each instance field's token and offset. The fields of a struct held inline
+    // are listed by their own tokens, so a struct field SOS prints is found by its offset, where its first field starts.
+    private static void AssertSameObject(ObjectReport report, string output)
+    {
+        Assert.Equal(Address(report.MethodTable!), Parse(MethodTableLine().Match(output).Groups[1].Value));
+        Assert.Equal(report.Target!.Size, long.Parse(SizeLine().Match(output).Groups[1].Value, CultureInfo.InvariantCulture));
+        Match[] fields = InstanceField().Matches(output).ToArray();
+        // A string's or an array's own fields are its length and contents, which DumpMiner shows as its text or elements.
+        Assert.True(report.Fields is not [_, ..] || fields.Length > 0, output);
+        foreach (Match field in fields)
+        {
+            int offset = int.Parse(field.Groups["offset"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            string token = $"0x{field.Groups["token"].Value}";
+            if (report.Fields!.FirstOrDefault(f => f.Token == token) is { } read)
+            {
+                Assert.Equal(offset, read.Offset);
+            }
+            else
+            {
+                Assert.Contains(report.Fields!, f => f.Offset == offset);
+            }
         }
     }
 
@@ -279,6 +490,20 @@ public sealed partial class SosAgreementTests
 
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
+    // clrstack: Child SP, IP, then the call site: a method with its signature, or [RuntimeFrame: address].
+    [GeneratedRegex(@"^(?<sp>[0-9A-Fa-f]{16}) (?<ip>[0-9A-Fa-f]{16}) (?<site>.+)$", RegexOptions.Multiline)]
+    private static partial Regex StackRow();
+
+    [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
+    private static partial Regex SourceLine();
+
+    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16}(?=\s+\S)|\(unknown\))", RegexOptions.Multiline)]
+    private static partial Regex DelegateRow();
+
+    private const string UnknownMethod = "(unknown)";
+
+    private const string DynamicClass = "(dynamicClass).";
+
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
 
@@ -290,4 +515,19 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"Ready for finalization ([\d,]+) objects")]
     private static partial Regex ReadyLine();
+
+    [GeneratedRegex(@"^\s*(?<index>\d+)\s+[0-9A-Fa-f]{16}\s+(?<held>\d+)\s+(?<recursion>\d+)\s+[0-9A-Fa-f]{16}\s+(?<os>[0-9a-fA-F]+)\s+\d+\s+(?<object>[0-9a-fA-F]{16})\s", RegexOptions.Multiline)]
+    private static partial Regex SyncBlockRow();
+
+    [GeneratedRegex(@"^Total\s+(\d+)", RegexOptions.Multiline)]
+    private static partial Regex SyncBlockTotal();
+
+    [GeneratedRegex(@"^MethodTable:\s+([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex MethodTableLine();
+
+    [GeneratedRegex(@"^Size:\s+(\d+)\(", RegexOptions.Multiline)]
+    private static partial Regex SizeLine();
+
+    [GeneratedRegex(@"^\s*[0-9a-fA-F]{16}\s+(?<token>[0-9a-fA-F]{8})\s+(?<offset>[0-9a-fA-F]+)\s.*\s(Yes|No)\s+instance\s", RegexOptions.Multiline)]
+    private static partial Regex InstanceField();
 }

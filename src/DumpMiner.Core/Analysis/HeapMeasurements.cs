@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 
@@ -10,10 +11,12 @@ namespace DumpMiner.Analysis;
 /// The measurements of one open dump's heap for a host that answers many requests on it, sharing walks of the heap
 /// where the results are the same: every walk here counts the live objects by type, and the first count serves the type
 /// report and the census without owners; the retained measurement serves every retained report with a minimum at least
-/// its own and, measured with no minimum, the owners of a census. Not thread-safe: a host serves one request at a time.
+/// its own and, measured with no minimum, the owners of a census. Once an object's retained size is asked for, the
+/// heap's dominator tree is kept until disposal, for the objects and retained reports that follow. Not thread-safe: a
+/// host serves one request at a time.
 /// </summary>
 /// <param name="session">The open dump; the measurements hold for as long as it stays open.</param>
-internal sealed class HeapMeasurements(DumpSession session)
+internal sealed class HeapMeasurements(DumpSession session) : IDisposable
 {
     private LiveCount? _live;
     private TypeCensus? _types;
@@ -21,6 +24,7 @@ internal sealed class HeapMeasurements(DumpSession session)
     private RetainedReport? _retained;
     private HeapCensus? _census;
     private HeapCensus? _ownedCensus;
+    private (HeapDominators Tree, double GraphMs)? _dominators;
 
     /// <summary>Number of completed walks of the heap; for tests.</summary>
     public int Walks { get; private set; }
@@ -55,7 +59,10 @@ internal sealed class HeapMeasurements(DumpSession session)
     {
         if (_retained is not { } measured || measured.Thresholds.MinBytes > options.MinBytes)
         {
-            _retained = measured = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = options.MinBytes }, Counted, cancellationToken);
+            var all = new RetainedOptions { Top = 0, MinBytes = options.MinBytes };
+            _retained = measured = _dominators is var (tree, graphMs)
+                ? RetainedAnalysis.Measure(Summary(), tree, graphMs, all, cancellationToken)
+                : RetainedAnalysis.Measure(session, all, Counted, cancellationToken);
         }
 
         return RetainedAnalysis.Narrow(measured, options);
@@ -79,6 +86,36 @@ internal sealed class HeapMeasurements(DumpSession session)
             : _ownedCensus is { Heap: null } notCounted ? notCounted
             : HeapCensus.Take(session, owners: false, Counted, measured: null, cancellationToken);
     }
+
+    /// <summary>
+    /// The heap's dominator tree, computed on the first call and kept until disposal. The caller must not dispose it.
+    /// The heap must be measurable (<see cref="RetainedAnalysis.Shortfall"/> is null).
+    /// </summary>
+    public HeapDominators Dominators(CancellationToken cancellationToken)
+    {
+        if (_dominators is not var (tree, _))
+        {
+            long start = Stopwatch.GetTimestamp();
+            var heap = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+            Counted(LiveCount.Of(Summary(), heap, start));
+            tree = HeapDominators.Compute(heap, cancellationToken);
+            _dominators = (tree, RetainedAnalysis.Elapsed(start));
+        }
+
+        return tree;
+    }
+
+    /// <summary>Releases the dominator tree's memory-mapped arrays.</summary>
+    public void Dispose()
+    {
+        if (_dominators is var (tree, _))
+        {
+            tree.Dispose();
+            _dominators = null;
+        }
+    }
+
+    private DumpSummary Summary() => session.Summary with { SymbolNotes = session.SymbolNotes };
 
     // A census measures every owner and root, more than a retained report usually lists: keep what one with the default
     // minimum lists, so that the retained reports that follow measure nothing.

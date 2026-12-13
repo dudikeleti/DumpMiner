@@ -42,16 +42,16 @@ internal static class Paging
     }
 
     /// <summary>Describes the page of <paramref name="count"/> items from <paramref name="offset"/> in a list of <paramref name="total"/>.</summary>
-    public static Page PageOf(int total, int offset, int count, string query)
+    public static Page PageOf(int total, int offset, int count, string query) =>
+        PageAt(total, offset + count is var next && next < total ? next : null, query);
+
+    /// <summary>Describes a page of a list of <paramref name="total"/> items that continues at <paramref name="next"/>, or ends when it is null.</summary>
+    public static Page PageAt(int total, int? next, string query) => new()
     {
-        int next = offset + count;
-        return new Page
-        {
-            Total = total,
-            Truncated = next < total,
-            NextCursor = next < total ? Base64Url.EncodeToString(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{next}.{Fingerprint(query)}"))) : null,
-        };
-    }
+        Total = total,
+        Truncated = next is not null,
+        NextCursor = next is { } offset ? Base64Url.EncodeToString(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{offset}.{Fingerprint(query)}"))) : null,
+    };
 
     private static string Fingerprint(string query) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(query)).AsSpan(0, 8));
 }
