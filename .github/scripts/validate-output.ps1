@@ -56,10 +56,15 @@ function Get-Documents([string] $folder, [string] $filter) {
 }
 
 # $target is --versioned <schema name>, or --schema <file> with its expected SHA-256.
+# Documents go to the validator 200 at a time: all of a large folder at once would pass Windows' limit on the length of
+# a command line.
 function Test-Documents([string[]] $target, [string] $what, [string[]] $documents) {
     if ($documents.Count -eq 0) { throw "There is no $what document to validate." }
-    & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @documents
-    if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    for ($start = 0; $start -lt $documents.Count; $start += 200) {
+        $batch = @($documents[$start..([Math]::Min($start + 200, $documents.Count) - 1)])
+        & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @batch
+        if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    }
 }
 
 foreach ($folder in Get-ChildItem $Output -Directory) {
