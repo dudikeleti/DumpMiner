@@ -47,7 +47,7 @@ import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
-import { calleeOf, foldWords, heldWords, mapNotes, sourceNotes, whereWords } from './StackView';
+import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
@@ -242,6 +242,7 @@ describe('ThreadsView', () => {
         );
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
+        expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
     });
 
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {

@@ -70,12 +70,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are the objects it keeps alive:
                 the references in its stack slots and registers, which the garbage collector counts as roots.
             </p>
-            {report.rootsNote !== null && (
-                <p className="banner">
-                    The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes
-                    the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.
-                </p>
-            )}
+            {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
                 <p key={note} className="small">
                     {note}
@@ -188,6 +183,15 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
 }
 
 /** Why frames have no IL offset when no map of their native code to IL could be used, once for the stack, not on every frame. */
+const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
+    'exception-dispatch':
+        'The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.',
+};
+
+export function rootsNoteWords(note: string): string {
+    return Object.hasOwn(ROOTS_NOTES, note) ? ROOTS_NOTES[note as keyof typeof ROOTS_NOTES] : 'The objects the frames keep alive are not read.';
+}
+
 export function mapNotes(frames: readonly StackFrame[]): string[] {
     const count = (note: StackFrame['ilOffsetNote']): number => frames.filter((f) => f.kind === 'managed' && f.ilOffsetNote === note).length;
     const notKnown = (n: number): string =>
