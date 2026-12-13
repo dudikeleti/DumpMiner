@@ -41,12 +41,16 @@ internal sealed class Rerun
     /// <param name="frameIndex">The frame, by position in the exception's stack trace.</param>
     /// <param name="programFolder">A folder of the program's build to load instead of the dump's assemblies, such as a fixed build.</param>
     /// <param name="timeLimit">How long the method may run.</param>
-    public static RerunAttempt Run(FrameState state, int frameIndex, string? programFolder, TimeSpan timeLimit)
+    /// <param name="choice">
+    /// For each argument the dump does not hold, in order, which of its candidate objects to pass; null to run only a frame
+    /// whose arguments the dump holds.
+    /// </param>
+    public static RerunAttempt Run(FrameState state, int frameIndex, string? programFolder, TimeSpan timeLimit, IReadOnlyList<int>? choice = null)
     {
         var rerun = new Rerun(state, programFolder);
         try
         {
-            return rerun.Run(frameIndex, programFolder, timeLimit);
+            return rerun.Run(frameIndex, programFolder, timeLimit, choice);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -54,17 +58,30 @@ internal sealed class Rerun
         }
     }
 
-    private RerunAttempt Run(int frameIndex, string? programFolder, TimeSpan timeLimit)
+    private RerunAttempt Run(int frameIndex, string? programFolder, TimeSpan timeLimit, IReadOnlyList<int>? choice)
     {
         StateFrame frame = _state.Frames[frameIndex];
-        if (frame.Arguments is not { } arguments)
+        if (frame.Arguments is not { } held)
         {
             return Attempt(AttemptOutcome.SetupFailed, "The frame is not on the thread's stack.");
         }
 
-        if (arguments.FirstOrDefault(a => !a.Available) is { } missing)
+        List<StateArgument> arguments = [];
+        int guessed = 0;
+        foreach (StateArgument argument in held)
         {
-            return Attempt(AttemptOutcome.ArgumentsUnavailable, $"The dump does not hold argument {Named(missing.Name)}.");
+            if (argument.Available)
+            {
+                arguments.Add(argument);
+                continue;
+            }
+
+            if (choice is null || guessed >= choice.Count || argument.Candidates is not { } candidates || choice[guessed] < 0 || choice[guessed] >= candidates.Count)
+            {
+                return Attempt(AttemptOutcome.ArgumentsUnavailable, $"The dump does not hold argument {Named(argument.Name)}.");
+            }
+
+            arguments.Add(argument with { Available = true, Value = new StateValue { Ref = candidates[choice[guessed++]] } });
         }
 
         if (programFolder is null && frame.Module is { } module && _state.Missing.Contains(Path.GetFileNameWithoutExtension(module), StringComparer.OrdinalIgnoreCase))
@@ -758,12 +775,13 @@ public static class RerunProcess
     /// <param name="resultPath">Where to write the result.</param>
     /// <param name="programFolder">A folder of the program's build to load instead of the dump's assemblies; null for none.</param>
     /// <param name="timeLimit">How long the method may run.</param>
-    public static void Run(string statePath, int frameIndex, string resultPath, string? programFolder, TimeSpan timeLimit)
+    /// <param name="choice">For each argument the dump does not hold, which of its candidate objects to pass; null for none.</param>
+    public static void Run(string statePath, int frameIndex, string resultPath, string? programFolder, TimeSpan timeLimit, IReadOnlyList<int>? choice = null)
     {
         FrameState state = JsonSerializer.Deserialize(File.ReadAllBytes(statePath), ReproduceJsonContext.Default.FrameState)
             ?? throw new InvalidDataException("The rerun state is empty.");
         RerunAttempt attempt = frameIndex >= 0 && frameIndex < state.Frames.Count
-            ? Rerun.Run(state, frameIndex, programFolder, timeLimit)
+            ? Rerun.Run(state, frameIndex, programFolder, timeLimit, choice)
             : new RerunAttempt { Outcome = AttemptOutcome.SetupFailed, Reason = "No such frame.", Runtime = Environment.Version.ToString(), Notes = [] };
         File.WriteAllBytes(resultPath, JsonSerializer.SerializeToUtf8Bytes(attempt, ReproduceJsonContext.Default.RerunAttempt));
     }

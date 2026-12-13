@@ -160,6 +160,12 @@ public sealed record ReproducedFrame
 
     /// <summary>The rerun with the fixed build; null when no fixed build was given or the frame did not reproduce.</summary>
     public FixedRerun? Fixed { get; init; }
+
+    /// <summary>
+    /// How many choices of candidate objects for the arguments the dump does not hold were run, nearest to the frame
+    /// first, until one threw the dump's exception again; null when every argument was held.
+    /// </summary>
+    public int? Tried { get; init; }
 }
 
 /// <summary>An argument of a frame.</summary>
@@ -173,6 +179,19 @@ public sealed record ReproducedArgument
     /// code records an argument only where it is still live.
     /// </summary>
     public required bool Available { get; init; }
+
+    /// <summary>
+    /// Where the dump does not hold the value: how many objects of the parameter's class may be it, found on the thread's
+    /// stack near the frame or, where the heap has few objects of the class, on the heap; null when the value is held or
+    /// none was searched for.
+    /// </summary>
+    public int? Candidates { get; init; }
+
+    /// <summary>
+    /// The address of the candidate object the rerun that threw the dump's exception again passed; null when the value is
+    /// held or no candidate did. A guess: another object may have thrown the same.
+    /// </summary>
+    public string? Guessed { get; init; }
 }
 
 /// <summary>An exception a rerun threw.</summary>

@@ -71,6 +71,7 @@ internal sealed partial class CliApp
         var result = new Argument<FileInfo>("result");
         var program = new Option<DirectoryInfo?>("--program");
         var timeLimit = new Option<int>("--time-limit") { DefaultValueFactory = _ => (int)ReproduceOptions.DefaultTimeLimit.TotalSeconds };
+        var choose = new Option<int[]?>("--choose") { AllowMultipleArgumentsPerToken = true };
         var command = new Command(RerunCommand, "Run one frame of a dump's exception again; started by the reproduce command in its sandbox.")
         {
             state,
@@ -78,6 +79,7 @@ internal sealed partial class CliApp
             result,
             program,
             timeLimit,
+            choose,
         };
         command.Hidden = true;
         command.SetAction(parse =>
@@ -87,7 +89,8 @@ internal sealed partial class CliApp
                 parse.GetValue(frame),
                 parse.GetRequiredValue(result).FullName,
                 parse.GetValue(program)?.FullName,
-                TimeSpan.FromSeconds(Math.Max(1, parse.GetValue(timeLimit))));
+                TimeSpan.FromSeconds(Math.Max(1, parse.GetValue(timeLimit))),
+                parse.GetValue(choose));
 
             // The program's code may have left threads running; the result is written.
             Environment.Exit(Success);

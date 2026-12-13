@@ -21,6 +21,13 @@ internal sealed class FrameStateReader
     /// <summary>At most this many objects are read; the rest are rebuilt as null, with a note.</summary>
     internal const int MaxObjects = 200_000;
 
+    /// <summary>At most this many objects are candidates for one argument the dump does not hold.</summary>
+    internal const int MaxCandidates = 8;
+
+    // A class with more objects than this on the heap gives none as candidates: too many to try.
+    private const int MaxHeapCandidates = 20;
+    private const ulong MaxStackScanBytes = 1 << 20;
+
     private readonly DumpSession _session;
     private readonly ClrRuntime _runtime;
     private readonly ClrHeap _heap;
@@ -31,6 +38,7 @@ internal sealed class FrameStateReader
     private readonly Queue<ulong> _pending = new();
     private readonly List<string> _notes = [];
     private readonly Dictionary<ulong, bool> _debuggable = [];
+    private readonly List<(int Frame, int Argument, string Declared)> _heapSearches = [];
     private bool _truncated;
 
     private FrameStateReader(DumpSession session, ClrRuntime runtime)
@@ -124,7 +132,7 @@ internal sealed class FrameStateReader
             if (isProgram)
             {
                 DacFrame? live = walk?.FirstOrDefault(f => f.StackPointer == frame.StackPointer && f.Arguments is not null);
-                arguments = live is null ? null : Arguments(method, live);
+                arguments = live is null ? null : Arguments(method, live, walk!, i);
                 (tier, optimized) = Tier(dac, method, frame.InstructionPointer);
                 program.Add(new ReadFrame(
                     i,
@@ -133,7 +141,7 @@ internal sealed class FrameStateReader
                     ilOffset,
                     tier,
                     optimized,
-                    arguments?.Select(a => new ReproducedArgument { Name = a.Name, Available = a.Available }).ToList(),
+                    Arguments: null,
                     walk is not null));
             }
 
@@ -146,8 +154,20 @@ internal sealed class FrameStateReader
                 IsStatic = (method.Attributes & MethodAttributes.Static) != 0,
                 IsProgram = isProgram,
                 IlOffset = ilOffset,
+                Unoptimized = optimized == false,
                 Arguments = arguments,
             });
+        }
+
+        FindHeapCandidates(frames, cancellationToken);
+        for (int i = 0; i < program.Count; i++)
+        {
+            program[i] = program[i] with
+            {
+                Arguments = frames[program[i].Index].Arguments?
+                    .Select(a => new ReproducedArgument { Name = a.Name, Available = a.Available, Candidates = a.Available ? null : a.Candidates?.Count })
+                    .ToList(),
+            };
         }
 
         List<StateStatic> statics = Statics(cancellationToken);
@@ -167,6 +187,7 @@ internal sealed class FrameStateReader
         {
             ExceptionType = exception.Type?.Name ?? "?",
             ExceptionMessage = exception.Message,
+            DumpRuntime = _session.Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == _runtime.ClrInfo.ModuleInfo.FileName)?.Version,
             Frames = frames,
             Objects = _objects.Where(o => o.Value is not null).ToDictionary(o => StateValue.Hex(o.Key), o => o.Value!),
             Statics = statics,
@@ -259,26 +280,123 @@ internal sealed class FrameStateReader
 
     private const int DisableOptimizations = 0x100;
 
-    private List<StateArgument> Arguments(ClrMethod method, DacFrame frame)
+    private List<StateArgument> Arguments(ClrMethod method, DacFrame frame, IReadOnlyList<DacFrame> walk, int frameIndex)
     {
         bool isStatic = (method.Attributes & MethodAttributes.Static) != 0;
         string[] parameterTypes = ParameterTypes(method.Signature ?? string.Empty);
         List<StateArgument> arguments = [];
+        List<ulong>? stack = null;
         for (int i = 0; i < frame.Arguments!.Count; i++)
         {
             DacArgument argument = frame.Arguments[i];
-            if (argument.Bytes is not { } bytes)
+            int parameter = isStatic ? i : i - 1;
+            string? declared = parameter < 0 ? method.Type?.Name : parameter < parameterTypes.Length ? parameterTypes[parameter] : null;
+            if (argument.Bytes is { } bytes)
             {
-                arguments.Add(new StateArgument(argument.Name, Available: false, Value: null));
+                arguments.Add(new StateArgument(argument.Name, Available: true, Value(argument, bytes, declared, isThisOfStruct: parameter < 0 && method.Type is { IsValueType: true })));
                 continue;
             }
 
-            int parameter = isStatic ? i : i - 1;
-            string? declared = parameter < 0 ? method.Type?.Name : parameter < parameterTypes.Length ? parameterTypes[parameter] : null;
-            arguments.Add(new StateArgument(argument.Name, Available: true, Value(argument, bytes, declared, isThisOfStruct: parameter < 0 && method.Type is { IsValueType: true })));
+            // Optimized code keeps an argument only while it needs it, but its value often stays where the frame or the
+            // methods it called left it: in a stack slot, or in a register a callee saved on the stack.
+            List<string>? candidates = null;
+            if (declared is not null && FindType(declared) is { IsObjectReference: true } && !(parameter < 0 && method.Type is { IsValueType: true }))
+            {
+                stack ??= StackObjects(frame, walk);
+                candidates = [.. stack.Where(a => _heap.GetObject(a).Type is { } type && IsA(type, declared)).Take(MaxCandidates).Select(StateValue.Hex)];
+                if (candidates.Count == 0 && declared is not ("System.String" or "System.Object") && !declared.EndsWith("[]", StringComparison.Ordinal))
+                {
+                    _heapSearches.Add((frameIndex, i, declared));
+                }
+
+                foreach (string candidate in candidates)
+                {
+                    Reference(ulong.Parse(candidate.AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+
+            arguments.Add(new StateArgument(argument.Name, Available: false, Value: null, candidates));
         }
 
         return arguments;
+    }
+
+    // The objects that 8-byte slots of the stack refer to, from the innermost frame up to the frame's caller, nearest first.
+    private List<ulong> StackObjects(DacFrame frame, IReadOnlyList<DacFrame> walk)
+    {
+        ulong low = walk.Where(f => f.StackPointer != 0).Select(f => f.StackPointer).DefaultIfEmpty(frame.StackPointer).Min();
+        ulong high = walk.Where(f => f.StackPointer > frame.StackPointer).Select(f => f.StackPointer).DefaultIfEmpty(frame.StackPointer + 0x1000).Min();
+        high = Math.Min(high, low + MaxStackScanBytes);
+        List<ulong> found = [];
+        HashSet<ulong> seen = [];
+        byte[] buffer = new byte[(int)(high - low)];
+        int read = _memory.Read(low, buffer);
+        // From the frame's own slots down to the innermost, then up to its caller: the nearest first.
+        IEnumerable<int> offsets = Enumerable.Range(0, Math.Max(read, 0) / 8).Select(k => k * 8)
+            .OrderBy(o => low + (ulong)o >= frame.StackPointer ? 0 : 1)
+            .ThenBy(o => low + (ulong)o >= frame.StackPointer ? (long)o : -(long)o);
+        foreach (int offset in offsets)
+        {
+            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(offset, 8));
+            if (value != 0 && seen.Add(value) && _heap.GetObject(value) is { IsValid: true })
+            {
+                found.Add(value);
+            }
+        }
+
+        return found;
+    }
+
+    // Objects of a class that only a few objects on the heap have, for the arguments no stack slot names.
+    private void FindHeapCandidates(List<StateFrame> frames, CancellationToken cancellationToken)
+    {
+        if (_heapSearches.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<string, List<ulong>> byClass = _heapSearches.Select(s => s.Declared).Distinct(StringComparer.Ordinal).ToDictionary(n => n, _ => new List<ulong>(), StringComparer.Ordinal);
+        foreach (ClrObject obj in _heap.EnumerateObjects())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (obj.Type is not { IsString: false, IsArray: false } type)
+            {
+                continue;
+            }
+
+            foreach ((string declared, List<ulong> found) in byClass)
+            {
+                if (found.Count <= MaxHeapCandidates && IsA(type, declared))
+                {
+                    found.Add(obj.Address);
+                }
+            }
+        }
+
+        foreach ((int frame, int argument, string declared) in _heapSearches)
+        {
+            if (byClass[declared] is not { Count: > 0 and <= MaxHeapCandidates } found || frames[frame].Arguments is not { } arguments)
+            {
+                continue;
+            }
+
+            List<StateArgument> updated = [.. arguments];
+            updated[argument] = updated[argument] with { Candidates = [.. found.Select(a => Reference(a)!.Ref!)] };
+            frames[frame] = frames[frame] with { Arguments = updated };
+        }
+    }
+
+    private static bool IsA(ClrType type, string declared)
+    {
+        for (ClrType? t = type; t is not null; t = t.BaseType)
+        {
+            if (t.Name == declared)
+            {
+                return true;
+            }
+        }
+
+        return type.EnumerateInterfaces().Any(i => i.Name == declared);
     }
 
     private StateValue? Value(DacArgument argument, byte[] bytes, string? declared, bool isThisOfStruct)

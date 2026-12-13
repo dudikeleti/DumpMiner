@@ -22,8 +22,8 @@
         "dacNotes": [
           "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
         ],
-        "threads": 5,
-        "managedHeapBytes": 1841760,
+        "threads": 3,
+        "managedHeapBytes": 82416,
         "managedHeapCoverage": 1,
         "managedHeapWalkable": true,
         "isServerGC": false,
@@ -40,99 +40,47 @@
   "reproduced": true,
   "fixConfirmed": true,
   "thread": {
-    "managedThreadId": 4,
-    "osThreadId": 6303
+    "managedThreadId": 3,
+    "osThreadId": 9735
   },
   "exception": {
-    "type": "System.Collections.Generic.KeyNotFoundException",
-    "message": "The given key \u0027CHF\u0027 was not present in the dictionary."
+    "type": "System.DivideByZeroException",
+    "message": "Attempted to divide by zero."
   },
   "frames": [
     {
-      "index": 2,
+      "index": 0,
       "method": {
-        "name": "Shop.Rates.PerEuro",
-        "signature": "Shop.Rates.PerEuro(System.String)",
+        "name": "Shop.ReportBuilder.AverageLineValue",
+        "signature": "Shop.ReportBuilder.AverageLineValue(Shop.Order)",
         "module": "Shop.dll",
-        "metadataToken": "0x060000ed",
-        "methodDesc": "0x7f3a2b9c1080"
+        "metadataToken": "0x060000b6",
+        "methodDesc": "0x7f95e23ab998"
       },
-      "ilOffset": 0,
-      "tier": "quick-jitted",
-      "optimized": false,
+      "ilOffset": null,
+      "tier": "untiered",
+      "optimized": true,
       "arguments": [
         {
           "name": "this",
-          "available": true
+          "available": false,
+          "candidates": 1,
+          "guessed": "0x7f894dc05028"
         },
         {
-          "name": "currency",
-          "available": true
+          "name": "order",
+          "available": false,
+          "candidates": 2,
+          "guessed": "0x7f894dc05098"
         }
       ],
       "outcome": "reproduced",
       "reason": null,
       "thrown": {
-        "type": "System.Collections.Generic.KeyNotFoundException",
-        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "type": "System.DivideByZeroException",
+        "message": "Attempted to divide by zero.",
         "frames": [
-          "System.ThrowHelper.ThrowKeyNotFoundException",
-          "System.Collections.Generic.Dictionary\u00602.get_Item",
-          "Shop.Rates.PerEuro"
-        ],
-        "ilOffset": 0
-      },
-      "fixed": {
-        "outcome": "reproduced",
-        "thrown": {
-          "type": "System.Collections.Generic.KeyNotFoundException",
-          "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
-          "frames": [
-            "System.ThrowHelper.ThrowKeyNotFoundException",
-            "System.Collections.Generic.Dictionary\u00602.get_Item",
-            "Shop.Rates.PerEuro"
-          ],
-          "ilOffset": 0
-        },
-        "reason": null
-      }
-    },
-    {
-      "index": 3,
-      "method": {
-        "name": "Shop.Converter.Convert",
-        "signature": "Shop.Converter.Convert(Shop.Money, System.String)",
-        "module": "Shop.dll",
-        "metadataToken": "0x060000ef",
-        "methodDesc": "0x7f3a2b9c10c0"
-      },
-      "ilOffset": 0,
-      "tier": "quick-jitted",
-      "optimized": false,
-      "arguments": [
-        {
-          "name": "this",
-          "available": true
-        },
-        {
-          "name": "amount",
-          "available": true
-        },
-        {
-          "name": "currency",
-          "available": true
-        }
-      ],
-      "outcome": "reproduced",
-      "reason": null,
-      "thrown": {
-        "type": "System.Collections.Generic.KeyNotFoundException",
-        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
-        "frames": [
-          "System.ThrowHelper.ThrowKeyNotFoundException",
-          "System.Collections.Generic.Dictionary\u00602.get_Item",
-          "Shop.Rates.PerEuro",
-          "Shop.Converter.Convert"
+          "Shop.ReportBuilder.AverageLineValue"
         ],
         "ilOffset": 0
       },
@@ -140,84 +88,46 @@
         "outcome": "returned",
         "thrown": null,
         "reason": "The rerun returned without throwing."
-      }
+      },
+      "tried": 1
     },
     {
-      "index": 4,
+      "index": 1,
       "method": {
-        "name": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13",
-        "signature": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13()",
+        "name": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7",
+        "signature": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7()",
         "module": "Shop.dll",
-        "metadataToken": "0x06000110",
-        "methodDesc": "0x7f3a2b9c1100"
+        "metadataToken": "0x06000109",
+        "methodDesc": "0x7f95e238e090"
       },
-      "ilOffset": 26,
-      "tier": "quick-jitted",
-      "optimized": false,
+      "ilOffset": 35,
+      "tier": "untiered",
+      "optimized": true,
       "arguments": [
         {
           "name": "this",
-          "available": true
+          "available": false,
+          "candidates": 1,
+          "guessed": "0x7f894dc02d18"
         }
       ],
       "outcome": "reproduced",
       "reason": null,
       "thrown": {
-        "type": "System.Collections.Generic.KeyNotFoundException",
-        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "type": "System.DivideByZeroException",
+        "message": "Attempted to divide by zero.",
         "frames": [
-          "System.ThrowHelper.ThrowKeyNotFoundException",
-          "System.Collections.Generic.Dictionary\u00602.get_Item",
-          "Shop.Rates.PerEuro",
-          "Shop.Converter.Convert",
-          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13"
+          "Shop.ReportBuilder.AverageLineValue",
+          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_7"
         ],
-        "ilOffset": 26
+        "ilOffset": 35
       },
       "fixed": {
         "outcome": "returned",
         "thrown": null,
         "reason": "The rerun returned without throwing."
-      }
-    },
-    {
-      "index": 5,
-      "method": {
-        "name": "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15",
-        "signature": "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15()",
-        "module": "Shop.dll",
-        "metadataToken": "0x06000112",
-        "methodDesc": "0x7f3a2b9c1140"
       },
-      "ilOffset": 0,
-      "tier": "quick-jitted",
-      "optimized": false,
-      "arguments": [
-        {
-          "name": "this",
-          "available": true
-        }
-      ],
-      "outcome": "reproduced",
-      "reason": null,
-      "thrown": {
-        "type": "System.Collections.Generic.KeyNotFoundException",
-        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
-        "frames": [
-          "System.ThrowHelper.ThrowKeyNotFoundException",
-          "System.Collections.Generic.Dictionary\u00602.get_Item",
-          "Shop.Rates.PerEuro",
-          "Shop.Converter.Convert",
-          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13",
-          "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15"
-        ],
-        "ilOffset": 0
-      },
-      "fixed": {
-        "outcome": "returned",
-        "thrown": null,
-        "reason": "The rerun returned without throwing."
-      }
+      "tried": 1
     }
   ],
   "program": [
@@ -241,7 +151,5 @@
     "timeLimitSeconds": 20,
     "heapLimitBytes": 2147483648
   },
-  "notes": [
-    "The dumped process ran .NET 10.0.16 and the reruns ran on .NET 11.0.0: only the program\u0027s own frames of a rerun\u0027s exception are compared with the dump\u0027s."
-  ]
+  "notes": []
 }

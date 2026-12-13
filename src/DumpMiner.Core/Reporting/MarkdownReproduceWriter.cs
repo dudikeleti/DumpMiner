@@ -41,8 +41,13 @@ public static class MarkdownReproduceWriter
             {
                 string il = frame.IlOffset is { } offset ? string.Create(CultureInfo.InvariantCulture, $"0x{offset:X}") : "?";
                 string tier = frame.Tier is { } t ? $"{Words(t)}{frame.Optimized switch { true => " (optimized)", false => " (unoptimized)", null => string.Empty }}" : "?";
-                string arguments = frame.Arguments is null ? "gone" : frame.Arguments.Count == 0 ? "none" : string.Join(", ", frame.Arguments.Select(a => a.Available ? Escape(a.Name) : $"{Escape(a.Name)} (not held)"));
+                string arguments = frame.Arguments is null ? "gone" : frame.Arguments.Count == 0 ? "none" : string.Join(", ", frame.Arguments.Select(Argument));
                 string outcome = Words(frame.Outcome);
+                if (frame.Tried is { } tried && frame.Outcome == RerunOutcome.Reproduced)
+                {
+                    outcome += string.Create(CultureInfo.InvariantCulture, $" with guessed arguments ({tried} {(tried == 1 ? "choice" : "choices")} run)");
+                }
+
                 if (frame.Fixed is { } fixedRun)
                 {
                     outcome += fixedRun.Outcome == RerunOutcome.Reproduced ? "; fixed build: still throws" : $"; fixed build: {Words(fixedRun.Outcome)}";
@@ -56,6 +61,12 @@ public static class MarkdownReproduceWriter
                 writer.WriteLine();
                 writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Frame {frame.Index}: {Escape(frame.Reason!)}"));
             }
+        }
+
+        if (report.Frames.Any(f => f.Arguments?.Any(a => a.Guessed is not null) == true))
+        {
+            writer.WriteLine();
+            writer.WriteLine("A guessed argument is an object of the parameter's class that the dump holds near the frame, or one of the few on the heap; another object may have thrown the same.");
         }
 
         if (report.Program.Count > 0)
@@ -74,4 +85,12 @@ public static class MarkdownReproduceWriter
             }
         }
     }
+
+    private static string Argument(ReproducedArgument argument) => argument switch
+    {
+        { Available: true } => Escape(argument.Name),
+        { Guessed: { } address } => string.Create(CultureInfo.InvariantCulture, $"{Escape(argument.Name)} (guessed: {address}, one of {argument.Candidates} candidates)"),
+        { Candidates: > 0 and var count } => string.Create(CultureInfo.InvariantCulture, $"{Escape(argument.Name)} (not held; {count} {(count == 1 ? "candidate" : "candidates")})"),
+        _ => $"{Escape(argument.Name)} (not held)",
+    };
 }

@@ -18,6 +18,10 @@ internal static class Reproduction
 
     private const int MaxNotes = 100;
 
+    // At most this many choices of candidate objects are run for one frame, and none after this many ran out of time.
+    private const int MaxChoices = 32;
+    private const int MaxTimeouts = 2;
+
     public static ReproduceReport Run(DumpSession session, ReproduceOptions options, CancellationToken cancellationToken)
     {
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
@@ -101,12 +105,13 @@ internal static class Reproduction
                     continue;
                 }
 
-                if (frame.Arguments.FirstOrDefault(a => !a.Available) is { } missing)
+                if (frame.Arguments.FirstOrDefault(a => !a.Available && a.Candidates is not > 0) is { } missing)
                 {
                     string why = frame.Optimized == true
                         ? "the frame runs optimized code, which keeps an argument only while the method still needs it"
                         : "the runtime did not record where it lives at the frame's instruction";
-                    frames.Add(described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = $"The dump does not hold argument {(missing.Name.Length == 0 ? "(unnamed)" : missing.Name)}: {why}." });
+                    string search = missing.Candidates is 0 ? ", and no object of its class was found near the frame or among few on the heap" : string.Empty;
+                    frames.Add(described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = $"The dump does not hold argument {(missing.Name.Length == 0 ? "(unnamed)" : missing.Name)}: {why}{search}." });
                     continue;
                 }
 
@@ -134,15 +139,13 @@ internal static class Reproduction
                     continue;
                 }
 
-                (RerunOutcome outcome, string? reason, RerunThrow? thrown, RerunAttempt? attempt) = Attempt(read.State, frame.Index, statePath, work, programFolder: options.ProgramFolder, options, sameRuntime, cancellationToken);
-                notes.AddRange(attempt?.Notes ?? []);
-                described = described with { Outcome = outcome, Reason = reason, Thrown = thrown };
-                if (outcome == RerunOutcome.Reproduced)
+                (described, int[]? chosen) = Guess(described, read.State, frame, statePath, work, options, sameRuntime, notes, cancellationToken);
+                if (described.Outcome == RerunOutcome.Reproduced)
                 {
                     reproduced = true;
                     if (options.FixedFolder is { } fixedFolder)
                     {
-                        (RerunOutcome fixedOutcome, string? fixedReason, RerunThrow? fixedThrown, _) = Attempt(read.State, frame.Index, statePath, work, fixedFolder, options, sameRuntime, cancellationToken);
+                        (RerunOutcome fixedOutcome, string? fixedReason, RerunThrow? fixedThrown, _) = Attempt(read.State, frame.Index, statePath, work, fixedFolder, chosen, options, sameRuntime, cancellationToken);
                         described = described with { Fixed = new FixedRerun { Outcome = fixedOutcome, Thrown = fixedThrown, Reason = fixedReason } };
                     }
                 }
@@ -188,8 +191,90 @@ internal static class Reproduction
 
     private static ExceptionInfo Describe(ClrException exception) => new() { Type = exception.Type?.Name ?? "?", Message = exception.Message };
 
+    // Runs the frame; where the dump does not hold some arguments, runs it with choices of their candidate objects, the
+    // nearest to the frame first, until one throws the dump's exception again.
+    private static (ReproducedFrame Frame, int[]? Chosen) Guess(
+        ReproducedFrame described, FrameState state, FrameStateReader.ReadFrame frame, string statePath, string work, ReproduceOptions options, bool sameRuntime, List<string> notes, CancellationToken cancellationToken)
+    {
+        int[] counts = [.. frame.Arguments!.Where(a => !a.Available).Select(a => a.Candidates ?? 0)];
+        if (counts.Length == 0)
+        {
+            (RerunOutcome outcome, string? reason, RerunThrow? thrown, RerunAttempt? attempt) = Attempt(state, frame.Index, statePath, work, options.ProgramFolder, choice: null, options, sameRuntime, cancellationToken);
+            notes.AddRange(attempt?.Notes ?? []);
+            return (described with { Outcome = outcome, Reason = reason, Thrown = thrown }, null);
+        }
+
+        (RerunOutcome Outcome, string? Reason, RerunThrow? Thrown)? nearest = null;
+        int tried = 0;
+        int timedOut = 0;
+        foreach (int[] choice in Choices(counts, MaxChoices))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (RerunOutcome outcome, string? reason, RerunThrow? thrown, RerunAttempt? attempt) = Attempt(state, frame.Index, statePath, work, options.ProgramFolder, choice, options, sameRuntime, cancellationToken);
+            tried++;
+            notes.AddRange(attempt?.Notes ?? []);
+            nearest ??= (outcome, reason, thrown);
+            if (outcome == RerunOutcome.Reproduced)
+            {
+                IReadOnlyList<StateArgument> held = state.Frames[frame.Index].Arguments!;
+                int k = 0;
+                List<ReproducedArgument> arguments = [.. described.Arguments!.Select((a, i) => a.Available ? a : a with { Guessed = held[i].Candidates![choice[k++]] })];
+                return (described with { Outcome = outcome, Thrown = thrown, Arguments = arguments, Tried = tried }, choice);
+            }
+
+            // A wrong object can make the method loop; more such runs would only use up the time.
+            if (outcome == RerunOutcome.TimedOut && ++timedOut >= MaxTimeouts)
+            {
+                break;
+            }
+        }
+
+        (RerunOutcome first, string? why, RerunThrow? firstThrown) = nearest!.Value;
+        string tries = tried == 1 ? "The one choice" : $"None of the {tried} choices";
+        return (described with { Outcome = first, Reason = $"{tries} of candidate objects for the arguments the dump does not hold threw the dump's exception again; with the nearest: {why}", Thrown = firstThrown, Tried = tried }, null);
+    }
+
+    // Choices of one candidate per argument, by the sum of their positions: the nearest objects first.
+    internal static IEnumerable<int[]> Choices(int[] counts, int max)
+    {
+        int produced = 0;
+        int highest = counts.Sum(c => c - 1);
+        for (int sum = 0; sum <= highest; sum++)
+        {
+            foreach (int[] choice in WithSum(counts, 0, sum))
+            {
+                yield return choice;
+                if (++produced >= max)
+                {
+                    yield break;
+                }
+            }
+        }
+
+        static IEnumerable<int[]> WithSum(int[] counts, int position, int sum)
+        {
+            if (position == counts.Length - 1)
+            {
+                if (sum < counts[position])
+                {
+                    yield return [sum];
+                }
+
+                yield break;
+            }
+
+            for (int i = 0; i <= Math.Min(sum, counts[position] - 1); i++)
+            {
+                foreach (int[] rest in WithSum(counts, position + 1, sum - i))
+                {
+                    yield return [i, .. rest];
+                }
+            }
+        }
+    }
+
     private static (RerunOutcome Outcome, string? Reason, RerunThrow? Thrown, RerunAttempt? Attempt) Attempt(
-        FrameState state, int frameIndex, string statePath, string work, string? programFolder, ReproduceOptions options, bool sameRuntime, CancellationToken cancellationToken)
+        FrameState state, int frameIndex, string statePath, string work, string? programFolder, int[]? choice, ReproduceOptions options, bool sameRuntime, CancellationToken cancellationToken)
     {
         string runFolder = Directory.CreateDirectory(Path.Combine(work, $"run-{Guid.NewGuid():N}")).FullName;
         string resultPath = Path.Combine(runFolder, "result.json");
@@ -197,6 +282,12 @@ internal static class Reproduction
         if (programFolder is not null)
         {
             arguments.AddRange(["--program", Path.GetFullPath(programFolder)]);
+        }
+
+        if (choice is not null)
+        {
+            arguments.Add("--choose");
+            arguments.AddRange(choice.Select(c => c.ToString(CultureInfo.InvariantCulture)));
         }
 
         // The process starts, loads the program and rebuilds its state before the time limit of the call starts.
@@ -238,8 +329,8 @@ internal static class RerunMatch
 {
     /// <summary>
     /// The dump's exception again: the same class and stored message, thrown from the dump's frames down to the rerun
-    /// one, in order, at the same IL offset there. Optimized code inlines callees, so the dump's frames need only appear
-    /// among the rerun's.
+    /// one, in order, at the same IL offset there where the frame's code is unoptimized. Optimized code inlines callees,
+    /// so the dump's frames need only appear among the rerun's.
     /// </summary>
     public static (RerunOutcome Outcome, string? Reason) Compare(FrameState state, int frameIndex, RerunAttempt attempt, bool includeFramework)
     {
@@ -283,7 +374,8 @@ internal static class RerunMatch
             return (RerunOutcome.OtherException, $"The rerun threw the same exception from other frames: {string.Join(" < ", got.Select(f => $"{f.Type}.{f.Method}"))}.");
         }
 
-        if (state.Frames[frameIndex].IlOffset is >= 0 and var dumped && attempt.Frames![^1].IlOffset is var rerun && rerun != dumped)
+        // Optimized code maps its instructions to IL offsets only roughly, so only unoptimized frames compare them.
+        if (state.Frames[frameIndex] is { Unoptimized: true, IlOffset: >= 0 and var dumped } && attempt.Frames![^1].IlOffset is var rerun && rerun != dumped)
         {
             return (RerunOutcome.OtherException, string.Create(CultureInfo.InvariantCulture, $"The rerun threw the same exception at IL offset {rerun} of the frame, not {dumped}."));
         }

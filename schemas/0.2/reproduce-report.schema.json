@@ -558,11 +558,27 @@
                 "available": {
                   "description": "Whether the dump holds the argument's value. Unoptimized code keeps every argument on the stack; optimized code records an argument only where it is still live.",
                   "type": "boolean"
+                },
+                "candidates": {
+                  "description": "Where the dump does not hold the value: how many objects of the parameter's class may be it, found on the thread's stack near the frame or, where the heap has few objects of the class, on the heap; null when the value is held or none was searched for.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "guessed": {
+                  "description": "The address of the candidate object the rerun that threw the dump's exception again passed; null when the value is held or no candidate did. A guess: another object may have thrown the same.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "name",
-                "available"
+                "available",
+                "candidates",
+                "guessed"
               ]
             }
           },
@@ -754,6 +770,13 @@
               "thrown",
               "reason"
             ]
+          },
+          "tried": {
+            "description": "How many choices of candidate objects for the arguments the dump does not hold were run, nearest to the frame first, until one threw the dump's exception again; null when every argument was held.",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -766,7 +789,8 @@
           "outcome",
           "reason",
           "thrown",
-          "fixed"
+          "fixed",
+          "tried"
         ]
       }
     },

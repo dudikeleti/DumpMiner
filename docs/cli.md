@@ -549,20 +549,30 @@ expected:
 Runs the program's own frames of a dump's exception again, each with the
 arguments, objects and static fields the dump holds, and tells whether a rerun
 throws the dump's exception again: the same class and message, from the same
-frames, at the same IL offset. Frames run innermost first, until one throws it
+frames, at the same IL offset where the frame's code is unoptimized (optimized
+code maps its instructions to IL offsets only roughly). Frames run innermost first, until one throws it
 again; with `--fixed`, every frame runs, and each one that reproduces runs again
 with the fixed build, so that a fix in a caller shows too.
 
 The exception is the one of the thread the crash record names, else of the
-first thread that has one (`--thread` picks another). A frame runs only where
-the dump holds every argument. Unoptimized code (tier 0, or a module built for
-debugging) keeps each argument in its home on the stack; optimized code keeps an
-argument only while the method still needs it, and inlines callees, so its
-frames usually cannot run. The report gives each frame's code tier and which of
-its arguments the dump holds, and says why a frame did not run: its arguments
-are not held, it is no longer on the stack (as for an `async void` method whose
-exception is rethrown on another stack), or the dump's build of its assembly
-was not found.
+first thread that has one (`--thread` picks another). Unoptimized code (tier 0,
+or a module built for debugging) keeps each argument in its home on the stack,
+so the dump holds every argument. Optimized code keeps an argument only while
+the method still needs it, and inlines callees, which then have no frame of
+their own. For an argument of a class that the dump does not hold, the objects
+of that class that the stack refers to between the innermost frame and the
+frame's caller are candidates, nearest first; where none is there and the heap
+has at most 20 objects of the class, those are. The frame then runs with choices
+of candidates, nearest first, at most 32 of them, until one throws the dump's
+exception again; the report marks each argument it guessed, with the object's
+address. A guess can be wrong: another object may throw the same exception. An
+argument of a struct or primitive type that the dump does not hold has no
+candidates, so its frame does not run; nor does a frame of an inlined method,
+whose caller runs in its place. The report gives each frame's code tier and
+which of its arguments the dump holds, and says why a frame did not run: its
+arguments are not held, it is no longer on the stack (as for an `async void`
+method whose exception is rethrown on another stack), or the dump's build of
+its assembly was not found.
 
 Code from a dump runs only in a sandbox: on Linux, an unprivileged user
 namespace with no network, every mount read-only but an empty temporary folder,

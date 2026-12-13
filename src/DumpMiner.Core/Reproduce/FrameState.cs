@@ -17,6 +17,9 @@ internal sealed record FrameState
     /// <summary>The message the exception stores (<c>_message</c>), without what its <c>Message</c> adds; null when it stores none.</summary>
     public string? ExceptionMessage { get; init; }
 
+    /// <summary>The version of the runtime the dumped process ran; null when it is not known.</summary>
+    public string? DumpRuntime { get; init; }
+
     /// <summary>The frames of the exception's stack trace, innermost first.</summary>
     public required IReadOnlyList<StateFrame> Frames { get; init; }
 
@@ -57,6 +60,9 @@ internal sealed record StateFrame
     /// <summary>The IL offset the frame stands at; null when it is not known.</summary>
     public int? IlOffset { get; init; }
 
+    /// <summary>Whether the frame's code is unoptimized, so that its IL offset is the one a rerun stops at.</summary>
+    public bool Unoptimized { get; init; }
+
     /// <summary>The arguments, <c>this</c> first; null when the frame is not on the thread's stack, or the dump cannot say.</summary>
     public IReadOnlyList<StateArgument>? Arguments { get; init; }
 }
@@ -65,7 +71,10 @@ internal sealed record StateFrame
 /// <param name="Name">The parameter's name, or <c>this</c>.</param>
 /// <param name="Available">Whether the dump holds the value.</param>
 /// <param name="Value">The value; null for a null reference, or when it is not available.</param>
-/// <param name="Candidates">Where the value is not available: objects of the parameter's class on the heap that may be it.</param>
+/// <param name="Candidates">
+/// Where the value is not available: addresses of objects of the parameter's class that may be it, found on the thread's
+/// stack near the frame or, where the heap has few objects of the class, on the heap.
+/// </param>
 internal sealed record StateArgument(string Name, bool Available, StateValue? Value, IReadOnlyList<string>? Candidates = null);
 
 /// <summary>A value: a reference to an object, a struct with its fields, or a primitive's bits. Null stands for a null reference.</summary>
