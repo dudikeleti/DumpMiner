@@ -94,7 +94,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
             Define("get_object", "Show an object",
-                "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
+                "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
             Define("get_method", "Show a method's IL and native code",
                 "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
@@ -687,9 +687,10 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         string address = AddressOf(arguments.Address);
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
         int maxTextLength = InRange(arguments.MaxTextLength, 1, Limits.MaxTextLength, "maxTextLength");
+        int maxFrames = InRange(arguments.MaxFrames, 1, Limits.MaxFrames, "maxFrames");
         string query = $"get_object\n{arguments.Handle}\n{address}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ObjectRequest { Address = address, ElementOffset = offset, MaxElements = maxItems, MaxTextLength = maxTextLength };
+        var request = new ObjectRequest { Address = address, ElementOffset = offset, MaxElements = maxItems, MaxTextLength = maxTextLength, Retained = arguments.Retained };
         ObjectReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, budget.Token),
@@ -710,14 +711,26 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Target = report.Target,
+            MethodTable = report.MethodTable,
+            TypeModule = report.TypeModule,
+            TypeToken = report.TypeToken,
+            Header = report.Header,
+            Exception = report.Exception is { } exception ? redactor.Exception(exception, maxFrames) : null,
+            Retained = report.Retained,
             Fields = report.Fields,
             Page = position,
             Elements = elements,
             Text = redactor.Text(report.Text),
             Redactions = redactor.Redactions,
-            Next = position?.NextCursor is { } cursor
-                ? [Next("get_object", arguments.Handle, "More elements follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
-                : [],
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("get_object", arguments.Handle, "More elements follow.", ("address", address), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. report.Retained?.Dominator is { } dominator
+                    ? [Next("get_object", arguments.Handle, "See the object that keeps this one alive, and what keeps it alive.", ("address", dominator.Address), ("retained", true))]
+                    : Array.Empty<NextCall>(),
+            ],
         };
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
@@ -1313,7 +1326,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         error = error.Code switch
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
-            ErrorCode.UnknownObject => error with { Hint = ObjectReport.AddressHint },
             ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.

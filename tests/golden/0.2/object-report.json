@@ -43,11 +43,44 @@
     "size": 40,
     "generation": "gen2"
   },
+  "methodTable": "0x7f3a3a206e18",
+  "typeModule": "Shop.Pricing.dll",
+  "typeToken": "0x02000014",
+  "header": {
+    "value": "0x08000003",
+    "content": "sync-block",
+    "hashCode": null,
+    "hashCodeKnown": true,
+    "syncBlockIndex": 3,
+    "finalizerSuppressed": false,
+    "monitor": {
+      "ownerThreadId": 7,
+      "owner": {
+        "managedThreadId": 7,
+        "osThreadId": 1286
+      },
+      "acquisitions": 1,
+      "lock": "0x7f3a29c0b0e0"
+    }
+  },
+  "exception": null,
+  "retained": {
+    "live": true,
+    "bytes": 1104,
+    "objects": 2,
+    "dominator": {
+      "address": "0x7f3a29c0a010",
+      "type": "Shop.Pricing.PriceBoard"
+    },
+    "root": null
+  },
   "fields": [
     {
       "name": "_buffer",
       "declaringType": null,
       "type": null,
+      "offset": 8,
+      "token": "0x04000031",
       "kind": "reference",
       "value": null,
       "enumMember": null,
@@ -58,6 +91,8 @@
       "name": "LastPrice._flags",
       "declaringType": null,
       "type": "System.Int32",
+      "offset": 16,
+      "token": "0x04000a1c",
       "kind": "value",
       "value": "0",
       "enumMember": null,
@@ -68,6 +103,8 @@
       "name": "LastPrice._hi32",
       "declaringType": null,
       "type": "System.UInt32",
+      "offset": 20,
+      "token": "0x04000a1d",
       "kind": "value",
       "value": "0",
       "enumMember": null,
@@ -78,6 +115,8 @@
       "name": "LastPrice._lo64",
       "declaringType": null,
       "type": "System.UInt64",
+      "offset": 24,
+      "token": "0x04000a1e",
       "kind": "value",
       "value": "0",
       "enumMember": null,
