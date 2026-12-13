@@ -1443,7 +1443,6 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         error = error.Code switch
         {
             ErrorCode.UnknownRule => error with { Hint = "Call list_rules to list the rules." },
-            ErrorCode.UnknownObject => error with { Hint = ObjectReport.AddressHint },
             ErrorCode.UnknownMethod => error with { Hint = MethodReport.AddressHint },
             ErrorCode.EngineCrashed => error with { Hint = $"{error.Hint} Other calls still work, and the next call on this dump starts a new engine." },
             // The message quotes an exception, whose text can come from the dump; the server's log has it.
