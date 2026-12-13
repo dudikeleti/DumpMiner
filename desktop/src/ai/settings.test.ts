@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, isLocalUrl, modelChoice, OPENAI_ENDPOINT, settingsPro
 
 const settings = (change: Partial<AiSettings>): AiSettings => ({ ...DEFAULT_SETTINGS, on: true, ...change });
 
-describe('AI notes settings', () => {
+describe('AI help settings', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.resetModules();

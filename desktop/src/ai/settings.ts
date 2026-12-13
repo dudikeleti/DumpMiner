@@ -7,9 +7,9 @@ import type { ModelChoice } from '../host/protocol';
  */
 export type ModelPlace = 'ollama' | 'local' | 'openai';
 
-/** The AI notes settings. No secret is among them: the host reads API keys from its own environment. */
+/** The AI help settings. No secret is among them: the host reads API keys from its own environment. */
 export interface AiSettings {
-    /** AI notes are off until the user turns them on. */
+    /** AI help is off until the user turns them on. */
     readonly on: boolean;
     readonly place: ModelPlace;
     /** The model's name, chosen from the place's list; empty for the host's default, which only Ollama has. */
@@ -56,7 +56,7 @@ function notify(): void {
     }
 }
 
-/** Changes the AI notes settings and keeps them for the next start. */
+/** Changes the AI help settings and keeps them for the next start. */
 export function setAiSettings(change: Partial<AiSettings>): void {
     settings = { ...settings, ...change };
     try {

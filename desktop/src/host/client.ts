@@ -4,6 +4,8 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type AskParams,
+    type AskProgress,
     type CompareObjectsParams,
     type DecompileParams,
     type DecompileReport,
@@ -20,9 +22,12 @@ import {
     type HandleReport,
     type HandlesParams,
     type HostInfo,
+    type Investigation,
     type LockReport,
     type MemoryParams,
     type MemoryReport,
+    type MetadataParams,
+    type MetadataReport,
     type MethodParams,
     type MethodReport,
     type ModelList,
@@ -47,6 +52,8 @@ import {
     type SaveModulesParams,
     type SaveObjectParams,
     type SegmentReport,
+    type StackParams,
+    type StackReport,
     type ThreadReport,
     type TypeReport,
     type TypesParams,
@@ -222,6 +229,31 @@ export class HostClient {
         return this.#request<Explanation>(Methods.explain, params, signal).result;
     }
 
+    /**
+     * Prepares, or with `send`, asks a model a question about an open dump; onProgress gets each tool call as it starts and
+     * ends, and each request to the model. A model's failure comes back in the investigation; a request the host refuses,
+     * such as a second question while one is answered, fails.
+     */
+    async ask(params: AskParams, onProgress: (progress: AskProgress) => void, signal?: AbortSignal): Promise<Investigation> {
+        if (params.send === true) {
+            await this.#loadOpenAIKey(params);
+        }
+
+        const request = this.#request<Investigation>(Methods.ask, params, signal, (id) =>
+            this.on(Methods.askProgress, (value) => {
+                const progress = value as AskProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress);
+                }
+            }),
+        );
+        try {
+            return await request.result;
+        } finally {
+            request.dispose();
+        }
+    }
+
     /** The open dump's live managed threads, grouped by identical stack. */
     threads(params: HandleParams, signal?: AbortSignal): Promise<ThreadReport> {
         return this.#request<ThreadReport>(Methods.threads, params, signal).result;
@@ -252,9 +284,19 @@ export class HostClient {
         return this.#request<MethodReport>(Methods.method, params, signal).result;
     }
 
+    /** One thread's stack: each frame's IL offset and source line, and the objects it keeps alive. */
+    stack(params: StackParams, signal?: AbortSignal): Promise<StackReport> {
+        return this.#request<StackReport>(Methods.stack, params, signal).result;
+    }
+
     /** The C# the decompiler makes of a method or a type, from the module's image in the dump or on this machine. */
     decompile(params: DecompileParams, signal?: AbortSignal): Promise<DecompileReport> {
         return this.#request<DecompileReport>(Methods.decompile, params, signal).result;
+    }
+
+    /** What a module defines and references, or one type's members, from the module's metadata. */
+    metadata(params: MetadataParams, signal?: AbortSignal): Promise<MetadataReport> {
+        return this.#request<MetadataReport>(Methods.metadata, params, signal).result;
     }
 
     /** The open dump's GC handles, every one counted by kind. */

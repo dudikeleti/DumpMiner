@@ -20,6 +20,7 @@ const documents = {
     'diff-report': 'DiffReport',
     'retained-report': 'RetainedReport',
     explanation: 'Explanation',
+    investigation: 'Investigation',
     'thread-report': 'ThreadReport',
     'lock-report': 'LockReport',
     'type-report': 'TypeReport',
@@ -31,11 +32,13 @@ const documents = {
     'module-report': 'ModuleReport',
     'method-report': 'MethodReport',
     'decompile-report': 'DecompileReport',
+    'metadata-report': 'MetadataReport',
     'handle-report': 'HandleReport',
     'finalizer-queue-report': 'FinalizerQueueReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
     'object-comparison': 'ObjectComparison',
+    'stack-report': 'StackReport',
 };
 
 await mkdir(output, { recursive: true });

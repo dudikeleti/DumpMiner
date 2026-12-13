@@ -28,6 +28,12 @@ public interface IInvestigationTools
     IReadOnlyList<InvestigationTool> Tools { get; }
 
     /// <summary>
+    /// The tools the model may ask for when it answers a question: <see cref="Tools"/>, and those that only a question
+    /// is offered, such as a method's code. Read after the opening calls, as <see cref="Tools"/> is.
+    /// </summary>
+    IReadOnlyList<InvestigationTool> QuestionTools => Tools;
+
+    /// <summary>
     /// Calls <paramref name="tool"/>: one of <see cref="Tools"/>, or one of <see cref="OpeningCalls"/>.
     /// Failures of the call are returned, not thrown.
     /// </summary>
@@ -36,7 +42,19 @@ public interface IInvestigationTools
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     Task<ToolObservation> CallAsync(string tool, JsonObject arguments, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The calls that show <paramref name="place"/>, in order, made after the analysis when a question is about it.
+    /// DumpMiner chooses them, not the model, so an address the place names counts as shown. Empty when no tool shows
+    /// such a place.
+    /// </summary>
+    IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place) => [];
 }
+
+/// <summary>A tool call that DumpMiner makes itself.</summary>
+/// <param name="Tool">The tool's MCP name.</param>
+/// <param name="Arguments">The arguments, without the handle.</param>
+public sealed record PlannedCall(string Tool, JsonObject Arguments);
 
 /// <summary>A tool an investigating model may ask for.</summary>
 /// <param name="Name">The tool's MCP name.</param>
