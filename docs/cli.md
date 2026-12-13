@@ -296,8 +296,12 @@ managed ID from `threads`, `locks` or a finding.
   the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
   inside the object or pins it. A catch or finally block runs as a separate frame
   and reports the locals of the method it belongs to, so its slots can lie in
-  that method's frame further out. Dumps of Linux and macOS do not record a
-  thread's stack bounds; `stackBase` and `stackLimit` are then null.
+  that method's frame further out. An argument can lie in the caller's frame,
+  where the caller passed it or, on Windows x64, where the callee stores it. A ref
+  to a location on the stack, such as the `this` of a struct's method, is not a
+  root: the frame that owns the location lists what it references. Dumps of Linux
+  and macOS do not record a thread's stack bounds; `stackBase` and `stackLimit`
+  are then null.
 
 On .NET 10 and earlier, the runtime's data access library crashes the reading
 process while it reports the references of a thread that throws an exception
@@ -312,8 +316,9 @@ dumpminer stack app.dmp --thread 7
 The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
 instruction pointers, methods and source lines. They also check that each root
-is one the runtime reports for the thread, and that its slot holds the object's
-address.
+is one the runtime reports for the thread, that its slot holds the object's
+address, and that each ref to the stack the report leaves out is listed by the
+frame that owns the location.
 
 | Option | Meaning |
 |---|---|

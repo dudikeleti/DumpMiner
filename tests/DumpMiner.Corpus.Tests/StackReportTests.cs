@@ -55,8 +55,13 @@ public sealed class StackReportTests
             // or, for an argument, in its caller's: passed on the stack, or homed in the space the Windows x64 calling
             // convention reserves there. A funclet, such as a catch block, reports the locals of its parent frame further
             // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
+            // A ref to a location on the stack, such as a struct method's this, is reported as an interior root of the
+            // object that location references; the report leaves it to the frame that owns the location, which has it.
             ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
-            Assert.Equal(roots.Length, items.Sum(f => f.Roots!.Count));
+            StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
+            ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
+            Assert.Equal(roots.Length - toStack.Length, listed.Length);
+            Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));
             for (int i = 0; i < items.Length; i++)
             {
                 ThreadFrame frame = items[i];

@@ -75,8 +75,9 @@ public sealed record StackReport
             ?? throw new UnknownThreadException(managedThreadId);
         ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)];
         StackRootsNote? rootsNote = DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch : null;
+        IDataReader memory = runtime.DataTarget.DataReader;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
-            ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
+            ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
         using var sources = new SourceLines(session);
         var items = new List<ThreadFrame>();
@@ -127,6 +128,12 @@ public sealed record StackReport
     }
 
     private const int FirstSafeMajorVersion = 11;
+
+    // A ref to a location on the stack, such as the this of a struct's method, is reported as an interior root, and the
+    // runtime's data access library names the object that location references. The location is the root, and the frame
+    // that owns it reports it; the ref keeps nothing alive itself, so it is left out.
+    private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
+        root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
     private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources)
     {
