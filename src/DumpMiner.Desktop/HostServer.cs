@@ -14,6 +14,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
+using DumpMiner.Modules;
 
 namespace DumpMiner.Desktop;
 
@@ -28,6 +29,9 @@ public sealed class HostServer : IAsyncDisposable
     private readonly HostSettings _settings;
     private readonly JsonRpcWriter _rpc;
     private readonly DumpRegistry _dumps;
+
+    // The folder each dump's objects are saved into, by the folder the user chose for them, kept until the dump closes.
+    private readonly ConcurrentDictionary<(string Handle, string Parent), string> _objectFolders = new();
     private readonly AnalysisRunner _runner;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _requests = new();
@@ -229,9 +233,18 @@ public sealed class HostServer : IAsyncDisposable
                 case HostProtocol.PullModel:
                     await PullModelAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.PullModelParams), cancellationToken).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
+                case HostProtocol.SaveModules:
+                    return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
+                case HostProtocol.SaveObject:
+                    return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
+                    foreach (var folder in _objectFolders.Keys.Where(k => k.Handle == closed))
+                    {
+                        _objectFolders.TryRemove(folder, out _);
+                    }
+
                     await _dumps.CloseAsync(closed).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
                 case var engineMethod when HostProtocol.EngineMethods.Contains(engineMethod):
@@ -610,12 +623,73 @@ public sealed class HostServer : IAsyncDisposable
             throw new JsonRpcParamsException("handle is missing: name the open dump with the handle that open returned.");
         }
 
+        // Only the host chooses the files a request writes: see SaveObjectAsync.
+        if (method == EngineProtocol.ReadObject && parameters.TryGetProperty("save", out _))
+        {
+            throw new JsonRpcParamsException("object does not save: saveObject writes an object into a new file in a folder the user chose.");
+        }
+
         string handle = value.GetString()!;
         JsonElement forwarded = WithoutHandle(parameters);
         return _dumps.UseAsync(
             handle,
             (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
             cancellationToken);
+    }
+
+    private Task<ModuleReport> SaveModulesAsync(SaveModulesParams parameters, CancellationToken cancellationToken) =>
+        _dumps.UseAsync(
+            parameters.Handle,
+            (dump, engine, budget) =>
+            {
+                string folder = NewFolder(parameters.Folder, () => OutputFolder.Create(parameters.Folder, dump.Path, "modules"));
+                var request = new ExtractRequest { Folder = folder, Names = parameters.Names };
+                return engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, notification: null, budget.Token);
+            },
+            cancellationToken);
+
+    private Task<ObjectReport> SaveObjectAsync(SaveObjectParams parameters, CancellationToken cancellationToken) =>
+        _dumps.UseAsync(
+            parameters.Handle,
+            async (dump, engine, budget) =>
+            {
+                // What the object is decides the file's name and extension, so it is read before the file is chosen.
+                var read = new ObjectRequest { Address = parameters.Address, MaxElements = 1, MaxTextLength = 1 };
+                ObjectReport target = await engine.RequestAsync(EngineProtocol.ReadObject, read, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, notification: null, budget.Token).ConfigureAwait(false);
+                if (target.Target is not { } heapObject)
+                {
+                    return target;
+                }
+
+                string folder = NewFolder(
+                    parameters.Folder,
+                    () => _objectFolders.AddOrUpdate(
+                        (dump.Handle, Path.GetFullPath(parameters.Folder)),
+                        _ => OutputFolder.Create(parameters.Folder, dump.Path, "objects"),
+                        (_, kept) => Directory.Exists(kept) ? kept : OutputFolder.Create(parameters.Folder, dump.Path, "objects")));
+                SavedContent content = ObjectFile.ContentOf(heapObject.Type, target.Elements?.ElementType, parameters.Raw);
+                var save = read with { Save = new ObjectSave { Path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, content), Raw = parameters.Raw } };
+                return await engine.RequestAsync(EngineProtocol.ReadObject, save, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, notification: null, budget.Token).ConfigureAwait(false);
+            },
+            cancellationToken);
+
+    /// <summary>A new folder inside the one the user chose, which must be a full path on this machine.</summary>
+    private static string NewFolder(string parent, Func<string> create)
+    {
+        // As for open: a network path would make Windows sign in to that host with the user's credentials.
+        if (!Path.IsPathFullyQualified(parent) || !DacLocator.IsLocalPath(parent))
+        {
+            throw new JsonRpcParamsException($"{parent} is not a full path to a folder on this machine.");
+        }
+
+        try
+        {
+            return create();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new EngineException(Detail(ErrorCode.OutputNotWritable, $"Cannot create a folder in {parent}: {ex.Message}", "Choose another folder."));
+        }
     }
 
     private static JsonElement WithoutHandle(JsonElement parameters)

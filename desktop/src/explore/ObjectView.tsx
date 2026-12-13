@@ -1,15 +1,18 @@
-import { Button } from 'react-aria-components';
+import { useState } from 'react';
+import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, ObjectField, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
-import { Sos } from '../report/Evidence';
-import { bytes, count, plural, rootKind, shortName } from '../report/format';
+import type { ArrayElement, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import { Frames, Sos } from '../report/Evidence';
+import { bytes, count, hresult, plural, rootKind, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
+import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
-import { ObjectLink, PlaceLink, TypeLink } from './links';
+import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, holderOf, stepGloss } from './chains';
-import { whatIfPlace } from './places';
+import { codePlace, typeDefinition, whatIfPlace } from './places';
+import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -38,17 +41,52 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                     <dt>Type</dt>
                                     <dd>
                                         <TypeLink type={report.target.type} full />
+                                        <TypeCode type={report.target.type} module={report.typeModule} />
                                     </dd>
+                                    {report.typeModule !== null && (
+                                        <>
+                                            <dt>Module</dt>
+                                            <dd>
+                                                <PlaceLink to={{ tab: 'modules', module: report.typeModule }} mono>
+                                                    {report.typeModule}
+                                                </PlaceLink>
+                                            </dd>
+                                        </>
+                                    )}
                                     <dt>Size</dt>
                                     <dd>{bytes(report.target.size)}: this object alone, with its header, not what it references</dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
+                                    {expert && report.methodTable !== null && (
+                                        <>
+                                            <dt>Method table</dt>
+                                            <dd className="mono">{report.methodTable}</dd>
+                                        </>
+                                    )}
+                                    {expert && report.typeToken !== null && (
+                                        <>
+                                            <dt>Type token</dt>
+                                            <dd className="mono">{report.typeToken}</dd>
+                                        </>
+                                    )}
                                 </dl>
+                                {report.exception !== null && <ExceptionPart exception={report.exception} />}
+                                {report.header !== null && <Header header={report.header} fields={report.fields ?? []} />}
                                 {report.fields !== null && <Fields fields={report.fields} />}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
-                                {expert && <Sos commands={[report.elements === null ? `dumpobj ${address}` : `dumparray ${address}`]} />}
+                                {expert && (
+                                    <Sos
+                                        commands={[
+                                            report.elements === null ? `dumpobj ${address}` : `dumparray ${address}`,
+                                            ...(report.methodTable === null ? [] : [`dumpmt -md ${report.methodTable}`]),
+                                        ]}
+                                    />
+                                )}
                                 <Roots address={address} />
+                                <Retained address={address} elementOffset={elementOffset} textLength={textLength} />
+                                <CompareWith address={address} type={report.target.type} />
+                                <SaveObject report={report} />
                             </>
                         )}
                     </>
@@ -58,8 +96,20 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
     );
 }
 
+/** The way to a type's C#, in the module that defines it when the dump says which; nothing for an array. */
+function TypeCode({ type, module }: { type: string; module: string | null }) {
+    const definition = typeDefinition(type);
+    return definition === null ? null : (
+        <>
+            {' · '}
+            <PlaceLink to={codePlace(module === null ? definition : `${module}!${definition}`)}>Read its C#</PlaceLink>
+        </>
+    );
+}
+
 /** What a field or an element holds: a link to the object it references, or its value. */
-function Value({ item }: { item: ObjectField | ArrayElement }) {
+/** A value; with `quote`, a reference to a string also shows the string's start, read when the value shows. */
+export function Value({ item, quote = false }: { item: ObjectField | ArrayElement; quote?: boolean }) {
     switch (item.kind) {
         case 'reference':
             return item.address === null ? (
@@ -68,6 +118,7 @@ function Value({ item }: { item: ObjectField | ArrayElement }) {
                 <>
                     <ObjectLink address={item.address} />
                     {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
         case 'struct':
@@ -84,6 +135,19 @@ function Value({ item }: { item: ObjectField | ArrayElement }) {
     }
 }
 
+/** How many characters of a string a field's value quotes. */
+const QUOTED = 60;
+
+function Quoted({ address }: { address: string }) {
+    const answer = useAnswer(useExplorer()?.session ?? null, ask.object(address));
+    const text = answer.status === 'done' ? answer.result.text?.value : undefined;
+    if (text === undefined || text === null) {
+        return null;
+    }
+
+    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
+}
+
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
     return (
         <section aria-labelledby="fields">
@@ -95,12 +159,18 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
 
 /** The fields of an object, or of a struct in an array. */
 function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
+    const expert = useExpert();
     return (
         <div className="table-wrap">
             <table className="changes explore-table fields">
                 <thead>
                     <tr>
                         <th scope="col">Field</th>
+                        {expert && (
+                            <th scope="col" className="num">
+                                Offset
+                            </th>
+                        )}
                         <th scope="col">Declared type</th>
                         <th scope="col">Value</th>
                     </tr>
@@ -112,9 +182,10 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                                 {field.name}
                                 {field.declaringType !== null && <span className="small mute"> of {shortName(field.declaringType)}</span>}
                             </th>
+                            {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
                             <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
                             <td>
-                                <Value item={field} />
+                                <Value item={field} quote />
                             </td>
                         </tr>
                     ))}
@@ -354,5 +425,265 @@ function RootChain({ path }: { path: RootPath }) {
                 </details>
             )}
         </li>
+    );
+}
+
+type ObjectException = NonNullable<ObjectReport['exception']>;
+
+/** The exception the object is: its message, where it was thrown, and the exceptions inside it. */
+function ExceptionPart({ exception }: { exception: ObjectException }) {
+    const inner: Omit<ObjectException, 'innerException'>[] = [];
+    for (let current = exception.innerException; current !== null; current = current.innerException) {
+        inner.push(current);
+    }
+
+    return (
+        <section aria-labelledby="exception">
+            <h3 id="exception">The exception</h3>
+            <p>{exception.message === null ? <span className="mute">No message, or the dump does not hold it.</span> : `“${exception.message}”`}</p>
+            <p className="small mute">HRESULT {hresult(exception.hResult)}</p>
+            {exception.frames.length === 0 ? (
+                <p>It was never thrown, or the dump does not hold the stack it was thrown through.</p>
+            ) : (
+                <>
+                    <h4>Where it was thrown</h4>
+                    <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />
+                </>
+            )}
+            {inner.length > 0 && (
+                <>
+                    <h4>The exceptions inside it</h4>
+                    <ol className="plain inner-exceptions">
+                        {inner.map((ex) => (
+                            <li key={ex.address}>
+                                <ObjectLink address={ex.address}>{shortName(ex.type)}</ObjectLink>
+                                {ex.message !== null && `: “${ex.message}”`}
+                            </li>
+                        ))}
+                    </ol>
+                </>
+            )}
+        </section>
+    );
+}
+
+const HEADER_CONTENT: Readonly<Record<ObjectHeader['content'], string>> = {
+    empty: 'empty',
+    'thin-lock': 'a thin lock, the thread that holds it and how many times it entered',
+    'hash-code': 'the hash code',
+    'sync-block': 'the index of its sync block',
+};
+
+/**
+ * What the object's header says: which thread holds its lock, its hash code, whether its finalizer will run. Nothing
+ * outside the expert view when it says none of these.
+ */
+function Header({ header, fields }: { header: ObjectHeader; fields: readonly ObjectField[] }) {
+    const expert = useExpert();
+    const { monitor } = header;
+    // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
+    const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
+    const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;
+    if (!says && !expert) {
+        return null;
+    }
+
+    return (
+        <section aria-labelledby="header">
+            <h3 id="header">Lock and hash code</h3>
+            <ul className="plain">
+                {monitor !== null && (
+                    <li>
+                        {monitor.owner !== null ? (
+                            <>
+                                Thread <ThreadLink id={monitor.owner.managedThreadId} /> holds its lock
+                            </>
+                        ) : monitor.ownerThreadId !== null ? (
+                            `Managed thread ${String(monitor.ownerThreadId)} holds its lock, but the dump has no thread with that ID`
+                        ) : (
+                            'A thread holds its lock, but the dump names it only by an address that none of its threads has'
+                        )}
+                        {monitor.acquisitions > 1 && `, entered ${count(monitor.acquisitions)} times without leaving`}.
+                        {monitor.lock !== null && (
+                            <>
+                                {' '}
+                                It was taken on this object itself, by a lock statement or Monitor.Enter; .NET keeps its state in a System.Threading.Lock it
+                                made for the object, at <ObjectLink address={monitor.lock} />.
+                                {otherLocks.length > 0 &&
+                                    ` The held lock is not the Lock in its ${otherLocks.join(' or ')} ${otherLocks.length === 1 ? 'field' : 'fields'}.`}
+                            </>
+                        )}
+                    </li>
+                )}
+                {header.hashCode !== null && <li>Its hash code, as RuntimeHelpers.GetHashCode returns it, is {header.hashCode}.</li>}
+                {!header.hashCodeKnown && <li>If it has a hash code, the code is in its sync block, which a dump of .NET 10 or earlier does not describe.</li>}
+                {header.finalizerSuppressed && <li>GC.SuppressFinalize was called on it: its finalizer will not run.</li>}
+                {!says && <li>No thread holds its lock, and it has no hash code.</li>}
+            </ul>
+            {expert && (
+                <p className="small mute">
+                    Header word <span className="mono">{header.value}</span>: {HEADER_CONTENT[header.content]}
+                    {header.syncBlockIndex !== null && `, sync block ${String(header.syncBlockIndex)}`}.
+                </p>
+            )}
+            {expert && header.syncBlockIndex !== null && <Sos commands={[`syncblk ${String(header.syncBlockIndex)}`]} />}
+        </section>
+    );
+}
+
+/**
+ * What the object keeps alive. The first measurement on a dump builds the heap's dominator tree, which takes a while on
+ * a large dump, so it waits to be asked; once the tree is built, every object is measured at once.
+ */
+function Retained({ address, elementOffset, textLength }: { address: string; elementOffset: number; textLength: number }) {
+    const session = useExplorer()?.session ?? null;
+    const [asked, setAsked] = useKept(`object.${address}.retained`, session?.measuredRetained ?? false);
+    return (
+        <section aria-labelledby="retained">
+            <h3 id="retained">What it keeps alive</h3>
+            {asked ? (
+                <Measured address={address} elementOffset={elementOffset} textLength={textLength} />
+            ) : (
+                <>
+                    <p>
+                        DumpMiner measures what the garbage collector would free if nothing referenced this object: the object and every object only it keeps
+                        alive. The first measurement on a dump walks the whole heap, which can take a while on a large dump; later ones are quick.
+                    </p>
+                    <Button className="react-aria-Button" onPress={() => setAsked(true)}>
+                        Measure what it keeps alive
+                    </Button>
+                </>
+            )}
+        </section>
+    );
+}
+
+function Measured({ address, elementOffset, textLength }: { address: string; elementOffset: number; textLength: number }) {
+    const session = useExplorer()?.session ?? null;
+    const query = ask.object(address, elementOffset, textLength, true);
+    const answer = useAnswer(session, query);
+    return (
+        <Answered answer={answer} query={query} doing="Measuring what it keeps alive: the first time, this walks the whole heap">
+            {(report) => {
+                const { retained } = report;
+                if (retained === null) {
+                    return <Incomplete status={report.status === 'complete' ? 'failed' : report.status} reasonCode={report.reasonCode} />;
+                }
+
+                if (!retained.live) {
+                    return <p>No root reaches it: it is garbage, and keeps nothing alive.</p>;
+                }
+
+                return (
+                    <>
+                        <p>
+                            If nothing referenced it, the garbage collector would free <b>{bytes(retained.bytes)}</b> in {plural(retained.objects, 'object')}:
+                            this object and every object only it keeps alive.
+                        </p>
+                        {retained.dominator !== null && (
+                            <p>
+                                Every chain of references from a root to it passes through the{' '}
+                                <ObjectLink address={retained.dominator.address}>{shortName(retained.dominator.type)}</ObjectLink> at{' '}
+                                <span className="mono">{retained.dominator.address}</span>: freeing that object frees this one too.
+                            </p>
+                        )}
+                        {retained.root !== null &&
+                            (retained.root.kind === 'multiple' ? (
+                                <p>No single object holds it: several roots reach it, and none of them alone keeps it alive.</p>
+                            ) : (
+                                <p>
+                                    No object holds it alone: a {rootKind(retained.root.kind)}
+                                    {retained.root.name !== null && (
+                                        <>
+                                            , <span className="mono">{retained.root.name}</span>,
+                                        </>
+                                    )}{' '}
+                                    keeps it alive.
+                                </p>
+                            ))}
+                    </>
+                );
+            }}
+        </Answered>
+    );
+}
+
+/** Element types whose arrays save as their elements, as the host decides: arrays of numbers, characters or Booleans. */
+const PRIMITIVE_ELEMENTS = new Set([
+    'System.Boolean',
+    'System.Char',
+    'System.SByte',
+    'System.Byte',
+    'System.Int16',
+    'System.UInt16',
+    'System.Int32',
+    'System.UInt32',
+    'System.Int64',
+    'System.UInt64',
+    'System.Single',
+    'System.Double',
+    'System.IntPtr',
+    'System.UIntPtr',
+]);
+
+const SAVED_CONTENT: Readonly<Record<NonNullable<ObjectReport['saved']>['content'], string>> = {
+    text: 'its text as UTF-8',
+    elements: 'its elements as the program stored them',
+    memory: 'its memory as the heap stores it',
+};
+
+/** Writes the object into a new file in a folder the user chooses: a string's text, an array's elements, or its memory. */
+function SaveObject({ report }: { report: ObjectReport }) {
+    const session = useExplorer()?.session ?? null;
+    const [raw, setRaw] = useState(false);
+    const target = report.target;
+    const [saving, save] = useSave((folder) =>
+        session === null || target === null ? Promise.reject(new Error('No dump is open.')) : session.saveObject(target.address, folder, raw),
+    );
+    if (session === null || target === null) {
+        return null;
+    }
+
+    const isString = target.type === 'System.String';
+    const elementType = report.elements?.elementType ?? null;
+    const holds = isString || (elementType !== null && PRIMITIVE_ELEMENTS.has(elementType));
+    return (
+        <section aria-labelledby="save">
+            <h3 id="save">Save it to a file</h3>
+            <p>
+                DumpMiner writes a new file, named after the object, in a folder for this dump inside the folder you choose. It never replaces a file.
+                {!holds && ' The file holds the object as the heap stores it: its header word, its method table pointer and its fields.'}
+            </p>
+            {holds && (
+                <RadioGroup className="places" value={raw ? 'memory' : 'contents'} onChange={(value) => setRaw(value === 'memory')}>
+                    <Label>What to write</Label>
+                    <RadioField value="contents" className="place">
+                        <RadioButton>
+                            <span className="mark" aria-hidden="true" />
+                            {isString ? 'Its text, as UTF-8' : 'Its elements, as the program stored them'}
+                        </RadioButton>
+                    </RadioField>
+                    <RadioField value="memory" className="place">
+                        <RadioButton>
+                            <span className="mark" aria-hidden="true" />
+                            Its memory, as the heap stores it: header word, method table pointer, then the{' '}
+                            {isString ? 'length and characters' : 'length and elements'}
+                        </RadioButton>
+                    </RadioField>
+                </RadioGroup>
+            )}
+            <FolderChoice action="Save it" title="Save the object in a folder" isDisabled={saving.status === 'saving'} onFolder={save} />
+            <SaveOutcome saving={saving}>
+                {(saved) =>
+                    saved.saved === null ? (
+                        <Incomplete status={saved.status === 'complete' ? 'failed' : saved.status} reasonCode={saved.reasonCode} />
+                    ) : (
+                        <p>
+                            Wrote {bytes(saved.saved.bytes)}, {SAVED_CONTENT[saved.saved.content]}, to <span className="mono">{saved.saved.path}</span>.
+                        </p>
+                    )
+                }
+            </SaveOutcome>
+        </section>
     );
 }
