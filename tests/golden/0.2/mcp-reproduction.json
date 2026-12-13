@@ -111,6 +111,7 @@
     "kind": "linux-namespaces",
     "unavailable": null,
     "network": false,
+    "fileReads": false,
     "fileWrites": false,
     "otherProcesses": false,
     "realClock": true,

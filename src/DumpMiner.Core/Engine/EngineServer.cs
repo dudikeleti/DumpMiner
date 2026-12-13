@@ -707,9 +707,14 @@ public sealed class EngineServer : IDisposable
                 throw new JsonRpcParamsException($"{name} must be a full path.");
             }
 
-            return Directory.Exists(path)
-                ? path
-                : throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"There is no folder {path}.", $"Give {name} as the full path of a folder with the program's build."));
+            if (!Directory.Exists(path))
+            {
+                throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"There is no folder {path}.", $"Give {name} as the full path of a folder with the program's build."));
+            }
+
+            return ReproduceOptions.Unreadable(path) is { } unreadable
+                ? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, unreadable, $"Give {name} as the folder of the program's build itself."))
+                : path;
         }
     }
 

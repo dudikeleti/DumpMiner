@@ -560,6 +560,7 @@ RuntimeSummary.managedHeapWalkable       generated
 RuntimeSummary.runtimeModulePath         path
 RuntimeSummary.threads                   generated
 RuntimeSummary.version                   dump-name
+SandboxInfo.fileReads                    generated
 SandboxInfo.fileWrites                   generated
 SandboxInfo.heapLimitBytes               generated
 SandboxInfo.kind                         generated

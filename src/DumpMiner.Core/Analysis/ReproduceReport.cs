@@ -110,6 +110,13 @@ public sealed record ReproduceOptions
 
     /// <summary>At most this many frames are run.</summary>
     public int MaxFrames { get; init; } = 8;
+
+    /// <summary>
+    /// Why reruns could not read <paramref name="folder"/> as a program's build: the sandbox shows them no folder that
+    /// holds more than one program's files, such as the root, a home or a temporary folder. Null when they can.
+    /// </summary>
+    public static string? Unreadable(string folder) =>
+        Sandbox.IsShared(folder) ? $"{folder} holds more than the program's files, such as a home, temporary or system folder, so the sandbox does not show it to the reruns." : null;
 }
 
 /// <summary>An exception, as the dump holds it.</summary>
@@ -354,6 +361,12 @@ public sealed record SandboxInfo
     /// <summary>Whether the reruns could reach a network.</summary>
     public required bool Network { get; init; }
 
+    /// <summary>
+    /// Whether the reruns could read files other than the system's programs, libraries and settings, the .NET runtime,
+    /// DumpMiner's and the program's build.
+    /// </summary>
+    public required bool FileReads { get; init; }
+
     /// <summary>Whether the reruns could write files other than in an empty temporary folder, which is deleted after.</summary>
     public required bool FileWrites { get; init; }
 
@@ -378,8 +391,9 @@ public enum SandboxKind
     Unknown = -1,
 
     /// <summary>
-    /// Linux namespaces: an unprivileged user namespace with its own network (none), mounts (all read-only but the
-    /// temporary folder), processes, IPC and host name, and an environment of only what the runtime needs.
+    /// Linux namespaces: an unprivileged user namespace with its own network (none), processes, IPC and host name, a
+    /// file system of only the system's files, the .NET runtime and the program's build, all read-only, and the
+    /// temporary folder; no capabilities, and an environment of only what the runtime needs.
     /// </summary>
     LinuxNamespaces,
 }

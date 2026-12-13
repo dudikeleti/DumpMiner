@@ -291,7 +291,9 @@ internal static class Reproduction
         }
 
         // The process starts, loads the program and rebuilds its state before the time limit of the call starts.
-        (int exitCode, string output) = Sandbox.Instance.Run(options.Worker, arguments, runFolder, options.TimeLimit + TimeSpan.FromSeconds(60), cancellationToken);
+        // It reads the state and the images taken from the dump in the work folder, and the program's build.
+        string?[] read = [work, programFolder, .. state.Assemblies.Select(a => a.Path)];
+        (int exitCode, string output) = Sandbox.Instance.Run(options.Worker, arguments, runFolder, read.OfType<string>(), options.TimeLimit + TimeSpan.FromSeconds(60), cancellationToken);
         RerunAttempt? attempt = null;
         try
         {

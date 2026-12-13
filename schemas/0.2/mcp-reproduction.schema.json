@@ -582,7 +582,7 @@
           "oneOf": [
             {
               "const": "linux-namespaces",
-              "description": "Linux namespaces: an unprivileged user namespace with its own network (none), mounts (all read-only but the temporary folder), processes, IPC and host name, and an environment of only what the runtime needs."
+              "description": "Linux namespaces: an unprivileged user namespace with its own network (none), processes, IPC and host name, a file system of only the system's files, the .NET runtime and the program's build, all read-only, and the temporary folder; no capabilities, and an environment of only what the runtime needs."
             },
             {
               "type": "null"
@@ -599,6 +599,10 @@
         },
         "network": {
           "description": "Whether the reruns could reach a network.",
+          "type": "boolean"
+        },
+        "fileReads": {
+          "description": "Whether the reruns could read files other than the system's programs, libraries and settings, the .NET runtime, DumpMiner's and the program's build.",
           "type": "boolean"
         },
         "fileWrites": {
@@ -626,6 +630,7 @@
         "kind",
         "unavailable",
         "network",
+        "fileReads",
         "fileWrites",
         "otherProcesses",
         "realClock",

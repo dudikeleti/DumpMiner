@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
@@ -10,23 +12,34 @@ namespace DumpMiner.Reproduce;
 
 /// <summary>
 /// Runs a process apart from the machine: on Linux in an unprivileged user namespace with its own network (none),
-/// mounts (every one read-only but a work folder), process IDs, IPC and host name, with only the environment the .NET
-/// runtime needs. Code from a dump runs only in a sandbox; where none can be made, it does not run.
+/// mounts, process IDs, IPC and host name, with only the environment the .NET runtime needs and no capabilities. Its
+/// file system is a new root that holds only the system's programs, libraries and settings, the .NET runtime, the
+/// launched program's files and the folders given to read, all read-only, and a work folder, the only one it may
+/// write. Code from a dump runs only in a sandbox; where none can be made, it does not run.
 /// </summary>
-internal sealed class Sandbox
+internal sealed partial class Sandbox
 {
     /// <summary>The managed heap a sandboxed process may use.</summary>
     internal const long HeapLimitBytes = 2L << 30;
 
-    // Mounts the work folder on itself so that it stays writable, makes every other mount read-only, keeping the flags
-    // a user namespace may not drop, and runs the command in the work folder. A mount that another one hides, such as
-    // the host's /proc/sys/fs/binfmt_misc under the new /proc, cannot be remounted and is reached by no path: its path
-    // opens on another mount (the mnt_id of the open file), so it is passed over. Any other mount that stays writable
-    // stops the script.
+    // The system folders the new root holds; anything given to read below them is there already.
+    private static readonly string[] SystemFolders = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/sys", "/proc", "/dev"];
+
+    // Arguments: the work folder, the count of paths to read, those paths, then the command.
+    // Mounts the work folder on itself so that it stays writable, then makes every other mount read-only, keeping the
+    // flags a user namespace may not drop; copies of these mounts are read-only too. A mount that another one hides,
+    // such as the host's /proc/sys/fs/binfmt_misc under the new /proc, cannot be remounted and is reached by no path:
+    // its path opens on another mount (the mnt_id of the open file), so it is passed over. Any other mount that stays
+    // writable stops the script.
+    // Then makes a new root on a small file system in memory, with copies of the system folders, five devices, the
+    // namespace's /proc, the paths to read and the work folder, switches to it and drops the old root, so that no other
+    // file, such as the user's own or a socket of a service (D-Bus, Docker, X), can be reached. The command runs with no
+    // capabilities and cannot gain any, so it cannot change its mounts.
     private const string Script = """
         set -eu
         work=$1
-        shift
+        count=$2
+        shift 2
         mount --bind "$work" "$work"
         while read -r id _ _ _ point options _; do
           point=$(printf '%b' "$point")
@@ -42,8 +55,48 @@ internal sealed class Sandbox
             exit 97
           fi
         done < /proc/self/mountinfo
+        root=$work/.sandbox-root
+        mkdir "$root"
+        mount -t tmpfs -o mode=755,size=1m tmpfs "$root"
+        for name in usr bin sbin lib lib32 lib64 libx32 etc sys; do
+          if [ -L "/$name" ]; then
+            ln -s "$(readlink "/$name")" "$root/$name"
+          elif [ -d "/$name" ]; then
+            mkdir "$root/$name"
+            mount --rbind "/$name" "$root/$name"
+          fi
+        done
+        mkdir "$root/dev" "$root/proc" "$root/old-root"
+        for name in null zero full random urandom; do
+          : > "$root/dev/$name"
+          mount --bind "/dev/$name" "$root/dev/$name"
+        done
+        for fd in 0:stdin 1:stdout 2:stderr; do
+          ln -s "/proc/self/fd/${fd%%:*}" "$root/dev/${fd#*:}"
+        done
+        ln -s /proc/self/fd "$root/dev/fd"
+        mount --rbind /proc "$root/proc"
+        while [ "$count" -gt 0 ]; do
+          path=$1
+          shift
+          count=$((count - 1))
+          if [ -d "$path" ]; then
+            mkdir -p "$root$path"
+          else
+            mkdir -p "$root${path%/*}"
+            : > "$root$path"
+          fi
+          mount --rbind "$path" "$root$path"
+        done
+        mkdir -p "$root$work"
+        mount --bind "$work" "$root$work"
+        mount -o remount,bind,ro "$root"
+        cd "$root"
+        pivot_root . old-root
+        umount -l /old-root
         cd "$work"
-        exec "$@"
+        rmdir .sandbox-root 2>/dev/null || true
+        exec setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- "$@"
         """;
 
     private static readonly string[] Namespaces =
@@ -68,6 +121,7 @@ internal sealed class Sandbox
         Kind = Unavailable is null ? SandboxKind.LinuxNamespaces : null,
         Unavailable = Unavailable,
         Network = false,
+        FileReads = false,
         FileWrites = false,
         OtherProcesses = false,
         RealClock = true,
@@ -85,7 +139,7 @@ internal sealed class Sandbox
         string work = Directory.CreateTempSubdirectory("dumpminer-sandbox-").FullName;
         try
         {
-            (int exitCode, string output) = Start(new EngineLaunch("/bin/sh", ["-c", "exit 0"]), [], work, TimeSpan.FromSeconds(30), CancellationToken.None);
+            (int exitCode, string output) = Start(new EngineLaunch("/bin/sh", ["-c", "exit 0"]), [], work, [], TimeSpan.FromSeconds(30), CancellationToken.None);
             return exitCode == 0
                 ? new Sandbox(null)
                 : new Sandbox($"A Linux user namespace could not be made ({output.Trim()}). Some systems, such as Ubuntu from 23.10, restrict unprivileged user namespaces; allow them for this program, or run it where they are allowed.");
@@ -102,20 +156,127 @@ internal sealed class Sandbox
 
     /// <summary>
     /// Runs <paramref name="launch"/> with <paramref name="arguments"/> in the sandbox, in <paramref name="workFolder"/>,
-    /// the only folder it may write; ends it after <paramref name="timeLimit"/>.
+    /// the only folder it may write; ends it after <paramref name="timeLimit"/>. Besides the system's files, the .NET
+    /// runtime and the launched program's folders, it may read <paramref name="readPaths"/>: each folder, and the
+    /// folder of each file, or the file alone where its folder holds more than one program's files, such as a home or
+    /// temporary folder.
     /// </summary>
     /// <returns>The exit code, or -1 when the process was ended; and the end of what it wrote to its error output.</returns>
-    public (int ExitCode, string Output) Run(EngineLaunch launch, IReadOnlyList<string> arguments, string workFolder, TimeSpan timeLimit, CancellationToken cancellationToken)
+    public (int ExitCode, string Output) Run(EngineLaunch launch, IReadOnlyList<string> arguments, string workFolder, IEnumerable<string> readPaths, TimeSpan timeLimit, CancellationToken cancellationToken)
     {
         if (Unavailable is not null)
         {
             throw new InvalidOperationException(Unavailable);
         }
 
-        return Start(launch, arguments, workFolder, timeLimit, cancellationToken);
+        return Start(launch, arguments, workFolder, readPaths, timeLimit, cancellationToken);
     }
 
-    private static (int ExitCode, string Output) Start(EngineLaunch launch, IReadOnlyList<string> arguments, string workFolder, TimeSpan timeLimit, CancellationToken cancellationToken)
+    /// <summary>
+    /// The paths a sandboxed process gets to read: those of <paramref name="paths"/> that exist, a file's folder in its
+    /// place unless that folder is one of <paramref name="shared"/>, which are never shown; none below the system
+    /// folders, the work folder or another path of the list.
+    /// </summary>
+    internal static List<string> ReadPaths(IEnumerable<string> paths, string workFolder, IReadOnlyCollection<string> shared)
+    {
+        List<string> found = [];
+        foreach (string given in paths)
+        {
+            if (!Path.IsPathFullyQualified(given))
+            {
+                continue;
+            }
+
+            string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(given));
+            if (File.Exists(path) && Path.GetDirectoryName(path) is { } folder && !shared.Contains(folder))
+            {
+                path = folder;
+            }
+            else if (!File.Exists(path) && !Directory.Exists(path))
+            {
+                continue;
+            }
+
+            if (!shared.Contains(path))
+            {
+                found.Add(path);
+            }
+        }
+
+        string[] under = [.. SystemFolders, Path.TrimEndingDirectorySeparator(Path.GetFullPath(workFolder))];
+        List<string> kept = [];
+        foreach (string path in found.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            if (!under.Concat(kept).Any(folder => Within(path, folder)))
+            {
+                kept.Add(path);
+            }
+        }
+
+        return kept;
+
+        static bool Within(string path, string folder) =>
+            path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// On Linux, gives this process a new, empty session keyring of the kernel in place of the one it inherited, which
+    /// may hold the user's keys, such as Kerberos tickets; called by a sandboxed process before it runs code from a dump,
+    /// which then cannot reach the old one. Where the kernel has no keyrings, or the system forbids them, nothing can
+    /// reach them, and nothing is done.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The kernel refused a new keyring for another reason.</exception>
+    internal static void LeaveSessionKeyring()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        long call = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => 250,
+            Architecture.Arm64 => 219,
+            Architecture.Arm => 311,
+            Architecture.X86 => 288,
+            _ => throw new PlatformNotSupportedException($"The keyctl system call of {RuntimeInformation.ProcessArchitecture} is not known, so code from a dump is not run."),
+        };
+
+        const int JoinSessionKeyring = 1;
+        if (KeyCtl(call, JoinSessionKeyring, 0) < 0 && Marshal.GetLastPInvokeError() is not (Errno.NoSystemCall or Errno.NotPermitted or Errno.AccessDenied) and var error)
+        {
+            throw new InvalidOperationException($"A new session keyring could not be made (error {error}), so code from the dump is not run.");
+        }
+    }
+
+    [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true)]
+    private static partial long KeyCtl(long call, int operation, nint name);
+
+    private static class Errno
+    {
+        public const int NotPermitted = 1;
+        public const int AccessDenied = 13;
+        public const int NoSystemCall = 38;
+    }
+
+    /// <summary>Whether <paramref name="folder"/> holds more than one program's files, so that a sandbox does not show it.</summary>
+    internal static bool IsShared(string folder) => SharedFolders().Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+
+    // Folders that hold more than one program's files: the root, the home folder and those above it, and temporary and
+    // run-time folders, where sockets of other services may be.
+    private static HashSet<string> SharedFolders()
+    {
+        HashSet<string> shared = new(StringComparer.Ordinal) { "/", "/tmp", "/var/tmp", "/run", "/var/run", "/dev/shm", "/opt", "/home", "/root" };
+        shared.Add(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        for (string? folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        {
+            shared.Add(Path.TrimEndingDirectorySeparator(folder));
+        }
+
+        return shared;
+    }
+
+    private static (int ExitCode, string Output) Start(EngineLaunch launch, IReadOnlyList<string> arguments, string workFolder, IEnumerable<string> readPaths, TimeSpan timeLimit, CancellationToken cancellationToken)
     {
         var start = new ProcessStartInfo("unshare")
         {
@@ -130,7 +291,12 @@ internal sealed class Sandbox
             start.ArgumentList.Add(option);
         }
 
-        foreach (string part in (string[])["/bin/sh", "-c", Script, "sandbox", Path.GetFullPath(workFolder), launch.FileName, .. launch.Arguments, .. arguments])
+        // The runtime this process runs on, where the launched program finds one, and the program's own files.
+        string dotnetRoot = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+        string[] roots = [.. ((string[])["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"]).Select(Environment.GetEnvironmentVariable).OfType<string>()];
+        List<string> read = ReadPaths([dotnetRoot, .. roots, launch.FileName, .. launch.Arguments, .. readPaths], workFolder, SharedFolders());
+        string work = Path.GetFullPath(workFolder);
+        foreach (string part in (string[])["/bin/sh", "-c", Script, "sandbox", work, read.Count.ToString(CultureInfo.InvariantCulture), .. read, launch.FileName, .. launch.Arguments, .. arguments])
         {
             start.ArgumentList.Add(part);
         }
@@ -142,13 +308,18 @@ internal sealed class Sandbox
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         // No debugger, profiler or diagnostics port: nothing outside may attach to the code.
         start.Environment["DOTNET_EnableDiagnostics"] = "0";
-        start.Environment["DOTNET_GCHeapHardLimit"] = HeapLimitBytes.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+        start.Environment["DOTNET_GCHeapHardLimit"] = HeapLimitBytes.ToString("x", CultureInfo.InvariantCulture);
         foreach (string name in (string[])["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"])
         {
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
             {
                 start.Environment[name] = value;
             }
+        }
+
+        if (roots.Length == 0)
+        {
+            start.Environment["DOTNET_ROOT"] = dotnetRoot;
         }
 
         foreach ((string name, string? value) in launch.Environment)

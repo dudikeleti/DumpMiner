@@ -29,7 +29,7 @@ public static class MarkdownReproduceWriter
         writer.WriteLine($"- Runtimes: dump .NET {Escape(report.Runtimes.Dump ?? "unknown")}, reruns .NET {Escape(report.Runtimes.Rerun)}");
         SandboxInfo sandbox = report.Sandbox;
         writer.WriteLine(sandbox.Kind is { } kind
-            ? string.Create(CultureInfo.InvariantCulture, $"- Sandbox: {Words(kind)}: no network, no file writes outside an empty temporary folder, no other processes, real clock, {sandbox.TimeLimitSeconds} s and {sandbox.HeapLimitBytes >> 20} MiB of heap per rerun")
+            ? string.Create(CultureInfo.InvariantCulture, $"- Sandbox: {Words(kind)}: no network, no files but the system's, the runtime's and the program's, no file writes outside an empty temporary folder, no other processes, real clock, {sandbox.TimeLimitSeconds} s and {sandbox.HeapLimitBytes >> 20} MiB of heap per rerun")
             : $"- Sandbox: none, so nothing was run: {Escape(sandbox.Unavailable ?? string.Empty)}");
 
         if (report.Frames.Count > 0)

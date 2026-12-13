@@ -576,10 +576,16 @@ method whose exception is rethrown on another stack), or the dump's build of
 its assembly was not found.
 
 Code from a dump runs only in a sandbox: on Linux, an unprivileged user
-namespace with no network, every mount read-only but an empty temporary folder,
-its own process IDs, IPC and host name, an environment of only what the runtime
+namespace with no network, its own process IDs, IPC and host name, and a new
+root file system that holds only the system's programs, libraries and settings
+(`/usr`, `/etc` and the like), the .NET runtime, DumpMiner, the program's build
+and an empty temporary folder, the only one it may write; everything else, such
+as home folders, `/tmp` and the sockets of services under `/run`, is not there.
+The code runs with no capabilities, so it cannot change its mounts, and with a
+new kernel session keyring; it gets an environment of only what the runtime
 needs, a time limit and a managed heap of at most 2 GiB. The clock is the real
-one. Where no sandbox can be made (Windows and macOS in this version, or Linux
+one. `--program` and `--fixed` must name the build's own folder: a home,
+temporary or system folder is refused, as the sandbox never shows one. Where no sandbox can be made (Windows and macOS in this version, or Linux
 where unprivileged user namespaces are restricted, as Ubuntu restricts them from
 23.10), the frames are read but not run, and the report says why. On Ubuntu,
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts the

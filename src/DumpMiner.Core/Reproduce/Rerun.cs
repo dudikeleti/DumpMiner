@@ -778,6 +778,7 @@ public static class RerunProcess
     /// <param name="choice">For each argument the dump does not hold, which of its candidate objects to pass; null for none.</param>
     public static void Run(string statePath, int frameIndex, string resultPath, string? programFolder, TimeSpan timeLimit, IReadOnlyList<int>? choice = null)
     {
+        Sandbox.LeaveSessionKeyring();
         FrameState state = JsonSerializer.Deserialize(File.ReadAllBytes(statePath), ReproduceJsonContext.Default.FrameState)
             ?? throw new InvalidDataException("The rerun state is empty.");
         RerunAttempt attempt = frameIndex >= 0 && frameIndex < state.Frames.Count

@@ -40,27 +40,38 @@ internal sealed partial class CliApp
             output,
         };
         AddAll(command, dumpOptions);
-        command.SetAction(parse => ReadDump(
-            parse.GetRequiredValue(dump),
-            IsJson(parse, json, format),
-            parse.GetValue(output),
-            openOptions(parse),
-            session => ReproduceReport.Read(
-                session,
-                new ReproduceOptions
-                {
-                    Worker = Self(RerunCommand),
-                    ThreadId = parse.GetValue(thread),
-                    ProgramFolder = parse.GetValue(program)?.FullName,
-                    FixedFolder = parse.GetValue(fixedBuild)?.FullName,
-                    Frame = parse.GetValue(frame),
-                    TimeLimit = TimeSpan.FromSeconds(Math.Max(1, parse.GetValue(timeLimit))),
-                },
-                _cancellationToken),
-            Json.ReproduceReport,
-            MarkdownReproduceWriter.Write,
-            report => report.Status,
-            "the frames were being run again"));
+        command.SetAction(parse =>
+        {
+            bool isJson = IsJson(parse, json, format);
+            string? programFolder = parse.GetValue(program)?.FullName;
+            string? fixedFolder = parse.GetValue(fixedBuild)?.FullName;
+            if (((string?[])[programFolder, fixedFolder]).OfType<string>().Select(ReproduceOptions.Unreadable).FirstOrDefault(m => m is not null) is { } unreadable)
+            {
+                return Fail(ErrorCode.InvalidArguments, unreadable, "Give the folder of the program's build itself.", isJson);
+            }
+
+            return ReadDump(
+                parse.GetRequiredValue(dump),
+                isJson,
+                parse.GetValue(output),
+                openOptions(parse),
+                session => ReproduceReport.Read(
+                    session,
+                    new ReproduceOptions
+                    {
+                        Worker = Self(RerunCommand),
+                        ThreadId = parse.GetValue(thread),
+                        ProgramFolder = programFolder,
+                        FixedFolder = fixedFolder,
+                        Frame = parse.GetValue(frame),
+                        TimeLimit = TimeSpan.FromSeconds(Math.Max(1, parse.GetValue(timeLimit))),
+                    },
+                    _cancellationToken),
+                Json.ReproduceReport,
+                MarkdownReproduceWriter.Write,
+                report => report.Status,
+                "the frames were being run again");
+        });
         return new FormattedCommand(command, json, format);
     }
 
