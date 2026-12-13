@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bytes, count, plural } from '../src/report/format';
+import { bytes, count, plural, shortName } from '../src/report/format';
 import {
     answered,
     expectExplorer,
@@ -52,6 +52,14 @@ interface CliMetadata {
 
 interface CliThreadFrames {
     groups: { frames: { name: string; instructionPointer: string }[] }[];
+}
+
+interface CliStack {
+    frames: { items: { name: string; ilOffset: number | null; roots: { target: { address: string } | null }[] | null }[] };
+}
+
+interface CliDelegate {
+    delegate: { invocations: { method: { name: string } | null; target: { address: string } | null }[] } | null;
 }
 
 interface CliObjectDepth {
@@ -439,6 +447,67 @@ test.describe('the explorer', () => {
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
         await heap.getByRole('navigation', { name: 'Where you are in the heap' }).getByRole('link', { name: 'All types' }).click();
         await expect(heap.getByLabel('Find types by name')).toHaveValue('PriceWidget');
+    });
+
+    test("deadlock.net11.0: a thread's own stack and a delegate's method, as the command-line tool reads them", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const transfer = 'System.Action<DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier>';
+        const [locks, actions] = await Promise.all([
+            cliJson<CliLocks>('locks', dump),
+            cliJson<CliObjects>('objects', dump, '--type', transfer),
+            analyze(page, dump),
+        ]);
+        const thread = String(locks.locks[0]?.owner?.managedThreadId ?? 0);
+        const action = actions.objects?.items[0]?.address ?? '';
+        const [stack, delegate] = await Promise.all([cliJson<CliStack>('stack', dump, '--thread', thread), cliJson<CliDelegate>('object', dump, action)]);
+        const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
+        const go = async (text: string, item: string) => {
+            await page.keyboard.press('Control+k');
+            await palette.fill(text);
+            await page.getByRole('menuitem', { name: item }).first().click();
+        };
+
+        // The thread's own stack: the tool's frames, each at its IL offset, and the objects they keep alive.
+        await go(thread, `Thread ${thread}`);
+        const own = page.locator('.thread-group.focused .thread-stack');
+        await expect(own.getByRole('heading', { level: 3 })).toHaveText(`Thread ${thread}’s own stack`);
+        await expect(own.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+        const every = own.getByRole('button', { name: 'Show every frame' });
+        if (await every.isVisible()) {
+            await every.click();
+        }
+
+        const frames = own.locator('ol.stack-frames > li');
+        expect(await own.locator('ol.stack-frames > li > :first-child').allTextContents()).toEqual(stack.frames.items.map((f) => f.name));
+        for (const [i, frame] of stack.frames.items.entries()) {
+            if (frame.ilOffset !== null) {
+                await expect(frames.nth(i)).toContainText(`At IL_${frame.ilOffset.toString(16).padStart(4, '0')}`);
+            }
+        }
+
+        const kept = [...new Set(stack.frames.items.flatMap((f) => (f.roots ?? []).flatMap((r) => (r.target === null ? [] : [r.target.address]))))];
+        const shown = (await own.locator('.frame-roots [role="link"]').allTextContents()).filter((text) => text.startsWith('0x'));
+        expect([...new Set(shown)].sort()).toEqual(kept.sort());
+        await expectAccessible(page);
+        if (kept.length > 0) {
+            await own.locator('.frame-roots').getByRole('link', { name: kept[0], exact: true }).first().click();
+            await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(kept[0] ?? '');
+        }
+
+        // A delegate names the method it calls and the object it calls it on.
+        await go(action, `Open the object at ${action}`);
+        await answered(page, 'Heap', 'object');
+        const calls = page.locator('section[aria-labelledby="calls"]');
+        const call = delegate.delegate?.invocations[0];
+        await expect(calls).toContainText('Invoked, it calls one method.');
+        await expect(calls.locator('li').first()).toContainText(shortName(call?.method?.name ?? ''));
+        if (call?.target != null) {
+            await expect(calls.getByRole('link', { name: call.target.address, exact: true })).toBeVisible();
+        }
+
+        await expectAccessible(page);
+        await calls.locator('li').first().getByRole('link').first().click();
+        await expect(selectedTab(page)).toHaveText('Code');
     });
 
     test('deadlock.net11.0: Ctrl K opens a thread, an object at an address, and a module', async ({ page }) => {

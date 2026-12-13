@@ -50,6 +50,8 @@ import {
     type SaveModulesParams,
     type SaveObjectParams,
     type SegmentReport,
+    type StackParams,
+    type StackReport,
     type ThreadReport,
     type TypeReport,
     type TypesParams,
@@ -278,6 +280,11 @@ export class HostClient {
     /** One method by its descriptor or an address in its native code: its IL, exception clauses, locals and native code. */
     method(params: MethodParams, signal?: AbortSignal): Promise<MethodReport> {
         return this.#request<MethodReport>(Methods.method, params, signal).result;
+    }
+
+    /** One thread's stack: each frame's IL offset and source line, and the objects it keeps alive. */
+    stack(params: StackParams, signal?: AbortSignal): Promise<StackReport> {
+        return this.#request<StackReport>(Methods.stack, params, signal).result;
     }
 
     /** The C# the decompiler makes of a method or a type, from the module's image in the dump or on this machine. */

@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { ArrayElement, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
+import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
 import { Frames, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
+import { MethodLink } from './CodeView';
 import { CompareWith } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
-import { chainCuts, holderOf, stepGloss } from './chains';
+import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { codePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
@@ -71,7 +72,8 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                     )}
                                 </dl>
                                 {report.exception !== null && <ExceptionPart exception={report.exception} />}
-                                {report.header !== null && <Header header={report.header} fields={report.fields ?? []} />}
+                                {report.header !== null && <Header address={report.target.address} header={report.header} fields={report.fields ?? []} />}
+                                {report.delegate !== null && <Calls report={report} elementOffset={elementOffset} />}
                                 {report.fields !== null && <Fields fields={report.fields} />}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
@@ -138,7 +140,7 @@ export function Value({ item, quote = false }: { item: ObjectField | ArrayElemen
 /** How many characters of a string a field's value quotes. */
 const QUOTED = 60;
 
-function Quoted({ address }: { address: string }) {
+export function Quoted({ address }: { address: string }) {
     const answer = useAnswer(useExplorer()?.session ?? null, ask.object(address));
     const text = answer.status === 'done' ? answer.result.text?.value : undefined;
     if (text === undefined || text === null) {
@@ -259,6 +261,97 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
     );
 }
 
+/** The methods a delegate calls when it is invoked, each with the object it is called on. */
+function Calls({ report, elementOffset }: { report: ObjectReport; elementOffset: number }) {
+    const explorer = useExplorer();
+    const calls = report.delegate;
+    if (calls === null || report.target === null) {
+        return null;
+    }
+
+    const address = report.target.address;
+    const multicast = calls.invocationCount > 1;
+    return (
+        <section aria-labelledby="calls">
+            <h3 id="calls">What it calls</h3>
+            <p>
+                {multicast
+                    ? `A multicast delegate: invoked, it calls ${plural(calls.invocationCount, 'method')}, in this order.`
+                    : 'Invoked, it calls one method.'}{' '}
+                A method is called on the object after it, the delegate’s Target; a static method has none. Press a method to read its code.
+            </p>
+            {multicast && <CallsSummary calls={calls} />}
+            <ol className="plain delegate-calls">
+                {calls.invocations.map((call) => (
+                    <li key={call.index}>
+                        <Call call={call} multicast={multicast} />
+                    </li>
+                ))}
+            </ol>
+            {calls.invocationCount > calls.invocations.length && (
+                <Pager
+                    first={elementOffset}
+                    shown={calls.invocations.length}
+                    total={calls.invocationCount}
+                    noun="methods"
+                    hasNext={calls.truncated}
+                    onTurn={(first) => explorer?.replace({ tab: 'heap', heap: { kind: 'object', address, elementOffset: first } })}
+                />
+            )}
+        </section>
+    );
+}
+
+/** What the listed calls have in common, when they all call one method: the pattern of a leaking event, one handler for each subscriber. */
+export function CallsSummary({ calls }: { calls: NonNullable<ObjectReport['delegate']> }) {
+    const { invocations, invocationCount } = calls;
+    const method = invocations[0]?.method ?? null;
+    if (invocations.length < 2 || method === null || invocations.some((c) => c.method?.name !== method.name)) {
+        return null;
+    }
+
+    const targets = invocations.flatMap((c) => (c.target === null ? [] : [c.target]));
+    const distinct = new Set(targets.map((t) => t.address)).size;
+    const first = targets[0]?.type;
+    const type = first !== undefined && targets.every((t) => t.type === first) ? shortName(first) : null;
+    const which = invocations.length === invocationCount ? `All ${count(invocationCount)}` : `The ${count(invocations.length)} listed here`;
+    const on =
+        targets.length === 0
+            ? ', a static method'
+            : distinct === invocations.length
+              ? `, each on a different ${type ?? 'object'}`
+              : `, on ${plural(distinct, type ?? 'object')}`;
+    return (
+        <p className="small">
+            {which} are <MethodLink method={method} />
+            {on}.
+        </p>
+    );
+}
+
+function Call({ call, multicast }: { call: DelegateInvocation; multicast: boolean }) {
+    return (
+        <>
+            {multicast && <span className="mute">{count(call.index + 1)}. </span>}
+            {call.method === null ? <span className="mute">a method the runtime cannot name</span> : <MethodLink method={call.method} />}
+            {call.target === null ? (
+                <span className="mute">, a static method</span>
+            ) : (
+                <>
+                    {' '}
+                    on <TypeLink type={call.target.type} /> <ObjectLink address={call.target.address} />
+                </>
+            )}
+            {multicast && (
+                <span className="small mute">
+                    {' '}
+                    (held by the delegate <ObjectLink address={call.delegate} />)
+                </span>
+            )}
+        </>
+    );
+}
+
 /** Elements that hold values, such as the bytes of a byte array: as many to a line as the window fits, each after its index. */
 function ValueGrid({ items }: { items: readonly ArrayElement[] }) {
     return (
@@ -363,8 +456,9 @@ function Liveness({ report }: { report: RootPathReport }) {
         <>
             {report.live ? (
                 <p>
-                    {report.roots.total === 1 ? 'One root reaches it' : `${count(report.roots.total)} roots reach it`}. For each, the shortest chain of
-                    references from the root to it:
+                    {report.roots.total === 1 ? 'One root reaches it' : `${count(report.roots.total)} roots reach it`}: a root is where the garbage collector
+                    starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain
+                    of references from the root to it:
                 </p>
             ) : (
                 <p>
@@ -383,6 +477,12 @@ function Liveness({ report }: { report: RootPathReport }) {
     );
 }
 
+/** How long a root keeps what it references, for the kinds whose answer does not depend on the program. */
+const ROOT_LIFE: Partial<Record<string, string>> = {
+    'static-field': 'lives as long as the program',
+    'thread-static': 'lives as long as its thread',
+};
+
 function RootChain({ path }: { path: RootPath }) {
     const expert = useExpert();
     const cuts = chainCuts(path);
@@ -391,11 +491,12 @@ function RootChain({ path }: { path: RootPath }) {
         <li className="root-path">
             <p>
                 <span className="small mute">{rootKind(path.root.kind)}</span> <span className="mono">{path.root.name}</span>
+                {ROOT_LIFE[path.root.kind] !== undefined && <span className="small mute">, which {ROOT_LIFE[path.root.kind]}</span>}
                 <span className="small mute"> · {plural(path.length, 'object')} on the chain</span>
             </p>
             <ol className="path-steps">
                 {path.steps.map((step, i) => {
-                    const gloss = stepGloss(holderOf(path, i), step);
+                    const gloss = stepGloss(holderOf(path, i), step) ?? delegateRole(path, i);
                     return (
                         <li key={`${step.address}-${String(i)}`}>
                             {step.field !== null && <span className="mute mono">.{step.field} → </span>}
@@ -478,9 +579,12 @@ const HEADER_CONTENT: Readonly<Record<ObjectHeader['content'], string>> = {
  * What the object's header says: which thread holds its lock, its hash code, whether its finalizer will run. Nothing
  * outside the expert view when it says none of these.
  */
-function Header({ header, fields }: { header: ObjectHeader; fields: readonly ObjectField[] }) {
+function Header({ address, header, fields }: { address: string; header: ObjectHeader; fields: readonly ObjectField[] }) {
     const expert = useExpert();
     const { monitor } = header;
+    // The threads that wait for its lock, once the Threads view has read the locks.
+    const locks = useExplorer()?.session?.answer(ask.locks());
+    const waiters = locks?.status === 'done' ? (locks.result.locks.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
     // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
     const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
     const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;
@@ -503,14 +607,29 @@ function Header({ header, fields }: { header: ObjectHeader; fields: readonly Obj
                         ) : (
                             'A thread holds its lock, but the dump names it only by an address that none of its threads has'
                         )}
-                        {monitor.acquisitions > 1 && `, entered ${count(monitor.acquisitions)} times without leaving`}.
-                        {monitor.lock !== null && (
+                        , taken on this object itself by a lock statement or Monitor.Enter
+                        {monitor.acquisitions > 1 && `, entered ${count(monitor.acquisitions)} times without leaving`}
+                        {waiters.length > 0 && (
+                            <>
+                                ; {waiters.length === 1 ? 'thread' : 'threads'}{' '}
+                                {waiters.map((w, i) => (
+                                    <span key={w.managedThreadId}>
+                                        {i > 0 && (i === waiters.length - 1 ? ' and ' : ', ')}
+                                        <ThreadLink id={w.managedThreadId} />
+                                    </span>
+                                ))}{' '}
+                                {waiters.length === 1 ? 'waits' : 'wait'} for it
+                            </>
+                        )}
+                        .
+                        {otherLocks.length > 0 &&
+                            (otherLocks.length === 1
+                                ? ` The System.Threading.Lock in its ${otherLocks.join('')} field is a different lock.`
+                                : ` The System.Threading.Locks in its ${otherLocks.join(' and ')} fields are different locks.`)}
+                        {expert && monitor.lock !== null && (
                             <>
                                 {' '}
-                                It was taken on this object itself, by a lock statement or Monitor.Enter; .NET keeps its state in a System.Threading.Lock it
-                                made for the object, at <ObjectLink address={monitor.lock} />.
-                                {otherLocks.length > 0 &&
-                                    ` The held lock is not the Lock in its ${otherLocks.join(' or ')} ${otherLocks.length === 1 ? 'field' : 'fields'}.`}
+                                .NET keeps the held lock’s state in a System.Threading.Lock it made for the object, at <ObjectLink address={monitor.lock} />.
                             </>
                         )}
                     </li>
