@@ -5,6 +5,7 @@ import type {
     FinalizerQueueReport,
     HandleReport,
     LockReport,
+    MetadataReport,
     MethodReport,
     ModuleReport,
     ObjectComparison,
@@ -33,6 +34,7 @@ export type Query =
     | { readonly method: 'whatif'; readonly cuts: readonly string[] }
     | { readonly method: 'method'; readonly address: string }
     | { readonly method: 'decompile'; readonly target: string }
+    | { readonly method: 'metadata'; readonly target: string; readonly name: string; readonly skip: number }
     | { readonly method: 'exceptions'; readonly skip: number }
     | { readonly method: 'finalizer'; readonly skip: number }
     | { readonly method: 'handles'; readonly skip: number }
@@ -50,6 +52,7 @@ interface Results {
     whatif: WhatIfReport;
     method: MethodReport;
     decompile: DecompileReport;
+    metadata: MetadataReport;
     exceptions: ExceptionListReport;
     finalizer: FinalizerQueueReport;
     handles: HandleReport;
@@ -92,6 +95,7 @@ export const ask = {
     whatif: (cuts: readonly string[]): QueryOf<'whatif'> => ({ method: 'whatif', cuts }),
     method: (address: string): QueryOf<'method'> => ({ method: 'method', address: address.toLowerCase() }),
     decompile: (target: string): QueryOf<'decompile'> => ({ method: 'decompile', target }),
+    metadata: (target: string, name = '', skip = 0): QueryOf<'metadata'> => ({ method: 'metadata', target, name: name.trim(), skip }),
     exceptions: (skip: number): QueryOf<'exceptions'> => ({ method: 'exceptions', skip }),
     finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
     handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
@@ -254,6 +258,11 @@ export class ExploreSession {
                 return this.#client.method({ handle, address: query.address }, signal);
             case 'decompile':
                 return this.#client.decompile({ handle, target: query.target }, signal);
+            case 'metadata':
+                return this.#client.metadata(
+                    { handle, target: query.target, skip: query.skip, top: PAGE, ...(query.name === '' ? {} : { name: query.name }) },
+                    signal,
+                );
             case 'exceptions':
                 return this.#client.exceptions({ handle, skip: query.skip, top: PAGE }, signal);
             case 'finalizer':

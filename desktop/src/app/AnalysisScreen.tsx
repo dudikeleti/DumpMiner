@@ -135,7 +135,11 @@ export function AnalysisScreen({
     useEffect(() => {
         const { current: place, focus } = moved;
         // A thread or a module that was gone to takes focus itself.
-        if (!focus || (place.tab === 'threads' && place.thread !== null) || (place.tab === 'modules' && place.module !== null)) {
+        if (
+            !focus ||
+            (place.tab === 'threads' && place.thread !== null) ||
+            (place.tab === 'modules' && place.module !== null && place.metadata === undefined)
+        ) {
             return;
         }
 
@@ -330,7 +334,9 @@ export function AnalysisScreen({
                                     {place.tab === 'threads' && <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />}
                                 </TabPanel>
                                 <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
-                                <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
+                                <TabPanel id="modules">
+                                    {place.tab === 'modules' && <ModulesView module={place.module} metadata={place.metadata ?? null} />}
+                                </TabPanel>
                                 <TabPanel id="code">{place.tab === 'code' && <CodeView target={place.target} />}</TabPanel>
                             </Tabs>
                             {askOpen && (

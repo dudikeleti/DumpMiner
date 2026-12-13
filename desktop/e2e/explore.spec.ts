@@ -38,6 +38,18 @@ interface CliDecompile {
     code: string | null;
 }
 
+interface CliMetadata {
+    status: string;
+    types: { total: number; items: { name: string }[] } | null;
+    type: {
+        name: string;
+        declaration: string;
+        fields: unknown[];
+        methods: { name: string; declaration: string; methodDesc: string | null; compiled: boolean | null }[];
+        properties: unknown[];
+    } | null;
+}
+
 interface CliThreadFrames {
     groups: { frames: { name: string; instructionPointer: string }[] }[];
 }
@@ -191,6 +203,55 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
+    });
+
+    test("deadlock.net11.0: a module's types and a type's members show what the command-line tool reads, and a compiled method opens its code", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const app = 'DumpMiner.Corpus.dll';
+        const ledger = 'DumpMiner.Corpus.Scenarios.Banking.Ledger';
+        const [module, type] = await Promise.all([
+            cliJson<CliMetadata>('metadata', dump, app, '--top', '100'),
+            cliJson<CliMetadata>('metadata', dump, `${app}!${ledger}`),
+            analyze(page, dump),
+        ]);
+
+        await page.getByRole('tab', { name: 'Modules' }).click();
+        const panel = await answered(page, 'Modules', 'modules');
+        await panel.getByLabel('Find modules by name or path').fill(app);
+        await panel
+            .getByRole('row', { name: new RegExp(`^${app.replace(/\./g, '\\.')}`) })
+            .getByRole('link', { name: 'Its types' })
+            .click();
+        await answered(page, 'Modules', 'metadata');
+        await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
+        await expect(panel.getByRole('status').filter({ hasText: 'in metadata order' })).toContainText(plural(module.types?.total ?? 0, 'type'));
+        await expect(panel.locator('table.metadata-types tbody tr th a, table.metadata-types tbody tr th [role="link"]')).toHaveText(
+            module.types?.items.map((t) => t.name) ?? [],
+        );
+        await expectReadsWell(page, "a module's types");
+
+        await panel.getByLabel('Find types by name').fill('Banking.Ledger');
+        await panel.getByRole('link', { name: ledger, exact: true }).click();
+        await answered(page, 'Modules', 'metadata');
+        await expect(panel.getByRole('heading', { level: 2 })).toHaveText(ledger);
+        await expect(panel.locator('pre.declaration')).toHaveText(type.type?.declaration ?? '');
+        await expect(panel.locator('section[aria-labelledby="metadata-methods"] ul.members > li')).toHaveCount(type.type?.methods.length ?? 0);
+        await expect(panel.locator('section[aria-labelledby="metadata-fields"] ul.members > li')).toHaveCount(type.type?.fields.length ?? 0);
+        await expectReadsWell(page, "a type's members");
+
+        // A compiled method opens its IL and native code in the code view.
+        const transfer = type.type?.methods.find((m) => m.name === 'Transfer');
+        expect(transfer?.compiled).toBe(true);
+        await panel.getByRole('link', { name: transfer?.declaration ?? '', exact: true }).click();
+        await expect(selectedTab(page)).toHaveText('Code');
+        const code = await answered(page, 'Code', 'code');
+        await expect(code.getByRole('heading', { level: 3 })).toContainText('Ledger.Transfer(');
+
+        await page.keyboard.press(backKey);
+        await expect(selectedTab(page)).toHaveText('Modules');
+        await expect(panel.getByRole('heading', { level: 2 })).toHaveText(ledger);
     });
 
     test("deadlock.net11.0: a lock's object names the thread that holds it, measures what it keeps alive and saves to a file, as the command-line tool does", async ({

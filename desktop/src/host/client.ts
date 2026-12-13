@@ -26,6 +26,8 @@ import {
     type LockReport,
     type MemoryParams,
     type MemoryReport,
+    type MetadataParams,
+    type MetadataReport,
     type MethodParams,
     type MethodReport,
     type ModelList,
@@ -281,6 +283,11 @@ export class HostClient {
     /** The C# the decompiler makes of a method or a type, from the module's image in the dump or on this machine. */
     decompile(params: DecompileParams, signal?: AbortSignal): Promise<DecompileReport> {
         return this.#request<DecompileReport>(Methods.decompile, params, signal).result;
+    }
+
+    /** What a module defines and references, or one type's members, from the module's metadata. */
+    metadata(params: MetadataParams, signal?: AbortSignal): Promise<MetadataReport> {
+        return this.#request<MetadataReport>(Methods.metadata, params, signal).result;
     }
 
     /** The open dump's GC handles, every one counted by kind. */

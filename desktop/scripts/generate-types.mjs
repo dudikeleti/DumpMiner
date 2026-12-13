@@ -31,6 +31,7 @@ const documents = {
     'module-report': 'ModuleReport',
     'method-report': 'MethodReport',
     'decompile-report': 'DecompileReport',
+    'metadata-report': 'MetadataReport',
     'handle-report': 'HandleReport',
     'finalizer-queue-report': 'FinalizerQueueReport',
     'segment-report': 'SegmentReport',
