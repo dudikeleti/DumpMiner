@@ -24,7 +24,7 @@ public sealed class DecompileCommandTests
 
         Assert.True(exitCode == CliApp.Success, error);
         DecompileReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.DecompileReport)!;
-        Assert.Equal(DecompiledKind.Method, report.Item!.Kind);
+        Assert.Equal(CodeItemKind.Method, report.Item!.Kind);
         Assert.Equal("DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer", report.Item.Name);
         Assert.Contains("lock (from)", report.Code, StringComparison.Ordinal);
         Assert.Equal(0, report.WithheldStrings);
@@ -45,7 +45,7 @@ public sealed class DecompileCommandTests
 
         Assert.True(exitCode == CliApp.Success, error);
         DecompileReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.DecompileReport)!;
-        Assert.Equal(DecompiledKind.Type, report.Item!.Kind);
+        Assert.Equal(CodeItemKind.Type, report.Item!.Kind);
         Assert.Null(report.Item.Method);
         Assert.Contains("public static void Transfer(", report.Code, StringComparison.Ordinal);
         Assert.Contains("public static void TransferGuarded(", report.Code, StringComparison.Ordinal);

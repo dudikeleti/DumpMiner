@@ -35,8 +35,8 @@ public sealed class DecompileReportTests
         DecompileReport report = DecompileReport.Read(session, Hex.Address(transfer.MethodDesc), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Null(report.ReasonCode);
-        DecompiledItem item = Assert.IsType<DecompiledItem>(report.Item);
-        Assert.Equal(DecompiledKind.Method, item.Kind);
+        CodeItem item = Assert.IsType<CodeItem>(report.Item);
+        Assert.Equal(CodeItemKind.Method, item.Kind);
         Assert.Equal(ClrMapping.Method(transfer), item.Method);
         Assert.Equal(AppModule(session), item.Module);
         Assert.NotNull(report.Source);
@@ -65,7 +65,7 @@ public sealed class DecompileReportTests
 
         DecompileReport report = DecompileReport.Read(session, ScenarioType, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(DecompiledKind.Type, report.Item!.Kind);
+        Assert.Equal(CodeItemKind.Type, report.Item!.Kind);
         using var module = new PEFile(file);
         var decompiler = new CSharpDecompiler(module, new UniversalAssemblyResolver(file, false, module.DetectTargetFrameworkId()), new DecompilerSettings());
         string expected = decompiler.DecompileTypeAsString(new FullTypeName(ScenarioType)).Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -93,7 +93,7 @@ public sealed class DecompileReportTests
         {
             DecompileReport report = DecompileReport.Read(session, AppModule(session), new DecompileOptions { ProjectFolder = folder }, TestContext.Current.CancellationToken);
 
-            Assert.Equal(DecompiledKind.Module, report.Item!.Kind);
+            Assert.Equal(CodeItemKind.Module, report.Item!.Kind);
             Assert.Null(report.Code);
             DecompiledProject project = Assert.IsType<DecompiledProject>(report.Project);
             Assert.Equal(Path.GetFullPath(folder), project.Folder);
