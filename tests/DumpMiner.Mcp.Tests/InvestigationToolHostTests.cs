@@ -34,7 +34,7 @@ public sealed class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_method"], host.QuestionTools.Select(t => t.Name));
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments"], host.QuestionTools.Select(t => t.Name));
         Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
         Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));
         Assert.Equal("dump.dmp", host.DumpName);
@@ -133,7 +133,7 @@ public sealed class InvestigationToolHostTests
 
         Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (refused.Error?.Code, roots.Error?.Code, method.Error?.Code));
         Assert.StartsWith("No result of this investigation shows a method at ", method.Error!.Message, StringComparison.Ordinal);
-        Assert.Contains("instructionPointer", method.Error.Hint, StringComparison.Ordinal);
+        Assert.Contains("question is about", method.Error.Hint, StringComparison.Ordinal);
         Assert.StartsWith("No result of this investigation shows an object at ", refused.Error!.Message, StringComparison.Ordinal);
         Assert.Contains("list_objects", refused.Error.Hint, StringComparison.Ordinal);
     }
@@ -152,18 +152,26 @@ public sealed class InvestigationToolHostTests
     }
 
     [Fact]
-    public async Task A_frame_a_result_showed_is_read_as_its_method()
+    public async Task A_question_about_a_frame_s_method_reads_its_code_and_suggests_no_call_the_model_cannot_make()
     {
-        await using InvestigationToolHost host = await Open("deadlock.net11.0");
-        ToolObservation threads = await host.CallAsync("list_threads", [], TestContext.Current.CancellationToken);
-        string pointer = threads.Document!["groups"]!.AsArray().SelectMany(g => g!["frames"]!.AsArray())
-            .First(f => f!["name"]?.GetValue<string>()?.EndsWith(".Transfer", StringComparison.Ordinal) == true)!["instructionPointer"]!.GetValue<string>();
+        string pointer;
+        await using (InvestigationToolHost other = await Open("deadlock.net11.0"))
+        {
+            ToolObservation threads = await other.CallAsync("list_threads", [], TestContext.Current.CancellationToken);
+            pointer = threads.Document!["groups"]!.AsArray().SelectMany(g => g!["frames"]!.AsArray())
+                .First(f => f!["name"]?.GetValue<string>()?.EndsWith(".Transfer", StringComparison.Ordinal) == true)!["instructionPointer"]!.GetValue<string>();
+        }
 
-        ToolObservation method = await host.CallAsync("get_method", new JsonObject { ["address"] = pointer }, TestContext.Current.CancellationToken);
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        PlannedCall call = Assert.Single(host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.Method, Value = pointer }));
+        ToolObservation method = await host.CallAsync(call.Tool, call.Arguments, TestContext.Current.CancellationToken);
+        ToolObservation all = await host.CallAsync(call.Tool, new JsonObject { ["address"] = pointer, ["maxItems"] = 1 }, TestContext.Current.CancellationToken);
 
         Assert.Null(method.Error);
         Assert.EndsWith(".Transfer", method.Document!["method"]!["name"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.InRange(method.Document["il"]!["instructions"]!.AsArray().Count, 1, 100);
+        Assert.Empty(all.Document!["next"]!.AsArray());
+        Assert.DoesNotContain(host.QuestionTools, t => t.Name == "get_method");
     }
 
     [Fact]

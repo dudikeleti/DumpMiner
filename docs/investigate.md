@@ -80,17 +80,17 @@ process. The steps are the same, with three differences:
   | `finding:<ID>`, `evidence:<ID>` | `get_finding`, `get_evidence` |
   | `method:<address>` | `get_method` |
 
-  The place's address counts as shown, so the model may pass it to `get_object`,
-  `find_roots` and `get_method`. A place must be what its kind names: an address as reports
+  The place's address counts as shown, so the model may pass it to `get_object`
+  and `find_roots`. A place must be what its kind names: an address as reports
   write it, a managed thread ID, an ID such as `F1`, or a one-line name. A type
   or module name that reads as a sentence is shown to the model with a
   placeholder, as results show it.
 - **Calls.** The model may also call `list_exceptions`, `list_handles`,
-  `get_finalizer_queue` and `list_segments` (10 items a page) and `get_method`
-  (100 IL instructions a page), which an investigation without a question does
-  not offer until an evaluation measures what they change there. `get_method`
-  takes only an address that an earlier result showed, such as a frame's
-  `instructionPointer` or a method's `methodDesc`.
+  `get_finalizer_queue` and `list_segments` (10 items a page), which an
+  investigation without a question does not offer until an evaluation measures
+  what they change there. `get_method` (100 IL instructions) shows only the
+  method a question is about: the model reads frames without their instruction
+  pointers, so it has no address to give it.
 - **Answer.** The model ends with an answer in place of a conclusion: a summary
   of one to three sentences, whether the results cannot decide the question
   (`cannotTell`), more statements, and what to capture next time. The summary is

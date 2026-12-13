@@ -28,7 +28,11 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
 
     // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
     // change there: every tool's description in a small model's prompt changes which tools it picks.
-    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_method");
+    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments");
+
+    // Tools that only DumpMiner calls, to show the place a question is about. A model reads frames without their
+    // instruction pointers, so it has no address to give get_method.
+    private static readonly FrozenSet<string> PlaceOnly = FrozenSet.Create(StringComparer.Ordinal, "get_method");
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -90,11 +94,10 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The tools of an investigation, and the exceptions, GC handles, finalizer queue and segments of the heap, and a
-    /// method's IL and code.
+    /// The tools of an investigation, and the exceptions, GC handles, finalizer queue and segments of the heap.
     /// </remarks>
     public IReadOnlyList<InvestigationTool> QuestionTools =>
-        [.. _offered.Where(t => !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
+        [.. _offered.Where(t => !PlaceOnly.Contains(t.Name) && !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence"))];
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> in an engine process.</summary>
     /// <param name="dumpPath">The dump's full path.</param>
@@ -181,7 +184,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             {
                 Code = ErrorCode.InvalidArguments,
                 Message = $"No result of this investigation shows a method at {code?.ToJsonString() ?? "null"}.",
-                Hint = "Take a frame's instructionPointer or a method's methodDesc that a result shows: list_threads gives the frames of every thread, and findings and evidence give the frames they cite.",
+                Hint = "get_method reads only a method that a question is about, or one at an address that a result shows.",
             });
         }
 
@@ -221,7 +224,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         // Calls the model cannot make, such as analyze_dump again, are left out of the suggested next calls.
         if (document["next"] is JsonArray next)
         {
-            foreach (JsonNode? suggestion in next.Where(s => s?["tool"]?.GetValue<string>() is not { } name || !ModelTools.Contains(name, StringComparer.Ordinal)).ToArray())
+            foreach (JsonNode? suggestion in next.Where(s => s?["tool"]?.GetValue<string>() is not { } name || !ModelTools.Contains(name, StringComparer.Ordinal) || PlaceOnly.Contains(name)).ToArray())
             {
                 next.Remove(suggestion);
             }
