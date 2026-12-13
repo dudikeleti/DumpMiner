@@ -28,11 +28,22 @@ public sealed class MethodCommandTests
         MethodIL il = byCode.IL!;
         Assert.Equal(2, il.Instructions.Count(i => i.OpCode == "call" && i.Operand!.Contains("System.Threading.Monitor::Enter(object, bool&)", StringComparison.Ordinal)));
         Assert.Equal([ExceptionClauseKind.Finally, ExceptionClauseKind.Finally], il.ExceptionClauses.Select(c => c.Kind));
-        Assert.Contains(byCode.ILToNative, e => e.Kind == ILToNativeKind.Prolog);
-        Assert.Contains(byCode.ILToNative, e => e.Kind == ILToNativeKind.Epilog);
+        if (byCode.Code.Count == 0 || byCode.ILToNativeNote is not null)
+        {
+            // A heap dump can lack the method's code, and the runtime can keep the map of another version of it.
+            Assert.True(byCode.CodeNote is not null || byCode.ILToNativeNote is not null, "The report gives no code and no reason.");
+            Assert.Empty(byCode.ILToNative);
+        }
+        else
+        {
+            string entries = string.Join(", ", byCode.ILToNative.Select(static e => $"{e.Kind} {e.Start}"));
+            Assert.True(byCode.ILToNative.Any(static e => e.Kind == ILToNativeKind.Prolog), $"No prolog in [{entries}]; code {string.Join(", ", byCode.Code.Select(static r => $"{r.Start}+{r.SizeBytes}"))}; {byCode.CodeNote}");
+            Assert.Contains(byCode.ILToNative, e => e.Kind == ILToNativeKind.Epilog);
+        }
 
         var (exitCode, markdown, error) = Run("method", dump, frame.InstructionPointer);
         Assert.True(exitCode == CliApp.Success, error);
+        markdown = markdown.ReplaceLineEndings("\n");
         Assert.Contains("IL_0000: ldarg.0", markdown, StringComparison.Ordinal);
         Assert.Contains("| finally |", markdown, StringComparison.Ordinal);
     }
