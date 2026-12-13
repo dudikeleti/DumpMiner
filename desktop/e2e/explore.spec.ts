@@ -110,7 +110,8 @@ const forwardKey = process.platform === 'darwin' ? 'Meta+BracketRight' : 'Alt+Ar
 /** The ID of the selected tab, as the page names its views. */
 const selectedTab = (page: Page) => page.getByRole('tab', { selected: true });
 
-test.beforeAll(expectHost);
+// Before each test, not once per file: a beforeAll hook would keep the file's tests in one shard when CI splits them.
+test.beforeEach(expectHost);
 
 test.describe('the explorer', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
