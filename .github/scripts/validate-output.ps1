@@ -35,6 +35,7 @@ $schemas = @{
     roots = 'root-path-report'
     rules = 'rule-catalog'
     segments = 'segment-report'
+    stack = 'stack-report'
     threads = 'thread-report'
     types = 'type-report'
     whatif = 'whatif-report'

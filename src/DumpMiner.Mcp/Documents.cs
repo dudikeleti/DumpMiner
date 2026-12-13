@@ -720,13 +720,16 @@ public sealed record ObjectView
     /// <summary>The exception, when the object is one: its message withheld unless the server includes exception messages, its stack cut to maxFrames.</summary>
     public required ExceptionDetail? Exception { get; init; }
 
+    /// <summary>The methods a delegate calls on this page, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
     /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
     public required ObjectRetained? Retained { get; init; }
 
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 
-    /// <summary>Where this page is in an array's elements; null for any other object.</summary>
+    /// <summary>Where this page is in an array's elements or a delegate's methods; null for any other object.</summary>
     public required Page? Page { get; init; }
 
     /// <summary>The elements of an array on this page; null for any other object.</summary>
@@ -739,6 +742,40 @@ public sealed record ObjectView
     public required Redactions Redactions { get; init; }
 
     /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>get_stack</c>: one thread and one page of its frames.</summary>
+public sealed record StackView
+{
+    /// <summary>Version of the JSON format.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The dump's handle.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial or failed, as the stack report says.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the stack was not read; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread; null when the stack was not read.</summary>
+    public required StackThread? Thread { get; init; }
+
+    /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The frames on this page, innermost first, with source files reduced to their names unless the server includes paths.</summary>
+    public required IReadOnlyList<ThreadFrame>? Frames { get; init; }
+
+    /// <summary>Why the frames' roots were not read, and each frame's <c>roots</c> is null; null when they were read.</summary>
+    public required StackRootsNote? RootsNote { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that go further.</summary>
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 

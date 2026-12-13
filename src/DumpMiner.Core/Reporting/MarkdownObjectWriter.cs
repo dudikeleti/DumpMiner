@@ -68,6 +68,30 @@ public static class MarkdownObjectWriter
             }
         }
 
+        if (report.Delegate is { } calls)
+        {
+            writer.WriteLine();
+            string count = calls.InvocationCount == 1 ? "Calls 1 method" : string.Create(Invariant, $"Calls {calls.InvocationCount:N0} methods, in this order");
+            string shown = calls.Invocations.Count == calls.InvocationCount
+                ? string.Empty
+                : calls.Invocations.Count == 0 ? ", none shown" : string.Create(Invariant, $", {calls.Invocations[0].Index:N0} to {calls.Invocations[^1].Index:N0} shown");
+            writer.WriteLine($"{count}{shown}.");
+            if (calls.Invocations.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine("| # | Method | On |");
+                writer.WriteLine("| ---: | --- | --- |");
+                foreach (DelegateInvocation invocation in calls.Invocations)
+                {
+                    string method = invocation.Method is { } called
+                        ? $"{Escape(called.Name)}{(called.Module is { } module ? $" ({Escape(module)})" : string.Empty)}"
+                        : "not named by the runtime (a dynamic method or a stub)";
+                    string calledOn = invocation.Target is { } on ? $"{on.Address} ({Escape(on.Type)})" : "no object (static)";
+                    writer.WriteLine(string.Create(Invariant, $"| {invocation.Index:N0} | {method} | {calledOn} |"));
+                }
+            }
+        }
+
         if (report.Fields is { } fields)
         {
             writer.WriteLine();

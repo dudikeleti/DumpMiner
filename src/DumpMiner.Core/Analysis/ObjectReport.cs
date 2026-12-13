@@ -63,6 +63,9 @@ public sealed record ObjectReport
     /// </summary>
     public required ExceptionDetail? Exception { get; init; }
 
+    /// <summary>The methods a delegate calls, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
     /// <summary>What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.</summary>
     public required ObjectRetained? Retained { get; init; }
 
@@ -118,6 +121,7 @@ public sealed record ObjectReport
                 TypeToken = null,
                 Header = null,
                 Exception = null,
+                Delegate = null,
                 Retained = null,
                 Saved = null,
                 Fields = null,
@@ -144,6 +148,7 @@ public sealed record ObjectReport
             TypeToken = Hex.Token(type.MetadataToken),
             Header = ObjectHeaders.Read(runtime, obj),
             Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception) : null,
+            Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
             Saved = saved,
             Fields = type.IsString || type.IsArray ? null : reader.Fields(type, address, interior: false),
@@ -357,10 +362,10 @@ public sealed record ObjectOptions
     /// <summary>Default <see cref="MaxTextLength"/>.</summary>
     public const int DefaultMaxTextLength = 1024;
 
-    /// <summary>The first array element read.</summary>
+    /// <summary>The first array element read, or the first method of a delegate's invocation list.</summary>
     public int ElementOffset { get; init; }
 
-    /// <summary>Most array elements read; 0 for all.</summary>
+    /// <summary>Most array elements, or methods of a delegate, read; 0 for all.</summary>
     public int MaxElements { get; init; } = DefaultMaxElements;
 
     /// <summary>Most characters of a string read, and the only ones read from the dump; 0 for all.</summary>
