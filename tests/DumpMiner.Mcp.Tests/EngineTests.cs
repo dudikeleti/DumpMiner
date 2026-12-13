@@ -192,6 +192,65 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task A_decompile_request_writes_what_the_library_writes_and_refuses_a_module()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        const string Type = "DumpMiner.Corpus.Scenarios.DeadlockScenario";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = Type }));
+        await Open(engine, dump);
+        DecompileReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = DecompileReport.Read(session, Type, new DecompileOptions { WithholdStrings = true }, Cancellation);
+        }
+
+        DecompileReport actual = await Decompile(engine, new DecompileRequest { Target = Type, WithholdStrings = true });
+        var module = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "DumpMiner.Corpus.dll" }));
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType" }));
+        var noMethod = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "0x10" }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.DecompileReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.DecompileReport));
+        Assert.True(actual.WithheldStrings > 0);
+        Assert.Equal(ErrorCode.InvalidArguments, module.Error.Code);
+        Assert.Equal((ErrorCode.UnknownType, DecompileReport.TargetHint), (noType.Error.Code, noType.Error.Hint));
+        Assert.Equal((ErrorCode.UnknownMethod, MethodReport.AddressHint), (noMethod.Error.Code, noMethod.Error.Hint));
+    }
+
+    [Fact]
+    public async Task A_metadata_request_reads_what_the_library_reads_and_refuses_a_method()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        const string Module = "DumpMiner.Corpus.dll";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module }));
+        await Open(engine, dump);
+        MetadataReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = MetadataReport.Read(session, Module, new MetadataOptions { Name = "Banking", Skip = 1, Top = 1, WithholdStrings = true }, Cancellation);
+        }
+
+        MetadataReport actual = await Metadata(engine, new MetadataRequest { Target = Module, Name = "Banking", Skip = 1, Top = 1, WithholdStrings = true });
+        var method = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "0x10" }));
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module, Skip = -1 }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.MetadataReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.MetadataReport));
+        Assert.Single(actual.Types!.Items);
+        Assert.True(actual.WithheldStrings > 0);
+        Assert.Equal(ErrorCode.InvalidArguments, method.Error.Code);
+        Assert.Equal((ErrorCode.UnknownType, DecompileReport.TargetHint), (noType.Error.Code, noType.Error.Hint));
+        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+    }
+
+    [Fact]
     public async Task A_roots_request_finds_what_the_library_finds()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
@@ -596,6 +655,12 @@ public sealed class EngineTests
 
     private static Task<RootPathReport> FindRoots(EngineClient engine, RootsRequest request) =>
         engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, Cancellation);
+
+    private static Task<DecompileReport> Decompile(EngineClient engine, DecompileRequest request) =>
+        engine.RequestAsync(EngineProtocol.Decompile, request, EngineJsonContext.Default.DecompileRequest, AnalysisJsonContext.Default.DecompileReport, null, Cancellation);
+
+    private static Task<MetadataReport> Metadata(EngineClient engine, MetadataRequest request) =>
+        engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, Cancellation);
 
     private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
         engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);
