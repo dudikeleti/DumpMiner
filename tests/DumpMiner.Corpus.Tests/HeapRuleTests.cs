@@ -3,6 +3,7 @@
 
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -241,6 +242,12 @@ public sealed class HeapRuleTests
             Assert.InRange(Counter(leak, "subscribers-referenced-only-by-event"), leaked - leaked / 200, leaked);
             Assert.True(Counter(leak, "retained-bytes") >= leaked * Fact("bytesPerInstanceAtLeast"));
             Assert.Equal([leak.Id], Cited("DM0102"));
+            // The note names the event once when the event is the root itself.
+            string note = report.Rules.Single(r => r.RuleId == "DM0102").Message!;
+            string holdingEvent = facts["retainedBy"]!.GetValue<string>();
+            string root = facts["root"]?.GetValue<string>() ?? holdingEvent;
+            string through = root == holdingEvent ? "" : $" through {holdingEvent}";
+            Assert.Matches($"^{Regex.Escape(root)} keeps [0-9.,]+ \\S+ alive by itself{Regex.Escape(through)}, which {leak.Id} already reports\\.$", note);
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))

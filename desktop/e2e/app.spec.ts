@@ -42,7 +42,8 @@ interface CliReport {
     dump: { entryAssembly: string | null; capturedAt: string | null };
     status: string;
     verdict: { kind: string; text: string };
-    rules: { ruleId: string; outcome: string }[];
+    rules: { ruleId: string; outcome: string; message: string | null; findingIds: string[] }[];
+    findings: { id: string; ruleId: string; message: { text: string }; doubt?: string | null }[];
     links: { from: string; to: string; relation: string }[];
 }
 
@@ -642,6 +643,26 @@ test.describe('on the corpus', () => {
         await expect(station).toContainText('Likely cause, not proven');
         await expect(station).not.toContainText('Root cause');
         await expectAccessible(page);
+    });
+
+    test('event-handler-leak.net11.0: the verdict says what one dump cannot show, and a check that cites the leak says only what its root keeps', async ({
+        page,
+    }) => {
+        const dump = join(corpus ?? '', 'event-handler-leak.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        await expectReport(page, expected);
+        await expect(page.getByRole('status')).toHaveText('Done. Likely cause found, not proven.');
+
+        const leak = expected.findings.find((f) => f.ruleId === 'DM0100');
+        const root = expected.rules.find((r) => r.ruleId === 'DM0102');
+        expect(leak?.doubt).toBeTruthy();
+        expect(expected.verdict.text).toContain(leak?.doubt ?? '');
+        expect(root?.findingIds).toEqual([leak?.id]);
+        await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([leak?.message.text ?? '']);
+        await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
+            (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+        ]);
     });
 
     test('dictionary-cache.net11.0: the memory view shows where the memory goes and what keeps it, as the command-line tool does', async ({ page }) => {

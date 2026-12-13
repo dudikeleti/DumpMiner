@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Finding, Verdict } from '../host/protocol';
-import { checkLabel, verdictStatus } from './labels';
+import type { Finding, RuleRun, Verdict } from '../host/protocol';
+import { checkLabel, checkSentences, verdictStatus } from './labels';
 
 const verdict = (kind: Verdict['kind'], findingIds: string[] = []): Verdict => ({ kind, text: '', findingIds });
 const finding = (confidence: Finding['confidence']): Finding => ({ confidence }) as Finding;
@@ -21,5 +21,27 @@ describe('Labels', () => {
         expect(checkLabel('found', [finding('medium'), finding('low')])).toBe('Found, not proven');
         expect(checkLabel('found', [finding('medium'), finding('high')])).toBe('Found');
         expect(checkLabel('ruled-out', [])).toBe('Ruled out');
+    });
+
+    it('lets a check that cites the finding of another check say its own sentence, naming that check instead of an id', () => {
+        const leak = { id: 'F1', ruleId: 'DM0100', message: { text: '20,000 PriceWidget objects are referenced only by the event.' } } as Finding;
+        const root = { id: 'F2', ruleId: 'DM0102', message: { text: 'Cache.Items keeps 40 MiB alive by itself.' } } as Finding;
+        const titleOf = (id: string) => ({ DM0100: 'Event subscribers kept alive only by the event' })[id];
+        const run = (ruleId: string, message: string | null, findingIds: string[]) => ({ ruleId, outcome: 'found', message, findingIds }) as RuleRun;
+
+        expect(checkSentences(run('DM0100', null, ['F1']), [leak], titleOf)).toEqual([leak.message.text]);
+        expect(
+            checkSentences(run('DM0102', 'PriceFeed.PriceChanged keeps 80.7 MiB alive by itself, which F1 already reports.', ['F1']), [leak], titleOf),
+        ).toEqual(['PriceFeed.PriceChanged keeps 80.7 MiB alive by itself, which the check “Event subscribers kept alive only by the event” already reports.']);
+        expect(
+            checkSentences(
+                run('DM0102', 'F1.Items keeps 9 MiB alive by itself through Shop.F1, which F1 already reports.', ['F2', 'F1']),
+                [root, leak],
+                titleOf,
+            ),
+        ).toEqual([
+            root.message.text,
+            'F1.Items keeps 9 MiB alive by itself through Shop.F1, which the check “Event subscribers kept alive only by the event” already reports.',
+        ]);
     });
 });
