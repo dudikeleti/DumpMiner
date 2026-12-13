@@ -212,7 +212,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
     return (
         <section aria-labelledby="diff-result" className="diff-result">
             <h2 id="diff-result">What grew</h2>
-            <p className={`diff-verdict ${report.verdict.kind}`}>{report.verdict.text}</p>
+            <Verdict kind={report.verdict.kind} text={report.verdict.text} />
             {report.sameProcess === false && (
                 <p className="small banner">
                     <b>Different processes</b>: growth between these dumps can be a difference between the processes, not growth over time.
@@ -267,6 +267,24 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 </>
             )}
         </section>
+    );
+}
+
+/** The diff's verdict as the engine words it, its first sentence in bold: the rest are long lists of type names. */
+function Verdict({ kind, text }: { kind: string; text: string }) {
+    // A sentence ends at a period followed by a space and a capital or a digit; type names have periods with no space after.
+    const end = text.search(/\. (?=[A-Z0-9])/);
+    return (
+        <p className={`diff-verdict ${kind}`}>
+            {end < 0 ? (
+                <span className="lead">{text}</span>
+            ) : (
+                <>
+                    <span className="lead">{text.slice(0, end + 1)}</span>
+                    {text.slice(end + 1)}
+                </>
+            )}
+        </p>
     );
 }
 

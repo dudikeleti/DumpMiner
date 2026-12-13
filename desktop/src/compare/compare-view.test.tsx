@@ -51,8 +51,13 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 
 describe('DiffResult', () => {
     it('leads with the verdict, unchanged, and gives each dump its letter and live heap', () => {
-        const text = textOf(renderToStaticMarkup(<DiffResult report={report()} />));
+        const markup = renderToStaticMarkup(<DiffResult report={report()} />);
+        const text = textOf(markup);
         expect(text).toContain(golden.verdict.text);
+        // Its first sentence is the headline.
+        expect(markup).toContain(
+            '<span class="lead">2 types grew over the 3 dumps compared; the most, System.Byte[], by 6.0 MiB and 6,000 objects.</span> 1 chain',
+        );
         expect(text).toContain('A shop-1.dmp : 3.3 MiB live in 6,565 objects.');
         expect(text).toContain('C shop-3.dmp : 9.8 MiB live in 18,566 objects.');
         expect(text).not.toContain('Different processes');
