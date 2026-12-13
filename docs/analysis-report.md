@@ -150,6 +150,12 @@ baggage are not: they can hold request data, such as URLs and user IDs, and
 the tracing system has them under the same trace ID. An operation name is
 usually fixed, but a program can build it from request data.
 
+`doubt` says, in a sentence or two, what keeps a finding's confidence below
+`high`: what one dump cannot show, such as whether a program keeps objects alive
+on purpose, or what the rule could not read. It is `null` for a `high` finding,
+and from rules that do not say. The verdict uses the doubt of the finding it
+names.
+
 `notChecked` lists problems the finding could also be that its rule did not
 check, and why, so a program can tell a stronger finding that was ruled out
 from one that was not looked at without reading `message.text`. An empty list
@@ -261,7 +267,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 | `kind` | When |
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many problems were not ruled out, why, and, when it helps, how to capture a dump that can decide. It names the rules that failed. |
-| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
+| `inconclusive` | There are findings, but no cause with high confidence, and the text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven, and any problems that were not ruled out, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks or what stopped the rules, and what can decide. |
 | `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
@@ -368,6 +374,7 @@ installed version. In .NET, `PublishedSchema` opens them.
   finding's threads were working for.
 - Each finding gives `notChecked`: the problems it could also be that its rule
   did not check, and why.
+- Each finding gives `doubt`: what keeps its confidence below `high`, or `null`.
 - A `found` rule can cite findings of rules that ran earlier in `findingIds`,
   with a `message`, instead of reporting the same thing again.
 - `reasonCode` can be `memory-map-not-in-dump` or `memory-not-in-dump`, for a

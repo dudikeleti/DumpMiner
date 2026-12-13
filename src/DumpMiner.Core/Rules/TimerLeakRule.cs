@@ -217,6 +217,7 @@ internal sealed class TimerLeakRule : IRule
                 new MessageArgument { Text = method, EvidenceId = countId },
             ],
             subjects: [Subject.Method(method), Subject.Type(ownerType)],
-            evidenceIds: [countId, bytesId, .. gapIds]);
+            evidenceIds: [countId, bytesId, .. gapIds],
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }
 }
