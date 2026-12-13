@@ -145,10 +145,14 @@ public sealed partial class SosAgreementTests
             DelegateCalls calls = report.Delegate!;
             Assert.Equal(calls.InvocationCount, calls.Invocations.Count);
             // SOS names the delegate itself as the target of a static method that is bound to no argument, and lists the
-            // methods of a multicast delegate last first.
-            (ulong Target, ulong Method)[] sosRows = [.. DelegateRow().Matches(output).Select(m => (Parse(m.Groups["target"].Value), Parse(m.Groups["method"].Value))).Reverse()];
-            (ulong, ulong)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0))];
-            Assert.True(sosRows.SequenceEqual(rows), $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Item1:x16} {r.Item2:x16}"))}");
+            // methods of a multicast delegate last first. It prints "(unknown)" for a method it cannot name, as when a heap
+            // dump of Windows lacks the stub the delegate calls through: then only the target is compared.
+            (ulong Target, ulong? Method)[] sosRows = [.. DelegateRow().Matches(output)
+                .Select(m => (Parse(m.Groups["target"].Value), m.Groups["method"].Value == UnknownMethod ? (ulong?)null : Parse(m.Groups["method"].Value))).Reverse()];
+            (ulong Target, ulong Method)[] rows = [.. calls.Invocations.Select(i => (Address(i.Target?.Address ?? i.Delegate), i.Method?.MethodDesc is { } md ? Address(md) : 0UL))];
+            Assert.True(
+                sosRows.Length == rows.Length && sosRows.Zip(rows).All(r => r.First.Target == r.Second.Target && (r.First.Method ?? r.Second.Method) == r.Second.Method),
+                $"{report.Target!.Address} ({report.Target.Type}): SOS printed\n{output}\nDumpMiner read\n{string.Join('\n', rows.Select(r => $"{r.Target:x16} {r.Method:x16}"))}");
         }
     }
 
@@ -427,8 +431,10 @@ public sealed partial class SosAgreementTests
 
     private static ulong Parse(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
-    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16})\s+\S", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16}(?=\s+\S)|\(unknown\))", RegexOptions.Multiline)]
     private static partial Regex DelegateRow();
+
+    private const string UnknownMethod = "(unknown)";
 
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
