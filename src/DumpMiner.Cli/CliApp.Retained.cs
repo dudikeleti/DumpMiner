@@ -107,6 +107,19 @@ internal sealed partial class CliApp
             {
                 return Fail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint, json);
             }
+            catch (UnknownMethodException ex)
+            {
+                return Fail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint, json);
+            }
+            catch (UnknownTypeException ex)
+            {
+                return Fail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint, json);
+            }
+            catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+            {
+                // An argument only the dump shows to be wrong, such as a type name two modules define; the message says what to give instead.
+                return Fail(ErrorCode.InvalidArguments, ex.Message, null, json);
+            }
             catch (Exception ex) when (DumpSession.ClrMDFailure(ex) is { } failure)
             {
                 _error.WriteLine(ex);
