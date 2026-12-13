@@ -128,24 +128,27 @@ internal sealed partial class CliApp
     /// the .NET host runs it. When another program hosts DumpMiner, as a test does, the <c>dumpminer</c> executable
     /// next to this assembly.
     /// </summary>
-    internal static EngineLaunch CurrentEngine()
+    internal static EngineLaunch CurrentEngine() => Self(EngineCommand);
+
+    /// <summary>How to start this tool again with <paramref name="command"/>, as the running process was started.</summary>
+    internal static EngineLaunch Self(string command)
     {
         string process = Environment.ProcessPath ?? throw new InvalidOperationException("The path of the running executable is unknown.");
         string assembly = typeof(CliApp).Assembly.Location;
         string name = Path.GetFileNameWithoutExtension(assembly);
         if (Path.GetFileNameWithoutExtension(process).Equals(name, StringComparison.OrdinalIgnoreCase))
         {
-            return new EngineLaunch(process, [EngineCommand]);
+            return new EngineLaunch(process, [command]);
         }
 
         if (Path.GetFileNameWithoutExtension(process).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            return new EngineLaunch(process, [assembly, EngineCommand]);
+            return new EngineLaunch(process, [assembly, command]);
         }
 
         string appHost = Path.Combine(Path.GetDirectoryName(assembly)!, OperatingSystem.IsWindows() ? $"{name}.exe" : name);
         return File.Exists(appHost)
-            ? new EngineLaunch(appHost, [EngineCommand])
-            : throw new InvalidOperationException($"The {name} executable is not next to {assembly}, so the analysis engine cannot be started.");
+            ? new EngineLaunch(appHost, [command])
+            : throw new InvalidOperationException($"The {name} executable is not next to {assembly}, so it cannot be started again.");
     }
 }

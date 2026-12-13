@@ -11,15 +11,16 @@ using Microsoft.Win32.SafeHandles;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// Asks the runtime's data access library for the IL offset of a native instruction, in whichever version of its method's
-/// native code holds it, as debuggers ask. ClrMD reads only the map of a method's current native code, which a frame that
-/// still runs tier-0 code, or code compiled to replace a long-running loop, lies outside.
+/// Asks the runtime's data access library what debuggers ask it: the IL offset of a native instruction, in whichever
+/// version of its method's native code holds it; the managed frames of a thread with their arguments; and the tier of
+/// the code a frame runs. ClrMD reads only the map of a method's current native code, which a frame that still runs
+/// tier-0 code, or code compiled to replace a long-running loop, lies outside, and reads no arguments.
 /// </summary>
 /// <remarks>
 /// A second instance of the library ClrMD loaded, made over the same dump: it reads the dump's memory, and the module
 /// files the dump lacks as ClrMD does. Calls are serialized; the library is not safe to call from several threads.
 /// </remarks>
-internal sealed unsafe class IlOffsetLookup : IDisposable
+internal sealed unsafe class DacProcess : IDisposable
 {
     private const int S_OK = 0;
     private const int E_FAIL = unchecked((int)0x80004005);
@@ -30,13 +31,43 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     private static readonly Guid ICLRDataTarget = new("3E11CCEE-D08B-43e5-AF01-32717A64DA03");
     private static readonly Guid ICLRRuntimeLocator = new("b760bf44-9377-4597-8be7-58083bdc5146");
     private static readonly Guid IXCLRDataProcess = new("5c552ab6-fc09-4cb3-8e36-22fa03c798b7");
+    private static readonly Guid ISOSDacInterface = new("436f00f2-b42a-4b9f-870c-e73db66ae930");
+    private static readonly Guid ISOSDacInterface5 = new("127d6abe-6c86-4e48-8e7b-220781c58101");
 
-    // Slots in the interfaces' tables of methods, after IUnknown's three.
+    // Slots in the interfaces' tables of methods, IUnknown's three first.
+    private const int QueryInterfaceSlot = 0;
     private const int ReleaseSlot = 2;
+    private const int GetTaskByOSThreadID = 7;
     private const int StartEnumMethodInstancesByAddress = 27;
     private const int EnumMethodInstanceByAddress = 28;
     private const int EndEnumMethodInstancesByAddress = 29;
     private const int GetILOffsetsByAddress = 12;
+    private const int CreateStackWalk = 11;
+    private const int StackWalkGetContext = 3;
+    private const int StackWalkNext = 5;
+    private const int StackWalkGetFrame = 8;
+    private const int FrameGetNumArguments = 6;
+    private const int FrameGetArgumentByIndex = 7;
+    private const int ValueGetFlags = 3;
+    private const int ValueGetBytes = 6;
+    private const int ValueGetNumLocations = 28;
+    private const int ValueGetLocationByIndex = 29;
+    private const int GetCodeHeaderData = 26;
+    private const int GetTieredVersions = 3;
+
+    // CLRDATA_SIMPFRAME_UNRECOGNIZED | MANAGED_METHOD | RUNTIME_MANAGED_CODE | RUNTIME_UNMANAGED_CODE.
+    private const uint AllFrames = 0xF;
+
+    // An x64 CONTEXT: its size, the flags of its control and integer registers, and where it holds Rsp and Rip.
+    private const int X64ContextSize = 0x4D0;
+    private const uint X64ContextControlInteger = 0x100003;
+    private const int X64Rsp = 0x98;
+    private const int X64Rip = 0xF8;
+
+    private const uint LocationInRegister = 1;
+    private const int MaxValueBytes = 1 << 16;
+    private const int MaxNameLength = 512;
+    private const int MaxTieredVersions = 16;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -73,7 +104,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     private nint _library;
     private nint _process;
 
-    private IlOffsetLookup(IDataReader reader, SymbolStoreFileLocator files, ulong runtimeBase)
+    private DacProcess(IDataReader reader, SymbolStoreFileLocator files, ulong runtimeBase)
     {
         _reader = reader;
         _files = files;
@@ -94,7 +125,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     /// <param name="runtimeBase">Where the runtime module is loaded in the dumped process.</param>
     /// <param name="verifySignature">Whether a Windows library must be signed by Microsoft, as ClrMD checks it.</param>
     /// <param name="failure">Why it could not be made; null when it was.</param>
-    public static IlOffsetLookup? TryCreate(IDataReader reader, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
+    public static DacProcess? TryCreate(IDataReader reader, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
     {
         if (reader.PointerSize != 8 || !Environment.Is64BitProcess)
         {
@@ -102,7 +133,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
             return null;
         }
 
-        var lookup = new IlOffsetLookup(reader, files, runtimeBase);
+        var lookup = new DacProcess(reader, files, runtimeBase);
         try
         {
             lookup.Open(dacPath, verifySignature);
@@ -161,7 +192,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     /// -1 for no IL, -2 for the prolog, -3 for the epilog. Null when no method's native code holds the address, or the
     /// runtime's map of that code cannot be read.
     /// </summary>
-    public int? Find(ulong address)
+    public int? IlOffset(ulong address)
     {
         lock (_lock)
         {
@@ -206,6 +237,261 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
                 ((delegate* unmanaged<nint, ulong, int>)methods[EndEnumMethodInstancesByAddress])(_process, handle);
             }
         }
+    }
+
+    /// <summary>
+    /// The managed frames of the thread with OS ID <paramref name="osThreadId"/>, innermost first, each with its
+    /// arguments as the library reads them, as SOS's <c>clrstack -a</c> shows them; null when the library does not know
+    /// the thread, or the dump is not of an x64 process.
+    /// </summary>
+    /// <remarks>
+    /// The library reads an argument where the JIT recorded it lives at the frame's instruction: unoptimized code keeps
+    /// every argument in its home on the stack, optimized code records only those still live there, if any.
+    /// </remarks>
+    public IReadOnlyList<DacFrame>? Frames(uint osThreadId)
+    {
+        if (_reader.Architecture != Architecture.X64)
+        {
+            return null;
+        }
+
+        lock (_lock)
+        {
+            if (_process == 0)
+            {
+                return null;
+            }
+
+            nint task;
+            if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)_process)[GetTaskByOSThreadID])(_process, osThreadId, &task) != S_OK || task == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                nint walk;
+                if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)task)[CreateStackWalk])(task, AllFrames, &walk) != S_OK || walk == 0)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    return Walk(walk);
+                }
+                finally
+                {
+                    ReleaseInstance(walk);
+                }
+            }
+            finally
+            {
+                ReleaseInstance(task);
+            }
+        }
+    }
+
+    private static List<DacFrame> Walk(nint walk)
+    {
+        List<DacFrame> frames = [];
+        nint* methods = *(nint**)walk;
+        byte* context = stackalloc byte[X64ContextSize];
+        do
+        {
+            uint size;
+            if (((delegate* unmanaged<nint, uint, uint, uint*, byte*, int>)methods[StackWalkGetContext])(walk, X64ContextControlInteger, X64ContextSize, &size, context) != S_OK)
+            {
+                continue;
+            }
+
+            nint frame;
+            if (((delegate* unmanaged<nint, nint*, int>)methods[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), Arguments(frame)));
+            }
+            finally
+            {
+                ReleaseInstance(frame);
+            }
+        }
+        while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
+
+        return frames;
+    }
+
+    // Null for a frame that runs no managed method, such as a runtime transition.
+    private static List<DacArgument>? Arguments(nint frame)
+    {
+        nint* methods = *(nint**)frame;
+        uint count;
+        if (((delegate* unmanaged<nint, uint*, int>)methods[FrameGetNumArguments])(frame, &count) != S_OK)
+        {
+            return null;
+        }
+
+        List<DacArgument> arguments = new((int)Math.Min(count, 64));
+        char* name = stackalloc char[MaxNameLength];
+        for (uint i = 0; i < count; i++)
+        {
+            name[0] = '\0';
+            uint nameLength;
+            nint value;
+            int result = ((delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[FrameGetArgumentByIndex])(frame, i, &value, MaxNameLength, &nameLength, name);
+            name[MaxNameLength - 1] = '\0';
+            string argumentName = new(name);
+            if (result != S_OK || value == 0)
+            {
+                arguments.Add(new DacArgument(argumentName, 0, null, null));
+                continue;
+            }
+
+            try
+            {
+                arguments.Add(Read(argumentName, value));
+            }
+            finally
+            {
+                ReleaseInstance(value);
+            }
+        }
+
+        return arguments;
+    }
+
+    private static DacArgument Read(string name, nint value)
+    {
+        nint* methods = *(nint**)value;
+        uint flags = 0;
+        ((delegate* unmanaged<nint, uint*, int>)methods[ValueGetFlags])(value, &flags);
+
+        ulong? home = null;
+        uint locations;
+        if (((delegate* unmanaged<nint, uint*, int>)methods[ValueGetNumLocations])(value, &locations) == S_OK && locations == 1)
+        {
+            uint locationFlags;
+            ulong address;
+            if (((delegate* unmanaged<nint, uint, uint*, ulong*, int>)methods[ValueGetLocationByIndex])(value, 0, &locationFlags, &address) == S_OK
+                && locationFlags != LocationInRegister)
+            {
+                home = address;
+            }
+        }
+
+        // A value the JIT did not record where it lives at the frame's instruction has no bytes.
+        byte[]? bytes = null;
+        uint size = 0;
+        ((delegate* unmanaged<nint, uint, uint*, byte*, int>)methods[ValueGetBytes])(value, 0, &size, null);
+        if (size is > 0 and <= MaxValueBytes)
+        {
+            bytes = new byte[size];
+            fixed (byte* buffer = bytes)
+            {
+                if (((delegate* unmanaged<nint, uint, uint*, byte*, int>)methods[ValueGetBytes])(value, size, &size, buffer) != S_OK || size != bytes.Length)
+                {
+                    bytes = null;
+                }
+            }
+        }
+
+        return new DacArgument(name, (DacValueFlags)flags, bytes, home);
+    }
+
+    /// <summary>
+    /// The start of the native code that holds the instruction at <paramref name="address"/>, and the tier the runtime
+    /// compiled it at; null when no managed method's code holds the address.
+    /// </summary>
+    public (ulong CodeStart, DacCodeTier Tier)? CodeOf(ulong address)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                CodeHeader header;
+                if (((delegate* unmanaged<nint, ulong, CodeHeader*, int>)(*(nint**)sos)[GetCodeHeaderData])(sos, address, &header) != S_OK || header.MethodStart == 0)
+                {
+                    return null;
+                }
+
+                return (header.MethodStart, TierOf(header));
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    private DacCodeTier TierOf(in CodeHeader header)
+    {
+        if (Interface(ISOSDacInterface5) is not (not 0 and var sos5))
+        {
+            return DacCodeTier.NotRead;
+        }
+
+        try
+        {
+            TieredVersion* versions = stackalloc TieredVersion[MaxTieredVersions];
+            int count;
+            int result = ((delegate* unmanaged<nint, ulong, int, TieredVersion*, int, int*, int>)(*(nint**)sos5)[GetTieredVersions])(sos5, header.MethodDesc, 0, versions, MaxTieredVersions, &count);
+            if (result < 0)
+            {
+                return DacCodeTier.NotRead;
+            }
+
+            for (int i = 0; i < Math.Min(count, MaxTieredVersions); i++)
+            {
+                if (versions[i].NativeCode == header.MethodStart)
+                {
+                    return (DacCodeTier)versions[i].Tier;
+                }
+            }
+
+            return DacCodeTier.NotRead;
+        }
+        finally
+        {
+            ReleaseInstance(sos5);
+        }
+    }
+
+    private nint Interface(Guid iid)
+    {
+        nint result;
+        return ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)_process)[QueryInterfaceSlot])(_process, &iid, &result) == S_OK ? result : 0;
+    }
+
+    // DacpCodeHeaderData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CodeHeader
+    {
+        public ulong GCInfo;
+        public int JitType;
+        public ulong MethodDesc;
+        public ulong MethodStart;
+        public uint MethodSize;
+        public ulong ColdRegionStart;
+        public uint ColdRegionSize;
+        public uint HotRegionSize;
+    }
+
+    // DacpTieredVersionData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TieredVersion
+    {
+        public ulong NativeCode;
+        public int Tier;
+        public ulong NativeCodeVersionNode;
     }
 
     /// <inheritdoc/>
@@ -260,7 +546,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         return (nint)instance;
     }
 
-    private static IlOffsetLookup Of(nint instance) => (IlOffsetLookup)GCHandle.FromIntPtr(((nint*)instance)[1]).Target!;
+    private static DacProcess Of(nint instance) => (DacProcess)GCHandle.FromIntPtr(((nint*)instance)[1]).Target!;
 
     // Where the dump lacks memory of a module, as heap dumps lack most images, the same build of the module's file has it.
     private int ReadImage(ulong address, Span<byte> buffer)
@@ -338,7 +624,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     [UnmanagedCallersOnly]
     private static int QueryInterface(nint instance, Guid* iid, nint* result)
     {
-        IlOffsetLookup lookup = Of(instance);
+        DacProcess lookup = Of(instance);
         *result = *iid == IUnknown || *iid == ICLRDataTarget ? lookup._target : *iid == ICLRRuntimeLocator ? lookup._locator : 0;
         return *result == 0 ? E_NOINTERFACE : S_OK;
     }
@@ -386,7 +672,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         *read = 0;
         try
         {
-            IlOffsetLookup lookup = Of(instance);
+            DacProcess lookup = Of(instance);
             var span = new Span<byte>(buffer, checked((int)size));
             int count = lookup._reader.Read(address, span);
             if (count <= 0)
@@ -458,4 +744,48 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         *runtimeBase = Of(instance)._runtimeBase;
         return S_OK;
     }
+}
+
+/// <summary>A managed frame as the runtime's data access library walks it.</summary>
+/// <param name="StackPointer">The frame's stack pointer.</param>
+/// <param name="InstructionPointer">The frame's instruction pointer.</param>
+/// <param name="Arguments">The arguments, <c>this</c> first; null for a frame that runs no managed method.</param>
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacArgument>? Arguments);
+
+/// <summary>An argument of a frame as the runtime's data access library reads it.</summary>
+/// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it.</param>
+/// <param name="Flags">What kind of value it is.</param>
+/// <param name="Bytes">The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.</param>
+/// <param name="Home">The stack address the value lives at; null when it lives in a register, or nowhere.</param>
+internal sealed record DacArgument(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home);
+
+/// <summary>The library's kinds of value (<c>CLRDATA_VALUE_*</c>).</summary>
+[Flags]
+internal enum DacValueFlags : uint
+{
+    Primitive = 0x1,
+    ValueType = 0x2,
+    String = 0x4,
+    Array = 0x8,
+    Reference = 0x10,
+    Pointer = 0x20,
+    Enum = 0x40,
+}
+
+/// <summary>The runtime's tiers of native code (<c>DacpTieredVersionData::OptimizationTier</c>), and <see cref="NotRead"/>.</summary>
+internal enum DacCodeTier
+{
+    /// <summary>The library could not say: an older runtime, or code it no longer lists.</summary>
+    NotRead = -1,
+
+    /// <summary>The method is not compiled in tiers: tiered compilation is off, its module was built for debugging, or the method asks to be optimized at once.</summary>
+    Untiered = 0,
+    MinOptJitted = 1,
+    Optimized = 2,
+    QuickJitted = 3,
+    OptimizedTier1 = 4,
+    ReadyToRun = 5,
+    OptimizedTier1Osr = 6,
+    QuickJittedInstrumented = 7,
+    OptimizedTier1Instrumented = 8,
 }

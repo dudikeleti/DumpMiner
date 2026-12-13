@@ -1,0 +1,247 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 1841760,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": "Shop"
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "reproduced": true,
+  "fixConfirmed": true,
+  "thread": {
+    "managedThreadId": 4,
+    "osThreadId": 6303
+  },
+  "exception": {
+    "type": "System.Collections.Generic.KeyNotFoundException",
+    "message": "The given key \u0027CHF\u0027 was not present in the dictionary."
+  },
+  "frames": [
+    {
+      "index": 2,
+      "method": {
+        "name": "Shop.Rates.PerEuro",
+        "signature": "Shop.Rates.PerEuro(System.String)",
+        "module": "Shop.dll",
+        "metadataToken": "0x060000ed",
+        "methodDesc": "0x7f3a2b9c1080"
+      },
+      "ilOffset": 0,
+      "tier": "quick-jitted",
+      "optimized": false,
+      "arguments": [
+        {
+          "name": "this",
+          "available": true
+        },
+        {
+          "name": "currency",
+          "available": true
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.Collections.Generic.KeyNotFoundException",
+        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "frames": [
+          "System.ThrowHelper.ThrowKeyNotFoundException",
+          "System.Collections.Generic.Dictionary\u00602.get_Item",
+          "Shop.Rates.PerEuro"
+        ],
+        "ilOffset": 0
+      },
+      "fixed": {
+        "outcome": "reproduced",
+        "thrown": {
+          "type": "System.Collections.Generic.KeyNotFoundException",
+          "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+          "frames": [
+            "System.ThrowHelper.ThrowKeyNotFoundException",
+            "System.Collections.Generic.Dictionary\u00602.get_Item",
+            "Shop.Rates.PerEuro"
+          ],
+          "ilOffset": 0
+        },
+        "reason": null
+      }
+    },
+    {
+      "index": 3,
+      "method": {
+        "name": "Shop.Converter.Convert",
+        "signature": "Shop.Converter.Convert(Shop.Money, System.String)",
+        "module": "Shop.dll",
+        "metadataToken": "0x060000ef",
+        "methodDesc": "0x7f3a2b9c10c0"
+      },
+      "ilOffset": 0,
+      "tier": "quick-jitted",
+      "optimized": false,
+      "arguments": [
+        {
+          "name": "this",
+          "available": true
+        },
+        {
+          "name": "amount",
+          "available": true
+        },
+        {
+          "name": "currency",
+          "available": true
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.Collections.Generic.KeyNotFoundException",
+        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "frames": [
+          "System.ThrowHelper.ThrowKeyNotFoundException",
+          "System.Collections.Generic.Dictionary\u00602.get_Item",
+          "Shop.Rates.PerEuro",
+          "Shop.Converter.Convert"
+        ],
+        "ilOffset": 0
+      },
+      "fixed": {
+        "outcome": "returned",
+        "thrown": null,
+        "reason": "The rerun returned without throwing."
+      }
+    },
+    {
+      "index": 4,
+      "method": {
+        "name": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13",
+        "signature": "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13()",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000110",
+        "methodDesc": "0x7f3a2b9c1100"
+      },
+      "ilOffset": 26,
+      "tier": "quick-jitted",
+      "optimized": false,
+      "arguments": [
+        {
+          "name": "this",
+          "available": true
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.Collections.Generic.KeyNotFoundException",
+        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "frames": [
+          "System.ThrowHelper.ThrowKeyNotFoundException",
+          "System.Collections.Generic.Dictionary\u00602.get_Item",
+          "Shop.Rates.PerEuro",
+          "Shop.Converter.Convert",
+          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13"
+        ],
+        "ilOffset": 26
+      },
+      "fixed": {
+        "outcome": "returned",
+        "thrown": null,
+        "reason": "The rerun returned without throwing."
+      }
+    },
+    {
+      "index": 5,
+      "method": {
+        "name": "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15",
+        "signature": "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15()",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000112",
+        "methodDesc": "0x7f3a2b9c1140"
+      },
+      "ilOffset": 0,
+      "tier": "quick-jitted",
+      "optimized": false,
+      "arguments": [
+        {
+          "name": "this",
+          "available": true
+        }
+      ],
+      "outcome": "reproduced",
+      "reason": null,
+      "thrown": {
+        "type": "System.Collections.Generic.KeyNotFoundException",
+        "message": "The given key \u0027CHF\u0027 was not present in the dictionary.",
+        "frames": [
+          "System.ThrowHelper.ThrowKeyNotFoundException",
+          "System.Collections.Generic.Dictionary\u00602.get_Item",
+          "Shop.Rates.PerEuro",
+          "Shop.Converter.Convert",
+          "Shop.Program\u002B\u003C\u003Ec.\u003CMain\u003Eb__0_13",
+          "Shop.Program\u002B\u003C\u003Ec__DisplayClass0_0.\u003CMain\u003Eb__15"
+        ],
+        "ilOffset": 0
+      },
+      "fixed": {
+        "outcome": "returned",
+        "thrown": null,
+        "reason": "The rerun returned without throwing."
+      }
+    }
+  ],
+  "program": [
+    {
+      "name": "Shop",
+      "source": "file",
+      "path": "/app/Shop.dll"
+    }
+  ],
+  "runtimes": {
+    "dump": "11.0.0",
+    "rerun": "11.0.0"
+  },
+  "sandbox": {
+    "kind": "linux-namespaces",
+    "unavailable": null,
+    "network": false,
+    "fileWrites": false,
+    "otherProcesses": false,
+    "realClock": true,
+    "timeLimitSeconds": 20,
+    "heapLimitBytes": 2147483648
+  },
+  "notes": [
+    "The dumped process ran .NET 10.0.16 and the reruns ran on .NET 11.0.0: only the program\u0027s own frames of a rerun\u0027s exception are compared with the dump\u0027s."
+  ]
+}
