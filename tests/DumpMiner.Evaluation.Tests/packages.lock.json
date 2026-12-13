@@ -189,6 +189,7 @@
       "dumpminer.core": {
         "type": "Project",
         "dependencies": {
+          "Iced": "[1.22.0, )",
           "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
         }
       },
@@ -197,6 +198,12 @@
         "dependencies": {
           "DumpMiner.Core": "[2.0.0-dev, )"
         }
+      },
+      "Iced": {
+        "type": "CentralTransitive",
+        "requested": "[1.22.0, )",
+        "resolved": "1.22.0",
+        "contentHash": "CeaiTnTfk+Ur9K4ulE6ugMRs/qL1FyhntJuBR0myBxYAUtptNjoMR1kZgMsSgfsWTXEPjUG7b2CJyGXMyuba4Q=="
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",

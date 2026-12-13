@@ -6,6 +6,8 @@
   </PropertyGroup>
 
   <ItemGroup Label="Product">
+    <!-- x86 and x64 decoder and formatter, for the native code of methods. -->
+    <PackageVersion Include="Iced" Version="1.22.0" />
     <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
     <PackageVersion Include="System.CommandLine" Version="3.0.0" />
   </ItemGroup>
