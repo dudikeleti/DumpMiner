@@ -14,7 +14,7 @@ public sealed class MethodCommandTests
     [Theory]
     [InlineData("deadlock.net11.0")]
     [InlineData("deadlock.net10.0")]
-    public void A_frame_of_the_deadlock_leads_to_its_method_with_the_lock_calls_and_finally_clauses(string corpusCase)
+    public void A_frame_of_the_deadlock_leads_to_its_method_with_the_lock_calls_in_il_and_native_code(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
         Frame frame = Frames(dump).First(f => f.Name.EndsWith("Ledger.Transfer", StringComparison.Ordinal));
@@ -46,6 +46,16 @@ public sealed class MethodCommandTests
         markdown = markdown.ReplaceLineEndings("\n");
         Assert.Contains("IL_0000: ldarg.0", markdown, StringComparison.Ordinal);
         Assert.Contains("| finally |", markdown, StringComparison.Ordinal);
+        if (byCode.Disassembly is null)
+        {
+            // Code of an ARM64 dump is not disassembled yet, and a heap dump can lack the code.
+            Assert.NotNull(byCode.DisassemblyNote);
+            return;
+        }
+
+        Assert.Contains("## Native code (x64)", markdown, StringComparison.Ordinal);
+        Assert.Contains("; prolog\n", markdown, StringComparison.Ordinal);
+        Assert.Contains("; System.Threading.Monitor.Enter(System.Object, Boolean ByRef) (through a stub)", markdown, StringComparison.Ordinal);
     }
 
     [Fact]

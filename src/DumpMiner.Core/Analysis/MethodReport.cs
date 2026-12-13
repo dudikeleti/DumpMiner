@@ -74,6 +74,12 @@ public sealed record MethodReport
     /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
     public required string? ILToNativeNote { get; init; }
 
+    /// <summary>The method's native code as instructions, in address order: the hot part, then the cold part; null, with <see cref="DisassemblyNote"/> saying why, when it was not decoded.</summary>
+    public required MethodDisassembly? Disassembly { get; init; }
+
+    /// <summary>Why <see cref="Disassembly"/> is null; null when it is not.</summary>
+    public required string? DisassemblyNote { get; init; }
+
     /// <summary>Reads the method that <paramref name="address"/> names in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="address">
@@ -104,6 +110,8 @@ public sealed record MethodReport
                 ILNote = null,
                 ILToNative = [],
                 ILToNativeNote = null,
+                Disassembly = null,
+                DisassemblyNote = null,
             };
         }
 
@@ -123,6 +131,7 @@ public sealed record MethodReport
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
+        (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
         return new MethodReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -155,6 +164,8 @@ public sealed record MethodReport
                 Hex.Address(e.StartAddress),
                 Hex.Address(e.EndAddress)))],
             ILToNativeNote = mapNote,
+            Disassembly = disassembly,
+            DisassemblyNote = disassemblyNote,
         };
     }
 
@@ -343,6 +354,51 @@ public enum ILToNativeKind
 
     /// <summary>Code the compiler made for no IL offset, such as a call to a helper.</summary>
     NoMapping,
+}
+
+/// <summary>A method's native code, decoded.</summary>
+public sealed record MethodDisassembly
+{
+    /// <summary>The processor the code is for: <c>x64</c> or <c>x86</c>.</summary>
+    public required string Architecture { get; init; }
+
+    /// <summary>
+    /// Where the code was read: the dump, or, for code compiled ahead of time that the dump lacks, the same build of its
+    /// module found elsewhere.
+    /// </summary>
+    public required ModuleFileSource Source { get; init; }
+
+    /// <summary>The instructions, in address order.</summary>
+    public required IReadOnlyList<NativeInstruction> Instructions { get; init; }
+}
+
+/// <summary>One instruction of native code.</summary>
+/// <param name="Address">Where it is.</param>
+/// <param name="Bytes">Its bytes in hexadecimal.</param>
+/// <param name="Text">The instruction in MASM syntax, with addresses in hexadecimal; <c>(bad)</c> when the bytes are no instruction.</param>
+/// <param name="Target">What a call, or a jump out of the method, reaches; null for other instructions and for a call through a register.</param>
+public sealed record NativeInstruction(string Address, string Bytes, string Text, CallTarget? Target);
+
+/// <summary>What a call, or a jump out of a method, reaches.</summary>
+public sealed record CallTarget
+{
+    /// <summary>The address the instruction transfers to; null when it goes through a cell the dump lacks.</summary>
+    public required string? Address { get; init; }
+
+    /// <summary>The indirection cell the instruction reads the address from; null when it names the address itself.</summary>
+    public required string? Cell { get; init; }
+
+    /// <summary>The method reached; null when the address is a JIT helper or was not recognized.</summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>The name of the JIT helper reached, such as <c>CORINFO_HELP_NEWSFAST</c>; null otherwise.</summary>
+    public required string? Helper { get; init; }
+
+    /// <summary>
+    /// Whether the address is a precode stub that leads to <see cref="Method"/>: the method had not been compiled when the
+    /// caller was, or the call goes through the stub to allow a later version of its code.
+    /// </summary>
+    public required bool ThroughStub { get; init; }
 }
 
 /// <summary>An address is neither a method descriptor nor in a method's native code.</summary>

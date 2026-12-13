@@ -1,0 +1,293 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
+using DumpMiner.Modules;
+using DumpMiner.Serialization;
+using ICSharpCode.Decompiler;
+using ICSharpCode.Decompiler.CSharp;
+using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
+using ICSharpCode.Decompiler.CSharp.Syntax;
+using ICSharpCode.Decompiler.CSharp.Transforms;
+using ICSharpCode.Decompiler.Metadata;
+using ICSharpCode.Decompiler.TypeSystem;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// C# of a method, a type or a whole module of a dump, decompiled from the module's image as the dump holds it, or from
+/// the same build of its file.
+/// </summary>
+public sealed record DecompileReport
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The tool that wrote the report.</summary>
+    public required ToolInfo Tool { get; init; }
+
+    /// <summary>The dump.</summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>Complete; partial when another runtime in the dump could not be opened; failed when nothing was decompiled.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why nothing was decompiled, such as <c>no-runtime</c> or <c>image-not-found</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>What was asked for, as given.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>What the target was found to be; null when the dump has no runtime.</summary>
+    public required CodeItem? Item { get; init; }
+
+    /// <summary>Where the module's image was read: the dump, or the same build of its file found elsewhere; null when it was not found.</summary>
+    public required ModuleFileSource? Source { get; init; }
+
+    /// <summary>The decompiler and its version.</summary>
+    public required DecompilerInfo Decompiler { get; init; }
+
+    /// <summary>The C# code; null when a project was written instead, or nothing was decompiled.</summary>
+    public required string? Code { get; init; }
+
+    /// <summary>The project written for a module; null otherwise.</summary>
+    public required DecompiledProject? Project { get; init; }
+
+    /// <summary>String literals of the code replaced by <c>"&lt;withheld&gt;"</c> because the caller withholds the program's data; 0 when they are shown.</summary>
+    public required int WithheldStrings { get; init; }
+
+    /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What <see cref="Code"/> says in place of a withheld string literal.</summary>
+    public const string WithheldString = "<withheld>";
+
+    /// <summary>The hint for an address that is no method, a name that is no type and a module the dump lacks.</summary>
+    public const string TargetHint = CodeTarget.Hint;
+
+    /// <summary>Whether <paramref name="target"/> names a whole module, which decompiles only into a project.</summary>
+    public static bool IsModuleTarget(string target) => CodeTarget.IsModule(target.Trim());
+
+    /// <summary>Decompiles <paramref name="target"/> in an open dump.</summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="target">
+    /// A method: its descriptor or an address in its native code, as <c>0x</c> and hexadecimal digits. A type: its full
+    /// name, optionally after its module's file name and <c>!</c>. A module: its file name, only with
+    /// <see cref="DecompileOptions.ProjectFolder"/>.
+    /// </param>
+    /// <param name="options">Where to write a project, and whether to withhold string literals.</param>
+    /// <param name="cancellationToken">Stops the decompiler.</param>
+    /// <exception cref="UnknownMethodException">The address is neither a method descriptor nor in a method's native code.</exception>
+    /// <exception cref="UnknownTypeException">No module of the dump defines a type of that name, or the dump has no module of that name.</exception>
+    /// <exception cref="ArgumentException">The target is ambiguous, or names a module without a project folder.</exception>
+    public static DecompileReport Read(DumpSession session, string target, DecompileOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(target);
+        options ??= new DecompileOptions();
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        var report = new DecompileReport
+        {
+            SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+            Tool = ToolInfo.Current,
+            Dump = dump,
+            Status = AnalysisStatus.Failed,
+            ReasonCode = OutcomeReason.NoRuntime,
+            Target = target,
+            Item = null,
+            Source = null,
+            Decompiler = DecompilerInfo.Current,
+            Code = null,
+            Project = null,
+            WithheldStrings = 0,
+            Notes = [],
+        };
+        if (session.Runtime is not { } runtime)
+        {
+            return report;
+        }
+
+        (ClrModule module, CodeItem item, EntityHandle? handle) = CodeTarget.Find(session, runtime, target);
+        if (item.Kind == CodeItemKind.Module && options.ProjectFolder is null)
+        {
+            throw new ArgumentException($"{target} is a module: a module decompiles into a project, so give a folder for it.", nameof(target));
+        }
+
+        (PEFile? file, ModuleFileSource? source, string? note) = DumpAssemblies.Open(session, module);
+        if (file is null)
+        {
+            return report with { ReasonCode = OutcomeReason.ImageNotFound, Item = item, Notes = [note!] };
+        }
+
+        var sources = new ModuleSources(session, module);
+        var settings = new DecompilerSettings { ThrowOnAssemblyResolveErrors = false };
+        using (file)
+        {
+            if (item.Kind == CodeItemKind.Module)
+            {
+                return WriteProject(report, session, runtime, file, sources.File(), options.ProjectFolder!, settings, item, source, cancellationToken);
+            }
+
+            var references = new DumpAssemblies(session, runtime, sources.File(), referenceFolder: null);
+            var decompiler = new CSharpDecompiler(file, references, settings) { CancellationToken = cancellationToken };
+            var withheld = new StringLiteralWithholder();
+            if (options.WithholdStrings)
+            {
+                decompiler.AstTransforms.Add(withheld);
+            }
+
+            string code = item.Kind == CodeItemKind.Method
+                ? decompiler.DecompileAsString(handle!.Value)
+                : decompiler.DecompileTypeAsString(new FullTypeName(item.Name));
+            return report with
+            {
+                Status = RetainedAnalysis.StatusOf(dump, measured: true),
+                ReasonCode = null,
+                Item = item,
+                Source = source,
+                Code = code.Replace("\r\n", "\n", StringComparison.Ordinal),
+                WithheldStrings = withheld.Count,
+                Notes = references.Notes(),
+            };
+        }
+    }
+
+    private static DecompileReport WriteProject(DecompileReport report, DumpSession session, ClrRuntime runtime, PEFile file, ModuleFile? moduleFile, string folder, DecompilerSettings settings, CodeItem item, ModuleFileSource? source, CancellationToken cancellationToken)
+    {
+        string root = Path.GetFullPath(folder);
+        if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
+        {
+            throw new ArgumentException($"The project folder {root} is not empty.", nameof(folder));
+        }
+
+        Directory.CreateDirectory(root);
+        var references = new DumpAssemblies(session, runtime, moduleFile, Path.Combine(root, "references"));
+        var project = new WholeProjectDecompiler(settings, references, projectWriter: null, references, debugInfoProvider: null)
+        {
+            // The dump reader and the decompiler's own caches are read by one thread at a time.
+            MaxDegreeOfParallelism = 1,
+        };
+        project.DecompileProject(file, root, cancellationToken);
+        string[] files = [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)];
+        return report with
+        {
+            Status = RetainedAnalysis.StatusOf(report.Dump, measured: true),
+            ReasonCode = null,
+            Item = item,
+            Source = source,
+            Project = new DecompiledProject(root, files.First(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)), files),
+            Notes = references.Notes(),
+        };
+    }
+
+    /// <summary>Replaces each string literal and the text of each interpolated string with a placeholder, and counts them.</summary>
+    private sealed class StringLiteralWithholder : IAstTransform
+    {
+        public int Count { get; private set; }
+
+        public void Run(AstNode rootNode, TransformContext context)
+        {
+            foreach (AstNode node in rootNode.Descendants)
+            {
+                switch (node)
+                {
+                    case PrimitiveExpression { Value: string } literal:
+                        literal.Value = WithheldString;
+                        Count++;
+                        break;
+                    case InterpolatedStringText { Text.Length: > 0 } text:
+                        text.Text = WithheldString;
+                        Count++;
+                        break;
+                }
+            }
+        }
+    }
+}
+
+/// <summary>How to decompile.</summary>
+public sealed record DecompileOptions
+{
+    /// <summary>A new or empty folder to write a module's project into; needed for a module, and not used for a method or type.</summary>
+    public string? ProjectFolder { get; init; }
+
+    /// <summary>Whether to replace string literals, which are the program's data, by a placeholder.</summary>
+    public bool WithholdStrings { get; init; }
+}
+
+/// <summary>What the target of a code view (decompile, metadata) was found to be.</summary>
+/// <param name="Kind">A method, a type or a module.</param>
+/// <param name="Name">The method's name, the type's full name as reflection writes it, or the module's assembly name.</param>
+/// <param name="Module">The module's file name.</param>
+/// <param name="MetadataToken">The method's or type's metadata token; null for a module.</param>
+/// <param name="Method">The method; null for a type, a module, and a method named by its token whose type the runtime never loaded.</param>
+public sealed record CodeItem(CodeItemKind Kind, string Name, string Module, string? MetadataToken, MethodRef? Method);
+
+/// <summary>What a code view names: a method, a type or a module. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CodeItemKind>))]
+public enum CodeItemKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>One method.</summary>
+    Method,
+
+    /// <summary>One type, with its members and nested types.</summary>
+    Type,
+
+    /// <summary>A whole module, as a project.</summary>
+    Module,
+}
+
+/// <summary>The decompiler DumpMiner uses.</summary>
+/// <param name="Name">Its name.</param>
+/// <param name="Version">Its version.</param>
+public sealed record DecompilerInfo(string Name, string Version)
+{
+    /// <summary>ICSharpCode.Decompiler, the engine of ILSpy, as this build of DumpMiner ships it.</summary>
+    public static DecompilerInfo Current { get; } = new(
+        "ICSharpCode.Decompiler",
+        typeof(CSharpDecompiler).Assembly.GetName().Version?.ToString() ?? "unknown");
+}
+
+/// <summary>A C# project written for a module.</summary>
+/// <param name="Folder">The project's folder.</param>
+/// <param name="ProjectFile">The project file, relative to the folder.</param>
+/// <param name="Files">Every file written, relative to the folder, with <c>/</c> between folders: the project file, a C# file per type and namespace folder, and in <c>references/</c> the referenced assemblies the project builds against.</param>
+public sealed record DecompiledProject(string Folder, string ProjectFile, IReadOnlyList<string> Files);
+
+/// <summary>No module of the dump defines a type of the name given, or the dump has no module of that name.</summary>
+public sealed class UnknownTypeException : Exception
+{
+    /// <summary>Creates the exception for <paramref name="target"/>.</summary>
+    public UnknownTypeException(string target, string message)
+        : base(message) => Target = target;
+
+    /// <inheritdoc/>
+    public UnknownTypeException()
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownTypeException(string message)
+        : base(message)
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownTypeException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The target as given.</summary>
+    public string? Target { get; }
+}
