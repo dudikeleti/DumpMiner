@@ -33,6 +33,7 @@ public sealed class ToolListTests
         ["decompile"] = McpSchemas.DecompileView,
         ["get_metadata"] = McpSchemas.MetadataView,
         ["find_roots"] = McpSchemas.RootPathView,
+        ["find_referrers"] = McpSchemas.ReferrerView,
         ["get_memory"] = McpSchemas.MemoryView,
         ["get_retained"] = McpSchemas.RetainedView,
         ["what_if"] = McpSchemas.WhatIfView,
