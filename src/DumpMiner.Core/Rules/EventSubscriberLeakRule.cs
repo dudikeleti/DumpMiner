@@ -125,7 +125,10 @@ internal sealed class EventSubscriberLeakRule : IRule
                 new MessageArgument { Text = Bytes(subscribers.Bytes), EvidenceId = bytesId },
             ],
             subjects: [Subject.Type(typeName), .. FieldSubjects(field, root)],
-            evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)]);
+            evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)],
+            doubt: DoubtGivenStackGaps(
+                "One dump cannot show whether the program keeps the subscribers alive on purpose, as a plug-in that only listens does.",
+                heap.UnscannedThreads.Count));
     }
 
     /// <param name="Count">Subscribers of one type that only the event references.</param>

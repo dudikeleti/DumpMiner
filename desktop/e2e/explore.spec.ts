@@ -6,6 +6,8 @@ import { bytes, count, plural } from '../src/report/format';
 import {
     answered,
     expectExplorer,
+    lockArrow,
+    waitArrows,
     type CliLocks,
     type CliObject,
     type CliObjects,
@@ -16,6 +18,10 @@ import {
     expectThreads,
 } from './explorer';
 import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+
+interface CliAnalysis {
+    findings: { ruleId: string; subjects: { kind: string; id: string }[] }[];
+}
 
 // The host names folders by their full path, which on Windows spells out the short 8.3 names the runner's temp path uses.
 const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpdir(), 'dumpminer-e2e-')));
@@ -468,6 +474,49 @@ test.describe('the explorer', () => {
             const dump = corpusDump(id);
             const [cli] = await Promise.all([exploreWithCli(dump), analyze(page, dump)]);
             await expectExplorer(page, cli);
+        });
+    }
+
+    // The cycles the graph draws are the deadlock the analysis finds, from the same lock table; a lock convoy is no cycle.
+    for (const id of ['deadlock.net11.0', 'deadlock-three-way.net11.0', 'threading-lock-deadlock.net11.0', 'hostile-names.net11.0', 'busy-lock.net11.0']) {
+        test(`${id}: the wait-for graph draws every lock the command-line tool reports, and its loop is the deadlock the analysis finds`, async ({ page }) => {
+            const dump = corpusDump(id);
+            const [locks, report] = await Promise.all([cliJson<CliLocks>('locks', dump), cliJson<CliAnalysis>('analyze', dump), analyze(page, dump)]);
+            const deadlocked = report.findings
+                .filter((f) => f.ruleId === 'DM0003')
+                .map((f) =>
+                    f.subjects
+                        .filter((s) => s.kind === 'thread')
+                        .map((s) => Number(s.id))
+                        .sort((a, b) => a - b)
+                        .join(' '),
+                );
+            await page.getByRole('tab', { name: 'Threads' }).click();
+            const panel = await answered(page, 'Threads', 'locks');
+            const section = panel.locator('section[aria-labelledby="locks"]');
+            expect(await waitArrows(section)).toEqual(locks.locks.map(lockArrow).sort());
+            const loops = await section.locator('figure.graph[data-graph="cycle"]').evaluateAll((figures) =>
+                figures.map((f) =>
+                    (f.getAttribute('data-threads') ?? '')
+                        .split(' ')
+                        .map(Number)
+                        .sort((a, b) => a - b)
+                        .join(' '),
+                ),
+            );
+            expect(loops.sort()).toEqual(deadlocked.sort());
+            expect(id === 'busy-lock.net11.0' ? loops : deadlocked).toHaveLength(id === 'busy-lock.net11.0' ? 0 : 1);
+
+            // Each thread drawn opens its stack.
+            const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
+            await expectReadsWell(page, `${id} wait-for graph`);
+            await expectKeyboardReachesEverything(page);
+            await section
+                .locator('.graph .node')
+                .getByRole('link', { name: String(first), exact: false })
+                .first()
+                .click();
+            await expect(page.locator('.thread-group.focused .here')).toHaveText(String(first));
         });
     }
 
