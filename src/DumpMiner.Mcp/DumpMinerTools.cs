@@ -96,6 +96,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("decompile", "Decompile a method or type into C#",
                 "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.DecompileArguments, McpSchemas.DecompileView, openWorld: online, DecompileAsync),
+            Define("get_metadata", "Show a module's or a type's metadata",
+                "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.GetMetadataArguments, McpSchemas.MetadataView, openWorld: online, GetMetadataAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -784,6 +787,93 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next = next,
         };
         return Success(document, McpJsonContext.Default.DecompileView, redactor);
+    }
+
+    private async Task<ToolResult> GetMetadataAsync(GetMetadataArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string target = arguments.Target?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("target is empty.");
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        bool module = DecompileReport.IsModuleTarget(target);
+        string query = $"get_metadata\n{arguments.Handle}\n{target}\n{(module ? arguments.Name : null)}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new MetadataRequest
+        {
+            Target = target,
+            Name = module ? arguments.Name : null,
+            Skip = module ? offset : 0,
+            Top = module ? maxItems : 0,
+            WithholdStrings = !_settings.IncludeObjectContents,
+        };
+        MetadataReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        redactor.WithheldStrings(report.WithheldStrings);
+        Page? position = null;
+        MetadataType? type = null;
+        if (report.Types is { } types)
+        {
+            position = Paging.PageOf(types.Total, offset, types.Items.Count, query);
+        }
+        else if (report.Type is { } whole)
+        {
+            // One page of the members, in the order the type lists them: fields, methods, properties, events, nested types.
+            int total = whole.Fields.Count + whole.Methods.Count + whole.Properties.Count + whole.Events.Count + whole.NestedTypes.Count;
+            int start = offset;
+            int left = maxItems;
+            type = whole with
+            {
+                Fields = Slice(whole.Fields, ref start, ref left),
+                Methods = Slice(whole.Methods, ref start, ref left),
+                Properties = Slice(whole.Properties, ref start, ref left),
+                Events = Slice(whole.Events, ref start, ref left),
+                NestedTypes = Slice(whole.NestedTypes, ref start, ref left),
+            };
+            position = Paging.PageOf(total, offset, maxItems - left, query);
+        }
+
+        List<NextCall> next = [];
+        if (position?.NextCursor is { } cursor)
+        {
+            next.Add(module
+                ? Next("get_metadata", arguments.Handle, "More types follow.", ("target", target), ("name", arguments.Name), ("cursor", cursor), ("maxItems", maxItems))
+                : Next("get_metadata", arguments.Handle, "More members follow.", ("target", target), ("cursor", cursor), ("maxItems", maxItems)));
+        }
+
+        if (report.Type is not null && report.Item is { } item)
+        {
+            next.Add(Next("decompile", arguments.Handle, "The type's C#.", ("target", $"{item.Module}!{item.Name}")));
+        }
+
+        var document = new MetadataView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Item = report.Item,
+            Source = report.Source,
+            Module = report.Module,
+            References = report.References,
+            Page = position,
+            Types = report.Types?.Items,
+            Type = type,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next = next,
+        };
+        return Success(document, McpJsonContext.Default.MetadataView, redactor);
+    }
+
+    // The items of list from start on, at most left of them; start and left then count what remains for the next list.
+    private static T[] Slice<T>(IReadOnlyList<T> list, ref int start, ref int left)
+    {
+        T[] taken = [.. list.Skip(start).Take(left)];
+        start = Math.Max(0, start - list.Count);
+        left -= taken.Length;
+        return taken;
     }
 
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)
