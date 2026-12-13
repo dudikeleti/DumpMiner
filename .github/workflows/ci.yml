@@ -53,7 +53,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # A renamed file counts at both paths.
-            git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/ci_jobs.py
+            git diff --name-only --no-renames HEAD^1 HEAD | grep -v -e '^\.github/' -e '^CONTRIBUTING\.md$' | python3 .github/scripts/ci_jobs.py
           else
             python3 .github/scripts/ci_jobs.py --all < /dev/null
           fi
