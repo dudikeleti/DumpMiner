@@ -32,16 +32,62 @@ internal static partial class Mentions
     }
 
     /// <summary>Web and file links, which a statement may only repeat from what it cites.</summary>
+    /// <summary>The hexadecimal numbers of <paramref name="text"/>, where each is, in the form <see cref="Addresses"/> returns.</summary>
+    public static IEnumerable<(string Address, int Start, int Length)> AddressSpans(string text) =>
+        HexNumber().Matches(text).Select(m => (NormalizeHex(m.Groups[1].ValueSpan), m.Index, m.Length));
+
+    /// <summary>The thread IDs of <paramref name="text"/>, where each number is.</summary>
+    public static IEnumerable<(long Id, int Start, int Length)> ThreadSpans(string text)
+    {
+        foreach (Match match in ThreadPhrase().Matches(text))
+        {
+            foreach (Capture number in match.Groups["n"].Captures)
+            {
+                if (long.TryParse(number.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long id))
+                {
+                    yield return (id, number.Index, number.Length);
+                }
+            }
+        }
+    }
+
+    /// <summary>The code names of <paramref name="text"/>, as <see cref="Names"/> finds them, with where each is.</summary>
+    public static IEnumerable<(string Name, int Start)> NameSpans(string text)
+    {
+        foreach (Match match in DottedName().Matches(text))
+        {
+            if (CodeName(match.Value) is { } name)
+            {
+                yield return (name, match.Index + match.Length - name.Length);
+            }
+        }
+    }
+
+    /// <summary>The finding and evidence IDs of <paramref name="text"/>, with where each is.</summary>
+    public static IEnumerable<(string Id, int Start)> ItemSpans(string text) =>
+        ReportId().Matches(text).Where(m => m.Value[0] is 'E' or 'F').Select(m => (m.Value, m.Index));
+
     public static IEnumerable<string> Links(string text) => Link().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ';', ':'));
 
     /// <summary>
     /// Dotted code names such as <c>Shop.Ledger.Transfer</c>, <c>Monitor.Enter</c> or <c>Shop.dll</c>. Abbreviations
-    /// such as "e.g." and all-capital product names such as "ASP.NET" are not code names.
+    /// such as "e.g." and all-capital product names such as "ASP.NET" are not code names, and neither is a path into
+    /// a result such as "O3.evidence.E1.root", which small models write to cite a part of one; a name after such a
+    /// path, as in "O3.threads.Monitor.Enter", is.
     /// </summary>
     public static IEnumerable<string> Names(string text) =>
         DottedName().Matches(text)
-            .Select(m => m.Value)
-            .Where(name => name.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper)));
+            .Select(m => CodeName(m.Value))
+            .OfType<string>();
+
+    private static string? CodeName(string word)
+    {
+        int path = ResultPath().Match(word).Length;
+        string name = path == 0 ? word : word[Math.Min(path + 1, word.Length)..];
+        return name.Contains('.', StringComparison.Ordinal) && name.Split('.').Any(segment => segment.Length > 1 && !segment.All(char.IsUpper))
+            ? name
+            : null;
+    }
 
     /// <summary>
     /// The counts, sizes and percentages a sentence states, such as "128,000 objects", "about 25 MiB" or "42%". A number
@@ -163,6 +209,11 @@ internal static partial class Mentions
 
     [GeneratedRegex(@"\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s""'<>()\[\]`]+", RegexOptions.IgnoreCase)]
     private static partial Regex Link();
+
+    // An observation, finding or evidence ID followed by the parts of its result that are no code name, as in
+    // "O3.evidence.E1.root": properties, which are lowercase, nested IDs and indexes.
+    [GeneratedRegex(@"^[OEF][1-9]\d*(?:\.(?:[a-z]\w*|[OEF][1-9]\d*|\d+))*")]
+    private static partial Regex ResultPath();
 
     [GeneratedRegex(@"(?<![\w.`])[A-Za-z_][A-Za-z0-9_]*(?:`\d+)?(?:\.[A-Za-z_][A-Za-z0-9_]*(?:`\d+)?)+")]
     private static partial Regex DottedName();

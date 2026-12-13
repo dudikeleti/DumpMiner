@@ -133,16 +133,20 @@ the options, the providers, what is sent and how statements are checked.
 ### `investigate <dump>`
 
 Lets a language model, on this machine by default, investigate a dump with the
-MCP server's tools: five fixed opening calls, then up to `--max-tool-calls` calls
+MCP server's tools: six fixed opening calls, then up to `--max-tool-calls` calls
 it chooses (default 8, at most 24; 0 concludes from the opening alone). Its
 conclusion and statements must cite the tool results, and a diagnosis they do
 not hold is lowered to inconclusive. The rules' verdict stands. Tool results
 follow the MCP server's privacy settings: `--include-paths`,
 `--include-exception-messages` and `--include-object-contents` keep what is
 withheld by default, and `--dry-run` makes the opening calls and shows exactly
-what would be sent first. `--trace-sources` names your observability MCP
-servers, which the model may then ask about a trace the dump shows. The model options are `explain`'s, and the dump options
-are `analyze`'s but `--dac` and `--time-limit`. [Investigations by a language
+what would be sent first. `--question` asks a question instead, which the model
+answers with the evidence it rests on, and `--about <kind>:<value>` says what it
+is about (`object`, `lock`, `type`, `thread`, `module`, `finding`, `evidence` or
+`method`), so DumpMiner shows the model that place first. `--trace-sources`
+names your observability MCP servers, which the model may then ask about a trace
+the dump shows. The model options are `explain`'s, and the dump options are
+`analyze`'s but `--dac` and `--time-limit`. [Investigations by a language
 model](investigate.md) describes the steps, the check, the output and the errors.
 
 ### `info <dump>`

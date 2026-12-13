@@ -48,8 +48,17 @@ public sealed record Investigation
     /// <summary>The hypotheses the model held when it stopped: at most five, each supported, refuted or still open.</summary>
     public required IReadOnlyList<Hypothesis> Hypotheses { get; init; }
 
-    /// <summary>What the model concluded, after the evidence check; null when it reached no usable conclusion.</summary>
+    /// <summary>
+    /// What the model concluded, after the evidence check; null when it reached no usable conclusion, and when it was asked
+    /// a question, which <see cref="Answer"/> answers.
+    /// </summary>
     public Conclusion? Conclusion { get; init; }
+
+    /// <summary>
+    /// The model's answer to <see cref="InvestigationRequest.Question"/>, after the evidence check; null when it was not
+    /// asked a question or gave no usable answer.
+    /// </summary>
+    public InvestigationAnswer? Answer { get; init; }
 
     /// <summary>Other problems the model weighed, with whether the evidence rules them out.</summary>
     public required IReadOnlyList<Alternative> Alternatives { get; init; }
@@ -99,8 +108,14 @@ public enum InvestigationStatus
 /// <summary>What a model was asked to investigate, and within which limits.</summary>
 public sealed record InvestigationRequest
 {
-    /// <summary>The user's question; null to find out what is wrong with the process.</summary>
+    /// <summary>The user's question, which the model answers; null to find out what is wrong with the process.</summary>
     public string? Question { get; init; }
+
+    /// <summary>
+    /// What the question is about, such as an object or a thread: DumpMiner shows it to the model before the model starts;
+    /// null when the question is about the whole dump.
+    /// </summary>
+    public InvestigationPlace? Place { get; init; }
 
     /// <summary>Most tool calls the model may ask for after the opening calls; 0 asks for a conclusion from the opening alone.</summary>
     public required int MaxToolCalls { get; init; }
@@ -116,6 +131,32 @@ public sealed record InvestigationRequest
     /// which can hold passwords, keys and personal data.
     /// </summary>
     public required bool IncludeObjectContents { get; init; }
+}
+
+/// <summary>What a question is about.</summary>
+public sealed record InvestigationPlace
+{
+    /// <summary>What kind of place it is.</summary>
+    public required PlaceKind Kind { get; init; }
+
+    /// <summary>The place, as <see cref="Mention.Value"/> gives it.</summary>
+    public required string Value { get; init; }
+}
+
+/// <summary>The model's answer to a question, after the evidence check.</summary>
+public sealed record InvestigationAnswer
+{
+    /// <summary>
+    /// The answer in the model's words, with the IDs it rests on, checked like every statement. A rejected summary is kept
+    /// and shown as rejected: the check found something in it that the results do not show.
+    /// </summary>
+    public required Statement Summary { get; init; }
+
+    /// <summary>
+    /// True when the model says the results cannot decide the question; <see cref="Investigation.NextCapture"/> can say
+    /// what would.
+    /// </summary>
+    public required bool CannotTell { get; init; }
 }
 
 /// <summary>One tool call of an investigation.</summary>

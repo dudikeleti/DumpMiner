@@ -4,6 +4,8 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type AskParams,
+    type AskProgress,
     type CompareObjectsParams,
     type DecompileParams,
     type DecompileReport,
@@ -20,6 +22,7 @@ import {
     type HandleReport,
     type HandlesParams,
     type HostInfo,
+    type Investigation,
     type LockReport,
     type MemoryParams,
     type MemoryReport,
@@ -222,6 +225,31 @@ export class HostClient {
         }
 
         return this.#request<Explanation>(Methods.explain, params, signal).result;
+    }
+
+    /**
+     * Prepares, or with `send`, asks a model a question about an open dump; onProgress gets each tool call as it starts and
+     * ends, and each request to the model. A model's failure comes back in the investigation; a request the host refuses,
+     * such as a second question while one is answered, fails.
+     */
+    async ask(params: AskParams, onProgress: (progress: AskProgress) => void, signal?: AbortSignal): Promise<Investigation> {
+        if (params.send === true) {
+            await this.#loadOpenAIKey(params);
+        }
+
+        const request = this.#request<Investigation>(Methods.ask, params, signal, (id) =>
+            this.on(Methods.askProgress, (value) => {
+                const progress = value as AskProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress);
+                }
+            }),
+        );
+        try {
+            return await request.result;
+        } finally {
+            request.dispose();
+        }
     }
 
     /** The open dump's live managed threads, grouped by identical stack. */

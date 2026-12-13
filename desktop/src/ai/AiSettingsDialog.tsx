@@ -21,7 +21,7 @@ import { ModelSetup } from './ModelSetup';
 import { isLocalUrl, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
 
 /**
- * The AI notes settings: off or on, and which model, chosen from what the place really has. No API key is typed here:
+ * The AI help settings: off or on, and which model, chosen from what the place really has. No API key is typed here:
  * the host reads it from the system's credential store, where the key window puts it, or from its environment.
  */
 export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | null; onSetKey: (() => void) | null }) {
@@ -33,19 +33,20 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
             <Modal className="drawer">
                 <Dialog className="drawer-dialog">
                     <div className="drawer-head">
-                        <Heading slot="title">AI notes</Heading>
+                        <Heading slot="title">AI help</Heading>
                         <Button slot="close" className="react-aria-Button quiet">
                             Done
                         </Button>
                     </div>
                     <p>
-                        A language model explains a finding or the verdict in plain words: what the evidence shows, what the model concludes from it, and what
-                        to check next. Turn it on below, then press Explain this finding or Explain this verdict in a report.
+                        A language model answers your questions in <b>Ask AI</b>, on a dump&apos;s screen: about the whole dump or about what a view shows, such
+                        as an object, a type&apos;s objects, a thread or a module. It reads the dump with DumpMiner&apos;s own tools, as you would.{' '}
+                        <b>Explain this finding</b> and <b>Explain this verdict</b>, in a report, ask Ask AI about them.
                     </p>
                     <p>
-                        The model reads the report, not the dump, so it finds nothing the checks did not, and the verdict and the findings do not change. Each
-                        of its statements must cite the evidence it rests on: one that cites nothing, or names an address, a thread or a link the evidence does
-                        not hold, is marked as rejected. Before anything is sent, you see exactly what, and nothing is sent unless you press Send.
+                        The verdict and the findings come from the checks and never change. Each statement of the model must cite the results it rests on: one
+                        that cites nothing, or names an address, a thread or a name they do not hold, is marked as rejected. Before anything first goes to a
+                        service on the internet, you see exactly what goes, and nothing is sent unless you press Send.
                     </p>
                     <SwitchField
                         className="switch"
@@ -56,7 +57,7 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                     >
                         <SwitchButton>
                             <span className="track" aria-hidden="true" />
-                            Explain with a language model
+                            Use a language model
                         </SwitchButton>
                     </SwitchField>
                     <RadioGroup
@@ -84,7 +85,8 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                                 OpenAI
                             </RadioButton>
                             <Text slot="description" className="small mute">
-                                Fast on any computer, but a summary of the report goes to api.openai.com, and OpenAI charges your account for it.
+                                Fast on any computer, but what the model reads of the report and the dump goes to api.openai.com, and OpenAI charges your
+                                account for it.
                             </Text>
                         </RadioField>
                         <Disclosure className="advanced" defaultExpanded={settings.place === 'local'}>
@@ -129,7 +131,8 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                         <ModelSetup client={client} settings={settings} onSetKey={onSetKey} />
                     )}
                     <p className="small mute">
-                        The app sends only to a model on this machine or to OpenAI. For other services, use <code>dumpminer explain</code>.
+                        The app sends only to a model on this machine or to OpenAI. For other services, use <code>dumpminer explain</code> and{' '}
+                        <code>dumpminer investigate</code>.
                     </p>
                 </Dialog>
             </Modal>
