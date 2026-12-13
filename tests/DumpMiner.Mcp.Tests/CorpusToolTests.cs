@@ -63,6 +63,32 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             return result.StructuredContent!.Value;
         }
 
+        // Every item of a paged list, a page at a time, and the last page.
+        async Task<(JsonArray Items, JsonElement Last)> PageAll(string tool, string schema, string property, JsonObject arguments)
+        {
+            var items = new JsonArray();
+            string? next = null;
+            JsonElement page;
+            do
+            {
+                var call = (JsonObject)arguments.DeepClone();
+                if (next is not null)
+                {
+                    call["cursor"] = next;
+                }
+
+                page = await Call(tool, schema, call);
+                foreach (JsonElement item in page.GetProperty(property).EnumerateArray())
+                {
+                    items.Add(JsonNode.Parse(item.GetRawText()));
+                }
+
+                next = page.GetProperty("page").GetProperty("nextCursor").GetString();
+            }
+            while (next is not null);
+            return (items, page);
+        }
+
         JsonElement opened = await Call("open_dump", McpSchemas.OpenedDump.Name, new { path = dump });
         string handle = opened.GetProperty("handle").GetString()!;
         Assert.Equal("dump.dmp", opened.GetProperty("dump").GetProperty("path").GetString());
@@ -205,6 +231,31 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             Assert.All(listed, o => Assert.Equal(largestType.Type, o.Type));
             AssertSameObjectsAsCli(dump, largestType.Type, objectPage, listed);
         }
+
+        // The handles, the finalization queues, the segments and the heap's exceptions, paged as an agent pages them, are
+        // what the CLI lists, after redaction.
+        var (handles, handlePage) = await PageAll("list_handles", McpSchemas.HandleListView.Name, "handles", new JsonObject { ["handle"] = handle, ["maxItems"] = 7 });
+        HandleReport handleReport = Cli(["handles", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.HandleReport);
+        AssertSameJson(handleReport.Handles?.Items ?? [], McpJsonContext.Default.IReadOnlyListGCHandleEntry, handles);
+        AssertSameJson(handleReport.Kinds, McpJsonContext.Default.IReadOnlyListHandleKindCount, handlePage.GetProperty("kinds"));
+
+        var (finalizableTypes, typesPage) = await PageAll("get_finalizer_queue", McpSchemas.FinalizerQueueView.Name, "types", new JsonObject { ["handle"] = handle, ["maxItems"] = 5 });
+        var (finalizable, _) = await PageAll("get_finalizer_queue", McpSchemas.FinalizerQueueView.Name, "objects", new JsonObject { ["handle"] = handle, ["list"] = "objects", ["maxItems"] = Limits.MaxItems });
+        FinalizerQueueReport finalizerReport = Cli(["finalizer", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.FinalizerQueueReport);
+        AssertSameJson(finalizerReport.Types, McpJsonContext.Default.IReadOnlyListFinalizableType, finalizableTypes);
+        AssertSameJson(finalizerReport.Objects?.Items ?? [], McpJsonContext.Default.IReadOnlyListFinalizableObject, finalizable);
+        Assert.Equal((finalizerReport.Ready, finalizerReport.Registered), (typesPage.GetProperty("ready").GetInt64(), typesPage.GetProperty("registered").GetInt64()));
+
+        var (segments, segmentPage) = await PageAll("list_segments", McpSchemas.SegmentListView.Name, "segments", new JsonObject { ["handle"] = handle, ["maxItems"] = 3 });
+        SegmentReport segmentReport = Cli(["segments", dump, "--json"], AnalysisJsonContext.Default.SegmentReport);
+        AssertSameJson(segmentReport.Segments, McpJsonContext.Default.IReadOnlyListHeapSegment, segments);
+        AssertSameJson(segmentReport.Kinds, McpJsonContext.Default.IReadOnlyListSegmentKindTotal, segmentPage.GetProperty("kinds"));
+
+        var (exceptions, _) = await PageAll("list_exceptions", McpSchemas.ExceptionListView.Name, "exceptions", new JsonObject { ["handle"] = handle, ["maxItems"] = 3 });
+        ExceptionListReport exceptionReport = Cli(["exceptions", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.ExceptionListReport);
+        var exceptionRedactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
+        AssertSameJson([.. (exceptionReport.Exceptions?.Items ?? []).Select(exceptionRedactor.Exception)], McpJsonContext.Default.IReadOnlyListExceptionEntry, exceptions);
+        Assert.All(exceptions, e => Assert.Null(e!["message"]?.GetValue<string>()));
 
         // Without the free space, and after the analysis: the native hint now points to its DM0200 finding instead of an
         // analysis that would replace it.
@@ -392,6 +443,22 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(report.Groups.Count, lastPage.GetProperty("page").GetProperty("total").GetInt32());
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
+
+    private static T Cli<T>(string[] args, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        int exitCode = CliApp.Run(args, output, error, TestContext.Current.CancellationToken);
+        Assert.True(exitCode is CliApp.Success or CliApp.Incomplete, error.ToString());
+        return JsonSerializer.Deserialize(output.ToString(), type)!;
+    }
+
+    // The CLI's items as the server sends them, paths removed, and the items the tool sent.
+    private static void AssertSameJson<T>(T expected, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, JsonArray actual) =>
+        Assert.Equal(new McpRedactor(includePaths: false, includeExceptionMessages: false).Finish(JsonSerializer.SerializeToNode(expected, type)!).ToJsonString(), actual.ToJsonString());
+
+    private static void AssertSameJson<T>(T expected, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type, JsonElement actual) =>
+        AssertSameJson(expected, type, JsonNode.Parse(actual.GetRawText())!.AsArray());
 
     // list_locks pages the report of the CLI's locks command.
     private static void AssertSameLocksAsCli(string dump, JsonElement lastPage, JsonArray locks)
@@ -604,7 +671,20 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 
         JsonElement retained = await server.CallOkAsync("get_retained", new { handle });
         JsonElement whatIf = await server.CallOkAsync("what_if", new { handle, cuts = (string[])["root:Shop.Cache.Entries"] });
+        JsonElement[] lists =
+        [
+            await server.CallOkAsync("list_handles", new { handle }),
+            await server.CallOkAsync("get_finalizer_queue", new { handle, list = "objects" }),
+            await server.CallOkAsync("list_exceptions", new { handle }),
+        ];
         await server.CallOkAsync("close_dump", new { handle });
+
+        Assert.All(lists, list =>
+        {
+            Assert.Equal(("failed", "heap-not-in-dump"), (list.GetProperty("status").GetString(), list.GetProperty("reasonCode").GetString()));
+            Assert.Equal((0, JsonValueKind.Null), (list.GetProperty("page").GetProperty("total").GetInt32(), list.GetProperty("page").GetProperty("nextCursor").ValueKind));
+            Assert.Empty(list.GetProperty("next").EnumerateArray());
+        });
 
         Assert.Equal(("failed", "heap-not-in-dump"), (retained.GetProperty("status").GetString(), retained.GetProperty("reasonCode").GetString()));
         Assert.All((string[])["heap", "signatureVersion", "page", "owners", "roots"], name => Assert.Equal(JsonValueKind.Null, retained.GetProperty(name).ValueKind));
