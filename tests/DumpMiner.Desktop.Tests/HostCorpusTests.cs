@@ -104,7 +104,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         // The module's image may be missing from a heap dump and from this machine: the host says what the tool says.
         JsonElement cli = await RunCliAsync(["decompile", dump, ip, "--json", "--offline"]);
         Assert.Equal(cli.GetProperty("status").GetString(), code.GetProperty("status").GetString());
-        Assert.Equal(cli.GetProperty("code").GetRawText(), code.GetProperty("code").GetRawText());
+        Assert.True(JsonElement.DeepEquals(cli.GetProperty("code"), code.GetProperty("code")));
         Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
         foreach (string list in (string[])["handles", "finalizer", "segments", "exceptions"])
         {
