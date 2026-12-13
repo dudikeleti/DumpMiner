@@ -1,0 +1,94 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "finalizerThread": {
+    "managedThreadId": 2,
+    "osThreadId": 1565
+  },
+  "ready": 10001,
+  "registered": 36,
+  "types": [
+    {
+      "type": "Shop.NativeBuffer",
+      "ready": 10000,
+      "registered": 0,
+      "bytes": 240000
+    },
+    {
+      "type": "System.Diagnostics.Tracing.EventSource\u002BOverrideEventProvider",
+      "ready": 0,
+      "registered": 10,
+      "bytes": 640
+    },
+    {
+      "type": "System.WeakReference\u003CSystem.Diagnostics.Tracing.EventProvider\u003E",
+      "ready": 0,
+      "registered": 5,
+      "bytes": 120
+    }
+  ],
+  "objects": {
+    "total": 10037,
+    "skip": 0,
+    "truncated": true,
+    "items": [
+      {
+        "address": "0x7f679dc0a258",
+        "type": "System.Gen2GcCallback",
+        "size": 40,
+        "generation": "gen2",
+        "ready": true
+      },
+      {
+        "address": "0x7f679d400290",
+        "type": "Shop.NativeBuffer",
+        "size": 24,
+        "generation": "gen2",
+        "ready": true
+      },
+      {
+        "address": "0x7f679d4002a8",
+        "type": "Shop.NativeBuffer",
+        "size": 24,
+        "generation": "gen2",
+        "ready": true
+      }
+    ]
+  }
+}

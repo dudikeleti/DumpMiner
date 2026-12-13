@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "types": [
+    {
+      "type": "System.ExecutionEngineException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.NullReferenceException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.OutOfMemoryException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.StackOverflowException",
+      "count": 1,
+      "live": 1
+    }
+  ],
+  "page": {
+    "total": 4,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "exceptions": [
+    {
+      "address": "0x7f4935c0b440",
+      "type": "System.NullReferenceException",
+      "message": null,
+      "hResult": -2147467261,
+      "live": true,
+      "generation": "gen0",
+      "thread": {
+        "managedThreadId": 4,
+        "osThreadId": 1537
+      },
+      "throwSite": {
+        "kind": "managed",
+        "name": "Shop.OrderService.Apply",
+        "module": "Shop.dll",
+        "instructionPointer": "0x7f55c94f5077"
+      },
+      "frameCount": 4,
+      "innerException": null
+    },
+    {
+      "address": "0x7f4935c00088",
+      "type": "System.OutOfMemoryException",
+      "message": null,
+      "hResult": -2147024882,
+      "live": true,
+      "generation": "gen0",
+      "thread": null,
+      "throwSite": null,
+      "frameCount": 0,
+      "innerException": null
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 1,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_exceptions",
+      "arguments": {
+        "handle": "abcd-1",
+        "liveOnly": false,
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More exceptions follow."
+    },
+    {
+      "tool": "get_object",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f4935c0b440"
+      },
+      "reason": "See the first exception on this page whole, with its fields."
+    }
+  ]
+}

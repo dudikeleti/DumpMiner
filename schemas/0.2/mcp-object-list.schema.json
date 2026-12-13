@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-object-list.schema.json",
   "title": "DumpMiner MCP list_objects result",
-  "description": "Result of list_objects: one page of the live objects of one type, largest first.",
+  "description": "Result of list_objects: one page of the live objects of one type, or of every type from a size on, largest first.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -73,8 +73,15 @@
       "x-dumpminer-open": true
     },
     "type": {
-      "description": "The type listed.",
-      "type": "string"
+      "description": "The type listed; null when objects of every type were listed.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "minBytes": {
+      "description": "The size from which objects were listed, in bytes; 0 when every size was.",
+      "type": "integer"
     },
     "heap": {
       "description": "The whole live heap; null when it was not measured.",
@@ -108,14 +115,14 @@
       ]
     },
     "bytes": {
-      "description": "Bytes of all the live objects of the type, as list_types gives them; null when the heap was not measured.",
+      "description": "Bytes of all the objects listed, as list_types gives them for a type listed whole; null when the heap was not measured.",
       "type": [
         "integer",
         "null"
       ]
     },
     "page": {
-      "description": "Where this page is in the list of the type's live objects; its total is their count.",
+      "description": "Where this page is in the list of the objects; its total is their count.",
       "type": "object",
       "properties": {
         "total": {
@@ -266,6 +273,7 @@
     "status",
     "reasonCode",
     "type",
+    "minBytes",
     "heap",
     "bytes",
     "page",
