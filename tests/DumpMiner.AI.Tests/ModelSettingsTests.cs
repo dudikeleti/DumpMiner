@@ -170,6 +170,40 @@ public sealed class ModelSettingsTests
     public void Unknown_provider_is_refused() =>
         Assert.Equal(ErrorCode.InvalidArguments, Refused(provider: "gemini").Code);
 
+    [Theory]
+    [InlineData("openai", null, "https://api.openai.com/v1", "OPENAI_API_KEY")]
+    [InlineData("openai", "http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1", null)]
+    [InlineData("openai", "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1", null)]
+    [InlineData(null, null, "http://127.0.0.1:11434/", null)]
+    public void An_endpoint_resolves_without_a_model_and_names_the_key_only_OpenAI_gets(string? provider, string? endpoint, string expected, string? keyVariable)
+    {
+        var read = new List<string>();
+        ModelEndpoint resolved = ModelSettings.ResolveEndpoint(provider, endpoint, name =>
+        {
+            read.Add(name);
+            return null;
+        });
+
+        Assert.Equal(new Uri(expected), resolved.Endpoint);
+        Assert.Equal(keyVariable, resolved.ApiKeyVariable);
+        Assert.DoesNotContain("OPENAI_API_KEY", read);
+    }
+
+    [Theory]
+    [InlineData("sk-test", "sk-test")]
+    [InlineData("  sk-test ", "sk-test")]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void The_key_is_read_from_its_variable(string? value, string? expected)
+    {
+        ModelEndpoint endpoint = ModelSettings.ResolveEndpoint("openai", null, _ => null);
+
+        ApiKey? key = ModelSettings.ReadApiKey(endpoint, name => name == "OPENAI_API_KEY" ? value : null);
+
+        Assert.Equal(expected, key?.Value);
+        Assert.Equal(expected is null ? null : "the API key in OPENAI_API_KEY", key?.Source);
+    }
+
     private static ModelSettings Resolve(string? provider = null, string? model = null, string? endpoint = null, string? apiKeyVariable = null, Dictionary<string, string>? environment = null) =>
         ModelSettings.Resolve(provider, model, endpoint, apiKeyVariable, name => environment?.GetValueOrDefault(name));
 
