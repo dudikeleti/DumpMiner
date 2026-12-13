@@ -66,9 +66,14 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                         {' '}
                         It is throwing or handling <TypeLink type={thread.currentException.type} /> <ObjectLink address={thread.currentException.address} />.
                     </>
-                )}{' '}
-                Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are the objects it keeps alive:
-                the references in its stack slots and registers, which the garbage collector counts as roots.
+                )}
+                {frames.total > 0 && (
+                    <>
+                        {' '}
+                        Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are the objects it
+                        keeps alive: the references in its stack slots and registers, which the garbage collector counts as roots.
+                    </>
+                )}
             </p>
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
@@ -76,28 +81,32 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     {note}
                 </p>
             ))}
-            <p className="small mute">
-                {plural(frames.total, 'frame')}
-                {runs.some((run) => run.user) ? '; your code is marked.' : '; none is your code.'}{' '}
-                {runs.some((run) => !run.user) && (
-                    <Button className="react-aria-Button link" onPress={() => setExpanded((e) => !e)}>
-                        {expanded ? 'Fold the frames outside your code' : 'Show every frame'}
-                    </Button>
-                )}
-            </p>
-            <ol className="frames stack-frames">
-                {runs.map((run, i) =>
-                    run.user || expanded ? (
-                        run.frames.map((frame) => (
-                            <Frame key={frame.index} frame={frame} callee={calleeOf(frames.items, frame)} user={run.user} locks={locks} />
-                        ))
-                    ) : (
-                        <li key={`fold-${String(i)}`} className="fold small mute">
-                            {foldWords(run.frames)}
-                        </li>
-                    ),
-                )}
-            </ol>
+            {frames.total > 0 && (
+                <>
+                    <p className="small mute">
+                        {plural(frames.total, 'frame')}
+                        {runs.some((run) => run.user) ? '; your code is marked.' : '; none is your code.'}{' '}
+                        {runs.some((run) => !run.user) && (
+                            <Button className="react-aria-Button link" onPress={() => setExpanded((e) => !e)}>
+                                {expanded ? 'Fold the frames outside your code' : 'Show every frame'}
+                            </Button>
+                        )}
+                    </p>
+                    <ol className="frames stack-frames">
+                        {runs.map((run, i) =>
+                            run.user || expanded ? (
+                                run.frames.map((frame) => (
+                                    <Frame key={frame.index} frame={frame} callee={calleeOf(frames.items, frame)} user={run.user} locks={locks} />
+                                ))
+                            ) : (
+                                <li key={`fold-${String(i)}`} className="fold small mute">
+                                    {foldWords(run.frames)}
+                                </li>
+                            ),
+                        )}
+                    </ol>
+                </>
+            )}
             {frames.truncated && (
                 <p className="small">
                     The first {plural(frames.items.length, 'frame')} of {frames.total}.{' '}
@@ -182,16 +191,19 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null):
         : `${il}${call}.`;
 }
 
-/** Why frames have no IL offset when no map of their native code to IL could be used, once for the stack, not on every frame. */
 const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
     'exception-dispatch':
         'The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.',
+    'no-thread-context':
+        'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
 };
 
+/** Why the frames' roots, or the frames themselves, were not read; a note from a newer engine gets a plain sentence. */
 export function rootsNoteWords(note: string): string {
     return Object.hasOwn(ROOTS_NOTES, note) ? ROOTS_NOTES[note as keyof typeof ROOTS_NOTES] : 'The objects the frames keep alive are not read.';
 }
 
+/** Why frames have no IL offset when no map of their native code to IL could be used, once for the stack, not on every frame. */
 export function mapNotes(frames: readonly StackFrame[]): string[] {
     const count = (note: StackFrame['ilOffsetNote']): number => frames.filter((f) => f.kind === 'managed' && f.ilOffsetNote === note).length;
     const notKnown = (n: number): string =>

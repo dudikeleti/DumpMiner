@@ -249,6 +249,22 @@ describe('ThreadsView', () => {
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
     });
 
+    it("says when a thread's stack cannot be walked, without frames to describe", async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            rootsNote: 'no-thread-context',
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
+        );
+        expect(shown).not.toContain('Each frame says');
+        expect(shown).not.toContain('0 frames');
+    });
+
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
         const { text } = await explorer([ask.threads(), ask.locks()]);
         expect(text(<ThreadsView thread={null} />)).not.toContain('clrstack');
