@@ -7,7 +7,8 @@ import { shortName } from '../report/format';
 export type HeapPlace =
     | { readonly kind: 'types' }
     | { readonly kind: 'objects'; readonly type: string; readonly skip: number }
-    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number }
+    /** `graph` true draws the object's references as a graph rather than listing its fields. */
+    | { readonly kind: 'object'; readonly address: string; readonly elementOffset: number; readonly graph?: true }
     | { readonly kind: 'whatif'; readonly cuts: readonly string[] }
     | { readonly kind: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly kind: 'exceptions'; readonly skip: number }

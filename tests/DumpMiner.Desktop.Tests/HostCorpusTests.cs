@@ -74,6 +74,9 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         JsonElement types = await host.ResultAsync("types", new { handle, top = 5 });
         JsonElement largest = types.GetProperty("types").GetProperty("items")[0];
         JsonElement objects = await host.ResultAsync("objects", new { handle, type = largest.GetProperty("type").GetString(), top = 3 });
+        string address = objects.GetProperty("objects").GetProperty("items")[0].GetProperty("address").GetString()!;
+        JsonElement referrers = await host.ResultAsync("referrers", new { handle, address, top = 5 });
+        JsonElement cliReferrers = await RunCliAsync(["referrers", dump, address, "--top", "5", "--json", "--offline"]);
         JsonElement bad = await host.ErrorAsync("types", new { handle, top = -1 });
 
         Assert.Equal("complete", threads.GetProperty("status").GetString());
@@ -81,6 +84,8 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.InRange(types.GetProperty("types").GetProperty("items").GetArrayLength(), 1, 5);
         Assert.Equal(largest.GetProperty("count").GetInt64(), objects.GetProperty("objects").GetProperty("total").GetInt64());
         Assert.InRange(objects.GetProperty("objects").GetProperty("items").GetArrayLength(), 1, 3);
+        Assert.Equal(address, referrers.GetProperty("target").GetProperty("address").GetString());
+        Assert.True(JsonElement.DeepEquals(cliReferrers.GetProperty("referrers"), referrers.GetProperty("referrers")));
         Assert.Equal(JsonRpc.InvalidParams, bad.GetProperty("code").GetInt32());
         await host.ResultAsync("close", new { handle });
     }

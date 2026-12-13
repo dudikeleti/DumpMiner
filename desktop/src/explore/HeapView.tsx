@@ -24,7 +24,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
         <div className="explore heap-view">
             {place.kind === 'types' && <Types />}
             {place.kind === 'objects' && <Objects type={place.type} skip={place.skip} />}
-            {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} />}
+            {place.kind === 'object' && <ObjectView address={place.address} elementOffset={place.elementOffset} graph={place.graph === true} />}
             {place.kind === 'whatif' && <WhatIfView cuts={place.cuts} />}
             {place.kind === 'compare' && <CompareView left={place.left} right={place.right} elementOffset={place.elementOffset} />}
             {place.kind === 'exceptions' && <ExceptionsList skip={place.skip} />}

@@ -18,6 +18,7 @@ import type { ModuleReport } from '../generated/module-report';
 import type { ObjectComparison } from '../generated/object-comparison';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
+import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
 import type { SegmentReport } from '../generated/segment-report';
@@ -27,12 +28,12 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '6';
+export const PROTOCOL_VERSION = '7';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
 export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
-export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
+export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, ReferrerReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
 export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport, StackReport };
 export type { MetadataReport };
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
@@ -261,6 +262,18 @@ export interface RootsParams {
     maxSteps?: number;
 }
 
+/** Parameters of the engine's `referrers` method on an open dump. */
+export interface ReferrersParams {
+    handle: string;
+    address: string;
+    /** Only referrers of this type, by full name. */
+    type?: string;
+    /** How many referrers to pass over. */
+    skip?: number;
+    /** How many referrers to list after `skip`; 0 for all. */
+    top?: number;
+}
+
 /** Parameters of the engine's `whatif` method on an open dump. */
 export interface WhatIfParams {
     handle: string;
@@ -441,6 +454,7 @@ export const Methods = {
     decompile: 'decompile',
     metadata: 'metadata',
     roots: 'roots',
+    referrers: 'referrers',
     whatif: 'whatif',
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',

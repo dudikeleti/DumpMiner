@@ -1,0 +1,266 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { Button, ToggleButton } from 'react-aria-components';
+import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
+import { plural, rootKind, shortName } from '../../report/format';
+import { useExplorer, useKept } from '../context';
+import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
+import { ObjectLink, TypeLink } from '../links';
+import { NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
+import './graphs.css';
+
+/** What the user opened the graph to: each object's referrers or references, with how many of them to draw. */
+interface Opening {
+    readonly address: string;
+    readonly way: Way;
+    readonly count: number;
+}
+
+interface GraphState {
+    readonly selected: string;
+    readonly opened: readonly Opening[];
+}
+
+const queryOf = (opening: Opening): Query => (opening.way === 'referrers' ? ask.referrers(opening.address, opening.count) : ask.object(opening.address));
+
+const nothing = () => () => undefined;
+
+/** The answers to several queries of the dump, asked once each, as they come. */
+function useAnswers(session: ExploreSession | null, queries: readonly Query[]): readonly (Answer<unknown> | undefined)[] {
+    const cache = useRef<readonly (Answer<unknown> | undefined)[]>([]);
+    const snapshot = () => {
+        const answers = queries.map((query) => session?.answer(query));
+        const same = answers.length === cache.current.length && answers.every((answer, i) => answer === cache.current[i]);
+        if (!same) {
+            cache.current = answers;
+        }
+
+        return cache.current;
+    };
+    const answers = useSyncExternalStore(session?.subscribe ?? nothing, snapshot, snapshot);
+    const ids = JSON.stringify(queries);
+    useEffect(() => {
+        for (const query of queries) {
+            session?.ask(query);
+        }
+        // The queries are the same as long as their keys are.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session, ids]);
+    return answers;
+}
+
+/**
+ * The objects around one object as a graph: the chains from the roots that keep it alive, once searched, and whatever
+ * the user opens, box by box, to what references it or what it references.
+ */
+export function ReferenceGraph({ target }: { target: ObjectReport & { target: NonNullable<ObjectReport['target']> } }) {
+    const session = useExplorer()?.session ?? null;
+    const address = target.target.address;
+    const [state, setState] = useKept<GraphState>(`object.${address}.graph`, {
+        selected: objectKey(address),
+        opened: [{ address, way: 'references', count: GRAPH_STEP }],
+    });
+    const [rootsAsked, setRootsAsked] = useKept(`object.${address}.roots`, session?.searchedRoots ?? false);
+    const queries = [...state.opened.map(queryOf), ...(rootsAsked ? [ask.roots(address)] : [])];
+    const answers = useAnswers(session, queries);
+    const roots = rootsAsked ? answers.at(-1) : undefined;
+    const opened = state.opened.flatMap((opening, i): Opened[] => {
+        const answer = answers[i];
+        if (answer?.status !== 'done') {
+            return [];
+        }
+
+        return opening.way === 'referrers'
+            ? [{ address: opening.address, way: 'referrers', report: answer.result as ReferrerReport }]
+            : [{ address: opening.address, way: 'references', report: answer.result as ObjectReport, shown: opening.count }];
+    });
+    const graph = referenceGraph({ address, type: target.target.type }, roots?.status === 'done' ? (roots.result as RootPathReport) : null, opened);
+    const selected = graph.nodes.find((node) => node.key === state.selected) ?? graph.nodes.find((node) => node.key === objectKey(address));
+    const waiting = state.opened.flatMap((opening, i) => {
+        const answer = answers[i];
+        return answer === undefined || answer.status === 'done' ? [] : [{ opening, answer }];
+    });
+
+    // The box picked, at first the object itself, in the middle of a graph wider than the window.
+    const scroller = useRef<HTMLDivElement>(null);
+    const picked = selected?.key;
+    useEffect(() => {
+        const box = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
+        if (scroller.current !== null && box !== null && box !== undefined) {
+            scroller.current.scrollLeft = box.offsetLeft - (scroller.current.clientWidth - box.offsetWidth) / 2;
+        }
+    }, [picked, graph.width]);
+
+    const isOpen = (at: string, way: Way) => state.opened.some((o) => o.address === at && o.way === way);
+    const toggle = (at: string, way: Way) =>
+        setState({
+            ...state,
+            opened: isOpen(at, way)
+                ? state.opened.filter((o) => !(o.address === at && o.way === way))
+                : [...state.opened, { address: at, way, count: GRAPH_STEP }],
+        });
+    const more = (at: string, way: Way) =>
+        setState({ ...state, opened: state.opened.map((o) => (o.address === at && o.way === way ? { ...o, count: o.count + GRAPH_STEP } : o)) });
+
+    return (
+        <section aria-labelledby="graph" className="reference-graph">
+            <h3 id="graph">References around it</h3>
+            <p className="small mute">
+                An arrow goes from what holds a reference to the object it references, labelled with the field or element that holds it. Pick a box to open what
+                references it or what it references.
+            </p>
+            {!rootsAsked && (
+                <p>
+                    <Button className="react-aria-Button quiet" onPress={() => setRootsAsked(true)}>
+                        Add the chains from the roots that keep it alive
+                    </Button>
+                </p>
+            )}
+            {selected !== undefined && <Selected node={selected} isOpen={isOpen} onToggle={toggle} onMore={more} />}
+            {waiting.map(({ opening, answer }) => (
+                <p key={`${opening.way} ${opening.address}`} className="small" role="status">
+                    {answer.status === 'failed'
+                        ? `${answer.message}${answer.hint === null ? '' : ` ${answer.hint}`}`
+                        : answer.status === 'stopped'
+                          ? `Stopped reading ${opening.way === 'referrers' ? 'what references' : 'what is referenced by'} ${opening.address}.`
+                          : opening.way === 'referrers'
+                            ? `Finding what references ${opening.address}. The first search on a dump indexes every reference on the heap, which can take a while.`
+                            : `Reading what ${opening.address} references.`}
+                </p>
+            ))}
+            <figure className="graph" data-graph="references">
+                <div className="graph-scroll" ref={scroller}>
+                    <div className="graph-canvas" style={{ inlineSize: graph.width, blockSize: graph.height }}>
+                        <svg width={graph.width} height={graph.height} aria-hidden="true" focusable="false">
+                            {graph.edges.map(({ edge, path, head }) => (
+                                <g key={`${edge.from}>${edge.to}`} className="edge" data-from={edge.from} data-to={edge.to} data-label={edge.label ?? ''}>
+                                    <path d={path} />
+                                    <polygon points={head} />
+                                </g>
+                            ))}
+                        </svg>
+                        {graph.edges.map(({ edge, label }) =>
+                            label === null ? null : (
+                                <span
+                                    key={`${edge.from}>${edge.to}`}
+                                    className={`ref-label mono ${label.align}`}
+                                    style={{ insetInlineStart: label.x, insetBlockStart: label.y, inlineSize: label.width }}
+                                >
+                                    {edge.label}
+                                </span>
+                            ),
+                        )}
+                        {graph.nodes.map((node) => (
+                            <ToggleButton
+                                key={node.key}
+                                className={`node ref-node ${node.kind}${node.key === objectKey(address) ? ' target' : ''}`}
+                                data-key={node.key}
+                                isSelected={node.key === selected?.key}
+                                onChange={() => setState({ ...state, selected: node.key })}
+                                style={{ insetInlineStart: node.x, insetBlockStart: node.y, inlineSize: NODE_WIDTH, blockSize: NODE_HEIGHT }}
+                            >
+                                <NodeText node={node} />
+                            </ToggleButton>
+                        ))}
+                    </div>
+                </div>
+            </figure>
+        </section>
+    );
+}
+
+function moreText(node: Extract<RefNode, { kind: 'more' }>): string {
+    const what = node.way === 'referrers' ? 'that reference it' : 'it references';
+    return node.total === null ? `More objects ${what}` : `${plural(node.total, 'more object')} ${what}`;
+}
+
+function NodeText({ node }: { node: RefNode }) {
+    switch (node.kind) {
+        case 'object':
+            return (
+                <>
+                    <span className="node-title two-lines">
+                        <Breakable text={shortName(node.type)} />
+                    </span>{' '}
+                    <span className="small mono clip">{node.address}</span>
+                </>
+            );
+        case 'root':
+            return (
+                <>
+                    <span className="small clip">{rootKind(node.rootKind)}</span> <span className="node-title mono clip">{shortName(node.name)}</span>
+                </>
+            );
+        case 'left-out':
+            return <span className="small">{plural(node.objects, 'object')} left out</span>;
+        case 'more':
+            return <span className="small">{moreText(node)}</span>;
+    }
+}
+
+/** A .NET name that may wrap after a dot, a plus, an opening bracket or a comma, rather than inside a word. */
+function Breakable({ text }: { text: string }) {
+    const parts = text.split(/(?<=[.+<,])|(?<=\[)(?!\])/);
+    return parts.map((part, i) => (
+        <span key={i}>
+            {i > 0 && <wbr />}
+            {part}
+        </span>
+    ));
+}
+
+/** The box picked: what it is, and what can be opened from it. */
+function Selected({
+    node,
+    isOpen,
+    onToggle,
+    onMore,
+}: {
+    node: RefNode;
+    isOpen: (address: string, way: Way) => boolean;
+    onToggle: (address: string, way: Way) => void;
+    onMore: (address: string, way: Way) => void;
+}) {
+    switch (node.kind) {
+        case 'object':
+            return (
+                <div className="graph-tools" role="group" aria-label="The box picked">
+                    <span>
+                        <TypeLink type={node.type} /> <ObjectLink address={node.address} />
+                    </span>
+                    <Button className="react-aria-Button quiet" onPress={() => onToggle(node.address, 'referrers')}>
+                        {isOpen(node.address, 'referrers') ? 'Hide what references it' : 'Show what references it'}
+                    </Button>
+                    <Button className="react-aria-Button quiet" onPress={() => onToggle(node.address, 'references')}>
+                        {isOpen(node.address, 'references') ? 'Hide what it references' : 'Show what it references'}
+                    </Button>
+                </div>
+            );
+        case 'root':
+            return (
+                <div className="graph-tools" role="group" aria-label="The box picked">
+                    <span>
+                        A root, {rootKind(node.rootKind)} <span className="mono">{node.name}</span>: it keeps what it references alive.
+                    </span>
+                </div>
+            );
+        case 'left-out':
+            return (
+                <div className="graph-tools" role="group" aria-label="The box picked">
+                    <span>{plural(node.objects, 'object')} of the chain from the root are left out; the chain lists those nearest each end.</span>
+                </div>
+            );
+        case 'more':
+            return (
+                <div className="graph-tools" role="group" aria-label="The box picked">
+                    <span>{moreText(node)}.</span>
+                    {node.total === null ? (
+                        <ObjectLink address={node.of}>Page through its elements</ObjectLink>
+                    ) : (
+                        <Button className="react-aria-Button quiet" onPress={() => onMore(node.of, node.way)}>
+                            Show {Math.min(GRAPH_STEP, node.total)} more
+                        </Button>
+                    )}
+                </div>
+            );
+    }
+}

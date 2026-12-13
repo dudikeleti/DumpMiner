@@ -21,7 +21,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "6";
+    public const string Version = "7";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -130,7 +130,7 @@ public static class HostProtocol
     [
         EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.Handles,
         EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.CompareObjects, EngineProtocol.Stack,
-        EngineProtocol.ReadMethod, EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
+        EngineProtocol.ReadMethod, EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Referrers, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>

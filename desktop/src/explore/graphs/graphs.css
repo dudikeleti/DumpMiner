@@ -153,3 +153,91 @@
     outline: 2px solid var(--claim);
     outline-offset: 2px;
 }
+
+/* The reference graph: boxes are buttons that pick what to open next; the box picked says what can be opened. */
+.reference-graph .graph {
+    margin-block-start: 0.5rem;
+}
+
+.graph .ref-node {
+    font: inherit;
+    color: var(--ink);
+    text-align: start;
+    align-items: stretch;
+    cursor: pointer;
+}
+
+.graph .ref-node.root {
+    background: var(--panel2);
+}
+
+.graph .ref-node.more,
+.graph .ref-node.left-out {
+    background: var(--bg);
+    border-style: dashed;
+}
+
+.graph .ref-node.target {
+    border: 2px solid var(--ink);
+}
+
+.graph .ref-node[data-selected] {
+    border: 2px solid var(--claim);
+    box-shadow: inset 0 0 0 1px var(--claim);
+}
+
+.graph .ref-node[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}
+
+.graph .ref-node .node-title {
+    font-size: 0.87rem;
+    line-height: 1.25;
+}
+
+.graph .ref-node.root .node-title {
+    font-size: 0.8rem;
+}
+
+.graph .two-lines {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: normal;
+}
+
+.graph .clip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.graph .ref-label {
+    position: absolute;
+    block-size: 18px;
+    line-height: 18px;
+    font-size: 0.75rem;
+    color: var(--mute);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.graph .ref-label.end {
+    text-align: end;
+}
+
+.graph-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: baseline;
+    margin: 0.5rem 0;
+    padding: 0.5rem 0.75rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}

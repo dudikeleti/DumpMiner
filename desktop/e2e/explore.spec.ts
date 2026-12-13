@@ -8,6 +8,7 @@ import {
     expectExplorer,
     lockArrow,
     waitArrows,
+    expectGraphTextFits,
     type CliLocks,
     type CliObject,
     type CliObjects,
@@ -18,6 +19,33 @@ import {
     expectThreads,
 } from './explorer';
 import { analyze, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+
+interface CliReferenceField {
+    name: string;
+    kind: string;
+    address: string | null;
+}
+
+interface CliReferences {
+    fields: CliReferenceField[] | null;
+    elements: { truncated: boolean; items: { index: number; kind: string; address: string | null; fields: CliReferenceField[] | null }[] } | null;
+}
+
+interface CliReferrer {
+    address: string;
+    kind: string;
+    field: string | null;
+    index: number | null;
+}
+
+interface CliReferrers {
+    roots: { kind: string; name: string }[] | null;
+    referrers: { total: number; items: CliReferrer[] } | null;
+}
+
+interface CliChains {
+    roots: { items: { root: { kind: string; name: string }; length: number; omittedAfter: number | null; steps: { address: string }[] }[] } | null;
+}
 
 interface CliAnalysis {
     findings: { ruleId: string; subjects: { kind: string; id: string }[] }[];
@@ -579,6 +607,7 @@ test.describe('the explorer', () => {
 
             // Each thread drawn opens its stack.
             const first = locks.locks[0]?.waiters[0]?.managedThreadId ?? 0;
+            await expectGraphTextFits(section);
             await expectReadsWell(page, `${id} wait-for graph`);
             await expectKeyboardReachesEverything(page);
             await section
@@ -587,6 +616,105 @@ test.describe('the explorer', () => {
                 .first()
                 .click();
             await expect(page.locator('.thread-group.focused .here')).toHaveText(String(first));
+        });
+    }
+
+    // Each box and arrow of the reference graph as the command-line tool's object, referrers and roots report them.
+    for (const [id, type] of [
+        ['event-handler-leak.net11.0', 'DumpMiner.Corpus.Scenarios.Pricing.PriceWidget'],
+        ['dictionary-cache.net11.0', 'DumpMiner.Corpus.Scenarios.Sessions.SessionState'],
+    ] as const) {
+        test(`${id}: the reference graph draws what the object references, what references it and the chains from its roots, as the command-line tool reports them`, async ({
+            page,
+        }) => {
+            const dump = corpusDump(id);
+            const [objects] = await Promise.all([cliJson<CliObjects>('objects', dump, '--type', type, '--top', '1'), analyze(page, dump)]);
+            const address = objects.objects?.items[0]?.address ?? '';
+            const [object, referrers, roots] = await Promise.all([
+                cliJson<CliReferences>('object', dump, address),
+                cliJson<CliReferrers>('referrers', dump, address, '--top', '20'),
+                cliJson<CliChains>('roots', dump, address),
+            ]);
+            const target = `object ${address}`;
+
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(address);
+            await page.getByRole('menuitem').first().click();
+            const heap = await answered(page, 'Heap', 'object');
+            await heap.getByRole('radio', { name: 'Graph' }).click();
+            const graph = heap.locator('figure[data-graph="references"]');
+            const arrows = (end: 'from' | 'to', key: string) =>
+                graph
+                    .locator(`g.edge[data-${end}="${key}"]`)
+                    .evaluateAll((edges) =>
+                        edges.map((e) => `${e.getAttribute('data-from') ?? ''} > ${e.getAttribute('data-to') ?? ''} ${e.getAttribute('data-label') ?? ''}`),
+                    );
+
+            // What it references: each object once, by the first field or element that holds it, 20 at first.
+            const references = new Map<string, string>();
+            for (const field of object.fields ?? []) {
+                if (field.kind === 'reference' && field.address !== null && !references.has(field.address)) {
+                    references.set(field.address, `.${field.name}`);
+                }
+            }
+
+            for (const element of object.elements?.items ?? []) {
+                for (const [address, label] of [
+                    ...(element.kind === 'reference' ? [[element.address, `[${String(element.index)}]`] as const] : []),
+                    ...(element.fields ?? []).filter((f) => f.kind === 'reference').map((f) => [f.address, `[${String(element.index)}].${f.name}`] as const),
+                ]) {
+                    if (address !== null && !references.has(address)) {
+                        references.set(address, label);
+                    }
+                }
+            }
+
+            const shown = [...references].slice(0, 20).map(([to, label]) => `${target} > object ${to} ${label}`);
+            const rest = references.size > 20 || object.elements?.truncated === true ? [`${target} > more references ${address} `] : [];
+            await expect.poll(() => arrows('from', target)).toEqual([...shown, ...rest]);
+
+            // What references it: its roots, then each referrer by how it holds the object, 20 at first.
+            await heap.getByRole('button', { name: 'Show what references it' }).click();
+            const list = referrers.referrers;
+            const label = (r: CliReferrer) =>
+                r.kind === 'dependent-handle'
+                    ? 'dependent handle'
+                    : `${r.index === null ? '' : `[${String(r.index)}]`}${r.field === null ? '' : `.${r.field}`}`;
+            await expect
+                .poll(() => arrows('to', target), { timeout: 120_000 })
+                .toEqual([
+                    ...(referrers.roots ?? []).map((r) => `root ${r.kind} ${r.name} > ${target} `),
+                    ...(list?.items ?? []).map((r) => `object ${r.address} > ${target} ${label(r)}`),
+                    ...(list !== null && list.items.length < list.total ? [`more referrers ${address} > ${target} `] : []),
+                ]);
+
+            // The chains from the roots that keep it alive.
+            await heap.getByRole('button', { name: 'Add the chains from the roots that keep it alive' }).click();
+            for (const path of roots.roots?.items ?? []) {
+                const first = path.steps[0]?.address ?? '';
+                await expect(graph.locator(`g.edge[data-from="root ${path.root.kind} ${path.root.name}"][data-to="object ${first}"]`)).toHaveCount(1, {
+                    timeout: 120_000,
+                });
+                for (let i = 1; i < path.steps.length; i++) {
+                    if (path.omittedAfter !== i || path.length === path.steps.length) {
+                        await expect(
+                            graph.locator(`g.edge[data-from="object ${path.steps[i - 1]?.address ?? ''}"][data-to="object ${path.steps[i]?.address ?? ''}"]`),
+                        ).toHaveCount(1);
+                    }
+                }
+            }
+
+            await expectGraphTextFits(graph);
+            await expectReadsWell(page, `${id} reference graph`);
+            await expectKeyboardReachesEverything(page);
+
+            // A referrer picked opens what references it in turn, one column further left.
+            const referrer = list?.items[0];
+            if (referrer !== undefined) {
+                await graph.locator(`[data-key="object ${referrer.address}"]`).click();
+                await heap.getByRole('button', { name: 'Show what references it' }).click();
+                await expect.poll(() => arrows('to', `object ${referrer.address}`), { timeout: 60_000 }).not.toEqual([]);
+            }
         });
     }
 
