@@ -303,11 +303,11 @@
               },
               {
                 "const": "map-not-read",
-                "description": "The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows of .NET 10."
+                "description": "The runtime's map from the frame's native code to its IL could not be read."
               },
               {
                 "const": "other-code",
-                "description": "The frame runs a version of the method's native code other than its current one, such as tier-0 code or code compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read."
+                "description": "The frame runs a version of the method's native code other than its current one, such as tier-0 code or code compiled to replace a long-running loop on the stack, and the runtime's map of that version could not be read."
               },
               {
                 "type": "null"

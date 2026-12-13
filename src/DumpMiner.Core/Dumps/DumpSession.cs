@@ -15,14 +15,22 @@ namespace DumpMiner.Dumps;
 public sealed partial class DumpSession : IDisposable
 {
     private readonly List<IDisposable> _owned;
+    private readonly Lock _ownedLock = new();
+    private readonly string? _dacPath;
+    private readonly bool _verifyDac;
+    private bool _ilOffsetsMade;
+    private IlOffsetLookup? _ilOffsets;
 
-    private DumpSession(DumpSummary summary, DataTarget target, ClrRuntime? runtime, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
+    private DumpSession(
+        DumpSummary summary, DataTarget target, ClrRuntime? runtime, string? dacPath, bool verifyDac, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
     {
         Summary = summary;
         Target = target;
         Runtime = runtime;
         Files = files;
         MemoryMap = memoryMap;
+        _dacPath = dacPath;
+        _verifyDac = verifyDac;
         _owned = owned;
     }
 
@@ -46,6 +54,34 @@ public sealed partial class DumpSession : IDisposable
 
     /// <summary>Gets the address space as the dump file describes it; null when the file's index cannot be read.</summary>
     internal DumpMemoryMap? MemoryMap { get; }
+
+    /// <summary>
+    /// Gets the IL offsets of native code as the runtime's data access library reads them, made on first use; null when
+    /// no runtime was opened or a second instance of its library could not be made.
+    /// </summary>
+    internal IlOffsetLookup? IlOffsets
+    {
+        get
+        {
+            lock (_ownedLock)
+            {
+                if (!_ilOffsetsMade)
+                {
+                    _ilOffsetsMade = true;
+                    _ilOffsets = Runtime is { } runtime && _dacPath is { } dacPath
+                        ? IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac)
+                        : null;
+                    if (_ilOffsets is not null)
+                    {
+                        // Disposed first, before the runtime and the dump it reads.
+                        _owned.Add(_ilOffsets);
+                    }
+                }
+
+                return _ilOffsets;
+            }
+        }
+    }
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
@@ -88,6 +124,7 @@ public sealed partial class DumpSession : IDisposable
             DumpMemoryMap? map = DumpMemoryMap.Read(fullPath);
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
+            string? keptDac = null;
             foreach (ClrInfo clr in target.ClrVersions)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -96,6 +133,7 @@ public sealed partial class DumpSession : IDisposable
                 if (kept is null && runtime is not null)
                 {
                     kept = runtime;
+                    keptDac = summary.Dac?.Path;
                     owned.Add(runtime);
                 }
                 else
@@ -110,7 +148,7 @@ public sealed partial class DumpSession : IDisposable
                 CapturedAt = DumpOrigin.CapturedAt(fullPath),
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
-            return new DumpSession(dump, target, kept, files, map, owned);
+            return new DumpSession(dump, target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
         }
         catch (Exception ex) when (ex is BadImageFormatException or EndOfStreamException)
         {
@@ -131,7 +169,14 @@ public sealed partial class DumpSession : IDisposable
     }
 
     /// <inheritdoc/>
-    public void Dispose() => DisposeAll(_owned);
+    public void Dispose()
+    {
+        lock (_ownedLock)
+        {
+            _ilOffsetsMade = true;
+            DisposeAll(_owned);
+        }
+    }
 
     /// <summary>
     /// Whether <paramref name="exception"/>, thrown while a dump was opened or read, means that the file cannot be

@@ -84,7 +84,7 @@ public sealed record StackReport
         for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources));
+            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources, session.IlOffsets));
         }
 
         return new StackReport
@@ -135,12 +135,14 @@ public sealed record StackReport
     private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources)
+    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, IlOffsetLookup? ilOffsets)
     {
         Frame mapped = ClrMapping.Frame(frame)!;
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
         ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
-        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, index == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1) : (null, null);
+        // A caller's frame stands at the instruction after its call, which can belong to the next line.
+        ulong at = index == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
+        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, ilOffsets) : (null, null);
         (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
         {
             (null, _) => (null, null),
@@ -164,11 +166,17 @@ public sealed record StackReport
         };
     }
 
-    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts. ClrMD reads
-    // the map of the method's current native code only: a frame that still runs another version, such as tier-0 code or
-    // code compiled to replace a long-running loop on the stack, lies outside it.
-    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip)
+    // The IL offset the runtime maps the instruction at ip to, read as debuggers read it: from the map of the native code
+    // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
+    // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
+    // read when the runtime's library cannot be asked. An entry's end is where the next one starts.
+    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, IlOffsetLookup? ilOffsets)
     {
+        if (ilOffsets?.Find(ip) is { } found)
+        {
+            return Mapped(found);
+        }
+
         ImmutableArray<ILToNativeMap> map = method.ILOffsetMap;
         if (map.IsDefaultOrEmpty)
         {
@@ -179,18 +187,20 @@ public sealed record StackReport
         {
             if (entry.StartAddress <= ip && ip < entry.EndAddress)
             {
-                return entry.ILOffset switch
-                {
-                    >= 0 and var offset => (offset, null),
-                    Prolog => (null, IlOffsetNote.Prolog),
-                    Epilog => (null, IlOffsetNote.Epilog),
-                    _ => (null, IlOffsetNote.NoMap),
-                };
+                return Mapped(entry.ILOffset);
             }
         }
 
         return (null, InCurrentCode(method.HotColdInfo, ip) ? IlOffsetNote.NoMap : IlOffsetNote.OtherCode);
     }
+
+    private static (int? Offset, IlOffsetNote? Note) Mapped(int ilOffset) => ilOffset switch
+    {
+        >= 0 => (ilOffset, null),
+        Prolog => (null, IlOffsetNote.Prolog),
+        Epilog => (null, IlOffsetNote.Epilog),
+        _ => (null, IlOffsetNote.NoMap),
+    };
 
     private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
 
@@ -333,15 +343,12 @@ public enum IlOffsetNote
     /// <summary>The runtime maps no IL to the instruction, as for a stub or code the JIT added.</summary>
     NoMap,
 
-    /// <summary>
-    /// The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows
-    /// of .NET 10.
-    /// </summary>
+    /// <summary>The runtime's map from the frame's native code to its IL could not be read.</summary>
     MapNotRead,
 
     /// <summary>
     /// The frame runs a version of the method's native code other than its current one, such as tier-0 code or code
-    /// compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read.
+    /// compiled to replace a long-running loop on the stack, and the runtime's map of that version could not be read.
     /// </summary>
     OtherCode,
 }
