@@ -7,7 +7,10 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # As CI: pull requests into master, once they are not drafts.
   pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - desktop/**
       - src/**/*.csproj
@@ -32,6 +35,7 @@ env:
 jobs:
   package:
     name: Package (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:

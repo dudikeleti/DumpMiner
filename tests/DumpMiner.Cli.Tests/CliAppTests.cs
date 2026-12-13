@@ -110,7 +110,7 @@ public sealed class CliAppTests
         var (exitCode, output, _) = Run("--help");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.All(["analyze", "eval", "info", "modules", "rules", "schema", "threads", "locks", "types"], command => Assert.Contains(command, output, StringComparison.Ordinal));
+        Assert.All(["analyze", "eval", "info", "modules", "rules", "schema", "threads", "locks", "types", "handles", "finalizer", "segments", "exceptions"], command => Assert.Contains(command, output, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -122,6 +122,10 @@ public sealed class CliAppTests
     [InlineData(ErrorCode.InvalidArguments, "threads", "missing.dmp", "--json", "--bogus")]
     [InlineData(ErrorCode.DumpNotFound, "locks", "missing.dmp", "--json")]
     [InlineData(ErrorCode.DumpNotFound, "types", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "handles", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "finalizer", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "segments", "missing.dmp", "--json")]
+    [InlineData(ErrorCode.DumpNotFound, "exceptions", "missing.dmp", "--json")]
     [InlineData(ErrorCode.UnknownRule, "analyze", "--rule", "DM0001", "--rule", "dm0999", "missing.dmp", "--json")]
     [InlineData(ErrorCode.InvalidArguments, "analyze", "missing.dmp", "--json", "--bogus")]
     [InlineData(ErrorCode.InvalidArguments, "rules", "--json", "--bogus")]
@@ -204,6 +208,24 @@ public sealed class CliAppTests
         finally
         {
             File.Delete(dump);
+        }
+    }
+
+    [Fact]
+    public void The_mcp_server_does_not_start_with_a_files_folder_it_cannot_use()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            var (exitCode, output, error) = Run("mcp", "--write-files-to", file);
+
+            Assert.Equal(CliApp.UsageError, exitCode);
+            Assert.Empty(output);
+            Assert.StartsWith($"Cannot write files into {file}", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
         }
     }
 

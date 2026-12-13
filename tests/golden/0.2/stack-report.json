@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "thread": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "address": "0x55c41f503050",
+    "isAlive": true,
+    "isFinalizer": false,
+    "isGc": false,
+    "stackBase": null,
+    "stackLimit": null,
+    "currentException": {
+      "address": "0x7f3a29c0d210",
+      "type": "System.InvalidOperationException"
+    }
+  },
+  "frames": {
+    "total": 14,
+    "skip": 1,
+    "truncated": true,
+    "items": [
+      {
+        "index": 1,
+        "kind": "runtime",
+        "name": "InlinedCallFrame",
+        "module": null,
+        "instructionPointer": "0x7f3a38386868",
+        "stackPointer": "0x7f3a24ffd838",
+        "method": null,
+        "ilOffset": null,
+        "ilOffsetNote": null,
+        "source": null,
+        "sourceNote": null,
+        "roots": []
+      },
+      {
+        "index": 2,
+        "kind": "managed",
+        "name": "Shop.Banking.Account.Transfer",
+        "module": "Shop.dll",
+        "instructionPointer": "0x7f3a39b3d4f2",
+        "stackPointer": "0x7f3a24ffdbd0",
+        "method": {
+          "name": "Shop.Banking.Account.Transfer",
+          "signature": "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000012",
+          "methodDesc": "0x7f3a3a2071c8"
+        },
+        "ilOffset": 42,
+        "ilOffsetNote": null,
+        "source": {
+          "file": "/src/Shop/Banking/Account.cs",
+          "line": 28,
+          "column": 13
+        },
+        "sourceNote": null,
+        "roots": [
+          {
+            "slot": "0x7f3a24ffdc00",
+            "register": "rbp-0x30",
+            "target": {
+              "address": "0x7f3a29c0b088",
+              "type": "Shop.Banking.Account"
+            },
+            "interior": false,
+            "pinned": false
+          },
+          {
+            "slot": null,
+            "register": "rbx",
+            "target": {
+              "address": "0x7f3a29c0c100",
+              "type": "Shop.Banking.Account"
+            },
+            "interior": false,
+            "pinned": false
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "kind": "managed",
+        "name": "System.Threading.Thread.StartCallback",
+        "module": "System.Private.CoreLib.dll",
+        "instructionPointer": "0x7f3a38f6a1c3",
+        "stackPointer": "0x7f3a24ffdd70",
+        "method": {
+          "name": "System.Threading.Thread.StartCallback",
+          "signature": "System.Threading.Thread.StartCallback()",
+          "module": "System.Private.CoreLib.dll",
+          "metadataToken": "0x06002f1e",
+          "methodDesc": "0x7f3a39a1c3e0"
+        },
+        "ilOffset": null,
+        "ilOffsetNote": "no-map",
+        "source": null,
+        "sourceNote": "no-il-offset",
+        "roots": []
+      }
+    ]
+  },
+  "rootsNote": null
+}

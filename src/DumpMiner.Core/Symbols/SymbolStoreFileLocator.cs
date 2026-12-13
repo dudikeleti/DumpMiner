@@ -128,6 +128,27 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         return Record(ofRuntime ? store.Fetch(key, check, cancellationToken) : store.FetchCached(key, check, NotRuntimeFile)).Path;
     }
 
+    /// <summary>
+    /// Finds the portable PDB of the module recorded at <paramref name="modulePath"/> by its ID: the cache, then symbol
+    /// servers for a module of a runtime installation.
+    /// </summary>
+    /// <param name="modulePath">Path of the module, as recorded in the dump.</param>
+    /// <param name="pdbFileName">The PDB's file name, as the module's debug directory records it.</param>
+    /// <param name="id">The GUID of the PDB's ID.</param>
+    /// <param name="check">Decides whether a cached or downloaded file is that PDB.</param>
+    public string? FindPortablePdb(string modulePath, string pdbFileName, Guid id, SymbolFileCheck check)
+    {
+        if (SymbolKey.TryNormalizeFileName(pdbFileName) is null)
+        {
+            return null;
+        }
+
+        var key = SymbolKey.ForPortablePdb(pdbFileName, id);
+        return Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(modulePath, root))
+            ? store.Fetch(key, check, cancellationToken)
+            : store.FetchCached(key, check, NotRuntimeFile)).Path;
+    }
+
     private SymbolFetchResult Record(SymbolFetchResult result)
     {
         lock (_notesLock)

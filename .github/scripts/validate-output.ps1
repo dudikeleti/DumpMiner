@@ -17,18 +17,25 @@ $ErrorActionPreference = 'Stop'
 # The schema of each kind. Under mcp, each subfolder is named after the schema of the tool results in it.
 $schemas = @{
     analysis = 'analysis-report'
+    compare = 'object-comparison'
     diff = 'diff-report'
     error = 'error-report'
     evaluation = 'evaluation-report'
+    exceptions = 'exception-list-report'
     explanation = 'explanation'
+    finalizer = 'finalizer-queue-report'
+    handles = 'handle-report'
     info = 'dump-info'
     investigation = 'investigation'
     memory = 'memory-report'
     modules = 'module-report'
     object = 'object-report'
+    objects = 'object-list-report'
     retained = 'retained-report'
     roots = 'root-path-report'
     rules = 'rule-catalog'
+    segments = 'segment-report'
+    stack = 'stack-report'
     threads = 'thread-report'
     types = 'type-report'
     whatif = 'whatif-report'
@@ -58,8 +65,12 @@ function Get-Documents([string] $folder, [string] $filter) {
 # $target is --versioned <schema name>, or --schema <file> with its expected SHA-256.
 function Test-Documents([string[]] $target, [string] $what, [string[]] $documents) {
     if ($documents.Count -eq 0) { throw "There is no $what document to validate." }
-    & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @documents
-    if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    # A hundred at a time: a Windows command line holds at most 32,767 characters.
+    for ($first = 0; $first -lt $documents.Count; $first += 100) {
+        [string[]] $batch = $documents[$first..([Math]::Min($first + 99, $documents.Count - 1))]
+        & $python (Join-Path $PSScriptRoot validate-json.py) --schemas (Join-Path $repository schemas) @target @batch
+        if ($LASTEXITCODE -ne 0) { throw "Validation against the $what schema failed." }
+    }
 }
 
 foreach ($folder in Get-ChildItem $Output -Directory) {

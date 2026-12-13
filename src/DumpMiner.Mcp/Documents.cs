@@ -162,6 +162,72 @@ public sealed record ModuleList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>extract_modules</c>: the modules of the dump written as files into a new folder.</summary>
+public sealed record ExtractedModules
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// The new folder the files were written into, inside the folder the user gave the server with
+    /// <c>--write-files-to</c>. Only its name unless the server runs with <c>--include-paths</c>.
+    /// </summary>
+    public required string Folder { get; init; }
+
+    /// <summary>
+    /// One result per module, by address: the file written, which is only a file name unless the server runs with
+    /// <c>--include-paths</c>, where its bytes came from, and how many of its pages the dump lacked.
+    /// </summary>
+    public required IReadOnlyList<ModuleExtraction> Extractions { get; init; }
+
+    /// <summary>
+    /// Names of modules that match but that the runtime lists without a PE image in memory, such as those emitted at
+    /// run time. They cannot be extracted.
+    /// </summary>
+    public required IReadOnlyList<string> ModulesWithoutImage { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>save_object</c>: the object and the file it was saved to.</summary>
+public sealed record SavedObjectView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Whether the object could be read; <c>failed</c> with a reason code when the dump does not hold the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the status is not <c>completed</c>; null when it is.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object: its address, type, size and generation; null when the status is <c>failed</c>.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>
+    /// The file written, inside a folder for this dump in the folder the user gave the server with
+    /// <c>--write-files-to</c>; its path is only the file name unless the server runs with <c>--include-paths</c>.
+    /// Null when the status is <c>failed</c>.
+    /// </summary>
+    public required SavedObject? Saved { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_threads</c>: one page of the dump's live managed threads, grouped by identical stack.</summary>
 public sealed record ThreadList
 {
@@ -258,7 +324,7 @@ public sealed record TypeList
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
-/// <summary>Result of <c>list_objects</c>: one page of the live objects of one type, largest first.</summary>
+/// <summary>Result of <c>list_objects</c>: one page of the live objects of one type, or of every type from a size on, largest first.</summary>
 public sealed record ObjectListView
 {
     /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
@@ -273,20 +339,343 @@ public sealed record ObjectListView
     /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
-    /// <summary>The type listed.</summary>
-    public required string Type { get; init; }
+    /// <summary>The type listed; null when objects of every type were listed.</summary>
+    public required string? Type { get; init; }
+
+    /// <summary>The size from which objects were listed, in bytes; 0 when every size was.</summary>
+    public required long MinBytes { get; init; }
 
     /// <summary>The whole live heap; null when it was not measured.</summary>
     public required LiveHeapTotals? Heap { get; init; }
 
-    /// <summary>Bytes of all the live objects of the type, as <c>list_types</c> gives them; null when the heap was not measured.</summary>
+    /// <summary>
+    /// Bytes of all the objects listed, as <c>list_types</c> gives them for a type listed whole; null when the heap was
+    /// not measured.
+    /// </summary>
     public required long? Bytes { get; init; }
 
-    /// <summary>Where this page is in the list of the type's live objects; its total is their count.</summary>
+    /// <summary>Where this page is in the list of the objects; its total is their count.</summary>
     public required Page Page { get; init; }
 
     /// <summary>The objects on this page, each by the address that <c>get_object</c> and <c>find_roots</c> take.</summary>
     public required IReadOnlyList<HeapObject> Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_handles</c>: the dump's GC handles counted by kind, and one page of them.</summary>
+public sealed record HandleListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the handles were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the handles were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Every handle of the dump counted by kind, filters left out, most first.</summary>
+    public required IReadOnlyList<HandleKindCount> Kinds { get; init; }
+
+    /// <summary>Where this page is in the list of the handles that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The handles on this page, in the order of the runtime's handle table.</summary>
+    public required IReadOnlyList<GCHandleEntry> Handles { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_finalizer_queue</c>: the objects whose finalizers are still to run, counted, and one page of their
+/// types or of the objects themselves.
+/// </summary>
+public sealed record FinalizerQueueView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the queues were not read.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the queues were not read, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread that runs finalizers; null when the runtime names none.</summary>
+    public required ThreadRef? FinalizerThread { get; init; }
+
+    /// <summary>Number of objects queued for the finalizer thread: garbage that stays in memory until its finalizer runs.</summary>
+    public required long Ready { get; init; }
+
+    /// <summary>Number of objects registered for finalization and not queued: in use, or garbage not found yet.</summary>
+    public required long Registered { get; init; }
+
+    /// <summary>Where this page is in the list that was asked for.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The types on this page, most objects first; null when objects were asked for.</summary>
+    public required IReadOnlyList<FinalizableType>? Types { get; init; }
+
+    /// <summary>
+    /// The objects on this page, those queued first, in the order the finalizer thread takes them; null when types were
+    /// asked for.
+    /// </summary>
+    public required IReadOnlyList<FinalizableObject>? Objects { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_segments</c>: the managed heap's garbage collector, its segments by kind, and one page of them.</summary>
+public sealed record SegmentListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when no runtime could be.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the segments were not read, <c>no-runtime</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Whether the process ran the server garbage collector, with a heap per processor; null when not read.</summary>
+    public required bool? Server { get; init; }
+
+    /// <summary>Whether the heap is made of regions (.NET 7 and later) rather than of a few large segments; null when not read.</summary>
+    public required bool? Regions { get; init; }
+
+    /// <summary>Number of heaps: 1 for the workstation garbage collector; 0 when not read.</summary>
+    public required int Heaps { get; init; }
+
+    /// <summary>Every segment added up by kind.</summary>
+    public required IReadOnlyList<SegmentKindTotal> Kinds { get; init; }
+
+    /// <summary>Where this page is in the list of segments; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>The segments on this page, by heap, then in the runtime's order.</summary>
+    public required IReadOnlyList<HeapSegment> Segments { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
+public sealed record ExceptionListView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not walked.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the heap was not walked, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Every exception object counted by type, filters left out, most first.</summary>
+    public required IReadOnlyList<ExceptionTypeCount> Types { get; init; }
+
+    /// <summary>Where this page is in the list of the exceptions that pass the filters; its total is their count.</summary>
+    public required Page Page { get; init; }
+
+    /// <summary>
+    /// The exceptions on this page: those threads are throwing first, then live ones, then garbage. Messages are withheld
+    /// unless the server runs with --include-exception-messages.
+    /// </summary>
+    public required IReadOnlyList<ExceptionEntry> Exceptions { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_method</c>: one method of the dump, with how it was compiled, where its native code is, which native
+/// code each IL offset became, and one page of either its IL, with its exception clauses and locals, or its native
+/// instructions.
+/// </summary>
+public sealed record MethodView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the method was not read, such as <c>no-runtime</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The address asked for.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>What the address was found to be; null when the method was not read.</summary>
+    public required MethodFoundBy? FoundBy { get; init; }
+
+    /// <summary>The method; null when it was not read.</summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>How the code that runs was made; null when the method was not read.</summary>
+    public required MethodCompilation? Compilation { get; init; }
+
+    /// <summary>Where the method's native code is: the hot part, then a cold part when the code was split.</summary>
+    public required IReadOnlyList<CodeRegion> Code { get; init; }
+
+    /// <summary>Why <see cref="Code"/> is empty, or why it does not hold the address asked for; null otherwise.</summary>
+    public required string? CodeNote { get; init; }
+
+    /// <summary>Where this page is in the instructions the call asked for; null when they were not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>
+    /// The method's IL with the instructions of this page; null when the call asked for the native instructions, or the IL
+    /// was not read, with <see cref="ILNote"/> saying which.
+    /// </summary>
+    public required MethodIL? IL { get; init; }
+
+    /// <summary>Why <see cref="IL"/> is null; null when it is not.</summary>
+    public required string? ILNote { get; init; }
+
+    /// <summary>Which native code each IL offset became, from the runtime's debug information.</summary>
+    public required IReadOnlyList<ILToNative> ILToNative { get; init; }
+
+    /// <summary>Why <see cref="ILToNative"/> is empty although <see cref="Code"/> is not; null otherwise.</summary>
+    public required string? ILToNativeNote { get; init; }
+
+    /// <summary>
+    /// The method's native code with the instructions of this page; null when the call asked for the IL, or the code was
+    /// not decoded, with <see cref="DisassemblyNote"/> saying which.
+    /// </summary>
+    public required MethodDisassembly? Disassembly { get; init; }
+
+    /// <summary>Why <see cref="Disassembly"/> is null; null when it is not.</summary>
+    public required string? DisassemblyNote { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>decompile</c>: one page of the C# of a method or type of the dump.</summary>
+public sealed record DecompileView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why nothing was decompiled, such as <c>image-not-found</c>; null when the code was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The target asked for.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>What the target was found to be; null when the dump's runtime could not be read.</summary>
+    public required CodeItem? Item { get; init; }
+
+    /// <summary>Where the module's image came from; null when it was not found.</summary>
+    public required ModuleFileSource? Source { get; init; }
+
+    /// <summary>The decompiler and its version.</summary>
+    public required DecompilerInfo Decompiler { get; init; }
+
+    /// <summary>Where this page is in the lines of the code; null when nothing was decompiled.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The lines of this page, joined by <c>\n</c>; null when nothing was decompiled.</summary>
+    public required string? Code { get; init; }
+
+    /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>get_metadata</c>: a module of the dump with its references and one page of its types, or a type with
+/// one page of its members.
+/// </summary>
+public sealed record MetadataView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the metadata was not read, such as <c>image-not-found</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The target asked for.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>What the target was found to be, a module or a type; null when the dump's runtime could not be read.</summary>
+    public required CodeItem? Item { get; init; }
+
+    /// <summary>Where the module's image came from; null when it was not found.</summary>
+    public required ModuleFileSource? Source { get; init; }
+
+    /// <summary>The module; null when its image was not found.</summary>
+    public required ModuleMetadata? Module { get; init; }
+
+    /// <summary>The assemblies the module references; null for a type.</summary>
+    public required IReadOnlyList<MetadataAssemblyReference>? References { get; init; }
+
+    /// <summary>Where this page is in the module's types, or in the type's members (fields, methods, properties, events, then nested types).</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The module's types on this page, in metadata order; null for a type.</summary>
+    public required IReadOnlyList<MetadataTypeEntry>? Types { get; init; }
+
+    /// <summary>The type with the members on this page; null for a module.</summary>
+    public required MetadataType? Type { get; init; }
+
+    /// <summary>What the metadata may lack and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -316,10 +705,31 @@ public sealed record ObjectView
     /// <summary>The object; null when it was not read.</summary>
     public required HeapObject? Target { get; init; }
 
+    /// <summary>The address of the type's method table; null when the object was not read.</summary>
+    public required string? MethodTable { get; init; }
+
+    /// <summary>File name of the module that defines the type, as <c>list_modules</c> names it; null when not known.</summary>
+    public required string? TypeModule { get; init; }
+
+    /// <summary>The type's metadata token in its module (<c>0x02...</c>); null for a type without one, such as an array.</summary>
+    public required string? TypeToken { get; init; }
+
+    /// <summary>The object's header word, decoded: hash code, sync block, suppressed finalizer, held monitor; null when not read.</summary>
+    public required ObjectHeader? Header { get; init; }
+
+    /// <summary>The exception, when the object is one: its message withheld unless the server includes exception messages, its stack cut to maxFrames.</summary>
+    public required ExceptionDetail? Exception { get; init; }
+
+    /// <summary>The methods a delegate calls on this page, and the objects it calls them on; null for any other object.</summary>
+    public required DelegateCalls? Delegate { get; init; }
+
+    /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
+    public required ObjectRetained? Retained { get; init; }
+
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
     public required IReadOnlyList<ObjectField>? Fields { get; init; }
 
-    /// <summary>Where this page is in an array's elements; null for any other object.</summary>
+    /// <summary>Where this page is in an array's elements or a delegate's methods; null for any other object.</summary>
     public required Page? Page { get; init; }
 
     /// <summary>The elements of an array on this page; null for any other object.</summary>
@@ -327,6 +737,98 @@ public sealed record ObjectView
 
     /// <summary>The text of a string; null for any other object.</summary>
     public required StringText? Text { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>Result of <c>get_stack</c>: one thread and one page of its frames.</summary>
+public sealed record StackView
+{
+    /// <summary>Version of the JSON format.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The dump's handle.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial or failed, as the stack report says.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the stack was not read; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread; null when the stack was not read.</summary>
+    public required StackThread? Thread { get; init; }
+
+    /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The frames on this page, innermost first, with source files reduced to their names unless the server includes paths.</summary>
+    public required IReadOnlyList<ThreadFrame>? Frames { get; init; }
+
+    /// <summary>Why the frames' roots were not read, and each frame's <c>roots</c> is null; null when they were read.</summary>
+    public required StackRootsNote? RootsNote { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that go further.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
+/// Result of <c>compare_objects</c>: two objects of the dump's heap compared, their fields by name, two arrays' differing
+/// elements one page at a time, or two strings' lengths and first difference.
+/// </summary>
+public sealed record ObjectComparisonView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the objects were not compared, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The first object, with its method table; null when not read.</summary>
+    public required ComparedObject? Left { get; init; }
+
+    /// <summary>The second object, with its method table; null when not read.</summary>
+    public required ComparedObject? Right { get; init; }
+
+    /// <summary>Whether both have the same type (method table); null when not read.</summary>
+    public required bool? SameType { get; init; }
+
+    /// <summary>What was compared: fields, elements, text, or none when the objects are of kinds that do not compare; null when not read.</summary>
+    public required ComparedContent? Compared { get; init; }
+
+    /// <summary>True when nothing differs and everything was compared, false when something differs or nothing compares, null when some of it could not be compared.</summary>
+    public required bool? Equal { get; init; }
+
+    /// <summary>Fields, elements or characters that differ, over the whole objects; null when nothing was compared.</summary>
+    public required long? Differences { get; init; }
+
+    /// <summary>Fields, elements or characters the dump lacks the memory of, or structs whose fields are not listed; null when nothing was compared.</summary>
+    public required long? NotCompared { get; init; }
+
+    /// <summary>Every field of either object, side by side, with whether it holds the same bytes; null unless fields were compared.</summary>
+    public required IReadOnlyList<FieldComparison>? Fields { get; init; }
+
+    /// <summary>Where this page is among the differing elements of two arrays; null for any other comparison.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The arrays' lengths and the differing elements on this page; null unless elements were compared.</summary>
+    public required ElementComparison? Elements { get; init; }
+
+    /// <summary>The strings' lengths and the index where they first differ, never their text; null unless text was compared.</summary>
+    public required TextComparison? Text { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -614,8 +1116,9 @@ public sealed record Redactions
 
     /// <summary>
     /// Number of objects whose contents were left out: the text of a string, the elements of an array of numbers,
-    /// characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with
-    /// <c>--include-object-contents</c> to include them. Null in results of versions before <c>get_object</c>.
+    /// characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data;
+    /// the user can start the server with <c>--include-object-contents</c> to include them. Null in results of versions
+    /// before <c>get_object</c>.
     /// </summary>
     public int? ObjectContents { get; init; }
 }

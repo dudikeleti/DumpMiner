@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/mcp-object-list.schema.json",
   "title": "DumpMiner MCP list_objects result",
-  "description": "Result of list_objects: one page of the live objects of one type, largest first.",
+  "description": "Result of list_objects: one page of the live objects of one type, or of every type from a size on, largest first.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -67,14 +67,25 @@
           "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
         },
         {
+          "const": "image-not-found",
+          "description": "Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for a module generated at run time or a heap dump analysed away from the machine that wrote it."
+        },
+        {
           "type": "null"
         }
       ],
       "x-dumpminer-open": true
     },
     "type": {
-      "description": "The type listed.",
-      "type": "string"
+      "description": "The type listed; null when objects of every type were listed.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "minBytes": {
+      "description": "The size from which objects were listed, in bytes; 0 when every size was.",
+      "type": "integer"
     },
     "heap": {
       "description": "The whole live heap; null when it was not measured.",
@@ -108,14 +119,14 @@
       ]
     },
     "bytes": {
-      "description": "Bytes of all the live objects of the type, as list_types gives them; null when the heap was not measured.",
+      "description": "Bytes of all the objects listed, as list_types gives them for a type listed whole; null when the heap was not measured.",
       "type": [
         "integer",
         "null"
       ]
     },
     "page": {
-      "description": "Where this page is in the list of the type's live objects; its total is their count.",
+      "description": "Where this page is in the list of the objects; its total is their count.",
       "type": "object",
       "properties": {
         "total": {
@@ -218,7 +229,7 @@
           "type": "integer"
         },
         "objectContents": {
-          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
+          "description": "Number of objects whose contents were left out: the text of a string, the elements of an array of numbers, characters or Booleans, or a string literal of a method's IL. They can hold passwords, keys and personal data; the user can start the server with --include-object-contents to include them. Null in results of versions before get_object.",
           "type": [
             "integer",
             "null"
@@ -266,6 +277,7 @@
     "status",
     "reasonCode",
     "type",
+    "minBytes",
     "heap",
     "bytes",
     "page",

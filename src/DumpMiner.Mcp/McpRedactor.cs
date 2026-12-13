@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Collections.Frozen;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -20,11 +19,6 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     private int _exceptionMessages;
     private int _frames;
     private int _objectContents;
-
-    /// <summary>The element types, as dumps name them, of the arrays whose elements <see cref="Elements"/> withholds.</summary>
-    private static readonly FrozenSet<string> PrimitiveTypes = FrozenSet.Create(StringComparer.Ordinal,
-        "System.Boolean", "System.Char", "System.SByte", "System.Byte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32",
-        "System.Int64", "System.UInt64", "System.Single", "System.Double", "System.IntPtr", "System.UIntPtr");
 
     /// <summary>What this instance left out so far.</summary>
     public Redactions Redactions => new() { Paths = !includePaths, ExceptionMessages = _exceptionMessages, Frames = _frames, ObjectContents = _objectContents };
@@ -51,7 +45,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public ArrayElements? Elements(ArrayElements? elements)
     {
-        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !PrimitiveTypes.Contains(elements.ElementType ?? string.Empty))
+        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !ObjectFile.PrimitiveElementTypes.Contains(elements.ElementType ?? string.Empty))
         {
             return elements;
         }
@@ -59,6 +53,52 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         _objectContents++;
         return elements with { Items = [], Truncated = false };
     }
+
+    /// <summary>
+    /// The values of differing elements of two arrays of numbers, characters or Booleans withheld, unless object contents
+    /// are included; the indexes and whether each pair is equal stay.
+    /// </summary>
+    public ElementComparison? Elements(ElementComparison? elements, string arrayType)
+    {
+        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !ObjectFile.PrimitiveElementTypes.Contains(ElementTypeOf(arrayType)))
+        {
+            return elements;
+        }
+
+        _objectContents++;
+        return elements with { Items = [.. elements.Items.Select(i => i with { Left = Withheld(i.Left), Right = Withheld(i.Right) })] };
+
+        static ArrayElement? Withheld(ArrayElement? element) => element is null ? null : element with { Value = null };
+
+        // System.Byte[] and System.Int32[,] hold System.Byte and System.Int32.
+        static string ElementTypeOf(string arrayType) => arrayType.LastIndexOf('[') is > 0 and var bracket ? arrayType[..bracket] : arrayType;
+    }
+
+    /// <summary>
+    /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
+    /// hold connection strings and keys. The token stays.
+    /// </summary>
+    public IReadOnlyList<ILInstruction> Instructions(IReadOnlyList<ILInstruction> instructions)
+    {
+        if (includeObjectContents)
+        {
+            return instructions;
+        }
+
+        return [.. instructions.Select(i =>
+        {
+            if (i.OpCode != "ldstr" || i.Operand is null)
+            {
+                return i;
+            }
+
+            _objectContents++;
+            return i with { Operand = null };
+        })];
+    }
+
+    /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
+    public void WithheldStrings(int count) => _objectContents += count;
 
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with
@@ -77,6 +117,24 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// </summary>
     public DumpModule Module(DumpModule module) =>
         includePaths || module.Path is null ? module : module with { Path = Redaction.PathPlaceholder };
+
+    /// <summary>The extraction with its module's path replaced and the file written reduced to its name, unless paths are included.</summary>
+    public ModuleExtraction Extraction(ModuleExtraction extraction) => includePaths ? extraction : extraction with
+    {
+        Module = Module(extraction.Module),
+        OutputPath = extraction.OutputPath is { } path ? Redaction.FileNameOf(path) : null,
+    };
+
+    /// <summary>A frame with its source file reduced to its name, unless paths are included.</summary>
+    public ThreadFrame Frame(ThreadFrame frame) => includePaths || frame.Source is not { } source
+        ? frame
+        : frame with { Source = source with { File = Redaction.FileNameOf(source.File) } };
+
+    /// <summary>The saved file reduced to its name, unless paths are included.</summary>
+    public SavedObject Saved(SavedObject saved) => includePaths ? saved : saved with { Path = Redaction.FileNameOf(saved.Path) };
+
+    /// <summary>A folder DumpMiner created, reduced to its name unless paths are included.</summary>
+    public string Folder(string path) => includePaths ? path : Redaction.FileNameOf(path);
 
     /// <summary>
     /// The rule's outcome with a failed rule's exception message withheld, as the AI explanation does: the message is
@@ -110,6 +168,18 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return $"{note[..(end + 2)]}{Redaction.WithoutExceptionMessage(note[(end + 2)..])}";
     }
 
+    /// <summary>The exception with its message withheld, unless exception messages are included.</summary>
+    public ExceptionEntry Exception(ExceptionEntry exception)
+    {
+        if (exception.Message is null || includeExceptionMessages)
+        {
+            return exception;
+        }
+
+        _exceptionMessages++;
+        return exception with { Message = null };
+    }
+
     /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
@@ -129,7 +199,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return node;
     }
 
-    private ExceptionDetail Exception(ExceptionDetail exception, int maxFrames)
+    /// <summary>The exception with its messages withheld, unless exception messages are included, and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
+    public ExceptionDetail Exception(ExceptionDetail exception, int maxFrames)
     {
         string? message = exception.Message;
         if (message is not null && !includeExceptionMessages)
