@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -27,30 +28,34 @@ internal static class MethodBodyReader
     private const byte MoreSectionsFollow = 0x80;
     private const int MaxBodyBytes = 1 << 24;
 
-    public const string NoIL = "The runtime keeps no IL for this method: it is abstract, implemented by the runtime or in native code, or was generated at run time.";
-
     public const string RuntimeMade =
         "The runtime made this method, as it makes IL stubs for calls between managed and native code: its IL uses tokens of the runtime's own, not of its module's metadata, so it is not read.";
 
+    public const string Generated = "The method was generated while the program ran, so no module defines its IL.";
+
     public static (MethodIL? IL, string? Note) Read(DumpSession session, ClrMethod method)
     {
-        if (method.GetILInfo() is not { Address: not 0 } info)
+        ILInfo? info = method.GetILInfo() is { Address: not 0 } found ? found : null;
+        int rid = method.MetadataToken & 0xFFFFFF;
+        if (rid == 0)
         {
-            return (null, NoIL);
-        }
-
-        if ((method.MetadataToken & 0xFFFFFF) == 0)
-        {
-            return (null, RuntimeMade);
+            return (null, info is null ? Generated : RuntimeMade);
         }
 
         var sources = new ModuleSources(session, method.Type.Module);
         (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata = sources.Metadata();
         try
         {
+            if (info is null)
+            {
+                // The runtime reads a method's IL from its module's image, so the dump lacks it when it lacks that image,
+                // as heap dumps can, and ClrMD gives nothing: the metadata says whether there is IL and where it is.
+                return FromMetadata(sources, metadata, method, rid);
+            }
+
             if (ReadFromDump(session.Target.DataReader.Read, info) is { } bytes && Parse(bytes) is { } fromDump)
             {
-                return (Describe(fromDump, info, ModuleFileSource.Dump, metadata, method), null);
+                return (Describe(fromDump, info.Address, ModuleFileSource.Dump, metadata, method), null);
             }
 
             if (sources.File() is not { } file)
@@ -59,12 +64,12 @@ internal static class MethodBodyReader
             }
 
             using var pe = new PEReader(File.OpenRead(file.Path));
-            int rva = pe.GetMetadataReader().GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(method.MetadataToken & 0xFFFFFF)).RelativeVirtualAddress;
+            int rva = pe.GetMetadataReader().GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(rid)).RelativeVirtualAddress;
             return rva == 0
                 ? (null, "The same build of the module, found outside the dump, has no IL for this method.")
-                : (Describe(BodyParts.Of(pe.GetMethodBody(rva)), info, file.Source, metadata, method), null);
+                : (Describe(BodyParts.Of(pe.GetMethodBody(rva)), info.Address, file.Source, metadata, method), null);
         }
-        catch (BadImageFormatException ex)
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
         {
             return (null, $"The method's IL could not be read: {ex.Message}");
         }
@@ -74,13 +79,78 @@ internal static class MethodBodyReader
         }
     }
 
-    private static MethodIL Describe(BodyParts body, ILInfo info, ModuleFileSource source, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method)
+    private static (MethodIL? IL, string? Note) FromMetadata(
+        ModuleSources sources, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method, int rid)
+    {
+        if (metadata?.Provider.GetMetadataReader() is not { } reader || rid > reader.GetTableRowCount(TableIndex.MethodDef))
+        {
+            return (null, $"The dump lacks the method's IL and its module's metadata, and {(sources.FileNote.Length > 0 ? sources.FileNote : "the module's file has no metadata that could be read.")}");
+        }
+
+        MethodDefinition definition = reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(rid));
+        if (WhyNoIL(definition) is { } why)
+        {
+            return (null, why);
+        }
+
+        if (sources.File() is not { } file)
+        {
+            return (null, $"The dump lacks the method's IL, and {sources.FileNote}");
+        }
+
+        using var pe = new PEReader(File.OpenRead(file.Path));
+        if (CodeAddress(method.Type.Module, pe, definition.RelativeVirtualAddress) is not { } address)
+        {
+            return (null, "The dump lacks the method's IL, and does not record where the module's image is in the process.");
+        }
+
+        BodyParts body = BodyParts.Of(pe.GetMethodBody(definition.RelativeVirtualAddress));
+        return (Describe(body, address, file.Source, metadata, method), null);
+    }
+
+    /// <summary>Why the module's metadata gives a method no IL; null when it gives the method IL.</summary>
+    internal static string? WhyNoIL(MethodDefinition definition)
+    {
+        MethodImplAttributes code = definition.ImplAttributes & MethodImplAttributes.CodeTypeMask;
+        return (definition.Attributes & MethodAttributes.Abstract) != 0 ? "The method is abstract, so it has no IL."
+            : (definition.Attributes & MethodAttributes.PinvokeImpl) != 0 ? "The method calls native code through P/Invoke, so it has no IL."
+            : code == MethodImplAttributes.Runtime || (definition.ImplAttributes & MethodImplAttributes.InternalCall) != 0 ? "The runtime implements the method, so it has no IL."
+            : code == MethodImplAttributes.Native ? "The method is native code, so it has no IL."
+            : definition.RelativeVirtualAddress == 0 ? "The module's metadata gives the method no IL."
+            : null;
+    }
+
+    /// <summary>
+    /// Where the IL code of the body at <paramref name="rva"/> starts in the process, after its header, as the runtime
+    /// finds it: at that offset from the image base when the image is laid out as loaded, at the matching file offset
+    /// when it is laid out as its file; null when the dump does not record the image base or its layout.
+    /// </summary>
+    internal static ulong? CodeAddress(ClrModule module, PEReader file, int rva)
+    {
+        if (module.ImageBase == 0 || PeImageRebuilder.LayoutOf(module.Layout) is not { } layout)
+        {
+            return null;
+        }
+
+        int offset = rva;
+        if (layout == ImageLayout.Flat && !file.PEHeaders.TryGetDirectoryOffset(new DirectoryEntry(rva, 1), out offset))
+        {
+            return null;
+        }
+
+        BlobReader header = file.GetSectionData(rva).GetReader();
+        byte first = header.ReadByte();
+        int headerSize = (first & 0x3) == TinyFormat ? TinyHeaderSize : (header.ReadByte() >> 4) * 4;
+        return module.ImageBase + (ulong)offset + (ulong)headerSize;
+    }
+
+    private static MethodIL Describe(BodyParts body, ulong address, ModuleFileSource source, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method)
     {
         var names = new ILNames(metadata?.Provider.GetMetadataReader(), method.MetadataToken);
         return new MethodIL
         {
             Source = source,
-            Address = Hex.Address(info.Address),
+            Address = Hex.Address(address),
             SizeBytes = body.IL.Length,
             MaxStack = body.MaxStack,
             InitLocals = body.InitLocals,

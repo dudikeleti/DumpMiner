@@ -104,6 +104,70 @@ public sealed class MethodReportTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_method_the_runtime_gives_no_il_reads_it_from_its_module_file_at_the_address_the_runtime_would(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+
+        int located = 0, read = 0;
+        foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic && PeImageRebuilder.LayoutOf(m.Layout) is not null))
+        {
+            if (new ModuleSources(session, module).File() is not { } file)
+            {
+                continue;
+            }
+
+            using var pe = new PEReader(File.OpenRead(file.Path));
+            MetadataReader metadata = pe.GetMetadataReader();
+            int readHere = 0;
+            foreach (ClrMethod method in module.EnumerateTypeDefToMethodTableMap()
+                .Select(m => runtime.GetTypeByMethodTable(m.MethodTable))
+                .SelectMany(static t => t?.Methods ?? [])
+                .DistinctBy(static m => m.MethodDesc)
+                // A type lists the methods it inherits too: by its handle, a method's type is the one that declares it.
+                .Select(m => runtime.GetMethodByHandle(m.MethodDesc))
+                .Where(m => m?.Type.Module == module && (m.MetadataToken & 0xFFFFFF) != 0)
+                .Select(static m => m!))
+            {
+                MethodDefinition definition = metadata.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(method.MetadataToken & 0xFFFFFF));
+                if (method.GetILInfo() is { Address: not 0 } info)
+                {
+                    // Where the runtime says the IL is: the address computed for the IL the dump lacks must be the same.
+                    Assert.Equal(Hex.Address(info.Address), Hex.Address(MethodBodyReader.CodeAddress(module, pe, definition.RelativeVirtualAddress) ?? 0));
+                    located++;
+                    continue;
+                }
+
+                // Each read copies the module's metadata out of the dump: a few methods of each module are enough.
+                if (readHere++ >= 20)
+                {
+                    continue;
+                }
+
+                (MethodIL? il, string? note) = MethodBodyReader.Read(session, method);
+                if (MethodBodyReader.WhyNoIL(definition) is { } why)
+                {
+                    Assert.Null(il);
+                    Assert.Equal(why, note);
+                    continue;
+                }
+
+                Assert.Null(note);
+                MethodIL found = Assert.IsType<MethodIL>(il, exactMatch: true);
+                Assert.Equal(file.Source, found.Source);
+                Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, pe, definition.RelativeVirtualAddress) ?? 0), found.Address);
+                Assert.Equal(pe.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()!.Length, found.SizeBytes);
+                AssertInstructionsCoverTheCode(found);
+                read++;
+            }
+        }
+
+        Assert.True(located + read > 0, "No method of a module with a file on this machine was checked.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Every_stack_method_disassembles_into_its_whole_code(string id)
     {
         var corpusCase = CorpusCase.Load(id);
