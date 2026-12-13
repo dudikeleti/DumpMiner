@@ -6,7 +6,7 @@ import { holderOf, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
-import { hiddenColumns, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, type Opened, type RefNode, type Way } from './references';
+import { hiddenColumns, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, scrollToEnd, type Opened, type RefNode, type Way } from './references';
 import './graphs.css';
 
 /** What the user opened the graph to: each object's referrers or references, with how many of them to draw. */
@@ -86,12 +86,19 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
     const scroller = useRef<HTMLDivElement>(null);
     const picked = selected?.key;
     const chains = roots?.status === 'done';
-    const [hidden, setHidden] = useState({ left: 0, right: 0, roots: false });
+    const [hidden, setHidden] = useState<ReturnType<typeof hiddenColumns>>({ left: 0, right: 0, roots: false, leftNodes: [], rightNodes: [] });
     const measure = () => {
         const view = scroller.current;
         if (view !== null) {
             const now = hiddenColumns(graph, view.scrollLeft, view.clientWidth);
-            if (now.left !== hidden.left || now.right !== hidden.right || now.roots !== hidden.roots) {
+            const same = (a: readonly RefNode[], b: readonly RefNode[]) => a.map((n) => n.key).join() === b.map((n) => n.key).join();
+            if (
+                now.left !== hidden.left ||
+                now.right !== hidden.right ||
+                now.roots !== hidden.roots ||
+                !same(now.leftNodes, hidden.leftNodes) ||
+                !same(now.rightNodes, hidden.rightNodes)
+            ) {
                 setHidden(now);
             }
         }
@@ -100,10 +107,10 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
         const view = scroller.current;
         const box = view?.querySelector<HTMLElement>(`[data-key="${CSS.escape(picked ?? '')}"]`);
         if (view !== null && box !== null && box !== undefined) {
-            view.scrollLeft =
-                chains && picked === objectKey(address)
-                    ? box.offsetLeft + box.offsetWidth - view.clientWidth + 8
-                    : box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2;
+            // With the chains drawn, the object at the right with what it references, as the chains lead to it and on.
+            const end = chains && picked === objectKey(address) ? scrollToEnd(graph, picked, view.clientWidth) : null;
+            const inset = box.offsetLeft - (graph.nodes.find((node) => node.key === picked)?.x ?? box.offsetLeft);
+            view.scrollLeft = end === null ? box.offsetLeft - (view.clientWidth - box.offsetWidth) / 2 : end + inset;
         }
 
         measure();
@@ -178,12 +185,13 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                     <div className="graph-ends">
                         {hidden.left > 0 && (
                             <Button className="react-aria-Button quiet" onPress={() => scrollTo('left')}>
-                                ← Show the {plural(hidden.left, 'column')} to the left{hidden.roots ? ', where the chains start' : ''}
+                                ← Show {hidden.leftNodes.length > 0 ? boxesText(hidden.leftNodes) : `the ${plural(hidden.left, 'column')}`} to the left
+                                {hidden.roots ? ', where the chains start' : ''}
                             </Button>
                         )}
                         {hidden.right > 0 && (
                             <Button className="react-aria-Button quiet end" onPress={() => scrollTo('right')}>
-                                Show the {plural(hidden.right, 'column')} to the right →
+                                Show {hidden.rightNodes.length > 0 ? boxesText(hidden.rightNodes) : `the ${plural(hidden.right, 'column')}`} to the right →
                             </Button>
                         )}
                     </div>
@@ -303,6 +311,23 @@ function ChainWords({ path }: { path: RootPath }) {
             {through.length === 0 && left === 0 ? '.' : ', to this object.'}
         </>
     );
+}
+
+/** The boxes of one column out of view, named as a button that brings them into view says them: at most two by name. */
+function boxesText(nodes: readonly RefNode[]): string {
+    const name = (node: RefNode): string => {
+        switch (node.kind) {
+            case 'object':
+                return shortName(node.type);
+            case 'root':
+                return `${rootKind(node.rootKind)} ${shortName(node.name)}`;
+            case 'left-out':
+                return plural(node.objects, 'object');
+            case 'more':
+                return moreText(node).replace(/^M/, 'm');
+        }
+    };
+    return nodes.length <= 2 ? nodes.map(name).join(' and ') : plural(nodes.length, 'box', 'boxes');
 }
 
 function moreText(node: Extract<RefNode, { kind: 'more' }>): string {

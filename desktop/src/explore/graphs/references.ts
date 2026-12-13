@@ -49,19 +49,42 @@ const LABEL_HEIGHT = 18;
 /** Room above the boxes for the arc of a reference back to a box. */
 const TOP = 20;
 
-/** How many columns of a graph wider than its view lie, wholly or partly, outside it on each side, and whether a root is among those on the left. */
+/**
+ * How many columns of a graph wider than its view lie, wholly or partly, outside it on each side, whether a root is
+ * among those on the left, and what the boxes of a side hold when they all lie in one column.
+ */
 export function hiddenColumns(
     graph: Pick<RefGraph, 'nodes'>,
     scrollLeft: number,
     viewWidth: number,
-): { readonly left: number; readonly right: number; readonly roots: boolean } {
+): { readonly left: number; readonly right: number; readonly roots: boolean; readonly leftNodes: readonly RefNode[]; readonly rightNodes: readonly RefNode[] } {
     const columns = [...new Set(graph.nodes.map((node) => node.x))];
     const leftOf = (x: number) => x < scrollLeft - 1;
+    const rightOf = (x: number) => x + NODE_WIDTH > scrollLeft + viewWidth + 1;
+    const left = columns.filter(leftOf);
+    const right = columns.filter(rightOf);
     return {
-        left: columns.filter(leftOf).length,
-        right: columns.filter((x) => x + NODE_WIDTH > scrollLeft + viewWidth + 1).length,
+        left: left.length,
+        right: right.length,
         roots: graph.nodes.some((node) => node.kind === 'root' && leftOf(node.x)),
+        leftNodes: left.length === 1 ? graph.nodes.filter((node) => leftOf(node.x)) : [],
+        rightNodes: right.length === 1 ? graph.nodes.filter((node) => rightOf(node.x)) : [],
     };
+}
+
+/**
+ * Where to scroll a graph wider than its view so that a box shows at the right with the column after it, the objects it
+ * references, when there is room for both: as much of the chains that lead to the box shows as fits.
+ */
+export function scrollToEnd(graph: Pick<RefGraph, 'nodes'>, key: string, viewWidth: number): number | null {
+    const box = graph.nodes.find((node) => node.key === key);
+    if (box === undefined) {
+        return null;
+    }
+
+    const next = Math.min(...graph.nodes.filter((node) => node.x > box.x).map((node) => node.x));
+    const end = Number.isFinite(next) && next + NODE_WIDTH - box.x <= viewWidth ? next + NODE_WIDTH : box.x + NODE_WIDTH;
+    return Math.max(0, end - viewWidth + 8);
 }
 
 export const objectKey = (address: string) => `object ${address}`;

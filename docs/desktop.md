@@ -55,16 +55,19 @@ holds it instead, with the limits the list was cut at. Either part can fail with
 keeps what was measured.
 
 A Compare tab compares the dump with other dumps of the same process, written
-minutes apart, to find what grows (the `diff` method). The user adds dumps by
-path, or with the file dialog in the app. When every dump records when it was
-written, as Windows minidumps do, the list keeps them in that order, oldest first,
-and says so when the user moves one out of it; otherwise the user puts them in
-that order. The list also says when the dumps are of different apps. Each
-added dump opens in an engine of its own when it is added, so a path that is no
-dump is refused at once; it closes when it is removed or the report is left. The
+minutes apart, to find what grows (the `diff` method). It lists the other dumps
+in the folder of the dump (the `dumpsBeside` method), each with when its file was
+written, to add with one press; the user can also add a dump by path, or with the
+file dialog in the app, which opens in that folder. When every dump records when
+it was written, as Windows minidumps do, the list keeps them in that order, oldest
+first, and says so when the user moves one out of it; otherwise the user puts them
+in that order, and the list says when their file times disagree with it, as a hint
+only, since copying a file changes its time. The list also says when the dumps are
+of different apps. Each added dump opens in an engine of its own when it is
+added, so a path that is no dump is refused at once; it closes when it is removed or the report is left. The
 result leads with the diff's verdict, gives each dump its letter and live heap,
-then draws each type that grew in every interval, and each chain of owners that
-did, as a small chart of its number of objects, or on a switch its bytes, in each
+then draws each type that grew from each dump to the next, and each chain of
+owners that did, as a small chart of its number of objects, or on a switch its bytes, in each
 dump from zero, the charts of a list on one scale so that their heights compare.
 Objects come first: in bytes a few large arrays flatten every other line, while
 counts show what grows together. A chain is named from its root through every
@@ -208,7 +211,7 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`7`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`8`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/0.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
@@ -219,6 +222,7 @@ whose `protocolVersion` is not the one the page was built for.
 | `pullModel` | `model`: only the default Ollama model, `qwen3.5:9b` | `{}` once Ollama has it, after `pullModel/progress` notifications. It downloads into the Ollama of the host's environment; any other model is refused, so a page cannot fill the disk. Cancelled with `$/cancelRequest`; Ollama keeps what it downloaded, so a download asked again resumes. A failure is `ai-unavailable` or `ai-request-failed`, with Ollama's reason. |
 | `saveModules` | `handle`, `folder`: the full path of a folder on this machine the user chose; optionally `names`, parts of the file names of the modules to write (all when empty) | The [module report](../schemas/0.2/module-report.schema.json) of `dumpminer modules --extract --json`, whose `extractions` name the files written. They go into a new folder inside `folder`, named after the dump: `<dump>-modules`, or with `-2`, `-3` and so on, so nothing there is replaced. |
 | `saveObject` | `handle`, `address`, `folder` as for `saveModules`; optionally `raw` (default `false`) | The [object report](../schemas/0.2/object-report.schema.json) of `dumpminer object --save --json`, whose `saved` names the file written: a string's text as UTF-8, an array of numbers, characters or Booleans as its elements, any other object, or any object with `raw`, as the heap stores it. The file is named after the object's address and type and goes into one folder for the dump inside `folder` (`<dump>-objects`, created on the first save), and never replaces a file. |
+| `dumpsBeside` | `handle` | The other dumps in the folder of the dump: `folder`; `dump`, the dump itself, and `dumps`, the others, each with `path`, `bytes` and `modifiedAt` (when the file was last written, which copying can change), the one written longest ago first; and `truncated`. A file is a dump when its first bytes are a minidump's, a 64-bit ELF core's or a Mach-O core's, whatever its name. It reads the start of at most 2,000 files and lists at most 50 dumps, those written nearest in time to the dump; `truncated` says the folder may hold more. Needs no engine, so it does not wait for the dump's other requests. |
 | `close` | `handle` | `{}`. Ends the dump's engine and forgets its report. |
 | `modules`, `threads`, `locks`, `types`, `objects`, `handles`, `finalizer`, `segments`, `exceptions`, `object`, `compare-objects`, `stack`, `method`, `decompile`, `metadata`, `roots`, `referrers`, `retained`, `whatif`, `memory` | `handle`, and the engine method's parameters | The engine method's document, as the [engine protocol](engine.md) describes it. These only read the dump: `object` refuses `save`, and the engine's `extract` is not served, since the page must not name the files the host writes; `saveObject` and `saveModules` write instead. |
 
@@ -373,7 +377,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"7","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"8","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","dumpsBeside","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```

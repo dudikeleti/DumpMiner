@@ -42,6 +42,9 @@ public sealed class HostServer : IAsyncDisposable
     // another, while the page still shows it, can still be explained.
     private readonly ConcurrentDictionary<string, AnalysisReport> _reports = new(StringComparer.Ordinal);
 
+    // The path each open dump was opened with, by handle.
+    private readonly ConcurrentDictionary<string, string> _paths = new(StringComparer.Ordinal);
+
     // Each dump's conversation with a model, from the question that started it until a new one starts or the dump closes.
     private readonly ConcurrentDictionary<string, Conversation> _conversations = new(StringComparer.Ordinal);
 
@@ -251,9 +254,12 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
                 case HostProtocol.SaveObject:
                     return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
+                case HostProtocol.DumpsBeside:
+                    return Result(id, DumpsBeside(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle), HostJsonContext.Default.DumpFolder);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
+                    _paths.TryRemove(closed, out _);
                     if (_conversations.TryRemove(closed, out Conversation? ended))
                     {
                         await ended.DisposeAsync().ConfigureAwait(false);
@@ -324,8 +330,15 @@ public sealed class HostServer : IAsyncDisposable
             Offline = _settings.Offline,
         };
         RegisteredDump dump = await _dumps.OpenAsync(request, cancellationToken).ConfigureAwait(false);
+        _paths[dump.Handle] = dump.Path;
         return new OpenResult { Handle = dump.Handle, Info = dump.Info };
     }
+
+    // From the path the dump was opened with, so that the list does not wait for the dump's engine.
+    private DumpFolder DumpsBeside(string handle) =>
+        _paths.TryGetValue(handle, out string? path)
+            ? FolderDumps.Beside(path)
+            : throw new EngineException(Detail(ErrorCode.UnknownHandle, $"There is no open dump with the handle {handle}.", HostSettings.UnknownHandleHint));
 
     private async Task<DiffReport> DiffAsync(DiffParams parameters, CancellationToken cancellationToken)
     {

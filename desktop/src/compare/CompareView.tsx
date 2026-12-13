@@ -6,10 +6,11 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
-import { MAX_DUMPS, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
+import { MAX_DUMPS, againstFileTimes, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
+import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
 import { ownerChains } from './owner-chains';
@@ -50,10 +51,19 @@ export function CompareView({ session }: { session: CompareSession }) {
     const idle = state.phase === 'idle';
     const opened = state.dumps.filter((dump) => dump.handle !== null);
     const outOfOrder = againstTime(opened);
+    const againstFiles = againstFileTimes(state.dumps);
     const otherApps = apps(opened);
+    const folder = state.beside?.folder ?? null;
+    const listed = new Set(state.dumps.map((dump) => dump.path));
+    const beside = state.beside?.dumps.filter((file) => !listed.has(file.path)) ?? [];
 
     const choose = async () => {
-        const chosen = await chooseFiles({ multiple: true, directory: false, title: 'Add dumps of this process' });
+        const chosen = await chooseFiles({
+            multiple: true,
+            directory: false,
+            title: 'Add dumps of this process',
+            ...(folder === null ? {} : { defaultPath: folder }),
+        });
         for (const file of chosen ?? []) {
             await session.add(file);
         }
@@ -68,7 +78,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                     full.{' '}
                     {allTimed(opened)
                         ? 'DumpMiner lists them oldest first, by the time each dump records.'
-                        : 'List the dumps in the order they were written, oldest first: only Windows dumps record when they were written.'}
+                        : 'These dumps do not record when they were written, so put them in that order yourself, oldest first: A is the first dump taken. Earlier and Later move a dump.'}
                 </p>
                 <ol className="plain dump-list">
                     {state.dumps.map((dump, index) => (
@@ -81,6 +91,9 @@ export function CompareView({ session }: { session: CompareSession }) {
                                     {fileName(dump.path)}
                                 </span>
                                 {dump.capturedAt !== null && <span className="small mute"> · written {when(dump.capturedAt)}</span>}
+                                {dump.capturedAt === null && dump.modifiedAt !== null && (
+                                    <span className="small mute"> · file written {when(dump.modifiedAt)}</span>
+                                )}
                                 {dump.own && <span className="small mute"> · the dump of this report</span>}
                                 {dump.handle === null && <span className="small mute"> · opening…</span>}
                             </span>
@@ -121,10 +134,50 @@ export function CompareView({ session }: { session: CompareSession }) {
                         first. Compared in the wrong order, growth reads as shrinking.
                     </p>
                 )}
+                {outOfOrder === null && againstFiles !== null && (
+                    <p className="small banner">
+                        <b>Check the order</b>: the file {fileName(againstFiles.writtenFirst.path)} was written before {fileName(againstFiles.listedFirst.path)}
+                        . Copying a file changes its time, so this is only a hint; if these are the files as the dumps were taken, move{' '}
+                        {fileName(againstFiles.writtenFirst.path)} earlier. Compared in the wrong order, growth reads as shrinking.
+                    </p>
+                )}
                 {otherApps.length > 0 && (
                     <p className="small banner">
                         <b>Different apps</b>: these dumps are of {otherApps.join(', ')}. A difference between apps is not growth over time.
                     </p>
+                )}
+                {state.dumps.length < MAX_DUMPS && beside.length > 0 && folder !== null && (
+                    <section aria-labelledby="beside" className="beside">
+                        <h3 id="beside">Other dumps in the same folder</h3>
+                        <p className="small mute mono">{folder}</p>
+                        <ul className="plain beside-list">
+                            {beside.map((file) => (
+                                <li key={file.path}>
+                                    <span className="mono">{fileName(file.path)}</span>
+                                    <span className="small mute">
+                                        {' '}
+                                        · file written {when(file.modifiedAt)} · {bytes(file.bytes)}
+                                    </span>{' '}
+                                    <Button
+                                        className="react-aria-Button quiet"
+                                        aria-label={`Add ${fileName(file.path)}`}
+                                        isDisabled={!idle}
+                                        onPress={() => void session.add(file.path)}
+                                    >
+                                        Add
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
+                        {state.beside?.truncated === true && (
+                            <p className="small mute">
+                                The folder holds more files than DumpMiner reads; these are the dumps written nearest in time to this one.
+                            </p>
+                        )}
+                    </section>
+                )}
+                {state.dumps.length < MAX_DUMPS && state.beside !== null && beside.length === 0 && (
+                    <p className="small mute">There are no other dumps in the folder of this dump{folder === null ? '' : `, ${folder}`}.</p>
                 )}
                 {state.dumps.length < MAX_DUMPS && (
                     <Form
@@ -147,9 +200,13 @@ export function CompareView({ session }: { session: CompareSession }) {
                                 value.trim() === '' || isFullPath(value.trim()) ? null : 'Type the full path, such as C:\\dumps\\app-2.dmp or /dumps/app-2.dmp.'
                             }
                         >
-                            <Label>Full path of another dump of this process</Label>
+                            <Label>{beside.length > 0 ? 'Or another dump, by its full path' : 'Full path of another dump of this process'}</Label>
                             <div className="row">
-                                <Input spellCheck={false} autoComplete="off" placeholder="/dumps/app-2.dmp" />
+                                <Input
+                                    spellCheck={false}
+                                    autoComplete="off"
+                                    placeholder={folder === null ? '/dumps/app-2.dmp' : `${folder}${folder.includes('\\') ? '\\' : '/'}…`}
+                                />
                                 <Button type="submit" isDisabled={!idle}>
                                     Add
                                 </Button>
@@ -240,8 +297,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
             <h3>Types whose live objects changed</h3>
             <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
             <p className="small mute">
-                A type grows when its bytes rise in every interval by their share of {bytes(report.thresholds.minBytes)}, or its count by its share of{' '}
-                {plural(report.thresholds.minCount, 'object')}.
+                <GrowthRule report={report} />
                 {types.truncated && ` Only the first ${count(types.items.length)} of ${count(types.total)} changed types are listed.`}
             </p>
             <h3>What keeps the growth alive</h3>
@@ -265,6 +321,25 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 </>
             )}
         </section>
+    );
+}
+
+/**
+ * What counts as growing, in the steps from one dump to the next: the engine divides each threshold among the steps,
+ * rounding up, so that a rise that stops, as a cache that fills does, is not growth.
+ */
+function GrowthRule({ report }: { report: DiffReport }) {
+    const compared = report.dumps.map((dump, index) => ({ dump, index })).filter(({ dump }) => dump.compared);
+    const steps = Math.max(1, compared.length - 1);
+    const share = (threshold: number) => Math.ceil(threshold / steps);
+    const named = compared.slice(1).map(({ index }, i) => `${letter(compared[i]?.index ?? 0)} to ${letter(index)}`);
+    const said = named.length <= 1 ? (named[0] ?? '') : `${named.slice(0, -1).join(', ')} and ${named.at(-1) ?? ''}`;
+    return (
+        <>
+            A type or an owner counts as growing when it gains at least {bytes(share(report.thresholds.minBytes))} or{' '}
+            {plural(share(report.thresholds.minCount), 'object')} {steps === 1 ? `from ${said}` : `in each step, ${said}`}: {bytes(report.thresholds.minBytes)}{' '}
+            or {plural(report.thresholds.minCount, 'object')} in all. A rise that stops, as a cache that fills, is not growth.
+        </>
     );
 }
 
@@ -351,12 +426,16 @@ function ChainChartName({ row }: { row: Change }) {
                 </>
             )}
             <ol className="plain chain-steps" aria-label="Each holding the next">
-                {steps.map((step, index) => (
-                    <li key={index}>
-                        {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
-                        <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
-                    </li>
-                ))}
+                {steps.map((step, index) => {
+                    const gloss = stepGloss(steps[index - 1]?.type ?? null, step);
+                    return (
+                        <li key={index}>
+                            {step.field !== null && <span className="mute mono">.{step.field} </span>}→{' '}
+                            <PlaceLink to={typePlace(step.type)}>{shortName(step.type)}</PlaceLink>
+                            {gloss !== null && <span className="small mute">: {gloss}</span>}
+                        </li>
+                    );
+                })}
             </ol>
             {grew.length > 0 && (
                 <p className="small grew-on-it">
@@ -384,6 +463,7 @@ function OwnerName({ row }: { row: Change }) {
     const expert = useExpert();
     const owner = row as OwnerChange & { depth: number };
     const last = owner.steps.at(-1);
+    const gloss = last === undefined ? null : stepGloss(owner.steps.at(-2)?.type ?? null, last);
     return (
         <span style={{ paddingInlineStart: `${String(owner.depth * 1.25)}rem`, display: 'inline-block' }}>
             {owner.depth === 0 && (
@@ -403,6 +483,7 @@ function OwnerName({ row }: { row: Change }) {
                     {shortName(last.type)}
                 </span>
             )}
+            {gloss !== null && <span className="small mute">: {gloss}</span>}
             {expert && <span className="small mute mono"> {owner.signature}</span>}
         </span>
     );
@@ -468,11 +549,11 @@ function Changes({
             ) : growing.length > 0 ? (
                 <ChangeTable label={`${title} that grew`} heading={title.slice(0, -1)} dumps={dumps} rows={growing} name={name} />
             ) : (
-                <p className="mute">No {label.slice(0, -1)} grew in every interval.</p>
+                <p className="mute">No {label.slice(0, -1)} grew from each dump to the next.</p>
             )}
             {others.length > 0 && (
                 <details className="others">
-                    <summary>{plural(others.length, `more ${label.slice(0, -1)}`, `more ${label}`)} changed without growing in every interval</summary>
+                    <summary>{plural(others.length, `more ${label.slice(0, -1)}`, `more ${label}`)} changed without growing from each dump to the next</summary>
                     <ChangeTable label={`${title} that changed without growing`} heading={title.slice(0, -1)} dumps={dumps} rows={others} name={name} />
                 </details>
             )}

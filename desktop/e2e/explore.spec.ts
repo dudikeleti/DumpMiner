@@ -616,10 +616,23 @@ test.describe('the explorer', () => {
 
             for (const [owner, addresses] of held) {
                 // A thread in a deadlock that others wait for too is drawn in two graphs, each with the locks of its own arrows.
-                const boxes = (await section.locator(`.graph .node[data-threads="${String(owner)}"]`).allTextContents()).join(' ');
+                // A lock reads by the first text its object holds, such as an account's name, once the object is read.
+                const boxes = section.locator(`.graph .node[data-threads="${String(owner)}"]`);
                 for (const address of addresses) {
-                    expect(boxes.includes(`holds ${address}`) || /and \d+ more/.test(boxes), `thread ${String(owner)} holds ${address}`).toBe(true);
+                    const label = section.locator(`.graph .edge-label[data-lock="${address}"]`).first();
+                    const named = id.startsWith('deadlock') ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
+                    const text = (await boxes.allTextContents()).join(' ');
+                    const quoted = named === null ? null : /“.*”/.exec(named)?.[0];
+                    expect(
+                        text.includes(`holds ${address}`) || (quoted != null && text.includes(`holds ${quoted}`)) || /and \d+ more/.test(text),
+                        `thread ${String(owner)} holds ${address}`,
+                    ).toBe(true);
                 }
+            }
+
+            if (id.startsWith('deadlock')) {
+                // The accounts tell apart by their names, where their addresses differ in a few digits.
+                await expect(section.locator('.graph .edge-label .lock-name').first()).toContainText(/^Name “\w+”$/);
             }
 
             // Each thread drawn opens its stack.

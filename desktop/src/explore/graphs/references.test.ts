@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectReport, ReferrerReport, RootPathReport } from '../../host/protocol';
-import { hiddenColumns, moreKey, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, referencesOf, rootKey, type RefGraph } from './references';
+import { hiddenColumns, moreKey, NODE_HEIGHT, NODE_WIDTH, objectKey, referenceGraph, referencesOf, rootKey, scrollToEnd, type RefGraph } from './references';
 
 const target = { address: '0x100', type: 'Shop.Widget' };
 
@@ -188,12 +188,43 @@ describe('hiddenColumns', () => {
     const xs = [...new Set(graph.nodes.map((n) => n.x))].sort((a, b) => a - b);
 
     it('counts nothing when the whole graph is in view', () => {
-        expect(hiddenColumns(graph, 0, graph.width)).toEqual({ left: 0, right: 0, roots: false });
+        expect(hiddenColumns(graph, 0, graph.width)).toMatchObject({ left: 0, right: 0, roots: false, leftNodes: [], rightNodes: [] });
     });
 
-    it('counts a column cut by either edge of the view as hidden, and says when the roots are out of view', () => {
+    it('counts a column cut by either edge of the view as hidden, says when the roots are out of view, and names the boxes of a lone column', () => {
         const [, second = 0, third = 0] = xs;
-        expect(hiddenColumns(graph, second, third - second + NODE_WIDTH)).toEqual({ left: 1, right: 1, roots: true });
-        expect(hiddenColumns(graph, second + 10, third - second + NODE_WIDTH)).toEqual({ left: 2, right: 1, roots: true });
+        const cut = hiddenColumns(graph, second, third - second + NODE_WIDTH);
+        expect(cut).toMatchObject({ left: 1, right: 1, roots: true });
+        expect(cut.leftNodes.map((n) => n.key)).toEqual([rootKey('static-field', 'Shop.Feed.Changed')]);
+        expect(cut.rightNodes.map((n) => n.kind)).toEqual(['object']);
+        const two = hiddenColumns(graph, second + 10, third - second + NODE_WIDTH);
+        expect(two).toMatchObject({ left: 2, right: 1, roots: true, leftNodes: [] });
+    });
+});
+
+describe('scrollToEnd', () => {
+    // A root, two objects on the way and the target, which references one object of its own.
+    const graph = referenceGraph(
+        target,
+        roots([
+            {
+                root: 'Shop.Feed.Changed',
+                steps: [step('0x1', 'System.EventHandler', null), step('0x2', 'System.Object[]', '_invocationList'), step('0x100', 'Shop.Widget', '[3]')],
+            },
+        ]),
+        [{ address: '0x100', way: 'references', shown: 10, report: object([{ name: '_buffer', address: '0x200', objectType: 'System.Byte[]' }]) }],
+    );
+    const at = (key: string) => graph.nodes.find((n) => n.key === key)?.x ?? NaN;
+
+    it('ends the view at the column of what the object references, when both fit', () => {
+        const [box, end] = [at(objectKey('0x100')), at(objectKey('0x200')) + NODE_WIDTH];
+        expect(box).toBeGreaterThan(0);
+        expect(scrollToEnd(graph, objectKey('0x100'), end - box)).toBe(box + 8);
+        expect(scrollToEnd(graph, objectKey('0x100'), end + 100)).toBe(0);
+    });
+
+    it('ends the view at the object when the column after it does not fit beside it', () => {
+        const view = NODE_WIDTH + 10;
+        expect(scrollToEnd(graph, objectKey('0x100'), view)).toBe(at(objectKey('0x100')) + NODE_WIDTH - view + 8);
     });
 });

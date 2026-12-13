@@ -91,7 +91,12 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                             {otherChange !== null && otherChange !== 0 && `, ${signedSay(otherChange, sayOther)}`}
                         </span>
                     )}
-                    {unseen && <span className="mute">Too small to see on the scale these charts share.</span>}
+                    {unseen && (
+                        <span className="mute">
+                            Too small to see beside the largest line, which sets the scale these charts share.
+                            {measure === 'bytes' && " A type's bytes are its objects' own size: the arrays and strings they hold count under their own types."}
+                        </span>
+                    )}
                 </span>
             </figcaption>
             <svg width={CHART.width} height={CHART.height} viewBox={`0 0 ${String(CHART.width)} ${String(CHART.height)}`} role="img" aria-label={said}>
