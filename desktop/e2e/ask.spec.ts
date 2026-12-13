@@ -61,7 +61,8 @@ async function startModel(answer: (kind: string, request: ModelRequest, index: n
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Ask AI' });
 
-test.beforeAll(expectHost);
+// Before each test, not once per file: a beforeAll hook would keep the file's tests in one shard when CI splits them.
+test.beforeEach(expectHost);
 
 test.describe('Ask AI', () => {
     test.skip(!corpus, 'Set DUMPMINER_CORPUS to a generated corpus to run these tests.');
