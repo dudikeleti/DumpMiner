@@ -164,7 +164,9 @@ public sealed record StackReport
         };
     }
 
-    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts.
+    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts. ClrMD reads
+    // the map of the method's current native code only: a frame that still runs another version, such as tier-0 code or
+    // code compiled to replace a long-running loop on the stack, lies outside it.
     private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip)
     {
         ImmutableArray<ILToNativeMap> map = method.ILOffsetMap;
@@ -187,8 +189,10 @@ public sealed record StackReport
             }
         }
 
-        return (null, IlOffsetNote.NoMap);
+        return (null, InCurrentCode(method.HotColdInfo, ip) ? IlOffsetNote.NoMap : IlOffsetNote.OtherCode);
     }
+
+    private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
 
     private const int Prolog = -2;
     private const int Epilog = -3;
@@ -334,6 +338,12 @@ public enum IlOffsetNote
     /// the memory that holds it.
     /// </summary>
     MapNotRead,
+
+    /// <summary>
+    /// The frame runs a version of the method's native code other than its current one, such as tier-0 code or code
+    /// compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read.
+    /// </summary>
+    OtherCode,
 }
 
 /// <summary>Why a frame's source line is not known. New values may be added; treat an unknown one as "not known".</summary>

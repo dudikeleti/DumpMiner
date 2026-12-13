@@ -185,10 +185,15 @@ public sealed partial class SosAgreementTests
                     }
 
                     Assert.StartsWith(WithoutGenericArguments($"{frame.Name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
-                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line.
+                    // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. SOS reads the IL map of the
+                    // code the frame runs, ClrMD that of the method's current code only: a frame that runs another version
+                    // has a line in SOS alone.
                     Match line = SourceLine().Match(site);
                     Assert.True(
-                        line.Success ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture) : frame.Source is null,
+                        line.Success
+                            ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                                || frame is { Source: null, IlOffsetNote: IlOffsetNote.OtherCode }
+                            : frame.Source is null,
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
                 }

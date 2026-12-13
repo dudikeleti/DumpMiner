@@ -107,7 +107,16 @@ public sealed class StackReportTests
                 }
 
                 Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
-                Assert.Equal(frames[frame.Index].Method!.ILOffsetMap.IsDefaultOrEmpty, frame.IlOffsetNote == IlOffsetNote.MapNotRead);
+                ClrMethod method = frames[frame.Index].Method!;
+                Assert.Equal(method.ILOffsetMap.IsDefaultOrEmpty, frame.IlOffsetNote == IlOffsetNote.MapNotRead);
+                // A frame that runs none of the code the method's map and its current native code cover runs another version.
+                ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
+                HotColdRegions code = method.HotColdInfo;
+                bool otherCode = !method.ILOffsetMap.IsDefaultOrEmpty
+                    && !method.ILOffsetMap.Any(e => e.StartAddress <= at && at < e.EndAddress)
+                    && !(code.HotStart <= at && at < code.HotStart + code.HotSize)
+                    && !(code.ColdStart <= at && at < code.ColdStart + code.ColdSize);
+                Assert.True(otherCode == (frame.IlOffsetNote == IlOffsetNote.OtherCode), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}) runs other code: {otherCode}, note {frame.IlOffsetNote}.");
                 Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
                 if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
                 {

@@ -280,7 +280,11 @@ managed ID from `threads`, `locks` or a finding.
   it, not the instruction it returns to. An instruction in the method's prolog or
   epilog, or one the runtime maps to no IL, has no offset and `ilOffsetNote` says
   which. A heap dump of Windows can lack the map itself: every frame of such a
-  method then has `ilOffsetNote` `map-not-read`, and no source line.
+  method then has `ilOffsetNote` `map-not-read`, and no source line. A frame
+  that still runs another version of its method's native code than the current
+  one, such as tier-0 code or code compiled to replace a long-running loop on the
+  stack, has `ilOffsetNote` `other-code`: only the current version's map is read,
+  where SOS reads the map of the code the frame runs and can name its line.
 - The source line comes from the module's portable PDB, the last line that starts
   at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
   for where the module's debug directory says it was written, next to the module,

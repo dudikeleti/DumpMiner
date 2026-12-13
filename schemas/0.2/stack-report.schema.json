@@ -579,6 +579,10 @@
                     "description": "The runtime's map from the method's native code to its IL could not be read, as when a heap dump of Windows lacks the memory that holds it."
                   },
                   {
+                    "const": "other-code",
+                    "description": "The frame runs a version of the method's native code other than its current one, such as tier-0 code or code compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read."
+                  },
+                  {
                     "type": "null"
                   }
                 ],
