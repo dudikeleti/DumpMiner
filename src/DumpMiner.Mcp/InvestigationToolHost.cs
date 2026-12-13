@@ -182,7 +182,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(settings);
         var tools = new DumpMinerTools(settings, dumps, h => h == handle ? report() : null);
-        return new InvestigationToolHost(tools, handle, dumpName, rules: null);
+        return new InvestigationToolHost(tools, handle, dumpName, rules: null, traceSources: null);
     }
 
     /// <inheritdoc/>
