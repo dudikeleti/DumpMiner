@@ -12,6 +12,7 @@ import goldenWhatIf from '../../../tests/golden/0.2/whatif-report.json';
 import goldenAnalysis from '../../../tests/golden/0.2/analysis-report.json';
 import goldenMethod from '../../../tests/golden/0.2/method-report.json';
 import goldenDecompile from '../../../tests/golden/0.2/decompile-report.json';
+import goldenMetadata from '../../../tests/golden/0.2/metadata-report.json';
 import goldenExceptions from '../../../tests/golden/0.2/exception-list-report.json';
 import goldenFinalizer from '../../../tests/golden/0.2/finalizer-queue-report.json';
 import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
@@ -24,6 +25,7 @@ import { HostError, type HostClient } from '../host/client';
 import type {
     AnalysisReport,
     DelegateInvocation,
+    MetadataReport,
     LockReport,
     MethodReport,
     ModuleReport,
@@ -46,11 +48,12 @@ import { ModulesView } from './ModulesView';
 import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
-import { codePlace, comparePlace, describePlace, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
+import { memberCounts, methodCodeTarget } from './MetadataView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -75,6 +78,7 @@ const GOLDEN: Record<string, unknown> = {
     modules: goldenModules,
     method: goldenMethod,
     decompile: goldenDecompile,
+    metadata: goldenMetadata,
     exceptions: goldenExceptions,
     finalizer: goldenFinalizer,
     handles: goldenHandles,
@@ -620,7 +624,7 @@ describe('ModulesView', () => {
         );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
-        expect(shown).toContain('Shop.dll/app/Shop.dllyour program');
+        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesyour program');
     });
 
     it('marks the module gone to', async () => {
@@ -847,5 +851,112 @@ describe('CodeView', () => {
     it("asks for a method's address or a type's name before one is opened", async () => {
         const { text } = await explorer([]);
         expect(text(<CodeView target={null} />)).toContain("A method's address, or a type's full name");
+    });
+});
+
+describe('MetadataView', () => {
+    const module = 'DumpMiner.Corpus.dll';
+    const target = `${module}!DumpMiner.Corpus.Scenarios.Banking.Ledger`;
+
+    /** The golden module report made into the report of one type, as the engine answers `Module.dll!Type`. */
+    function typeReport(): MetadataReport {
+        const report = structuredClone(goldenMetadata) as unknown as MetadataReport;
+        const attribute = { type: 'System.Runtime.CompilerServices.NullableContextAttribute', arguments: '1' };
+        return {
+            ...report,
+            target,
+            item: { kind: 'type', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger', module, metadataToken: '0x02000011', method: null },
+            module: null,
+            references: null,
+            types: null,
+            type: {
+                token: '0x02000011',
+                name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger',
+                kind: 'class',
+                declaration: 'internal sealed class Ledger',
+                baseType: 'System.Object',
+                interfaces: [],
+                attributes: [attribute],
+                layout: { kind: 'auto', packing: 0, size: 0 },
+                methodTable: '0x7f49ac7f6e90',
+                fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
+                methods: [
+                    {
+                        token: '0x06000040',
+                        name: 'Transfer',
+                        declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
+                        rva: '0x2050',
+                        attributes: [],
+                        methodDesc: '0x7f49ac7f6f00',
+                        compiled: true,
+                    },
+                    {
+                        token: '0x06000041',
+                        name: 'Audit',
+                        declaration: 'private void Audit()',
+                        rva: '0x2090',
+                        attributes: [],
+                        methodDesc: '0x7f49ac7f6f18',
+                        compiled: false,
+                    },
+                ],
+                properties: [],
+                events: [],
+                nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+            },
+        };
+    }
+
+    it("lists a module's identity, references and types, a page at a time, each type a link to its members", async () => {
+        const { render } = await explorer([ask.metadata(module)]);
+        const markup = render(<ModulesView module={module} metadata={module} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('DumpMiner.Corpus.dll: what it defines and references');
+        expect(shown).toContain("Read from the module's file on this machine, the same build.");
+        expect(shown).toContain('AssemblyDumpMiner.Corpus, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null');
+        expect(shown).toContain('5 assembly attributes');
+        expect(shown).toContain('References 6 assemblies');
+        expect(shown).toContain('392 types in metadata order.');
+        expect(shown).toContain('<>z__ReadOnlyArray`1: System.Objectclass1 field, 32 methods, 11 propertiesyes');
+        expect(shown).toContain('Types 1 to 2 of 392.');
+        expect(shown).not.toContain('MVID');
+        expect(markup.match(/class="go mono"/g)?.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("shows a type's declaration and members, and opens a compiled method's native code and any other's C#", async () => {
+        const report = typeReport();
+        const { text } = await explorer([ask.metadata(target)], { ...GOLDEN, metadata: report });
+        const shown = text(<ModulesView module={module} metadata={target} />);
+        expect(shown).toContain('All modules › DumpMiner.Corpus.dll');
+        expect(shown).toContain('internal sealed class Ledger');
+        expect(shown).toContain('[System.Runtime.CompilerServices.NullableContextAttribute(1)]');
+        expect(shown).toContain('Loaded by the runtimeyes · Its live objects');
+        expect(shown).not.toContain('Kindclass');
+        expect(shown).toContain('Fields (1)private readonly object _gate');
+        expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
+        expect(shown).toContain('private void Audit() · not compiled');
+        expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
+        const [transfer, audit] = report.type?.methods ?? [];
+        expect(transfer && methodCodeTarget(module, transfer)).toBe('0x7f49ac7f6f00');
+        expect(audit && methodCodeTarget(module, audit)).toBe(`${module}!0x06000041`);
+        setExpert(true);
+        const expert = text(<ModulesView module={module} metadata={target} />);
+        expect(expert).toContain('method table 0x7f49ac7f6e90');
+        expect(expert).toContain('MethodDesc 0x7f49ac7f6f00');
+        expect(expert).toContain('dumpmt -md 0x7f49ac7f6e90');
+    });
+
+    it('names its places, and counts members in words', () => {
+        expect(metadataPlace(module)).toEqual({ tab: 'modules', module, metadata: module });
+        expect(moduleOf(target)).toBe(module);
+        expect(describePlace(metadataPlace(module))).toBe('the types of DumpMiner.Corpus.dll');
+        expect(describePlace(metadataPlace(target))).toBe('the members of Banking.Ledger');
+        const entry = (goldenMetadata as unknown as MetadataReport).types?.items[0];
+        expect(entry && memberCounts(entry)).toBe('no members');
+    });
+
+    it('gives each .NET module a link to its types', async () => {
+        const { render } = await explorer([ask.modules()]);
+        expect(textOf(render(<ModulesView module={null} />))).toContain('Its types');
     });
 });
