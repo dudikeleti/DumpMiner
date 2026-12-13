@@ -101,18 +101,21 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
-            Define("get_method", "Show a method's IL and native code",
-                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
-                McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
-            Define("decompile", "Decompile a method or type into C#",
-                "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
-                McpArgumentsContext.Default.DecompileArguments, McpSchemas.DecompileView, openWorld: online, DecompileAsync),
             Define("compare_objects", "Compare two objects",
                 "Compare two objects of an open dump's heap by address: two objects' fields matched by name, side by side with whether each holds the same bytes (a reference is equal when it is to the same object); two arrays of one type, or of references, element by element, with one page of the elements that differ; or two strings' lengths and the index where they first differ, never their text. Every field, element and character is compared; differences and notCompared count them. Objects of kinds that do not compare (a string and an array, say) give compared: none. Use it to see what sets two instances of a leaking type apart, or whether two buffers or caches hold the same data. The values of differing elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents; their indexes and counts stay.",
                 McpArgumentsContext.Default.CompareObjectsArguments, McpSchemas.ObjectComparisonView, openWorld: online, CompareObjectsAsync),
             Define("get_stack", "Show a thread's stack",
                 "Show one thread's stack by its managed thread ID, innermost frame first: each frame's method (name, signature, module, metadata token, method descriptor), stack pointer, IL offset and source line, and the objects the frame keeps alive with the stack slot or register that holds each. Source lines come from the modules' portable PDBs, where the dump's modules were built, next to them, embedded, or in the symbol cache; a frame without one says why. Thread IDs come from list_threads, list_locks and findings. Source files are reduced to their names unless the user started the server with --include-paths. Paged.",
                 McpArgumentsContext.Default.GetStackArguments, McpSchemas.StackView, openWorld: online, GetStackAsync),
+            Define("get_method", "Show a method's IL and native code",
+                "Show one method of an open dump by its method descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer from list_threads or evidence: how it was compiled (JIT or ahead of time), where its native code is, its IL as IL assembly writes it with the names its instructions use, its exception handling clauses, its local variables, and which native code each IL offset became, with the prolog and epilogs marked; with list=native, its x64 or x86 instructions instead of the IL, each call or jump out of the method with the method or JIT helper it reaches, also through a precode or call counting stub. Instructions are paged. String literals in the IL are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.GetMethodArguments, McpSchemas.MethodView, openWorld: online, GetMethodAsync),
+            Define("decompile", "Decompile a method or type into C#",
+                "Decompile one method or type of an open dump into C#, from the module's image in the dump, or the module's file on this machine when the dump lacks it: a method by its descriptor (methodDesc of a method reference) or by any address in its native code, such as a frame's instructionPointer; a type by its full name, optionally after its module's file name and !. Use it to read what the code at a frame does. The result says where the image came from, which decompiler made the code, and which referenced assemblies were missing, which can make the code read less well. Decompiling a whole module into a project is a command of the dumpminer CLI, not of this server. Lines are paged. String literals are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.DecompileArguments, McpSchemas.DecompileView, openWorld: online, DecompileAsync),
+            Define("get_metadata", "Show a module's or a type's metadata",
+                "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
+                McpArgumentsContext.Default.GetMetadataArguments, McpSchemas.MetadataView, openWorld: online, GetMetadataAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -817,6 +820,91 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ObjectView, redactor);
     }
 
+    private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string left = AddressOf(arguments.Left);
+        string right = AddressOf(arguments.Right);
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
+        ObjectComparison comparison = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        Page? position = comparison.Elements is { } elements
+            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
+            : null;
+        var document = new ObjectComparisonView
+        {
+            SchemaVersion = comparison.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = comparison.Status,
+            ReasonCode = comparison.ReasonCode,
+            Left = comparison.Left,
+            Right = comparison.Right,
+            SameType = comparison.SameType,
+            Compared = comparison.Compared,
+            Equal = comparison.Equal,
+            Differences = comparison.Differences,
+            NotCompared = comparison.NotCompared,
+            Fields = comparison.Fields,
+            Page = position,
+            Elements = comparison.Left is { } first ? redactor.Elements(comparison.Elements, first.Type) : comparison.Elements,
+            Text = comparison.Text,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                // Two references to different objects of one type: what sets those apart is often the reason.
+                .. (comparison.Fields ?? [])
+                    .Where(f => f is { Equal: false, Left: { Kind: ObjectValueKind.Reference, Address: { } }, Right: { Kind: ObjectValueKind.Reference, Address: { } } } && f.Left.ObjectType == f.Right.ObjectType)
+                    .Take(3)
+                    .Select(f => Next("compare_objects", arguments.Handle, $"Compare what {f.Name} references in each.", ("left", f.Left!.Address), ("right", f.Right!.Address))),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ObjectComparisonView, redactor);
+    }
+
+    private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}");
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new StackRequest { Thread = arguments.Thread, Skip = offset, Top = maxItems };
+        StackReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        Page? position = report.Frames is { } frames ? Paging.PageOf(frames.Total, offset, frames.Items.Count, query) : null;
+        var document = new StackView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Thread = report.Thread,
+            Page = position,
+            Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
+            RootsNote = report.RootsNote,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor
+                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. report.Thread?.CurrentException is { } exception
+                    ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]
+                    : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.StackView, redactor);
+    }
+
     private async Task<ToolResult> GetMethodAsync(GetMethodArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         string address = AddressOf(arguments.Address);
@@ -948,89 +1036,91 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.DecompileView, redactor);
     }
 
-    private async Task<ToolResult> CompareObjectsAsync(CompareObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    private async Task<ToolResult> GetMetadataAsync(GetMetadataArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        string left = AddressOf(arguments.Left);
-        string right = AddressOf(arguments.Right);
+        string target = arguments.Target?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("target is empty.");
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        string query = $"compare_objects\n{arguments.Handle}\n{left}\n{right}";
+        bool module = DecompileReport.IsModuleTarget(target);
+        string query = $"get_metadata\n{arguments.Handle}\n{target}\n{(module ? arguments.Name : null)}";
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new CompareObjectsRequest { Left = left, Right = right, ElementOffset = offset, MaxElements = maxItems };
-        ObjectComparison comparison = await _dumps.UseAsync(
-            arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, budget.Token),
-            cancellationToken).ConfigureAwait(false);
-        var redactor = Redactor();
-        Page? position = comparison.Elements is { } elements
-            ? Paging.PageAt((int)Math.Min((comparison.Differences ?? 0) + (comparison.NotCompared ?? 0), int.MaxValue), elements.NextElement, query)
-            : null;
-        var document = new ObjectComparisonView
+        var request = new MetadataRequest
         {
-            SchemaVersion = comparison.SchemaVersion,
-            Handle = arguments.Handle,
-            Status = comparison.Status,
-            ReasonCode = comparison.ReasonCode,
-            Left = comparison.Left,
-            Right = comparison.Right,
-            SameType = comparison.SameType,
-            Compared = comparison.Compared,
-            Equal = comparison.Equal,
-            Differences = comparison.Differences,
-            NotCompared = comparison.NotCompared,
-            Fields = comparison.Fields,
-            Page = position,
-            Elements = comparison.Left is { } first ? redactor.Elements(comparison.Elements, first.Type) : comparison.Elements,
-            Text = comparison.Text,
-            Redactions = redactor.Redactions,
-            Next =
-            [
-                .. position?.NextCursor is { } cursor
-                    ? [Next("compare_objects", arguments.Handle, "More differing elements follow.", ("left", left), ("right", right), ("cursor", cursor), ("maxItems", maxItems))]
-                    : Array.Empty<NextCall>(),
-                // Two references to different objects of one type: what sets those apart is often the reason.
-                .. (comparison.Fields ?? [])
-                    .Where(f => f is { Equal: false, Left: { Kind: ObjectValueKind.Reference, Address: { } }, Right: { Kind: ObjectValueKind.Reference, Address: { } } } && f.Left.ObjectType == f.Right.ObjectType)
-                    .Take(3)
-                    .Select(f => Next("compare_objects", arguments.Handle, $"Compare what {f.Name} references in each.", ("left", f.Left!.Address), ("right", f.Right!.Address))),
-            ],
+            Target = target,
+            Name = module ? arguments.Name : null,
+            Skip = module ? offset : 0,
+            Top = module ? maxItems : 0,
+            WithholdStrings = !_settings.IncludeObjectContents,
         };
-        return Success(document, McpJsonContext.Default.ObjectComparisonView, redactor);
-    }
-
-    private async Task<ToolResult> GetStackAsync(GetStackArguments arguments, ToolCall call, CancellationToken cancellationToken)
-    {
-        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        string query = string.Create(CultureInfo.InvariantCulture, $"get_stack\n{arguments.Handle}\n{arguments.Thread}");
-        int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new StackRequest { Thread = arguments.Thread, Skip = offset, Top = maxItems };
-        StackReport report = await _dumps.UseAsync(
+        MetadataReport report = await _dumps.UseAsync(
             arguments.Handle,
-            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, budget.Token),
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, budget.Token),
             cancellationToken).ConfigureAwait(false);
         var redactor = Redactor();
-        Page? position = report.Frames is { } frames ? Paging.PageOf(frames.Total, offset, frames.Items.Count, query) : null;
-        var document = new StackView
+        redactor.WithheldStrings(report.WithheldStrings);
+        Page? position = null;
+        MetadataType? type = null;
+        if (report.Types is { } types)
+        {
+            position = Paging.PageOf(types.Total, offset, types.Items.Count, query);
+        }
+        else if (report.Type is { } whole)
+        {
+            // One page of the members, in the order the type lists them: fields, methods, properties, events, nested types.
+            int total = whole.Fields.Count + whole.Methods.Count + whole.Properties.Count + whole.Events.Count + whole.NestedTypes.Count;
+            int start = offset;
+            int left = maxItems;
+            type = whole with
+            {
+                Fields = Slice(whole.Fields, ref start, ref left),
+                Methods = Slice(whole.Methods, ref start, ref left),
+                Properties = Slice(whole.Properties, ref start, ref left),
+                Events = Slice(whole.Events, ref start, ref left),
+                NestedTypes = Slice(whole.NestedTypes, ref start, ref left),
+            };
+            position = Paging.PageOf(total, offset, maxItems - left, query);
+        }
+
+        List<NextCall> next = [];
+        if (position?.NextCursor is { } cursor)
+        {
+            next.Add(module
+                ? Next("get_metadata", arguments.Handle, "More types follow.", ("target", target), ("name", arguments.Name), ("cursor", cursor), ("maxItems", maxItems))
+                : Next("get_metadata", arguments.Handle, "More members follow.", ("target", target), ("cursor", cursor), ("maxItems", maxItems)));
+        }
+
+        if (report.Type is not null && report.Item is { } item)
+        {
+            next.Add(Next("decompile", arguments.Handle, "The type's C#.", ("target", $"{item.Module}!{item.Name}")));
+        }
+
+        var document = new MetadataView
         {
             SchemaVersion = report.SchemaVersion,
             Handle = arguments.Handle,
             Status = report.Status,
             ReasonCode = report.ReasonCode,
-            Thread = report.Thread,
+            Target = report.Target,
+            Item = report.Item,
+            Source = report.Source,
+            Module = report.Module,
+            References = report.References,
             Page = position,
-            Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
-            RootsNote = report.RootsNote,
+            Types = report.Types?.Items,
+            Type = type,
+            Notes = report.Notes,
             Redactions = redactor.Redactions,
-            Next =
-            [
-                .. position?.NextCursor is { } cursor
-                    ? [Next("get_stack", arguments.Handle, "More frames follow, toward the thread's start.", ("thread", arguments.Thread), ("cursor", cursor), ("maxItems", maxItems))]
-                    : Array.Empty<NextCall>(),
-                .. report.Thread?.CurrentException is { } exception
-                    ? [Next("get_object", arguments.Handle, "See the exception the thread is throwing or handling.", ("address", exception.Address))]
-                    : Array.Empty<NextCall>(),
-            ],
+            Next = next,
         };
-        return Success(document, McpJsonContext.Default.StackView, redactor);
+        return Success(document, McpJsonContext.Default.MetadataView, redactor);
+    }
+
+    // The items of list from start on, at most left of them; start and left then count what remains for the next list.
+    private static T[] Slice<T>(IReadOnlyList<T> list, ref int start, ref int left)
+    {
+        T[] taken = [.. list.Skip(start).Take(left)];
+        start = Math.Max(0, start - list.Count);
+        left -= taken.Length;
+        return taken;
     }
 
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)

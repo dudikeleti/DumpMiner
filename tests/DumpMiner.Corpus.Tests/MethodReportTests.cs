@@ -58,7 +58,7 @@ public sealed class MethodReportTests
                 // A frame can run an earlier version of the code than the one the runtime records.
                 Assert.Equal(byHandle.Code.Any(r => InRegion(r, ip)), byCode.CodeNote is null);
                 Assert.Equal(byHandle.ILToNative.Count == 0, byHandle.ILToNativeNote is not null);
-                Assert.All(byHandle.ILToNative, e => Assert.Contains(byHandle.Code, r => InRegion(r, Address(e.Start)) || Address(r.Start) + r.SizeBytes == Address(e.Start)));
+                Assert.All(byHandle.ILToNative, e => Assert.Contains(byHandle.Code, r => InRegion(r, Address(e.Start))));
             }
 
             string? file = method.Type.Module.Name;
@@ -121,6 +121,15 @@ public sealed class MethodReportTests
         foreach (ClrMethod method in methods)
         {
             MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.Code.Count == 0)
+            {
+                // A transition frame's method can have no code of its own; codeNote says why.
+                Assert.Null(report.Disassembly);
+                Assert.NotNull(report.CodeNote);
+                Assert.Equal("There is no native code to disassemble.", report.DisassemblyNote);
+                continue;
+            }
+
             if (!decodable)
             {
                 Assert.Null(report.Disassembly);
@@ -130,14 +139,6 @@ public sealed class MethodReportTests
 
             if (report.Disassembly is not { } code)
             {
-                if (report.Code.Count == 0)
-                {
-                    // A transition frame's method can have no code of its own; codeNote says why.
-                    Assert.NotNull(report.CodeNote);
-                    Assert.Equal("There is no native code to disassemble.", report.DisassemblyNote);
-                    continue;
-                }
-
                 // Only code the dump lacks, with no same build of its module at hand, goes undecoded.
                 Assert.StartsWith("The dump lacks the method's native code", report.DisassemblyNote, StringComparison.Ordinal);
                 continue;

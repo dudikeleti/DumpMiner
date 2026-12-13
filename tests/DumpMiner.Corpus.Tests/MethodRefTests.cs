@@ -46,6 +46,14 @@ public sealed class MethodRefTests
             Assert.NotNull(resolved);
             Assert.Equal(reference, ClrMapping.Method(resolved));
 
+            if ((method.MetadataToken & 0xFFFFFF) == 0)
+            {
+                // The runtime made the method, as it makes IL stubs for calls between managed and native code
+                // (ILStubClass.IL_STUB_PInvoke): it has no row in its module's metadata.
+                Assert.Null(reference.MetadataToken);
+                return;
+            }
+
             Assert.NotNull(reference.MetadataToken);
             int token = int.Parse(reference.MetadataToken.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             Assert.Equal(MethodDefTable, token >>> 24);

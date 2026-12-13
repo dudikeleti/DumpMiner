@@ -55,6 +55,26 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     }
 
     /// <summary>
+    /// The values of differing elements of two arrays of numbers, characters or Booleans withheld, unless object contents
+    /// are included; the indexes and whether each pair is equal stay.
+    /// </summary>
+    public ElementComparison? Elements(ElementComparison? elements, string arrayType)
+    {
+        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !ObjectFile.PrimitiveElementTypes.Contains(ElementTypeOf(arrayType)))
+        {
+            return elements;
+        }
+
+        _objectContents++;
+        return elements with { Items = [.. elements.Items.Select(i => i with { Left = Withheld(i.Left), Right = Withheld(i.Right) })] };
+
+        static ArrayElement? Withheld(ArrayElement? element) => element is null ? null : element with { Value = null };
+
+        // System.Byte[] and System.Int32[,] hold System.Byte and System.Int32.
+        static string ElementTypeOf(string arrayType) => arrayType.LastIndexOf('[') is > 0 and var bracket ? arrayType[..bracket] : arrayType;
+    }
+
+    /// <summary>
     /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
     /// hold connection strings and keys. The token stays.
     /// </summary>
@@ -79,26 +99,6 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
     public void WithheldStrings(int count) => _objectContents += count;
-
-    /// <summary>
-    /// The values of differing elements of two arrays of numbers, characters or Booleans withheld, unless object contents
-    /// are included; the indexes and whether each pair is equal stay.
-    /// </summary>
-    public ElementComparison? Elements(ElementComparison? elements, string arrayType)
-    {
-        if (elements is null || includeObjectContents || elements.Items.Count == 0 || !ObjectFile.PrimitiveElementTypes.Contains(ElementTypeOf(arrayType)))
-        {
-            return elements;
-        }
-
-        _objectContents++;
-        return elements with { Items = [.. elements.Items.Select(i => i with { Left = Withheld(i.Left), Right = Withheld(i.Right) })] };
-
-        static ArrayElement? Withheld(ArrayElement? element) => element is null ? null : element with { Value = null };
-
-        // System.Byte[] and System.Int32[,] hold System.Byte and System.Int32.
-        static string ElementTypeOf(string arrayType) => arrayType.LastIndexOf('[') is > 0 and var bracket ? arrayType[..bracket] : arrayType;
-    }
 
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with

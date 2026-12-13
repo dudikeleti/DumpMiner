@@ -280,6 +280,41 @@ internal sealed record SaveObjectArguments
     public bool Raw { get; init; }
 }
 
+/// <summary>Arguments of <c>compare_objects</c>.</summary>
+internal sealed record CompareObjectsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Where the first object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
+    public required string Left { get; init; }
+
+    [Description("Where the second object starts, in the same dump.")]
+    public required string Right { get; init; }
+
+    [Description("Most differing elements of two arrays to return (1-200, default 20). Every element is compared.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page of differing elements, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>get_stack</c>.</summary>
+internal sealed record GetStackArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
+    public required int Thread { get; init; }
+
+    [Description("Most frames to return, innermost first (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page of frames, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>get_method</c>.</summary>
 internal sealed record GetMethodArguments
 {
@@ -326,38 +361,22 @@ internal sealed record DecompileArguments
     public string? Cursor { get; init; }
 }
 
-/// <summary>Arguments of <c>compare_objects</c>.</summary>
-internal sealed record CompareObjectsArguments
+/// <summary>Arguments of <c>get_metadata</c>.</summary>
+internal sealed record GetMetadataArguments
 {
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Where the first object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
-    public required string Left { get; init; }
+    [Description("A module, by its file name such as App.dll; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, or by its metadata token (0x02...), optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    public required string Target { get; init; }
 
-    [Description("Where the second object starts, in the same dump.")]
-    public required string Right { get; init; }
+    [Description("For a module: only types whose full name contains this text, ignoring case.")]
+    public string? Name { get; init; }
 
-    [Description("Most differing elements of two arrays to return (1-200, default 20). Every element is compared.")]
+    [Description("Most items to return (1-200, default 20): a module's types, or a type's members.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
-    [Description("nextCursor of the previous page of differing elements, to get the next one.")]
-    public string? Cursor { get; init; }
-}
-
-/// <summary>Arguments of <c>get_stack</c>.</summary>
-internal sealed record GetStackArguments
-{
-    [Description("Handle returned by open_dump.")]
-    public required string Handle { get; init; }
-
-    [Description("The thread's managed ID, as list_threads, list_locks and findings give it.")]
-    public required int Thread { get; init; }
-
-    [Description("Most frames to return, innermost first (1-200, default 20).")]
-    public int MaxItems { get; init; } = Limits.DefaultItems;
-
-    [Description("nextCursor of the previous page of frames, to get the next one.")]
+    [Description("nextCursor of the previous page, to get the next one.")]
     public string? Cursor { get; init; }
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Reflection.Metadata;
 using System.Text.RegularExpressions;
 using DumpMiner.Dumps;
@@ -67,6 +68,26 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
 
     /// <summary>Referenced assemblies the process did not load, taken from the module's or the runtime's folder on this machine.</summary>
     public IReadOnlyCollection<string> FromThisMachine => _fromThisMachine;
+
+    /// <summary>What the resolved references mean for the code: assemblies read on this machine, and assemblies neither the dump nor this machine holds.</summary>
+    public List<string> Notes()
+    {
+        List<string> notes = [];
+        if (_fromThisMachine.Count > 0)
+        {
+            notes.Add(_fromThisMachine.Count == 1
+                ? $"The process had not loaded the assembly {_fromThisMachine.First().Split(',')[0]}, which the module needs, so it was read on this machine, from the folder of the module's file or of the same build of the runtime."
+                : string.Create(CultureInfo.InvariantCulture, $"The process had not loaded {_fromThisMachine.Count} assemblies the module needs, directly or through the assemblies it references, so they were read on this machine, from the folder of the module's file or of the same build of the runtime."));
+        }
+
+        if (_missing.Count > 0)
+        {
+            string their = _missing.Count == 1 ? "its" : "their";
+            notes.Add($"Neither the dump nor this machine holds {Assemblies(_missing)}, which the module needs, so {their} types are known only by the names the module gives them, and declarations and code that use them may read less well.");
+        }
+
+        return notes;
+    }
 
     /// <summary>The simple assembly name of a module: from its assembly name, else its file name.</summary>
     /// <remarks>The runtime gives an assembly's display name on the .NET Framework, and its file's path on .NET.</remarks>
@@ -201,6 +222,18 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
         }
 
         return null;
+    }
+
+    private static string Assemblies(SortedSet<string> names)
+    {
+        const int Listed = 10;
+        string listed = string.Join(", ", names.Take(Listed).Select(static n => n.Split(',')[0]));
+        return names.Count switch
+        {
+            1 => $"the assembly {listed}",
+            <= Listed => $"the assemblies {listed}",
+            _ => string.Create(CultureInfo.InvariantCulture, $"{names.Count} assemblies, among them {listed}"),
+        };
     }
 
     [GeneratedRegex(@"[\\/]shared[\\/](?<pack>[^\\/]+)[\\/][^\\/]+[\\/][^\\/]+$", RegexOptions.CultureInvariant)]

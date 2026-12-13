@@ -473,8 +473,8 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Target = "0x7f3a80586868",
-                    Item = new DecompiledItem(
-                        DecompiledKind.Method,
+                    Item = new CodeItem(
+                        CodeItemKind.Method,
                         "Shop.CacheEntry.Refresh",
                         "Shop.dll",
                         "0x0600002a",
@@ -483,7 +483,7 @@ public sealed class McpCompatibilityTests
                     Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
                     Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
-                    Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the code references, so the decompiler knows its types only by the names the module gives them, and code that uses them may read less well."],
+                    Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the module needs, so its types are known only by the names the module gives them, and declarations and code that use them may read less well."],
                     Redactions = redactor.Redactions with { ObjectContents = 1 },
                     Next =
                     [
@@ -492,6 +492,65 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.DecompileView),
+            "mcp-metadata-view" => Serialize(
+                new MetadataView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "Shop.dll!Shop.CacheEntry",
+                    Item = new CodeItem(CodeItemKind.Type, "Shop.CacheEntry", "Shop.dll", "0x02000011", null),
+                    Source = ModuleFileSource.Dump,
+                    Module = null,
+                    References = null,
+                    Page = new Page { Total = 9, Truncated = true, NextCursor = "c4" },
+                    Types = null,
+                    Type = new MetadataType
+                    {
+                        Token = "0x02000011",
+                        Name = "Shop.CacheEntry",
+                        Kind = MetadataTypeKind.Class,
+                        Declaration = "public sealed class CacheEntry",
+                        BaseType = "System.Object",
+                        Interfaces = ["System.IDisposable"],
+                        Attributes = [new AttributeUse("System.Diagnostics.DebuggerDisplayAttribute", "\"<withheld>\"")],
+                        Layout = new MetadataLayout(MetadataLayoutKind.Auto, 0, 0),
+                        MethodTable = "0x7f3a80a1c450",
+                        Fields =
+                        [
+                            new MetadataField { Token = "0x04000031", Name = "Prefix", Declaration = "public const string Prefix", Constant = "\"<withheld>\"", Offset = null, Attributes = [] },
+                            new MetadataField { Token = "0x04000032", Name = "_value", Declaration = "private byte[] _value", Constant = null, Offset = null, Attributes = [] },
+                        ],
+                        Methods =
+                        [
+                            new MetadataMethod
+                            {
+                                Token = "0x0600002a",
+                                Name = "Refresh",
+                                Declaration = "public void Refresh(int attempts)",
+                                Rva = "0x2104",
+                                Attributes = [],
+                                MethodDesc = "0x7f3a80a1c3d8",
+                                Compiled = true,
+                            },
+                        ],
+                        Properties =
+                        [
+                            new MetadataProperty { Token = "0x17000009", Name = "Size", Declaration = "public int Size { get; }", Getter = "0x0600002c", Setter = null, Attributes = [] },
+                        ],
+                        Events = [],
+                        NestedTypes = [],
+                    },
+                    Notes = [],
+                    Redactions = redactor.Redactions with { ObjectContents = 2 },
+                    Next =
+                    [
+                        Next("get_metadata", "More members follow.", ("target", "Shop.dll!Shop.CacheEntry"), ("cursor", "c4"), ("maxItems", 4)),
+                        Next("decompile", "The type's C#.", ("target", "Shop.dll!Shop.CacheEntry")),
+                    ],
+                },
+                McpJsonContext.Default.MetadataView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

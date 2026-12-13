@@ -42,14 +42,27 @@ internal static class JsonSchemaGenerator
         switch (node)
         {
             case JsonObject schema:
-                if (schema["properties"] is JsonObject properties)
+                JsonObject? properties = schema["properties"] as JsonObject;
+                if (properties is not null)
                 {
                     schema["required"] = new JsonArray([.. properties.Select(p => JsonValue.Create(p.Key))]);
                 }
 
-                foreach (var (_, child) in schema)
+                foreach (var (name, child) in schema)
                 {
-                    RequireAllProperties(child);
+                    // The values of "properties" are schemas, while the object itself is a map of names, which can
+                    // include a property named "properties".
+                    if (properties is not null && child == properties)
+                    {
+                        foreach (var (_, property) in properties)
+                        {
+                            RequireAllProperties(property);
+                        }
+                    }
+                    else if (name != "required")
+                    {
+                        RequireAllProperties(child);
+                    }
                 }
 
                 break;
