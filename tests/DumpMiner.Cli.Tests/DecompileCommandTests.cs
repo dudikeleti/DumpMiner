@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using static DumpMiner.Tests.Cli.CliRunner;
@@ -30,6 +31,7 @@ public sealed class DecompileCommandTests
 
         (exitCode, string markdown, error) = Run("decompile", dump, address);
         Assert.True(exitCode == CliApp.Success, error);
+        markdown = markdown.ReplaceLineEndings("\n");
         Assert.Contains("# DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(", markdown, StringComparison.Ordinal);
         Assert.Contains($"- Method of DumpMiner.Corpus.dll, metadata token {report.Item.MetadataToken}, method descriptor {report.Item.Method!.MethodDesc}", markdown, StringComparison.Ordinal);
         Assert.Contains("## C#\n\n```csharp\n", markdown, StringComparison.Ordinal);
@@ -59,7 +61,8 @@ public sealed class DecompileCommandTests
 
             Assert.True(exitCode == CliApp.Success, error);
             Assert.Contains("## Project", markdown, StringComparison.Ordinal);
-            Assert.Contains($"- Folder: {Path.GetFullPath(folder)}", markdown, StringComparison.Ordinal);
+            // Markdown escapes the backslashes of a Windows path.
+            Assert.Contains($"- Folder: {Regex.Replace(Path.GetFullPath(folder), @"[\\`*_~\[\]<>|#]", @"\$0")}", markdown, StringComparison.Ordinal);
             Assert.Single(Directory.EnumerateFiles(folder, "*.csproj"));
             Assert.NotEmpty(Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories));
             Assert.DoesNotContain("## C#", markdown, StringComparison.Ordinal);
