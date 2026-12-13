@@ -14,6 +14,7 @@ dumpminer investigate app.dmp -q "Why is this object still alive?" --about objec
 dumpminer investigate app.dmp --max-tool-calls 0         # conclude from the opening calls alone
 dumpminer investigate app.dmp --dry-run                  # make the opening calls, show what would be sent, send nothing
 dumpminer investigate app.dmp --json                     # for programs
+dumpminer investigate app.dmp --trace-sources traces.json # also ask your observability servers about a trace
 ```
 
 Models and providers are chosen as for `explain`; see
@@ -50,6 +51,10 @@ a few billion parameters on a CPU takes minutes for each answer.
    (threads as numbers; types, methods, fields, modules and objects as text,
    where a placeholder such as `unknown` names nothing), a summary, the other
    problems it weighed, more statements, and what to capture next time.
+   Before it names a problem, it is told to check each condition of the
+   problem's definition, with its numbers, against the results: busy threads,
+   waiting tasks and memory the program holds are what a healthy process shows
+   too.
 4. **Check.** Every summary, alternative and statement must cite the results,
    findings, evidence or rules it rests on (`O1`, `F1`, `E1`, `DM0001`), and is
    checked as [an explanation's statements are](ai.md#how-statements-are-checked):
@@ -186,6 +191,55 @@ sentences too, so a shorter name run together, such as `IgnoreTheLockTable`, is
 still shown: of 417,000 names in .NET 11, ASP.NET Core and .NET Framework 4.8,
 the rule hides 0.08%, mostly resource keys such as
 `IsLowerCaseHexAndNotAllZeros`.
+
+## Traces from your observability tools
+
+A dump shows what a request was doing in this process, not what the services it
+called did. When an analysis finds threads that work for a traced request, each
+finding names the W3C trace (a `trace` subject) and its activity (`activity`
+evidence). With `--trace-sources`, the model may ask your own observability
+servers, over MCP, what they recorded about such a trace: the spans, logs and
+errors of the other services the request went through.
+
+```json
+{
+  "sources": {
+    "datadog": {
+      "url": "https://mcp.datadoghq.eu/v1/mcp",
+      "headers": { "Authorization": "Bearer ${DD_ACCESS_TOKEN}" },
+      "calls": [
+        { "tool": "get_datadog_trace", "arguments": { "trace_id": "{traceId}" } },
+        { "tool": "search_datadog_logs", "arguments": { "query": "trace_id:{traceId}", "from": "{from}", "to": "{to}" } }
+      ]
+    }
+  }
+}
+```
+
+A source is reached at a `url` (Streamable HTTP, with `headers`) or by running a
+`command` (standard input and output, with `args` and `env`). `${NAME}` in any of
+those is read from the environment, so that tokens stay out of the file; Datadog,
+for example, takes a personal or service access token as a bearer token. Each of
+`calls` is a tool of that server and its arguments, in which these placeholders
+are filled in:
+
+| Placeholder | Value |
+|---|---|
+| `{traceId}` | The trace ID: 32 hexadecimal digits. |
+| `{spanId}` | The span ID of the dump's activity in the trace: 16 hexadecimal digits. |
+| `{start}` | When that activity started, in UTC, as `2026-12-12T09:30:15Z`. |
+| `{from}`, `{to}` | 15 minutes before that start, and an hour after it. |
+
+That is all that leaves this machine, with the text you wrote around it: no name,
+message or other text from the dump. A call whose placeholder the dump has no
+value for, such as a start time, is not made. The model gets one more tool,
+`get_trace`, with the source and a trace ID, and only once a result has shown a
+trace; it cannot send a trace ID that no result showed, nor any other text. The
+analysis suggests asking about the first trace it shows. Each call's result, or
+its error, is the model's next result: JSON when the server answers with JSON,
+otherwise text cut at 6,000 characters. A server's text was written by other
+programs, so the model is told to treat it as data, as text from the dump.
+DumpMiner checks the statements that cite it like any other.
 
 ## What to capture next time
 

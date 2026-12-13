@@ -202,7 +202,7 @@ internal sealed partial class CliApp
                 [.. _runner.Rules],
                 async (corpusCase, heldOut, names, cancellationToken) =>
                 {
-                    await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(corpusCase.DumpPath, tools, condition.RulesHeldOut ? heldOut : null, cancellationToken).ConfigureAwait(false);
+                    await using InvestigationToolHost host = await InvestigationToolHost.OpenAsync(corpusCase.DumpPath, tools, condition.RulesHeldOut ? heldOut : null, cancellationToken: cancellationToken).ConfigureAwait(false);
                     Investigation investigation = await investigator.InvestigateAsync(new NeutralNameTools(host, names), request, cancellationToken).ConfigureAwait(false);
                     if (investigations is not null)
                     {

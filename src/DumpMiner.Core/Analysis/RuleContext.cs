@@ -128,6 +128,7 @@ public sealed class RuleContext
     /// <param name="evidenceIds">Evidence returned by <see cref="AddEvidence"/>.</param>
     /// <param name="notChecked">Problems the finding could also be that the rule did not check; none by default.</param>
     /// <param name="messageFormat">One of the rule's <see cref="RuleDescriptor.MessageFormats"/>; the main one by default.</param>
+    /// <param name="doubt">What keeps <paramref name="confidence"/> below high; none for a high one.</param>
     public Finding CreateFinding(
         FindingRole role,
         Severity severity,
@@ -136,7 +137,8 @@ public sealed class RuleContext
         IReadOnlyList<Subject> subjects,
         IReadOnlyList<string> evidenceIds,
         IReadOnlyList<NotCheckedProblem>? notChecked = null,
-        CompositeFormat? messageFormat = null)
+        CompositeFormat? messageFormat = null,
+        string? doubt = null)
     {
         ThrowIfNullOrHasNull(arguments);
         ThrowIfNullOrHasNull(subjects);
@@ -147,6 +149,11 @@ public sealed class RuleContext
         if (!Rule.MessageFormats.Any(declared => declared.Format == format.Format))
         {
             throw new ArgumentException($"\"{format.Format}\" is not one of the message templates {Rule.Id} declares.", nameof(messageFormat));
+        }
+
+        if (confidence == Confidence.High && doubt is not null)
+        {
+            throw new ArgumentException("A finding of high confidence has no doubt.", nameof(doubt));
         }
 
         if (arguments.Count != format.MinimumArgumentCount)
@@ -171,6 +178,7 @@ public sealed class RuleContext
             Subjects = subjects,
             EvidenceIds = evidenceIds,
             NotChecked = notChecked,
+            Doubt = doubt,
         };
         _created.Add(finding);
         return finding;

@@ -9,7 +9,7 @@ export interface CliThreads {
 
 export interface CliLocks {
     status: string;
-    locks: { lockObject: { address: string; type: string } }[];
+    locks: { lockObject: { address: string; type: string }; owner: { managedThreadId: number } | null; waiters: { managedThreadId: number }[] }[];
 }
 
 export interface CliTypes {
@@ -88,7 +88,40 @@ export async function expectThreads(page: Page, cli: CliExplorer): Promise<void>
         cli.threads.groups.map((g) => g.stackSignature),
     );
     const locks = panel.locator('section[aria-labelledby="locks"]');
-    expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.map((l) => l.lockObject.address));
+    expect(await waitArrows(locks)).toEqual(cli.locks.locks.map(lockArrow).sort());
+    if (cli.locks.locks.length > 0) {
+        await locks.getByRole('radio', { name: 'Table' }).click();
+        expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.map((l) => l.lockObject.address));
+        await locks.getByRole('radio', { name: 'Graph' }).click();
+        await expect(locks.locator('figure.graph').first()).toBeVisible();
+    }
+}
+
+/** A lock as the wait-for graph draws it: its address, the threads that wait for it, and its holder. */
+export const lockArrow = (lock: CliLocks['locks'][number]): string =>
+    `${lock.lockObject.address} ${lock.waiters
+        .map((w) => w.managedThreadId)
+        .sort((a, b) => a - b)
+        .join(',')} > ${lock.owner === null ? '' : String(lock.owner.managedThreadId)}`;
+
+/** The locks of the wait-for graphs, each with every thread drawn waiting for it and the holder its arrows point at. */
+export async function waitArrows(locks: Locator): Promise<string[]> {
+    const labels = await locks.locator('figure.graph .edge-label').evaluateAll((elements) =>
+        elements.map((e) => ({
+            lock: e.getAttribute('data-lock') ?? '',
+            waiters: e.getAttribute('data-waiters') ?? '',
+            holder: e.getAttribute('data-holder') ?? '',
+        })),
+    );
+    const byLock = new Map<string, { waiters: number[]; holders: Set<string> }>();
+    for (const label of labels) {
+        const entry = byLock.get(label.lock) ?? { waiters: [], holders: new Set<string>() };
+        entry.waiters.push(...label.waiters.split(' ').map(Number));
+        entry.holders.add(label.holder);
+        byLock.set(label.lock, entry);
+    }
+
+    return [...byLock].map(([lock, { waiters, holders }]) => `${lock} ${waiters.sort((a, b) => a - b).join(',')} > ${[...holders].join('|')}`).sort();
 }
 
 export async function expectTypes(page: Page, cli: CliExplorer): Promise<void> {
@@ -115,7 +148,7 @@ export async function expectLargestObject(page: Page, cli: CliExplorer): Promise
     await panel.locator('table.objects').getByRole('link', { name: largest.address, exact: true }).click();
     await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
     await answered(page, 'Heap', 'object');
-    await expect(panel.locator('dl.facts dd').first()).toHaveText(largest.object.target.type);
+    await expect(panel.locator('dl.facts dd').first().getByRole('link').first()).toHaveText(largest.object.target.type);
     const fields = await panel
         .locator('section[aria-labelledby="fields"] > .table-wrap > table > tbody > tr > th')
         .evaluateAll((cells) => cells.map((cell) => cell.childNodes[0]?.textContent ?? ''));

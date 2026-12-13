@@ -189,8 +189,8 @@ public sealed class HandleTable
             {
                 Address = Hex.Address(handle.Address),
                 Kind = kind,
-                Target = Reference(handle.Object),
-                Dependent = kind == GCHandleKind.Dependent ? Reference(handle.Dependent) : null,
+                Target = ClrMapping.Reference(handle.Object),
+                Dependent = kind == GCHandleKind.Dependent ? ClrMapping.Reference(handle.Dependent) : null,
                 ReferenceCount = kind == GCHandleKind.RefCounted ? handle.ReferenceCount : null,
             });
         }
@@ -234,8 +234,4 @@ public sealed class HandleTable
         ClrHandleKind.WeakWinRT => GCHandleKind.WeakWinRT,
         _ => throw new InvalidDataException($"The runtime lists a GC handle of a kind DumpMiner does not know: {kind}."),
     };
-
-    // A handle's object can be a stale address once it was collected, so only a valid object is named.
-    private static ObjectRef? Reference(ClrObject obj) =>
-        obj is { IsValid: true, IsFree: false } ? new ObjectRef { Address = Hex.Address(obj.Address), Type = obj.Type?.Name ?? HeapGraph.UnknownType } : null;
 }

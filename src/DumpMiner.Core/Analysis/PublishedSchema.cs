@@ -72,6 +72,12 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ObjectReport"/>.</summary>
     public static PublishedSchema ObjectReport { get; } = new("object-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object report", typeof(ObjectReport));
 
+    /// <summary>The schema of <see cref="Analysis.ObjectComparison"/>.</summary>
+    public static PublishedSchema ObjectComparison { get; } = new("object-comparison", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object comparison", typeof(ObjectComparison));
+
+    /// <summary>The schema of <see cref="Analysis.StackReport"/>.</summary>
+    public static PublishedSchema StackReport { get; } = new("stack-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner thread stack report", typeof(StackReport));
+
     /// <summary>The schema of <see cref="Analysis.MethodReport"/>.</summary>
     public static PublishedSchema MethodReport { get; } = new("method-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner method report", typeof(MethodReport));
 
@@ -83,6 +89,9 @@ public sealed class PublishedSchema
 
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
+
+    /// <summary>The schema of <see cref="Analysis.ReferrerReport"/>.</summary>
+    public static PublishedSchema ReferrerReport { get; } = new("referrer-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner referrer report", typeof(ReferrerReport));
 
     /// <summary>The schema of <see cref="Analysis.HandleReport"/>.</summary>
     public static PublishedSchema HandleReport { get; } = new("handle-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner GC handle report", typeof(HandleReport));
@@ -100,7 +109,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

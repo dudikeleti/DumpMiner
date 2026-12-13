@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using DumpMiner.Modules;
 
@@ -334,6 +335,29 @@ public sealed class PeImageRebuilderTests
         Assert.Null(PeImageRebuilder.ReadCorHeader(withoutCli.Read, PreferredBase));
         Assert.Null(PeImageRebuilder.ReadCorHeader(withoutMetadata.Read, PreferredBase));
         Assert.Null(PeImageRebuilder.ReadCorHeader(withoutHeaders.Read, PreferredBase));
+    }
+
+    [Fact]
+    public void The_portable_PDB_embedded_in_an_assembly_is_read_in_either_layout_and_none_from_one_that_embeds_none()
+    {
+        // xunit's assertion library embeds its PDB; this test assembly writes its own next to it.
+        byte[] file = File.ReadAllBytes(typeof(Assert).Assembly.Location);
+        using var reader = new PEReader(new MemoryStream(file));
+        using MetadataReaderProvider expected = reader.ReadEmbeddedPortablePdbDebugDirectoryData(reader.ReadDebugDirectory().Single(e => e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb));
+        ulong preferredBase = reader.PEHeaders.PEHeader!.ImageBase;
+        const ulong Base = 0x7f00_0000_0000;
+
+        using MetadataReaderProvider? loaded = PeImageRebuilder.ReadEmbeddedPdb(FakeMemory.Loaded(file, preferredBase).Read, preferredBase);
+        using MetadataReaderProvider? flat = PeImageRebuilder.ReadEmbeddedPdb(FakeMemory.Flat(file, Base).Read, Base);
+
+        Assert.All([loaded, flat], provider =>
+        {
+            Assert.NotNull(provider);
+            MetadataReader pdb = provider.GetMetadataReader();
+            Assert.Equal(expected.GetMetadataReader().DebugMetadataHeader!.Id, pdb.DebugMetadataHeader!.Id);
+            Assert.Equal(expected.GetMetadataReader().MethodDebugInformation.Count, pdb.MethodDebugInformation.Count);
+        });
+        Assert.Null(PeImageRebuilder.ReadEmbeddedPdb(FakeMemory.Loaded(Assembly, PreferredBase).Read, PreferredBase));
     }
 
     private static int NativeHeaderOffset =>

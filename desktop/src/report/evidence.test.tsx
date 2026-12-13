@@ -47,11 +47,11 @@ describe('EvidenceBody', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={evidence('E1')} />))).toContain('Your code: Ledger.Transfer, in a call to Monitor.Enter.');
     });
 
-    it('names each lock with its owner and says who waits for it', () => {
+    it('names each lock with its address and owner, so that locks on objects of one type read apart, and says who waits for it', () => {
         const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={evidence('E2')} />));
-        expect(text).toContain('Lock on Shop.Account, held by thread 4');
+        expect(text).toContain('Lock on Shop.Account 0x7f1000, held by thread 4');
         expect(text).toContain('Thread 5 waits for it.');
-        expect(text).toContain('Lock on Shop.Account, held by no live thread');
+        expect(text).toContain('Lock on Shop.Account 0x7f2000, held by no live thread');
         expect(text).toContain('No thread waits for it.');
     });
 });

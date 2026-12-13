@@ -5,8 +5,10 @@ import type { HeldLock, LockReport, ThreadGroup, ThreadReport } from '../host/pr
 import { Frames, Sos } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
-import { useAnswer, useExplorer, useKept } from './context';
+import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
+import { ViewSwitch } from './graphs/ViewSwitch';
+import { WaitForGraphs } from './graphs/WaitForGraph';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
 import { groupHeadline, groupMatches, lockCycles } from './threads';
 
@@ -16,8 +18,11 @@ const IDS_SHOWN = 100;
 /** A dump with this many groups of threads or fewer shows every stack at once. */
 const OPEN_GROUPS = 4;
 
-/** Every live managed thread's stack, grouped by identical stack, and the locks threads wait for. */
-export function ThreadsView({ thread }: { thread: number | null }) {
+/**
+ * Every live managed thread's stack, grouped by identical stack, and the locks threads wait for: drawn as graphs of who
+ * waits for whom, or listed in a table.
+ */
+export function ThreadsView({ thread, locksTable = false }: { thread: number | null; locksTable?: boolean }) {
     const session = useExplorer()?.session ?? null;
     const threads = useAnswer(session, ask.threads());
     const locks = useAnswer(session, ask.locks());
@@ -28,7 +33,7 @@ export function ThreadsView({ thread }: { thread: number | null }) {
                     Locks that threads wait for
                 </h2>
                 <Answered answer={locks} query={ask.locks()} doing="Reading which threads wait for which locks">
-                    {(report) => <Locks report={report} />}
+                    {(report) => <Locks report={report} table={locksTable} />}
                 </Answered>
             </section>
             <section aria-labelledby="threads">
@@ -71,8 +76,10 @@ function lockState(report: LockReport | null): LockState {
     return { waitsFor, holds, cycle: lockCycles(report?.locks ?? []).threads };
 }
 
-function Locks({ report }: { report: LockReport }) {
+function Locks({ report, table }: { report: LockReport; table: boolean }) {
     const expert = useExpert();
+    const explorer = useExplorer();
+    const place = useCurrentPlace();
     const cycle = lockCycles(report.locks);
     const ids = (threads: readonly { managedThreadId: number }[]) =>
         threads.map((t, i) => (
@@ -81,6 +88,11 @@ function Locks({ report }: { report: LockReport }) {
                 <ThreadLink id={t.managedThreadId} />
             </span>
         ));
+    const show = (graph: boolean) => {
+        if (explorer !== null && place?.tab === 'threads') {
+            explorer.replace(graph ? { tab: 'threads', thread: place.thread } : { tab: 'threads', thread: place.thread, locks: 'table' });
+        }
+    };
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -94,9 +106,12 @@ function Locks({ report }: { report: LockReport }) {
                             Threads {[...cycle.threads].sort((a, b) => a - b).join(', ')} wait for each other in a cycle: a deadlock, so none of them can go on.
                         </span>
                     )}
+                    {report.locks.length > 0 && ' Press a lock’s address to open its object, compare it with another, or see what keeps it alive.'}
                 </p>
             )}
-            {report.locks.length > 0 && (
+            {report.locks.length > 0 && explorer !== null && <ViewSwitch graph={!table} onChange={show} label="Show the locks as" />}
+            {report.locks.length > 0 && !table && <WaitForGraphs report={report} />}
+            {report.locks.length > 0 && table && (
                 <div className="table-wrap">
                     <table className="changes explore-table">
                         <thead>
@@ -159,7 +174,8 @@ function Threads({ report, focus, locks }: { report: ThreadReport; focus: number
                 <p>
                     {plural(report.threads, 'live .NET thread')}
                     {report.groups.length < report.threads && `, in ${plural(report.groups.length, 'group')}: the threads of a group have the same stack`}. Each
-                    stack starts with the method the thread is in; the program's own code is marked.
+                    stack starts with the method the thread is in; the program's own code is marked. Press a method to read its code, at the point the thread is
+                    at.
                 </p>
             )}
             {focus !== null && focusGroup < 0 && report.status !== 'failed' && (

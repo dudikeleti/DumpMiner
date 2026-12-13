@@ -198,6 +198,7 @@ internal sealed class InvestigationPrompt
     public static string FinalInstruction(string? reason) => $"""
         {(reason is null ? "" : reason + " ")}Write your conclusion as JSON.
         - conclusion.kind: "diagnosed" only when the results you cite show the problem and what it is about; "inconclusive" when they point to a problem without showing it; "no-problem-found" when they show none.
+        - {CheckDefinition("you name")}
         - conclusion.problem: the problem, or null with "no-problem-found".
         - conclusion.subjects: what the problem is about, named exactly as the results name them: threads by managed thread ID, types by full name, methods as Namespace.Type.Method, fields as Namespace.Type.Field, modules by file name, objects by address. One ID per item; leave a list empty rather than guess.
         - conclusion.text and every alternative and statement: one or two plain sentences, citing the result, finding, evidence or rule IDs they rest on. Never cite nothing.
@@ -211,9 +212,14 @@ internal sealed class InvestigationPrompt
         {(reason is null ? "" : reason + " ")}Write your answer as JSON.
         - answer.text: the answer to the question, in one to three plain sentences, citing the result, finding, evidence or rule IDs it rests on. Never cite nothing.
         - answer.cannotTell: true when the results do not decide the question; then answer.text says what they do show.
+        - {CheckDefinition("your answer names")}
         - statements: at most {MaxStatements} more facts, inferences or suggestions that support or qualify the answer, most important first, each citing what it rests on.
         - nextCapture: the recipes that would decide what these results cannot, with why; none when the results decide.
         """;
+
+    // The conclusion of a diagnosis and the answer to a question both name problems.
+    private static string CheckDefinition(string naming) =>
+        $"Before {naming} a problem, check each condition of its definition in the list of problems, with its numbers, against the results: a condition no result shows, or a number below the definition's, means it is not that problem. Busy threads, waiting tasks and memory held by the program are what a healthy process shows too.";
 
     /// <summary>Sent when the model asks for a call it already made.</summary>
     public static string Repeated(string observationId, int callsLeft) => $"That call was already made: its result is {observationId}. {StepInstruction(callsLeft)}";
