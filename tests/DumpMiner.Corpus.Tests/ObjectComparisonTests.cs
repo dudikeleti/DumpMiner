@@ -57,23 +57,28 @@ public sealed class ObjectComparisonTests
         Assert.Equal(fields.Fields!.Count(f => f.Equal == false), fields.Differences);
 
         // Elements: every index where the values differ, and each index only one array has, listed a page at a time.
-        // The three largest arrays of bytes and of objects, each pair of them.
+        // The three largest arrays of bytes and of objects, each pair of them. Arrays of millions of elements that all
+        // differ are listed up to a bound, past which the counts and the next index still cover every element.
+        const int Listed = 1 << 16;
         foreach (string arrayType in (string[])["System.Byte[]", "System.Object[]"])
         {
             ClrObject[] arrays = [.. objects.Where(o => o.Type!.Name == arrayType).OrderByDescending(o => o.Size).Take(3)];
+            Dictionary<ulong, string?[]> values = arrays.ToDictionary(o => o.Address, Values);
             foreach ((ClrObject a, ClrObject b) in (ValueTuple<ClrObject, ClrObject>[])[.. arrays.SelectMany((a, i) => arrays.Skip(i + 1).Select(b => (a, b)))])
             {
-                string?[] leftValues = Values(a);
-                string?[] rightValues = Values(b);
+                string?[] leftValues = values[a.Address];
+                string?[] rightValues = values[b.Address];
                 int shared = Math.Min(leftValues.Length, rightValues.Length);
                 // An element the dump lacks on either side is not compared: listed, but counted apart from the differences.
                 int[] unreadable = [.. Enumerable.Range(0, shared).Where(i => leftValues[i] is null || rightValues[i] is null)];
                 int[] differing = [.. Enumerable.Range(0, Math.Max(leftValues.Length, rightValues.Length))
                     .Where(i => i >= shared || (leftValues[i] is { } l && rightValues[i] is { } r && l != r))];
                 int[] listed = [.. differing.Union(unreadable).Order()];
-                ObjectComparison all = Compare(session, a, b, new ComparisonOptions { MaxElements = 0 });
-                Assert.Equal((ComparedContent.Elements, (long)differing.Length, (long)unreadable.Length, (int?)null), (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
-                Assert.Equal(listed, all.Elements.Items.Select(i => i.Index));
+                ObjectComparison all = Compare(session, a, b, new ComparisonOptions { MaxElements = listed.Length > Listed ? Listed : 0 });
+                Assert.Equal(
+                    (ComparedContent.Elements, (long)differing.Length, (long)unreadable.Length, listed.Length > Listed ? listed[Listed] : (int?)null),
+                    (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
+                Assert.Equal(listed.Take(Listed), all.Elements.Items.Select(i => i.Index));
                 // An element only one array has is listed as the object report reads it: one the dump lacks reads as null.
                 HashSet<int> notRead = [.. unreadable];
                 Assert.All(all.Elements.Items.Where(i => !notRead.Contains(i.Index)), i => Assert.Equal(
