@@ -72,6 +72,40 @@ export function suggestions(place: InvestigationPlace | null): readonly string[]
     }
 }
 
+/** The same place: the same kind and value. */
+export const samePlace = (a: InvestigationPlace | null, b: InvestigationPlace | null): boolean =>
+    a !== null && b !== null && a.kind === b.kind && a.value === b.value;
+
+/** The most places an answer offers to ask about next, in the order it names them. */
+export const MAX_NAMED_PLACES = 6;
+
+/**
+ * The places an answer's accepted statements name, the summary's first, each once, to ask about next; the place the
+ * question was about is left out, since the next question can be about it already.
+ */
+export function namedPlaces(investigation: Investigation, about: InvestigationPlace | null): InvestigationPlace[] {
+    const summary = investigation.answer?.summary;
+    const statements = [...(summary === undefined ? [] : [summary]), ...investigation.statements].filter((s) => s.status === 'accepted');
+    const places: InvestigationPlace[] = [];
+    for (const mention of statements.flatMap((s) => [...(s.mentions ?? [])].sort((a, b) => a.start - b.start))) {
+        const place: InvestigationPlace = { kind: mention.kind, value: mention.value };
+        if (!samePlace(place, about) && !places.some((p) => samePlace(p, place))) {
+            places.push(place);
+        }
+    }
+
+    return places.slice(0, MAX_NAMED_PLACES);
+}
+
+// Room for the words around a statement in a question, within the host's limit.
+const MOST_QUOTED = 1500;
+
+/** A follow-up that asks the model why it said what an accepted statement says, quoting it. */
+export function whyQuestion(statementText: string): string {
+    const quoted = statementText.length > MOST_QUOTED ? `${statementText.slice(0, MOST_QUOTED)}…` : statementText;
+    return `Why do you say “${quoted}”? Show which results support it, and read more of the dump if they do not settle it.`;
+}
+
 /** Where a name the answer mentions goes in the views of the dump; null for one no view shows yet, such as a method. */
 export function mentionPlace(mention: Mention): Place | null {
     switch (mention.kind) {

@@ -350,7 +350,7 @@ public sealed class Investigator
 
             _prompt = InvestigationPrompt.CreateForQuestions(tools.QuestionTools, owner._catalog);
             _answering = true;
-            string pending = InvestigationPrompt.Question(_request.Question!, HiddenPlace(), tools.DumpName, opening, FirstInstruction());
+            string pending = InvestigationPrompt.Question(_hidden.HideText(_request.Question!), HiddenPlace(), tools.DumpName, opening, FirstInstruction());
             _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
             _contextTokens = Math.Max(ConversationTokens, ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls));
             return await ConverseAsync(pending, string.Join("\n\n", opening), send, cancellationToken).ConfigureAwait(false);
@@ -390,7 +390,7 @@ public sealed class Investigator
                 results.Add(text);
             }
 
-            string pending = InvestigationPrompt.FollowUp(_unanswered, _request.Question!, HiddenPlace(), results, shownIn, FirstInstruction());
+            string pending = InvestigationPrompt.FollowUp(_unanswered, _hidden.HideText(_request.Question!), HiddenPlace(), results, shownIn, FirstInstruction());
             string carried = string.Join("\n\n", _unanswered is null ? results : [_unanswered, .. results]);
             _unanswered = null;
             return await ConverseAsync(pending, carried, send, cancellationToken).ConfigureAwait(false);

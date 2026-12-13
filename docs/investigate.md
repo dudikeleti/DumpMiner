@@ -186,7 +186,9 @@ sentence, also with its spaces escaped, and each run of words between the
 code's punctuation that holds a sentence once C#'s keywords are left out. A thread name such as
 `.NET Long Running Task` stays. The model writes the placeholder, and the
 investigation shows the words again in its calls, subjects and statements;
-`sent` keeps what the model was shown. Long names of real code read like
+`sent` keeps what the model was shown. A question that quotes those words, such as one that
+asks why an earlier statement holds, shows the model the placeholders in their
+place. Long names of real code read like
 sentences too, so a shorter name run together, such as `IgnoreTheLockTable`, is
 still shown: of 417,000 names in .NET 11, ASP.NET Core and .NET Framework 4.8,
 the rule hides 0.08%, mostly resource keys such as

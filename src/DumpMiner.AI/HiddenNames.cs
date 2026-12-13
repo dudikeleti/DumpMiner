@@ -127,6 +127,12 @@ internal sealed partial class HiddenNames
         return Any ? Replace(name) : name;
     }
 
+    /// <summary>
+    /// Text for the model that can quote names the results showed, such as a question that quotes an earlier answer
+    /// with its words put back: each part of a name already hidden replaced by its placeholder again.
+    /// </summary>
+    public string HideText(string text) => Any ? Replace(text) : text;
+
     /// <summary>The model's text with the words of each placeholder put back.</summary>
     public string ShowText(string text) => Any ? Show(text) : text;
 

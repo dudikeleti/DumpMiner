@@ -10,9 +10,20 @@ import { HostError, type HostClient } from '../host/client';
 import type { AnalysisReport, AskParams, AskProgress, Investigation, RuleCatalog } from '../host/protocol';
 import { Report } from '../report/Report';
 import { AskContext } from './context';
-import { askPlace, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention } from './ask-places';
+import {
+    askPlace,
+    MAX_NAMED_PLACES,
+    mentionPlace,
+    namedPlaces,
+    placeWords,
+    splitMentions,
+    stepWords,
+    suggestions,
+    whyQuestion,
+    type Mention,
+} from './ask-places';
 import { AskPanel } from './AskPanel';
-import { AskSession, EVERYTHING, NOTHING_MORE } from './ask-session';
+import { AskSession, EVERYTHING, MAX_QUESTION, NOTHING_MORE } from './ask-session';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const cancelled = () => new HostError('ask', -32000, 'The ask request was cancelled.', { code: 'cancelled', message: 'cancelled', hint: null });
@@ -270,6 +281,46 @@ describe('Places to ask about', () => {
         expect(stepWords('get_metadata', { target: 'Shop.Banking.Ledger' })).toBe('Read the metadata of Banking.Ledger');
         expect(stepWords('unknown_tool', {})).toBe('unknown_tool');
     });
+
+    it('offers the places an answer names to ask about next, the summary’s first, each once, not the one it was about', () => {
+        const investigation = answered();
+        expect(namedPlaces(investigation, place)).toEqual([
+            { kind: 'thread', value: '4' },
+            { kind: 'type', value: 'Shop.Cart' },
+        ]);
+        expect(namedPlaces(investigation, null)).toEqual([
+            { kind: 'thread', value: '4' },
+            { kind: 'object', value: OBJECT },
+            { kind: 'type', value: 'Shop.Cart' },
+        ]);
+
+        // Rejected statements name nothing to go on with, and a long answer offers a few places only.
+        const many = answered();
+        const answer = many.answer;
+        if (answer == null) {
+            throw new Error('The answered question has no answer.');
+        }
+        const threads = Array.from({ length: 10 }, (_, i) => `thread ${String(i + 1)}`);
+        const text = `${threads.join(', ')}.`;
+        many.answer = {
+            ...answer,
+            summary: {
+                ...answer.summary,
+                text,
+                mentions: threads.map((t, i) => ({ text: t, start: text.indexOf(t), kind: 'thread' as const, value: String(i + 1) })),
+            },
+        };
+        many.statements = many.statements.filter((s) => s.status === 'rejected');
+        expect(namedPlaces(many, null)).toHaveLength(MAX_NAMED_PLACES);
+        expect(namedPlaces(many, null)[0]).toEqual({ kind: 'thread', value: '1' });
+    });
+
+    it('asks why a statement holds by quoting it, within the length of a question', () => {
+        expect(whyQuestion('Thread 4 holds the lock.')).toBe(
+            'Why do you say “Thread 4 holds the lock.”? Show which results support it, and read more of the dump if they do not settle it.',
+        );
+        expect(whyQuestion('x'.repeat(5000)).length).toBeLessThanOrEqual(MAX_QUESTION);
+    });
 });
 
 describe('The Ask AI panel', () => {
@@ -350,6 +401,34 @@ describe('The Ask AI panel', () => {
         expect(text).toContain('What the model read: 1 result');
         expect(text).toContain('What was sent');
         expect(text.indexOf('keeps the object')).toBeLessThan(text.indexOf('What to check or change next'));
+    });
+
+    it('goes on from the latest answer only: why each statement holds, and the places it names to ask about next', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
+        calls[0]?.resolve(answered());
+        await tick();
+        let { text, markup } = render(session);
+        // The summary and the accepted suggestion; not the rejected statement.
+        expect(markup.match(/>Why\?</g)).toHaveLength(2);
+        expect(markup).toContain(`aria-label="Why? Release the lock in Shop.Cart.Add."`);
+        expect(markup).not.toContain('aria-label="Why? Thread 9 holds it too."');
+        expect(text).toContain('Ask next about a place this answer names: thread 4 the Shop.Cart objects');
+
+        // While the next question is answered, nothing else can be asked.
+        session.followUp('Is it part of the problem?', null);
+        ({ markup } = render(session));
+        expect(markup.match(/<button[^>]*disabled=""[^>]*>Why\?</g)).toHaveLength(2);
+        expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>thread 4</);
+
+        calls[1]?.resolve(answered('Is it part of the problem?'));
+        await tick();
+        ({ text, markup } = render(session));
+        expect(markup.match(/>Why\?</g)).toHaveLength(2);
+        expect(text.match(/Ask next about a place this answer names/g)).toHaveLength(1);
+        expect(text.lastIndexOf('Ask next about')).toBeGreaterThan(text.indexOf('“Is it part of the problem?”'.slice(1, -1)));
     });
 
     it('says when the dump cannot tell, and what to capture next time', async () => {
