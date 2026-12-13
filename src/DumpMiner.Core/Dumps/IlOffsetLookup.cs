@@ -42,7 +42,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
         (nint)(delegate* unmanaged<nint, uint>)&AddRef,
         (nint)(delegate* unmanaged<nint, uint>)&Release,
-        (nint)(delegate* unmanaged<nint, ushort*, int>)&GetMachineType,
+        (nint)(delegate* unmanaged<nint, uint*, int>)&GetMachineType,
         (nint)(delegate* unmanaged<nint, uint*, int>)&GetPointerSize,
         (nint)(delegate* unmanaged<nint, char*, ulong*, int>)&GetImageBase,
         (nint)(delegate* unmanaged<nint, ulong, byte*, uint, uint*, int>)&ReadVirtual,
@@ -350,8 +350,9 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     [UnmanagedCallersOnly]
     private static uint Release(nint instance) => 1;
 
+    // A ULONG32, though machine types fit in two bytes: the library reads all four.
     [UnmanagedCallersOnly]
-    private static int GetMachineType(nint instance, ushort* machine)
+    private static int GetMachineType(nint instance, uint* machine)
     {
         *machine = Of(instance)._reader.Architecture switch
         {
