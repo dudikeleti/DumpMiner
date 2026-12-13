@@ -64,6 +64,38 @@ public sealed class InvestigateCommandTests : IDisposable
     }
 
     [Fact]
+    public void Trace_sources_that_cannot_be_used_fail_before_the_dump_is_opened()
+    {
+        string dump = Path.Combine(_directory, "app.dmp");
+        File.WriteAllBytes(dump, []);
+        string sources = Path.Combine(_directory, "traces.json");
+        File.WriteAllText(sources, """{"sources": {"apm": {"url": "https://apm.example/mcp", "calls": [{"tool": "get_trace", "arguments": {"id": "{threadId}"}}]}}}""");
+
+        var (exitCode, output, _) = Run("investigate", dump, "--trace-sources", sources, "--dry-run", "--json");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        ErrorDetail error = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error;
+        Assert.Equal(ErrorCode.InvalidArguments, error.Code);
+        Assert.Contains("{threadId}", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void With_trace_sources_the_model_may_ask_about_a_trace_the_analysis_shows()
+    {
+        string dump = CliRunner.CorpusDump("parked-threads.net11.0");
+        string sources = Path.Combine(_directory, "traces.json");
+        File.WriteAllText(sources, """{"sources": {"apm": {"url": "https://apm.invalid/mcp", "calls": [{"tool": "get_trace", "arguments": {"trace_id": "{traceId}"}}]}}}""");
+
+        var (exitCode, output, _) = Run("investigate", dump, "--trace-sources", sources, "--dry-run", "--json", "--offline", "--symbol-cache", _directory);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Investigation investigation = JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.Investigation)!;
+        Assert.Contains("- get_trace: Asks apm, the observability servers the user set up,", investigation.Sent.Messages[0].Text, StringComparison.Ordinal);
+        Assert.Contains("\"tool\":\"get_trace\",\"arguments\":{\"source\":\"apm\",\"traceId\":\"", investigation.Sent.Messages[^1].Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(investigation.Steps, s => s.Tool == "get_trace");
+    }
+
+    [Fact]
     public async Task A_conclusion_from_the_opening_is_checked_and_written_as_markdown()
     {
         string dump = CliRunner.CorpusDump("deadlock.net11.0");
