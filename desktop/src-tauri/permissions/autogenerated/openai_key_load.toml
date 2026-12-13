@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-openai-key-load"
+description = "Enables the openai_key_load command without any pre-configured scope."
+commands.allow = ["openai_key_load"]
+
+[[permission]]
+identifier = "deny-openai-key-load"
+description = "Denies the openai_key_load command without any pre-configured scope."
+commands.deny = ["openai_key_load"]

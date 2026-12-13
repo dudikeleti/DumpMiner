@@ -71,7 +71,7 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                     )}
                                 </dl>
                                 {report.exception !== null && <ExceptionPart exception={report.exception} />}
-                                {report.header !== null && <Header header={report.header} />}
+                                {report.header !== null && <Header header={report.header} fields={report.fields ?? []} />}
                                 {report.fields !== null && <Fields fields={report.fields} />}
                                 {report.elements !== null && <Elements report={report} elementOffset={elementOffset} />}
                                 {report.text !== null && <Text text={report.text} onMore={setTextLength} />}
@@ -85,7 +85,7 @@ export function ObjectView({ address, elementOffset }: { address: string; elemen
                                 )}
                                 <Roots address={address} />
                                 <Retained address={address} elementOffset={elementOffset} textLength={textLength} />
-                                <CompareWith address={address} />
+                                <CompareWith address={address} type={report.target.type} />
                                 <SaveObject report={report} />
                             </>
                         )}
@@ -108,7 +108,8 @@ function TypeCode({ type, module }: { type: string; module: string | null }) {
 }
 
 /** What a field or an element holds: a link to the object it references, or its value. */
-export function Value({ item }: { item: ObjectField | ArrayElement }) {
+/** A value; with `quote`, a reference to a string also shows the string's start, read when the value shows. */
+export function Value({ item, quote = false }: { item: ObjectField | ArrayElement; quote?: boolean }) {
     switch (item.kind) {
         case 'reference':
             return item.address === null ? (
@@ -117,6 +118,7 @@ export function Value({ item }: { item: ObjectField | ArrayElement }) {
                 <>
                     <ObjectLink address={item.address} />
                     {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
         case 'struct':
@@ -131,6 +133,19 @@ export function Value({ item }: { item: ObjectField | ArrayElement }) {
                 </>
             );
     }
+}
+
+/** How many characters of a string a field's value quotes. */
+const QUOTED = 60;
+
+function Quoted({ address }: { address: string }) {
+    const answer = useAnswer(useExplorer()?.session ?? null, ask.object(address));
+    const text = answer.status === 'done' ? answer.result.text?.value : undefined;
+    if (text === undefined || text === null) {
+        return null;
+    }
+
+    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
 }
 
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
@@ -170,7 +185,7 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                             {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
                             <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
                             <td>
-                                <Value item={field} />
+                                <Value item={field} quote />
                             </td>
                         </tr>
                     ))}
@@ -463,9 +478,11 @@ const HEADER_CONTENT: Readonly<Record<ObjectHeader['content'], string>> = {
  * What the object's header says: which thread holds its lock, its hash code, whether its finalizer will run. Nothing
  * outside the expert view when it says none of these.
  */
-function Header({ header }: { header: ObjectHeader }) {
+function Header({ header, fields }: { header: ObjectHeader; fields: readonly ObjectField[] }) {
     const expert = useExpert();
     const { monitor } = header;
+    // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
+    const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
     const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;
     if (!says && !expert) {
         return null;
@@ -490,7 +507,10 @@ function Header({ header }: { header: ObjectHeader }) {
                         {monitor.lock !== null && (
                             <>
                                 {' '}
-                                The lock is the System.Threading.Lock at <ObjectLink address={monitor.lock} />.
+                                It was taken on this object itself, by a lock statement or Monitor.Enter; .NET keeps its state in a System.Threading.Lock it
+                                made for the object, at <ObjectLink address={monitor.lock} />.
+                                {otherLocks.length > 0 &&
+                                    ` The held lock is not the Lock in its ${otherLocks.join(' or ')} ${otherLocks.length === 1 ? 'field' : 'fields'}.`}
                             </>
                         )}
                     </li>

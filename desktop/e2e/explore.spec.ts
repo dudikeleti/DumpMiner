@@ -157,11 +157,13 @@ test.describe('the explorer', () => {
         await expect(panel.getByRole('heading', { level: 2 })).toBeFocused();
         await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
 
-        // The C# comes first, or why the decompiler could not make it.
-        await expect(panel.getByRole('tab', { name: 'C#' })).toHaveAttribute('aria-selected', 'true');
+        // The C# comes first; without it, the IL, and the C# tab says why the decompiler could not make it.
+        await answered(page, 'Code', 'code');
+        await expect(panel.getByRole('tab', { name: csharp.code === null ? 'IL' : 'C#' })).toHaveAttribute('aria-selected', 'true');
+        await panel.getByRole('tab', { name: 'C#' }).click();
         await answered(page, 'Code', 'code');
         if (csharp.code === null) {
-            await expect(panel.locator('.banner')).toBeVisible();
+            await expect(panel.locator('.banner')).toContainText('No C# on this machine.');
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
         }
@@ -335,7 +337,9 @@ test.describe('the explorer', () => {
 
         await lists.getByRole('link', { name: 'Finalizer queue' }).click();
         heap = await answered(page, 'Heap', 'finalizer');
-        await expect(heap).toContainText(`${plural(finalizer.ready, 'object')} ready for the finalizer thread, ${count(finalizer.registered)} registered.`);
+        const verdict = heap.locator('p.verdict-line');
+        await expect(verdict).toContainText(finalizer.ready === 0 ? 'Nothing waits for the finalizer thread' : `${plural(finalizer.ready, 'object')} wait`);
+        await expect(verdict).toContainText(count(finalizer.registered));
         await expect(heap.locator('table.finalizer-types tbody tr')).toHaveCount(finalizer.types.length);
         await expect(heap.locator('table.finalizer-objects tbody tr')).toHaveCount(firstPage(finalizer.objects?.total ?? 0));
         await expectAccessible(page);

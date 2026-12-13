@@ -2,7 +2,7 @@ import { Button } from 'react-aria-components';
 import { count, shortName } from '../report/format';
 import { PAGE } from './explore-session';
 import { PlaceLink } from './links';
-import { tabStart, typePlace, type HeapPlace } from './places';
+import { objectPlace, tabStart, typePlace, type HeapPlace } from './places';
 
 // Parts that the views of the heap share.
 
@@ -29,7 +29,18 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                     </li>
                 )}
                 {place.kind === 'whatif' && <li aria-current="page">What a fix would free</li>}
-                {place.kind === 'compare' && <li aria-current="page">Two objects compared</li>}
+                {place.kind === 'compare' && (
+                    <>
+                        <li>
+                            <PlaceLink to={objectPlace(place.left)}>
+                                <span className="mono">{place.left}</span>
+                            </PlaceLink>
+                        </li>
+                        <li aria-current="page">
+                            compared with <span className="mono">{place.right}</span>
+                        </li>
+                    </>
+                )}
             </ol>
         </nav>
     );

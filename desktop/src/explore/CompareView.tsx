@@ -6,7 +6,7 @@ import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { Crumbs, generationText } from './HeapParts';
-import { ObjectLink, TypeLink } from './links';
+import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { Value } from './ObjectView';
 import { comparePlace, isAddress } from './places';
 
@@ -15,13 +15,22 @@ type Side = NonNullable<ObjectComparison['left']>;
 type FieldPair = NonNullable<ObjectComparison['fields']>[number];
 type ElementPair = NonNullable<ObjectComparison['elements']>['items'][number];
 
-/** Asks for a second object to compare one with: another of its type, to see what sets a leaking one apart. */
-export function CompareWith({ address }: { address: string }) {
+/**
+ * Asks for a second object to compare one with: another of its type, to see what sets a leaking one apart. A locked
+ * object offers the other locked objects of its type, once the Threads view has read the locks.
+ */
+export function CompareWith({ address, type }: { address: string; type: string | null }) {
     const explorer = useExplorer();
     const [other, setOther] = useState('');
     if (explorer === null) {
         return null;
     }
+
+    const locks = explorer.session?.answer(ask.locks());
+    const locked = locks?.status === 'done' ? locks.result.locks : [];
+    const others = locked.some((l) => l.lockObject.address === address)
+        ? locked.filter((l) => l.lockObject.address !== address && l.lockObject.type === type)
+        : [];
 
     return (
         <section aria-labelledby="compare-with">
@@ -30,6 +39,17 @@ export function CompareWith({ address }: { address: string }) {
                 Compare it with another object, such as another of its type, to see which fields, elements or characters set them apart. Copy the other
                 object&apos;s address from its list or its view.
             </p>
+            {others.length > 0 && (
+                <ul className="plain">
+                    {others.map((lock) => (
+                        <li key={lock.lockObject.address}>
+                            <PlaceLink to={comparePlace(address, lock.lockObject.address)}>Compare it with {lock.lockObject.address}</PlaceLink>, the other
+                            locked {shortName(lock.lockObject.type)}
+                            {lock.owner !== null && <>, whose lock thread {lock.owner.managedThreadId} holds</>}
+                        </li>
+                    ))}
+                </ul>
+            )}
             <Form
                 className="path"
                 onSubmit={(event) => {
@@ -182,7 +202,13 @@ function Verdict({ report, left, right }: { report: ObjectComparison; left: Side
 }
 
 /** Whether two fields or elements hold the same bytes, in words, since the row's color alone does not say it. */
-const sameness = (equal: boolean | null): string => (equal === null ? 'not compared' : equal ? 'same' : 'differs');
+/** Whether a pair is the same, in words; two references that differ point at two objects, whose contents may still match. */
+const sameness = ({ equal, left, right }: FieldPair | ElementPair): string =>
+    equal === null ? 'not compared' : equal ? 'same' : refersToTwo({ left, right }) ? 'no: two objects' : 'differs';
+
+/** Whether both sides of a pair refer to an object, so that a difference means two objects, not their contents. */
+const refersToTwo = ({ left, right }: Pick<FieldPair | ElementPair, 'left' | 'right'>): boolean =>
+    left?.kind === 'reference' && right?.kind === 'reference' && left.address !== null && right.address !== null;
 
 function Fields({ fields }: { fields: readonly FieldPair[] }) {
     const differing = fields.filter((f) => f.equal !== true);
@@ -216,14 +242,29 @@ function Fields({ fields }: { fields: readonly FieldPair[] }) {
                                     {pair.name}
                                     {pair.declaringType !== null && <span className="small mute"> of {shortName(pair.declaringType)}</span>}
                                 </th>
-                                <td>{pair.left === null ? <span className="mute">no such field</span> : <Value item={pair.left} />}</td>
-                                <td>{pair.right === null ? <span className="mute">no such field</span> : <Value item={pair.right} />}</td>
-                                <td>{sameness(pair.equal)}</td>
+                                <td>{pair.left === null ? <span className="mute">no such field</span> : <Value item={pair.left} quote />}</td>
+                                <td>{pair.right === null ? <span className="mute">no such field</span> : <Value item={pair.right} quote />}</td>
+                                <td>{sameness(pair)}</td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             </div>
+            {!all && differing.length > 0 && differing.length < fields.length && (
+                <p className="small">
+                    Same in both:{' '}
+                    {fields
+                        .filter((f) => f.equal === true)
+                        .map((f) => f.name)
+                        .join(', ')}
+                    .
+                </p>
+            )}
+            {shown.some((f) => f.equal === false && refersToTwo(f)) && (
+                <p className="small mute">
+                    A reference field differs when the two refer to two objects, even if those objects hold the same; press each to open it, or compare them.
+                </p>
+            )}
         </section>
     );
 }
@@ -269,7 +310,7 @@ function Elements({
                                     </th>
                                     <td>{pair.left === null ? <span className="mute">no such element</span> : <Value item={pair.left} />}</td>
                                     <td>{pair.right === null ? <span className="mute">no such element</span> : <Value item={pair.right} />}</td>
-                                    <td>{sameness(pair.equal)}</td>
+                                    <td>{sameness(pair)}</td>
                                 </tr>
                             ))}
                         </tbody>
