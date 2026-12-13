@@ -25,15 +25,49 @@ env:
   DUMPMINER_CLI: src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll
 
 jobs:
+  # The jobs a pull request needs, from the files it changes (.github/scripts/ci_jobs.py): a change to the desktop app
+  # or the documentation alone leaves out the engine's jobs on the corpus. A push or a manual run runs every job.
+  changes:
+    name: Choose the jobs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.choose.outputs.build }}
+      build-systems: ${{ steps.choose.outputs.build-systems }}
+      corpus: ${{ steps.choose.outputs.corpus }}
+      desktop: ${{ steps.choose.outputs.desktop }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge into the base branch, whose first parent is the base.
+          fetch-depth: 2
+
+      - name: Test the choice
+        run: python3 -m unittest discover --start-directory .github/scripts
+
+      - name: Choose the jobs
+        id: choose
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A renamed file counts at both paths.
+            git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/ci_jobs.py
+          else
+            python3 .github/scripts/ci_jobs.py --all < /dev/null
+          fi
+
   build:
     name: Build and test (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    strategy: &os-matrix
+    strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.build-systems) }}
 
     steps:
       - &checkout
@@ -97,7 +131,8 @@ jobs:
 
   desktop-page:
     name: Desktop app's page
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -135,11 +170,15 @@ jobs:
 
   desktop-app:
     name: Desktop app (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     # A cold build compiles Tauri twice: for the tests and for the app.
     timeout-minutes: 50
-    strategy: *os-matrix
+    strategy: &os-matrix
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         # Every line of a step counts, on Windows too.
@@ -272,7 +311,8 @@ jobs:
   # Each corpus job builds and generates the corpus itself: the corpus is several GB, too large to pass between jobs.
   corpus-tests:
     name: Corpus tests (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
     # Windows runners take from 7 to 18 minutes for the MCP step alone, so the whole job can pass 30 minutes.
     timeout-minutes: 45
@@ -330,7 +370,8 @@ jobs:
   # it on its own corpus.
   desktop-page-corpus:
     name: Desktop page on the corpus (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -371,7 +412,8 @@ jobs:
 
   corpus-runs:
     name: Command-line tool on the corpus (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy: *os-matrix
@@ -558,3 +600,41 @@ jobs:
           $missing = Info @('--offline') 1
           if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
           exit 0
+
+  # One check that passes when every job the change needs passed and no other job ran. A job left out reports skipped,
+  # and a matrix job left out reports under its unexpanded name, so branch protection should require this check.
+  ci-passed:
+    name: CI passed
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, desktop-page-corpus, corpus-runs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check every job's result
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          CORPUS: ${{ needs.changes.outputs.corpus }}
+          DESKTOP: ${{ needs.changes.outputs.desktop }}
+        run: |
+          failed=0
+          check() {
+            local expected=skipped
+            if [ "$2" = true ]; then expected=success; fi
+            local result
+            result=$(jq -r --arg job "$1" '.[$job].result' <<< "$RESULTS")
+            echo "$1: $result"
+            if [ "$result" != "$expected" ]; then
+              echo "::error::$1 was $result, expected $expected."
+              failed=1
+            fi
+          }
+          check changes true
+          check build "$BUILD"
+          check desktop-page "$DESKTOP"
+          check desktop-app "$DESKTOP"
+          check desktop-page-corpus "$DESKTOP"
+          check corpus-tests "$CORPUS"
+          check corpus-runs "$CORPUS"
+          exit "$failed"
