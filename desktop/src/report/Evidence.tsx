@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, duration, isUserFrame, plural, rootKind, shortName } from './format';
+import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, shortName } from './format';
 import { stepGloss } from '../explore/chains';
-import { ObjectLink, ThreadLink } from '../explore/links';
+import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
+import { codePlace } from '../explore/places';
 
 export type Evidence = AnalysisReport['evidence'][string];
 type Of<K extends Evidence['kind']> = Extract<Evidence, { kind: K }>;
@@ -346,13 +347,13 @@ function Locks({ evidence }: { evidence: Of<'lock-table'> }) {
             <ul className="plain locks">
                 {evidence.locks.map((lock) => (
                     <li key={lock.lockObject.address}>
-                        {/* Named with its owner, so that the locks of a cycle, often of one type, read apart. */}
+                        {/* Named with its address and owner, so that the locks of a cycle, often of one type, read apart. */}
                         <p>
                             Lock on{' '}
                             <span title={lock.lockObject.type}>
                                 <ObjectLink address={lock.lockObject.address}>{shortName(lock.lockObject.type)}</ObjectLink>
                             </span>
-                            {expert && <span className="small mute mono"> {lock.lockObject.address}</span>}
+                            <span className="small mute mono"> {lock.lockObject.address}</span>
                             {lock.owner === null ? (
                                 ', held by no live thread'
                             ) : (
@@ -399,7 +400,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
             <p className="small mute">
-                HRESULT 0x{(ex.hResult >>> 0).toString(16)}
+                HRESULT {hresult(ex.hResult)}
                 {expert && (
                     <>
                         , object <span className="mono">{ex.address}</span>
@@ -448,7 +449,13 @@ export function Frames({ frames, total, lowerBound }: { frames: readonly Frame[]
                     run.user || expanded ? (
                         run.frames.map((frame, j) => (
                             <li key={`${String(i)}-${String(j)}`} className={run.user ? 'user' : undefined}>
-                                <span className="mono">{frame.name}</span>
+                                {frame.kind === 'managed' ? (
+                                    <PlaceLink to={codePlace(frame.instructionPointer)} mono>
+                                        {frame.name}
+                                    </PlaceLink>
+                                ) : (
+                                    <span className="mono">{frame.name}</span>
+                                )}
                                 {frame.module !== null && <span className="small mute"> {frame.module}</span>}
                                 {expert && <span className="small mute mono"> {frame.instructionPointer}</span>}
                             </li>
