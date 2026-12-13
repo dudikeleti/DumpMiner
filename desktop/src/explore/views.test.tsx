@@ -286,8 +286,9 @@ describe('ExploreLeads', () => {
     it('points at every view of the dump', async () => {
         const { render } = await explorer([]);
         const markup = render(<ExploreLeads />);
-        expect(markup.match(/class="go"/g)).toHaveLength(4);
+        expect(markup.match(/class="go"/g)).toHaveLength(5);
         expect(textOf(markup)).toContain("Every thread's stack, and the locks threads wait for.");
+        expect(textOf(markup)).toContain('What grows over time, which one dump cannot show: compare this dump with later dumps of the same process.');
     });
 });
 

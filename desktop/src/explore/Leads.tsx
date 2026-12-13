@@ -29,6 +29,10 @@ export function ExploreLeads() {
                 <li>
                     <PlaceLink to={tabStart('modules')}>The loaded modules</PlaceLink>: .NET assemblies, and native DLLs on Windows.
                 </li>
+                <li>
+                    <PlaceLink to={{ tab: 'compare' }}>What grows over time</PlaceLink>, which one dump cannot show: compare this dump with later dumps of the
+                    same process.
+                </li>
             </ul>
         </section>
     );

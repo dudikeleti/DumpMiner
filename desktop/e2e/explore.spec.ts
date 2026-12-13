@@ -374,7 +374,13 @@ test.describe('the explorer', () => {
     test('idle.net11.0: a report without findings points at the views of the dump', async ({ page }) => {
         await analyze(page, corpusDump('idle.net11.0'));
         const leads = page.getByRole('region', { name: 'Look for yourself' });
-        await expect(leads.getByRole('link')).toHaveText(["Every thread's stack", 'The objects on the heap', 'Where the memory goes', 'The loaded modules']);
+        await expect(leads.getByRole('link')).toHaveText([
+            "Every thread's stack",
+            'The objects on the heap',
+            'Where the memory goes',
+            'The loaded modules',
+            'What grows over time',
+        ]);
         await leads.getByRole('link', { name: 'The objects on the heap' }).click();
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toBeFocused();

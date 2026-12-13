@@ -107,7 +107,8 @@ these views and the report's evidence show goes to its own view, and back and
 forward (the buttons, Alt ← and Alt →, ⌘ [ and ⌘ ] on a Mac, or the mouse's
 buttons) return through the places visited. A report whose checks found
 nothing, or could not decide, points to these views, since the checks find only
-the problems they know. The host runs one request at a time on a dump, so a
+the problems they know, and to Compare for what grows over time, which one dump
+cannot show. The host runs one request at a time on a dump, so a
 view that waits says what it reads and can be stopped; each view's answer is
 kept until the dump is closed.
 
