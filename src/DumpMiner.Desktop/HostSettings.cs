@@ -32,6 +32,12 @@ public sealed record HostSettings
     /// </summary>
     public Func<string, string?> Environment { get; init; } = System.Environment.GetEnvironmentVariable;
 
+    /// <summary>
+    /// The secret the app's shell gave the host when it started it; only <see cref="HostProtocol.ShellApiKey"/> messages
+    /// that carry it count. Null when no shell started the host, so no message can set a key.
+    /// </summary>
+    public string? ShellToken { get; init; }
+
     /// <summary>Default of <see cref="MaxOpenDumps"/>.</summary>
     public const int DefaultMaxOpenDumps = 8;
 

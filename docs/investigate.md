@@ -49,6 +49,10 @@ a few billion parameters on a CPU takes minutes for each answer.
    (threads as numbers; types, methods, fields, modules and objects as text,
    where a placeholder such as `unknown` names nothing), a summary, the other
    problems it weighed, more statements, and what to capture next time.
+   Before it names a problem, it is told to check each condition of the
+   problem's definition, with its numbers, against the results: busy threads,
+   waiting tasks and memory the program holds are what a healthy process shows
+   too.
 4. **Check.** Every summary, alternative and statement must cite the results,
    findings, evidence or rules it rests on (`O1`, `F1`, `E1`, `DM0001`), and is
    checked as [an explanation's statements are](ai.md#how-statements-are-checked):

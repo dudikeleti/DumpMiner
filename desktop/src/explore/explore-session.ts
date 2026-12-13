@@ -1,11 +1,18 @@
 import { HostError, type HostClient } from '../host/client';
 import type {
+    DecompileReport,
+    ExceptionListReport,
+    FinalizerQueueReport,
+    HandleReport,
     LockReport,
+    MethodReport,
     ModuleReport,
+    ObjectComparison,
     ObjectListReport,
     ObjectReport,
     ReferrerReport,
     RootPathReport,
+    SegmentReport,
     ThreadReport,
     TypeReport,
     WhatIfReport,
@@ -21,10 +28,17 @@ export type Query =
     | { readonly method: 'modules' }
     | { readonly method: 'types'; readonly top: number; readonly nameContains: string }
     | { readonly method: 'objects'; readonly type: string; readonly skip: number }
-    | { readonly method: 'object'; readonly address: string; readonly elementOffset: number; readonly maxTextLength: number }
+    | { readonly method: 'object'; readonly address: string; readonly elementOffset: number; readonly maxTextLength: number; readonly retained: boolean }
+    | { readonly method: 'compare'; readonly left: string; readonly right: string; readonly elementOffset: number }
     | { readonly method: 'roots'; readonly address: string; readonly maxPaths: number }
     | { readonly method: 'referrers'; readonly address: string; readonly top: number }
-    | { readonly method: 'whatif'; readonly cuts: readonly string[] };
+    | { readonly method: 'whatif'; readonly cuts: readonly string[] }
+    | { readonly method: 'method'; readonly address: string }
+    | { readonly method: 'decompile'; readonly target: string }
+    | { readonly method: 'exceptions'; readonly skip: number }
+    | { readonly method: 'finalizer'; readonly skip: number }
+    | { readonly method: 'handles'; readonly skip: number }
+    | { readonly method: 'segments' };
 
 interface Results {
     threads: ThreadReport;
@@ -33,9 +47,16 @@ interface Results {
     types: TypeReport;
     objects: ObjectListReport;
     object: ObjectReport;
+    compare: ObjectComparison;
     roots: RootPathReport;
     referrers: ReferrerReport;
     whatif: WhatIfReport;
+    method: MethodReport;
+    decompile: DecompileReport;
+    exceptions: ExceptionListReport;
+    finalizer: FinalizerQueueReport;
+    handles: HandleReport;
+    segments: SegmentReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
@@ -60,15 +81,28 @@ export const ask = {
     modules: (): QueryOf<'modules'> => ({ method: 'modules' }),
     types: (top: number, nameContains: string): QueryOf<'types'> => ({ method: 'types', top, nameContains: nameContains.trim() }),
     objects: (type: string, skip: number): QueryOf<'objects'> => ({ method: 'objects', type, skip }),
-    object: (address: string, elementOffset = 0, maxTextLength = TEXT_PREVIEW): QueryOf<'object'> => ({
+    object: (address: string, elementOffset = 0, maxTextLength = TEXT_PREVIEW, retained = false): QueryOf<'object'> => ({
         method: 'object',
         address,
         elementOffset,
         maxTextLength,
+        retained,
+    }),
+    compare: (left: string, right: string, elementOffset = 0): QueryOf<'compare'> => ({
+        method: 'compare',
+        left: left.toLowerCase(),
+        right: right.toLowerCase(),
+        elementOffset,
     }),
     roots: (address: string, maxPaths = ROOT_PREVIEW): QueryOf<'roots'> => ({ method: 'roots', address, maxPaths }),
     referrers: (address: string, top = GRAPH_STEP): QueryOf<'referrers'> => ({ method: 'referrers', address, top }),
     whatif: (cuts: readonly string[]): QueryOf<'whatif'> => ({ method: 'whatif', cuts }),
+    method: (address: string): QueryOf<'method'> => ({ method: 'method', address: address.toLowerCase() }),
+    decompile: (target: string): QueryOf<'decompile'> => ({ method: 'decompile', target }),
+    exceptions: (skip: number): QueryOf<'exceptions'> => ({ method: 'exceptions', skip }),
+    finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
+    handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
+    segments: (): QueryOf<'segments'> => ({ method: 'segments' }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -91,6 +125,7 @@ export class ExploreSession {
     readonly #answers = new Map<string, Answer<unknown>>();
     readonly #running = new Map<string, AbortController>();
     #searchedRoots = false;
+    #measuredRetained = false;
     #closed = false;
 
     /** What the views were left with, such as the text of a filter, which they show again when the user comes back. */
@@ -119,6 +154,14 @@ export class ExploreSession {
      */
     get searchedRoots(): boolean {
         return this.#searchedRoots;
+    }
+
+    /**
+     * Whether an object's retained size was measured: the engine then has the heap's dominator tree, so further
+     * measurements are quick and the object view measures without being asked.
+     */
+    get measuredRetained(): boolean {
+        return this.#measuredRetained;
     }
 
     /** Asks a query unless it was asked already. */
@@ -161,6 +204,8 @@ export class ExploreSession {
             const result = await this.#request(query, controller.signal);
             if (query.method === 'roots' || query.method === 'referrers') {
                 this.#searchedRoots = true;
+            } else if (query.method === 'object' && query.retained) {
+                this.#measuredRetained = true;
             }
 
             this.#set(id, { status: 'done', result });
@@ -192,7 +237,19 @@ export class ExploreSession {
                 return this.#client.objects({ handle, type: query.type, skip: query.skip, top: PAGE }, signal);
             case 'object':
                 return this.#client.object(
-                    { handle, address: query.address, elementOffset: query.elementOffset, maxElements: PAGE, maxTextLength: query.maxTextLength },
+                    {
+                        handle,
+                        address: query.address,
+                        elementOffset: query.elementOffset,
+                        maxElements: PAGE,
+                        maxTextLength: query.maxTextLength,
+                        ...(query.retained ? { retained: true } : {}),
+                    },
+                    signal,
+                );
+            case 'compare':
+                return this.#client.compareObjects(
+                    { handle, left: query.left, right: query.right, elementOffset: query.elementOffset, maxElements: PAGE },
                     signal,
                 );
             case 'roots':
@@ -202,7 +259,29 @@ export class ExploreSession {
             case 'whatif':
                 // Every freed type and owner is listed down to the smallest, since a cut that frees little is an answer too.
                 return this.#client.whatIf({ handle, cuts: [...query.cuts], top: 50, minBytes: 0 }, signal);
+            case 'method':
+                return this.#client.method({ handle, address: query.address }, signal);
+            case 'decompile':
+                return this.#client.decompile({ handle, target: query.target }, signal);
+            case 'exceptions':
+                return this.#client.exceptions({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'finalizer':
+                return this.#client.finalizer({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'handles':
+                return this.#client.handles({ handle, skip: query.skip, top: PAGE }, signal);
+            case 'segments':
+                return this.#client.segments({ handle }, signal);
         }
+    }
+
+    /** Writes one object into a new file in a folder for the dump inside `folder`. Not kept: each call writes a file. */
+    saveObject(address: string, folder: string, raw: boolean): Promise<ObjectReport> {
+        return this.#client.saveObject({ handle: this.#handle, address, folder, ...(raw ? { raw } : {}) });
+    }
+
+    /** Writes the dump's modules, or those whose names contain one of `names`, into a new folder inside `folder`. */
+    saveModules(folder: string, names: readonly string[]): Promise<ModuleReport> {
+        return this.#client.saveModules({ handle: this.#handle, folder, ...(names.length > 0 ? { names: [...names] } : {}) });
     }
 
     #set(id: string, answer: Answer<unknown>): void {

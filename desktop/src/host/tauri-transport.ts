@@ -5,7 +5,7 @@ import type { Transport } from './transport';
 type HostEvent = { event: 'line'; line: string } | { event: 'exit'; code: number | null };
 
 /** Whether the page runs in the app's window rather than in a browser. */
-export const inTauri = (): boolean => '__TAURI_INTERNALS__' in window;
+export const inTauri = (): boolean => '__TAURI_INTERNALS__' in globalThis;
 
 /** The shell: it starts `dumpminer host` and passes lines both ways without changing them. */
 export function tauriTransport(): Transport {
@@ -26,6 +26,9 @@ export function tauriTransport(): Transport {
         },
         async stop() {
             await invoke('host_stop');
+        },
+        async loadOpenAIKey() {
+            await invoke('openai_key_load');
         },
     };
 }

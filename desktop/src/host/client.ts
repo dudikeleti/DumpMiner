@@ -4,23 +4,39 @@ import {
     type AnalysisProgress,
     type AnalysisReport,
     type AnalyzeParams,
+    type CompareObjectsParams,
+    type DecompileParams,
+    type DecompileReport,
     type DiffParams,
     type DiffReport,
     type ErrorDetail,
+    type ExceptionListReport,
+    type ExceptionsParams,
     type ExplainParams,
     type Explanation,
+    type FinalizerParams,
+    type FinalizerQueueReport,
     type HandleParams,
+    type HandleReport,
+    type HandlesParams,
     type HostInfo,
     type LockReport,
     type MemoryParams,
     type MemoryReport,
+    type MethodParams,
+    type MethodReport,
+    type ModelList,
+    type ModelsParams,
     type ModuleReport,
     type ModulesParams,
+    type ObjectComparison,
     type ObjectListReport,
-    type ObjectParams,
     type ObjectReport,
+    type ObjectRetainedParams,
     type ObjectsParams,
     type OpenResult,
+    type PullModelProgress,
+    type PullProgress,
     type RetainedParams,
     type RetainedReport,
     type ReferrerReport,
@@ -28,6 +44,9 @@ import {
     type RootPathReport,
     type RootsParams,
     type RuleCatalog,
+    type SaveModulesParams,
+    type SaveObjectParams,
+    type SegmentReport,
     type ThreadReport,
     type TypeReport,
     type TypesParams,
@@ -195,7 +214,11 @@ export class HostClient {
      * model's failure comes back in the explanation; a request the host refuses, such as a destination the app does not
      * send to, fails.
      */
-    explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
+    async explain(params: ExplainParams, signal?: AbortSignal): Promise<Explanation> {
+        if (params.send === true) {
+            await this.#loadOpenAIKey(params);
+        }
+
         return this.#request<Explanation>(Methods.explain, params, signal).result;
     }
 
@@ -220,8 +243,52 @@ export class HostClient {
     }
 
     /** One object: its fields, its array elements or its text. */
-    object(params: ObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
+    object(params: ObjectRetainedParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.object, params, signal).result;
+    }
+
+    /** One method by its descriptor or an address in its native code: its IL, exception clauses, locals and native code. */
+    method(params: MethodParams, signal?: AbortSignal): Promise<MethodReport> {
+        return this.#request<MethodReport>(Methods.method, params, signal).result;
+    }
+
+    /** The C# the decompiler makes of a method or a type, from the module's image in the dump or on this machine. */
+    decompile(params: DecompileParams, signal?: AbortSignal): Promise<DecompileReport> {
+        return this.#request<DecompileReport>(Methods.decompile, params, signal).result;
+    }
+
+    /** The open dump's GC handles, every one counted by kind. */
+    handles(params: HandlesParams, signal?: AbortSignal): Promise<HandleReport> {
+        return this.#request<HandleReport>(Methods.handles, params, signal).result;
+    }
+
+    /** The objects whose finalizers are still to run, those queued for the finalizer thread first. */
+    finalizer(params: FinalizerParams, signal?: AbortSignal): Promise<FinalizerQueueReport> {
+        return this.#request<FinalizerQueueReport>(Methods.finalizer, params, signal).result;
+    }
+
+    /** The managed heap's segments or regions, and the garbage collector's mode. */
+    segments(params: HandleParams, signal?: AbortSignal): Promise<SegmentReport> {
+        return this.#request<SegmentReport>(Methods.segments, params, signal).result;
+    }
+
+    /** The exception objects on the heap, those threads are throwing first. */
+    exceptions(params: ExceptionsParams, signal?: AbortSignal): Promise<ExceptionListReport> {
+        return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
+    }
+
+    compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {
+        return this.#request<ObjectComparison>(Methods.compareObjects, params, signal).result;
+    }
+
+    /** Writes the dump's modules into a new folder inside the one the user chose. */
+    saveModules(params: SaveModulesParams, signal?: AbortSignal): Promise<ModuleReport> {
+        return this.#request<ModuleReport>(Methods.saveModules, params, signal).result;
+    }
+
+    /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
+    saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
+        return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
     }
 
     /** The roots that keep one object alive, each with a shortest chain of references to it. */
@@ -241,6 +308,37 @@ export class HostClient {
     /** The modules loaded in the open dump's process. */
     modules(params: ModulesParams, signal?: AbortSignal): Promise<ModuleReport> {
         return this.#request<ModuleReport>(Methods.modules, params, signal).result;
+    }
+
+    /** The models a provider has, and whether the API key it needs is set. A provider that cannot be asked is reported in the list. */
+    async models(params: ModelsParams, signal?: AbortSignal): Promise<ModelList> {
+        await this.#loadOpenAIKey(params);
+        return this.#request<ModelList>(Methods.models, params, signal).result;
+    }
+
+    // Before a request to OpenAI itself, the key saved in the app goes to the host, ahead of the request. A key that
+    // cannot be read is reported by the host, which then has no key.
+    async #loadOpenAIKey({ provider, endpoint }: ModelsParams): Promise<void> {
+        if (provider === 'openai' && endpoint === undefined) {
+            await this.#transport.loadOpenAIKey?.().catch(() => undefined);
+        }
+    }
+
+    /** Downloads the default Ollama model; onProgress gets each step. Fails with Ollama's reason. */
+    async pullModel(model: string, onProgress: (step: PullProgress) => void, signal?: AbortSignal): Promise<void> {
+        const request = this.#request<object>(Methods.pullModel, { model }, signal, (id) =>
+            this.on(Methods.pullModelProgress, (value) => {
+                const progress = value as PullModelProgress;
+                if (progress.requestId === id) {
+                    onProgress(progress.step);
+                }
+            }),
+        );
+        try {
+            await request.result;
+        } finally {
+            request.dispose();
+        }
     }
 
     async close(handle: string): Promise<void> {

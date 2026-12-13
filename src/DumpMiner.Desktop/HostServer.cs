@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -13,6 +14,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
+using DumpMiner.Modules;
 
 namespace DumpMiner.Desktop;
 
@@ -27,6 +29,9 @@ public sealed class HostServer : IAsyncDisposable
     private readonly HostSettings _settings;
     private readonly JsonRpcWriter _rpc;
     private readonly DumpRegistry _dumps;
+
+    // The folder each dump's objects are saved into, by the folder the user chose for them, kept until the dump closes.
+    private readonly ConcurrentDictionary<(string Handle, string Parent), string> _objectFolders = new();
     private readonly AnalysisRunner _runner;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _requests = new();
@@ -35,6 +40,9 @@ public sealed class HostServer : IAsyncDisposable
     // explains what the page shows. Kept by the host, not the registry, so a dump that the registry closed to open
     // another, while the page still shows it, can still be explained.
     private readonly ConcurrentDictionary<string, AnalysisReport> _reports = new(StringComparer.Ordinal);
+
+    // The OpenAI key the person saved in the app, from the shell; null until the shell sends it.
+    private volatile SavedKey? _savedKey;
 
     private HostServer(Stream output, HostSettings settings, AnalysisRunner runner)
     {
@@ -150,6 +158,12 @@ public sealed class HostServer : IAsyncDisposable
             return;
         }
 
+        if (methodElement.ValueEquals(HostProtocol.ShellApiKey))
+        {
+            ReceiveSavedKey(parameters);
+            return;
+        }
+
         if (JsonRpc.IdOf(message) is not { } id)
         {
             // An unknown notification: JSON-RPC says it gets no answer.
@@ -214,9 +228,23 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await DiffAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.DiffParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.DiffReport);
                 case HostProtocol.Explain:
                     return Result(id, await ExplainAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ExplainParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.Explanation);
+                case HostProtocol.Models:
+                    return Result(id, await ListModelsAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ModelsParams), cancellationToken).ConfigureAwait(false), HostJsonContext.Default.ModelList);
+                case HostProtocol.PullModel:
+                    await PullModelAsync(id, JsonRpc.ReadParams(parameters, HostJsonContext.Default.PullModelParams), cancellationToken).ConfigureAwait(false);
+                    return Result(id, new Empty(), HostJsonContext.Default.Empty);
+                case HostProtocol.SaveModules:
+                    return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
+                case HostProtocol.SaveObject:
+                    return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
+                    foreach (var folder in _objectFolders.Keys.Where(k => k.Handle == closed))
+                    {
+                        _objectFolders.TryRemove(folder, out _);
+                    }
+
                     await _dumps.CloseAsync(closed).ConfigureAwait(false);
                     return Result(id, new Empty(), HostJsonContext.Default.Empty);
                 case var engineMethod when HostProtocol.EngineMethods.Contains(engineMethod):
@@ -426,6 +454,106 @@ public sealed class HostServer : IAsyncDisposable
             : explainer.Prepare(report, request);
     }
 
+    private async Task<ModelList> ListModelsAsync(ModelsParams parameters, CancellationToken cancellationToken)
+    {
+        ModelEndpoint endpoint = ResolveEndpoint(parameters.Provider, parameters.Endpoint);
+        ModelList list = await ModelCatalog.ListAsync(endpoint, ReadApiKey(endpoint), cancellationToken).ConfigureAwait(false);
+        return list is { ApiKeyFound: false, Error.Code: ErrorCode.AINotConfigured } && _settings.ShellToken is not null ? list with { Error = NoSavedKey() } : list;
+    }
+
+    // Only the shell knows the token; a message without it, which only the page could have sent, changes nothing and
+    // is answered with nothing, so the page cannot learn whether a key is saved either.
+    private void ReceiveSavedKey(JsonElement parameters)
+    {
+        ShellApiKeyParams given;
+        try
+        {
+            given = JsonRpc.ReadParams(parameters, HostJsonContext.Default.ShellApiKeyParams);
+        }
+        catch (JsonRpcParamsException)
+        {
+            given = new ShellApiKeyParams { Token = "" };
+        }
+
+        if (_settings.ShellToken is not { } token || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given.Token), Encoding.UTF8.GetBytes(token)))
+        {
+            _settings.Log($"Ignored a {HostProtocol.ShellApiKey} message that does not carry the shell's token.");
+            return;
+        }
+
+        _savedKey = new SavedKey(given.Key is { } key && key.Trim() is { Length: > 0 } trimmed ? trimmed : null, given.Error);
+    }
+
+    // The saved key wins over the environment's: the person typed it in the app, where they also see which key is used.
+    private ApiKey? ReadApiKey(ModelEndpoint endpoint)
+    {
+        if (endpoint.ApiKeyVariable == ModelSettings.DefaultApiKeyVariable && _savedKey?.Value is { } saved)
+        {
+            return new ApiKey { Value = saved, Source = SavedKeySource, ReplaceHint = "Change the OpenAI key in the AI settings." };
+        }
+
+        ApiKey? key = ModelSettings.ReadApiKey(endpoint, _settings.Environment);
+        return key is not null && _settings.ShellToken is not null
+            ? key with { ReplaceHint = $"Set a valid key in the AI settings: DumpMiner uses the key saved there instead of {endpoint.ApiKeyVariable}." }
+            : key;
+    }
+
+    // The environment the model settings are read from, with the saved key in place of the environment's.
+    private string? ReadVariable(string name) =>
+        name == ModelSettings.DefaultApiKeyVariable && _savedKey?.Value is { } saved ? saved : _settings.Environment(name);
+
+    private const string SavedKeySource = "the key saved in DumpMiner";
+
+    private ErrorDetail NoSavedKey() => _savedKey?.Error is { } error
+        ? Detail(ErrorCode.AINotConfigured, error, $"Set the OpenAI key again in the AI settings, or set {ModelSettings.DefaultApiKeyVariable} in DumpMiner's environment.")
+        : Detail(ErrorCode.AINotConfigured, "DumpMiner has no OpenAI API key yet.", "Set the OpenAI key in the AI settings.");
+
+    // A class, not a record: a record's ToString would print the key.
+    private sealed class SavedKey(string? value, string? error)
+    {
+        public string? Value { get; } = value;
+
+        public string? Error { get; } = error;
+    }
+
+    private async Task PullModelAsync(JsonElement id, PullModelParams parameters, CancellationToken cancellationToken)
+    {
+        if (!ModelCatalog.DownloadableOllamaModels.Contains(parameters.Model, StringComparer.Ordinal))
+        {
+            throw new JsonRpcParamsException($"The app downloads only {string.Join(", ", ModelCatalog.DownloadableOllamaModels)}. Download other models with ollama pull.");
+        }
+
+        ModelEndpoint endpoint = ResolveEndpoint("ollama", endpoint: null);
+        ErrorDetail? failure = await ModelCatalog.PullAsync(
+            endpoint,
+            parameters.Model,
+            step => Notify(HostProtocol.PullModelProgressNotification, new PullModelProgress { RequestId = id, Step = step }, HostJsonContext.Default.PullModelProgress),
+            cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
+        {
+            throw new EngineException(failure);
+        }
+    }
+
+    // Where a provider is, refused before its key is read unless it is a destination of the app.
+    private ModelEndpoint ResolveEndpoint(string? provider, string? endpoint)
+    {
+        try
+        {
+            ModelEndpoint resolved = ModelSettings.ResolveEndpoint(provider, endpoint, ReadVariable);
+            return IsAppDestination(resolved.Endpoint) ? resolved : throw new EngineException(NotAppDestination(resolved.Endpoint));
+        }
+        catch (ModelConfigurationException ex)
+        {
+            throw new EngineException(Detail(ex.Code, ex.Message, AppHint(ex)));
+        }
+    }
+
+    private static ErrorDetail NotAppDestination(Uri endpoint) => Detail(
+        ErrorCode.InvalidArguments,
+        $"The app sends to a model on this machine or to {OpenAIHost}, not to {endpoint.Host}.",
+        $"Use a model on this machine, or OpenAI. To reach another service, use dumpminer explain. Check DUMPMINER_AI_ENDPOINT and OLLAMA_HOST in DumpMiner's environment if the AI settings name no other server.");
+
     /// <summary>
     /// The model to ask, as <c>dumpminer explain</c> resolves it from its options and the environment, but only on this
     /// machine or at api.openai.com: the page shows text from the dump, and a script that got into it must not be able to
@@ -436,16 +564,17 @@ public sealed class HostServer : IAsyncDisposable
         try
         {
             // First without the key, so a destination the app does not send to is refused before a key is read for it.
-            ModelSettings settings = ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment, dryRun: true);
+            ModelSettings settings = ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, ReadVariable, dryRun: true);
             if (!IsAppDestination(settings.Endpoint))
             {
-                throw new EngineException(Detail(
-                    ErrorCode.InvalidArguments,
-                    $"The app sends to a model on this machine or to {OpenAIHost}, not to {settings.Endpoint.Host}.",
-                    $"Use a model on this machine, or OpenAI. To reach another service, use dumpminer explain. Check DUMPMINER_AI_ENDPOINT and OLLAMA_HOST in DumpMiner's environment if the AI settings name no other server."));
+                throw new EngineException(NotAppDestination(settings.Endpoint));
             }
 
-            return parameters.Send ? ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, _settings.Environment) : settings;
+            return parameters.Send ? ModelSettings.Resolve(parameters.Provider, parameters.Model, parameters.Endpoint, apiKeyVariable: null, ReadVariable) : settings;
+        }
+        catch (ModelConfigurationException ex) when (IsMissingKey(ex) && _settings.ShellToken is not null)
+        {
+            throw new EngineException(NoSavedKey());
         }
         catch (ModelConfigurationException ex)
         {
@@ -461,22 +590,25 @@ public sealed class HostServer : IAsyncDisposable
     private static bool IsLoopback(Uri endpoint) =>
         endpoint.IsLoopback || (System.Net.IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out System.Net.IPAddress? address) && System.Net.IPAddress.IsLoopback(address));
 
+    private static bool IsMissingKey(ModelConfigurationException ex) => ex.Code == ErrorCode.AINotConfigured && ex.Message.Contains("API key", StringComparison.Ordinal);
+
     // The command-line tool's hints name its options; the app has settings instead.
     private static string AppHint(ModelConfigurationException ex) => ex.Code switch
     {
-        ErrorCode.AINotConfigured when ex.Message.Contains("API key", StringComparison.Ordinal) =>
-            $"Set {ModelSettings.DefaultApiKeyVariable} in your user environment, then start DumpMiner again. The app reads the key from its environment only: it never stores it, and the window never sees it.",
-        ErrorCode.AINotConfigured => "Name the model in the AI settings.",
+        ErrorCode.AINotConfigured when IsMissingKey(ex) => $"Set {ModelSettings.DefaultApiKeyVariable} in DumpMiner's environment, then start DumpMiner again.",
+        ErrorCode.AINotConfigured => "Choose a model in the AI settings.",
         _ => $"Check the AI settings, and {ModelSettings.EndpointVariable}, OLLAMA_HOST and {ModelSettings.TimeoutVariable} in DumpMiner's environment.",
     };
 
     // Progress arrives on the engine's reader thread, in order; writing it there keeps it in order and ahead of the
     // report.
-    private void Notify(AnalysisProgress progress)
+    private void Notify(AnalysisProgress progress) => Notify(HostProtocol.AnalyzeProgressNotification, progress, HostJsonContext.Default.AnalysisProgress);
+
+    private void Notify<T>(string method, T value, JsonTypeInfo<T> type)
     {
         try
         {
-            _rpc.WriteNotificationAsync(HostProtocol.AnalyzeProgressNotification, progress, HostJsonContext.Default.AnalysisProgress).GetAwaiter().GetResult();
+            _rpc.WriteNotificationAsync(method, value, type).GetAwaiter().GetResult();
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
@@ -491,12 +623,73 @@ public sealed class HostServer : IAsyncDisposable
             throw new JsonRpcParamsException("handle is missing: name the open dump with the handle that open returned.");
         }
 
+        // Only the host chooses the files a request writes: see SaveObjectAsync.
+        if (method == EngineProtocol.ReadObject && parameters.TryGetProperty("save", out _))
+        {
+            throw new JsonRpcParamsException("object does not save: saveObject writes an object into a new file in a folder the user chose.");
+        }
+
         string handle = value.GetString()!;
         JsonElement forwarded = WithoutHandle(parameters);
         return _dumps.UseAsync(
             handle,
             (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
             cancellationToken);
+    }
+
+    private Task<ModuleReport> SaveModulesAsync(SaveModulesParams parameters, CancellationToken cancellationToken) =>
+        _dumps.UseAsync(
+            parameters.Handle,
+            (dump, engine, budget) =>
+            {
+                string folder = NewFolder(parameters.Folder, () => OutputFolder.Create(parameters.Folder, dump.Path, "modules"));
+                var request = new ExtractRequest { Folder = folder, Names = parameters.Names };
+                return engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, notification: null, budget.Token);
+            },
+            cancellationToken);
+
+    private Task<ObjectReport> SaveObjectAsync(SaveObjectParams parameters, CancellationToken cancellationToken) =>
+        _dumps.UseAsync(
+            parameters.Handle,
+            async (dump, engine, budget) =>
+            {
+                // What the object is decides the file's name and extension, so it is read before the file is chosen.
+                var read = new ObjectRequest { Address = parameters.Address, MaxElements = 1, MaxTextLength = 1 };
+                ObjectReport target = await engine.RequestAsync(EngineProtocol.ReadObject, read, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, notification: null, budget.Token).ConfigureAwait(false);
+                if (target.Target is not { } heapObject)
+                {
+                    return target;
+                }
+
+                string folder = NewFolder(
+                    parameters.Folder,
+                    () => _objectFolders.AddOrUpdate(
+                        (dump.Handle, Path.GetFullPath(parameters.Folder)),
+                        _ => OutputFolder.Create(parameters.Folder, dump.Path, "objects"),
+                        (_, kept) => Directory.Exists(kept) ? kept : OutputFolder.Create(parameters.Folder, dump.Path, "objects")));
+                SavedContent content = ObjectFile.ContentOf(heapObject.Type, target.Elements?.ElementType, parameters.Raw);
+                var save = read with { Save = new ObjectSave { Path = ObjectFile.NewPath(folder, heapObject.Address, heapObject.Type, content), Raw = parameters.Raw } };
+                return await engine.RequestAsync(EngineProtocol.ReadObject, save, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, notification: null, budget.Token).ConfigureAwait(false);
+            },
+            cancellationToken);
+
+    /// <summary>A new folder inside the one the user chose, which must be a full path on this machine.</summary>
+    private static string NewFolder(string parent, Func<string> create)
+    {
+        // As for open: a network path would make Windows sign in to that host with the user's credentials.
+        if (!Path.IsPathFullyQualified(parent) || !DacLocator.IsLocalPath(parent))
+        {
+            throw new JsonRpcParamsException($"{parent} is not a full path to a folder on this machine.");
+        }
+
+        try
+        {
+            return create();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new EngineException(Detail(ErrorCode.OutputNotWritable, $"Cannot create a folder in {parent}: {ex.Message}", "Choose another folder."));
+        }
     }
 
     private static JsonElement WithoutHandle(JsonElement parameters)

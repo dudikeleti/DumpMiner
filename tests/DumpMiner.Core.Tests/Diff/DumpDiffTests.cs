@@ -254,7 +254,7 @@ public sealed class DumpDiffTests
             Owned(Census(1), Top(30, 3 * MiB), Child(29, 2_900_000)));
 
         Assert.Equal(2, report.Owners!.Items.Count(o => o.Growing));
-        Assert.Contains("1 chain of owners grew over the 3 dumps compared; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 20 objects.", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Equal("No type grew, but the static field App.Cache.Items kept more and more objects alive over the 3 dumps compared: 2.0 MiB and 20 objects more. The chain, each holding the next: App.Cache > App.Widget.", report.Verdict.Text);
     }
 
     [Fact]
@@ -268,7 +268,7 @@ public sealed class DumpDiffTests
         Assert.Equal(TopOwner, Assert.Single(report.Owners!.Items).Signature);
         Assert.Equal(2, report.Owners.Total);
         Assert.True(report.Owners.Truncated);
-        Assert.Contains("static field App.Cache.Items > App.Cache", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.EndsWith("the static field App.Cache.Items kept more and more objects alive over the 2 dumps compared: 1.0 MiB and 10 objects more. The chain, each holding the next: App.Cache. Two dumps cannot tell growth from warm-up; compare a third dump taken later.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -290,7 +290,7 @@ public sealed class DumpDiffTests
     }
 
     [Fact]
-    public void The_verdict_names_the_owner_that_gained_the_most_after_the_type()
+    public void The_verdict_names_the_owner_that_gained_the_most_before_the_types()
     {
         DiffReport report = Build(
             Owned(Census(1, (Widget, 1000, 1 * MiB)), Top(1001, 1 * MiB)),
@@ -298,8 +298,31 @@ public sealed class DumpDiffTests
             Owned(Census(1, (Widget, 3000, 3 * MiB)), Top(3001, 3 * MiB)));
 
         Assert.Equal(
-            "1 type grew over the 3 dumps compared; the most, App.Widget, by 2.0 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB and 2,000 objects.",
+            "The static field App.Cache.Items kept more and more objects alive over the 3 dumps compared: 2.0 MiB and 2,000 objects more. 1 type grew; the most, App.Widget, by 2.0 MiB and 2,000 objects. The chain, each holding the next: App.Cache.",
             report.Verdict.Text);
+    }
+
+    [Fact]
+    public void The_verdict_says_which_types_that_grew_are_steps_of_the_chain()
+    {
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB), (Bytes, 1000, 1 * MiB)), Top(2001, 2 * MiB), Child(2000, 2 * MiB)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB), (Bytes, 2000, 2 * MiB)), Top(4001, 4 * MiB), Child(4000, 4 * MiB)),
+            Owned(Census(1, (Widget, 3000, 3 * MiB), (Bytes, 3000, 3 * MiB)), Top(6001, 6 * MiB), Child(6000, 6 * MiB)));
+
+        Assert.Equal(
+            "The static field App.Cache.Items kept more and more objects alive over the 3 dumps compared: 4.0 MiB and 4,000 objects more. 2 types grew, 1 of them on its chain; the most, App.Widget, by 2.0 MiB and 2,000 objects. The chain, each holding the next: App.Cache > App.Widget.",
+            report.Verdict.Text);
+
+        // All the types that grew on the chain: named in its order, each with its gain.
+        DiffReport held = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB), (CacheType, 1, 1 * MiB)), Top(1001, 2 * MiB), Child(1000, 1 * MiB)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB), (CacheType, 1, 2 * MiB)), Top(2001, 4 * MiB), Child(2000, 2 * MiB)),
+            Owned(Census(1, (Widget, 3000, 3 * MiB), (CacheType, 1, 3 * MiB)), Top(3001, 6 * MiB), Child(3000, 3 * MiB)));
+        Assert.Contains(
+            "2 types grew, all of them on its chain of references: App.Cache (+2.0 MiB) and App.Widget (+2,000 objects, +2.0 MiB). The chain, each holding the next: App.Cache > App.Widget.",
+            held.Verdict.Text,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -312,7 +335,7 @@ public sealed class DumpDiffTests
 
         Assert.DoesNotContain(report.Types.Items, t => t.Growing);
         Assert.Equal(DiffVerdictKind.Growth, report.Verdict.Kind);
-        Assert.StartsWith("No type grew, but 1 chain of owners grew over the 3 dumps compared; the top of the one that gained the most, static field App.Cache.Items > App.Cache, by 2.0 MiB.", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.StartsWith("No type grew, but the static field App.Cache.Items kept more and more objects alive over the 3 dumps compared: 2.0 MiB more. The chain, each holding the next: App.Cache.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -364,6 +387,31 @@ public sealed class DumpDiffTests
     }
 
     [Fact]
+    public void The_end_of_a_chain_follows_the_growing_owner_below_that_gained_the_most()
+    {
+        static OwnerChange Change(string signature, string? parent, long gained, bool growing = true) => new()
+        {
+            Signature = signature,
+            Parent = parent,
+            Root = new OwnerRoot(RootKind.StaticField, CacheField),
+            Steps = [new OwnerStep(CacheType, null)],
+            Counts = [],
+            Bytes = [],
+            CountDelta = 0,
+            BytesDelta = gained,
+            BytesTrend = Trend.Grew,
+            CountTrend = Trend.Grew,
+            Growing = growing,
+        };
+        OwnerChange[] owners = [Change("top", null, 30), Change("small", "top", 5), Change("large", "top", 20), Change("still", "large", 9, growing: false), Change("end", "large", 8)];
+
+        var chains = new OwnerChains(owners);
+
+        Assert.Same(owners[4], chains.EndOf(owners[0]));
+        Assert.Same(owners[1], chains.EndOf(owners[1]));
+    }
+
+    [Fact]
     public void An_owner_is_described_by_its_root_and_steps_and_a_long_chain_by_its_ends()
     {
         OwnerStep[] steps = [new("A", null), new("B", "_b"), new("C", null), new("D", "_d")];
@@ -371,7 +419,12 @@ public sealed class DumpDiffTests
         Assert.Equal("static field App.Cache.Items > A > B > C", OwnerChains.Describe(new OwnerRoot(RootKind.StaticField, CacheField), steps[..3]));
         Assert.Equal("several roots > A > ... > D", OwnerChains.Describe(new OwnerRoot(RootKind.Multiple, null), steps));
         Assert.Equal("thread stacks > A", OwnerChains.Describe(new OwnerRoot(RootKind.Stack, null), steps[..1]));
+        Assert.Equal("A > ... > D", OwnerChains.Describe(steps));
         Assert.Equal("finalizer queue > A", OwnerChains.Describe(new OwnerRoot(RootKind.FinalizerQueue, null), steps[..1]));
+
+        OwnerStep[] longer = [.. steps, new("E", null), new("F", null), new("G", null)];
+        Assert.Equal("thread stacks > A > B > C > D > E > F", OwnerChains.Describe(new OwnerRoot(RootKind.Stack, null), longer[..6], shown: 6));
+        Assert.Equal("thread stacks > A > ... > D > E > F > G", OwnerChains.Describe(new OwnerRoot(RootKind.Stack, null), longer, shown: 6));
     }
 
     [Fact]
