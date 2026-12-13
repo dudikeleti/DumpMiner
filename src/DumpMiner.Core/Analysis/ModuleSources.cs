@@ -51,6 +51,44 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
         }
     }
 
+    /// <summary>
+    /// The module's PE file: rebuilt from the dump when it holds every page of the image, else the same build of the file
+    /// found outside it; null, with <see cref="FileNote"/> saying why, when neither has it.
+    /// </summary>
+    public (byte[] File, ModuleFileSource Source)? Image()
+    {
+        if (module.ImageBase != 0 && !module.IsDynamic)
+        {
+            try
+            {
+                RebuiltImage image = PeImageRebuilder.Rebuild(session.Target.DataReader.Read, module.ImageBase, PeImageRebuilder.LayoutOf(module.Layout));
+                if (image.PagesMissing == 0)
+                {
+                    return (image.File, ModuleFileSource.Dump);
+                }
+            }
+            catch (InvalidDataException)
+            {
+                // Not a PE image the dump holds: look for the file.
+            }
+        }
+
+        if (File() is not { } file)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (System.IO.File.ReadAllBytes(file.Path), file.Source);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            FileNote = $"the module's file {file.Path} could not be read: {ex.Message}";
+            return null;
+        }
+    }
+
     /// <summary>The same build of the module's file outside the dump; null, with <see cref="FileNote"/> saying why, when none is found.</summary>
     public ModuleFile? File()
     {

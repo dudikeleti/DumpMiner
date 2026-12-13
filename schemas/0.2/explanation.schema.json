@@ -383,6 +383,10 @@
             {
               "const": "unknown-method",
               "description": "The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime was found there."
+            },
+            {
+              "const": "unknown-type",
+              "description": "No module of the dump defines a type of the name given, or the dump has no module of that name."
             }
           ],
           "x-dumpminer-open": true
@@ -1905,6 +1909,10 @@
                   {
                     "const": "engine-crashed",
                     "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
+                  },
+                  {
+                    "const": "image-not-found",
+                    "description": "Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for a module generated at run time or a heap dump analysed away from the machine that wrote it."
                   },
                   {
                     "type": "null"

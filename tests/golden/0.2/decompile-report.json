@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 3,
+        "managedHeapBytes": 86373280,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "target": "0x7f49ac7f6e90",
+  "item": {
+    "kind": "method",
+    "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+    "module": "DumpMiner.Corpus.dll",
+    "metadataToken": "0x060004cc",
+    "method": {
+      "name": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer",
+      "signature": "DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(DumpMiner.Corpus.Scenarios.Banking.Account, DumpMiner.Corpus.Scenarios.Banking.Account, System.Threading.Barrier)",
+      "module": "DumpMiner.Corpus.dll",
+      "metadataToken": "0x060004cc",
+      "methodDesc": "0x7f49ac7f6e90"
+    }
+  },
+  "source": "local-file",
+  "decompiler": {
+    "name": "ICSharpCode.Decompiler",
+    "version": "11.3.0.10298"
+  },
+  "code": "using System.Runtime.CompilerServices;\nusing System.Threading;\n\n[MethodImpl(MethodImplOptions.NoInlining)]\npublic static void Transfer(Account from, Account to, Barrier allHoldFirstLock)\n{\n\tlock (from)\n\t{\n\t\tallHoldFirstLock.SignalAndWait();\n\t\tlock (to)\n\t\t{\n\t\t\tfrom.Balance -= 1m;\n\t\t\tto.Balance \u002B= 1m;\n\t\t}\n\t}\n}\n",
+  "project": null,
+  "withheldStrings": 0,
+  "notes": [
+    "The process had not loaded 69 of the assemblies the code references, so the decompiler read them on this machine, from the folder of the module\u0027s file or of the same build of the runtime."
+  ]
+}

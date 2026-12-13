@@ -236,6 +236,7 @@
       "dumpminer.core": {
         "type": "Project",
         "dependencies": {
+          "ICSharpCode.Decompiler": "[11.3.0.10298, )",
           "Iced": "[1.22.0, )",
           "Microsoft.Diagnostics.Runtime": "[4.2.751201, )"
         }
@@ -265,6 +266,12 @@
         "requested": "[1.22.0, )",
         "resolved": "1.22.0",
         "contentHash": "CeaiTnTfk+Ur9K4ulE6ugMRs/qL1FyhntJuBR0myBxYAUtptNjoMR1kZgMsSgfsWTXEPjUG7b2CJyGXMyuba4Q=="
+      },
+      "ICSharpCode.Decompiler": {
+        "type": "CentralTransitive",
+        "requested": "[11.3.0.10298, )",
+        "resolved": "11.3.0.10298",
+        "contentHash": "4whRVvWUY81twNqzSxLiwxTlZn1oGBYIMwOILn60lv71ty3W7V6KepmSbiIsiIlylkEE9I+G0PR1zDaioLHtXw=="
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",

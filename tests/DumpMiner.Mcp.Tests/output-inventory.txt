@@ -51,6 +51,20 @@ CrashEvidence.unhandled                  generated
 DacCandidate.path                        path
 DacCandidate.source                      generated
 DacCandidate.verification                generated
+DecompileView.code                       dump-name        # C# that the decompiler writes from the module's metadata and IL; string literals are withheld like dump-contents
+DecompileView.handle                     generated
+DecompileView.notes                      generated-text
+DecompileView.reasonCode                 generated
+DecompileView.schemaVersion              generated
+DecompileView.source                     generated
+DecompileView.status                     generated
+DecompileView.target                     generated        # the target the caller gave
+DecompiledItem.kind                      generated
+DecompiledItem.metadataToken             dump-name
+DecompiledItem.module                    dump-name
+DecompiledItem.name                      dump-name
+DecompilerInfo.name                      generated
+DecompilerInfo.version                   generated
 DiffDumpView.compared                    generated
 DiffDumpView.handle                      generated
 DiffDumpView.liveBytes                   generated

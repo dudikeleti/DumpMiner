@@ -41,6 +41,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.MethodView"/>, the result of <c>get_method</c>.</summary>
     public static PublishedSchema MethodView { get; } = new("mcp-method-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_method result", typeof(MethodView));
 
+    /// <summary>The schema of <see cref="Mcp.DecompileView"/>, the result of <c>decompile</c>.</summary>
+    public static PublishedSchema DecompileView { get; } = new("mcp-decompile-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP decompile result", typeof(DecompileView));
+
     /// <summary>The schema of <see cref="Mcp.HandleListView"/>, the result of <c>list_handles</c>.</summary>
     public static PublishedSchema HandleListView { get; } = new("mcp-handle-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_handles result", typeof(HandleListView));
 
@@ -72,5 +75,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, MethodView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, MethodView, DecompileView, RootPathView, MemoryView, RetainedView, WhatIfView, DiffView];
 }

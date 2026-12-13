@@ -302,6 +302,10 @@
                 "description": "The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime was found there."
               },
               {
+                "const": "unknown-type",
+                "description": "No module of the dump defines a type of the name given, or the dump has no module of that name."
+              },
+              {
                 "type": "null"
               }
             ],
@@ -990,6 +994,10 @@
             {
               "const": "unknown-method",
               "description": "The address given is neither a method descriptor nor in a method's native code: no method of the dump's runtime was found there."
+            },
+            {
+              "const": "unknown-type",
+              "description": "No module of the dump defines a type of the name given, or the dump has no module of that name."
             }
           ],
           "x-dumpminer-open": true
