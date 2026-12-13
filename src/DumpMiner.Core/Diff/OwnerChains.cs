@@ -72,11 +72,17 @@ public sealed class OwnerChains
     public static string Describe(OwnerRoot root, IReadOnlyList<OwnerStep> steps, int shown = 3)
     {
         ArgumentNullException.ThrowIfNull(root);
+        return $"{RootNames.Text(root.Kind, root.Name)} > {Describe(steps, shown)}";
+    }
+
+    /// <summary>The types of an owner's steps, without its root, as <see cref="Describe(OwnerRoot, IReadOnlyList{OwnerStep}, int)"/> gives them.</summary>
+    public static string Describe(IReadOnlyList<OwnerStep> steps, int shown = 3)
+    {
         ArgumentNullException.ThrowIfNull(steps);
         ArgumentOutOfRangeException.ThrowIfLessThan(shown, 3);
         IEnumerable<string> types = steps.Count <= shown
             ? steps.Select(s => s.Type)
             : [steps[0].Type, "...", .. steps.Skip(steps.Count - (shown - 2)).Select(s => s.Type)];
-        return string.Join(" > ", types.Prepend(RootNames.Text(root.Kind, root.Name)));
+        return string.Join(" > ", types);
     }
 }

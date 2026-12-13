@@ -366,24 +366,28 @@ public static class DumpDiff
             // first when one grew: what keeps the growth alive is what a fix changes, while the type that grew the most is
             // often only what the owner holds, such as byte arrays.
             string topType = growingTypes == 0 ? string.Empty : string.Create(c, $"the most, {types[0].Type}, by {Gained(types[0].BytesDelta, types[0].CountDelta)}.");
-            // A chain is named whole, from its root down to where the objects accumulate, so that what holds them (such as
-            // the subscribers of an event, which hold the byte arrays) is in the sentence and not only its top or its end.
-            IReadOnlyList<OwnerStep> path = ownerChains is null || chains.Count == 0 ? [] : ownerChains.EndOf(chains[0]).Steps;
-            string topChain = chains.Count == 0
-                ? string.Empty
-                : string.Create(c, $"{(chains.Count == 1 ? string.Empty : "the one that gained the most, ")}{OwnerChains.Describe(chains[0].Root, path, shown: 6)}, each holding the next, gained {Gained(chains[0].BytesDelta, chains[0].CountDelta)}.");
-            string grew = string.Create(c, $"{Many(chains.Count, "chain")} of references kept more and more objects alive over the {heaps.Length} dumps compared{(chains.Count == 1 ? ":" : ";")} {topChain}");
+            OwnerChange? chain = chains.Count == 0 ? null : chains[0];
 
-            // Which of the types that grew are steps of that chain, so that a type is read as what the chain holds.
-            int onChain = types.Count(t => t.Growing && path.Any(s => s.Type == t.Type));
-            string where = onChain == 0 ? string.Empty
-                : onChain == growingTypes ? (growingTypes == 1 ? ", on that chain" : ", all of them on that chain")
-                : string.Create(c, $", {onChain} of them on that chain");
+            // The chain is named whole, from its root down to where the objects accumulate, so that what holds them (such
+            // as the subscribers of an event, which hold the byte arrays) is in the verdict and not only its top or its end.
+            IReadOnlyList<OwnerStep> path = ownerChains is null || chain is null ? [] : ownerChains.EndOf(chain).Steps;
+            string root = chain is null ? string.Empty : $"{(chain.Root.Kind == RootKind.Multiple ? string.Empty : "the ")}{RootNames.Text(chain.Root.Kind, chain.Root.Name)}";
+            string kept = chain is null ? string.Empty : chains.Count == 1
+                ? string.Create(c, $"{root} kept more and more objects alive over the {heaps.Length} dumps compared: {Gained(chain.BytesDelta, chain.CountDelta)} more.")
+                : string.Create(c, $"{chains.Count} chains of references kept more and more objects alive over the {heaps.Length} dumps compared; the one that gained the most, {Gained(chain.BytesDelta, chain.CountDelta)} more, starts at {root}.");
+            string steps = chain is null ? string.Empty : $" The chain, each holding the next: {OwnerChains.Describe(path, shown: 6)}.";
+
+            // The types that grew on that chain are named in its order, each with its gain, so that they read as what the
+            // chain holds (the subscribers, then their buffers), not the largest first as if it were a cause of its own.
+            List<TypeChange> onChain = [.. types.Where(t => t.Growing && path.Any(s => s.Type == t.Type)).OrderBy(t => path.Select(s => s.Type).ToList().IndexOf(t.Type))];
+            string grewTypes = onChain.Count == growingTypes && growingTypes is > 0 and <= 4
+                ? string.Create(c, $"{Many(growingTypes, "type")} grew, {(growingTypes == 1 ? "on" : "all of them on")} {(chains.Count == 1 ? "its" : "that")} chain of references: {And(onChain.Select(t => $"{t.Type} ({Rose(t.BytesDelta, t.CountDelta)})"))}.")
+                : string.Create(c, $"{Many(growingTypes, "type")} grew{(onChain.Count == 0 ? string.Empty : string.Create(c, $", {onChain.Count} of them on {(chains.Count == 1 ? "its" : "that")} chain"))}; {topType}");
             string text = (growingTypes, chains.Count) switch
             {
-                (0, _) => $"No type grew, but {grew}",
+                (0, _) => $"No type grew, but {kept}{steps}",
                 (_, 0) => string.Create(c, $"{Many(growingTypes, "type")} grew over the {heaps.Length} dumps compared; {topType}{(owners is null ? string.Empty : " No owner grew.")}"),
-                _ => string.Create(c, $"{grew} {Many(growingTypes, "type")} grew{where}; {topType}"),
+                _ => $"{Capital(kept)} {grewTypes}{steps}",
             };
             string warmUp = heaps.Length == 2 ? " Two dumps cannot tell growth from warm-up; compare a third dump taken later." : string.Empty;
             return new DiffVerdict { Kind = DiffVerdictKind.Growth, Text = $"{text}{warmUp}{noOwners}{skipped}{processes}" };
@@ -413,6 +417,20 @@ public static class DumpDiff
             Kind = DiffVerdictKind.NoGrowth,
             Text = string.Create(c, $"No {what} grew {threshold} over the {heaps.Length} dumps; the live heap went from {HeapFindings.Bytes(heaps[0].Bytes)} to {HeapFindings.Bytes(heaps[^1].Bytes)}.{noOwners}{processes}"),
         };
+    }
+
+    // What rose, objects first: "+4,000 objects, +15.7 MiB".
+    private static string Rose(long bytes, long count) => string.Join(
+        ", ",
+        new[] { count > 0 ? string.Create(CultureInfo.InvariantCulture, $"+{HeapFindings.Count(count)} objects") : null, bytes > 0 ? $"+{HeapFindings.Bytes(bytes)}" : null }.OfType<string>());
+
+    private static string Capital(string text) => text.Length == 0 ? text : string.Concat(char.ToUpperInvariant(text[0]).ToString(), text.AsSpan(1));
+
+    // A, B and C.
+    private static string And(IEnumerable<string> items)
+    {
+        List<string> all = [.. items];
+        return all.Count < 2 ? string.Concat(all) : $"{string.Join(", ", all[..^1])} and {all[^1]}";
     }
 
     private static string Many(int count, string noun) => string.Create(CultureInfo.InvariantCulture, $"{count} {noun}{(count == 1 ? string.Empty : "s")}");

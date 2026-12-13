@@ -365,7 +365,7 @@ public sealed class McpCompatibilityTests
                     Verdict = new DiffVerdict
                     {
                         Kind = DiffVerdictKind.Growth,
-                        Text = "1 chain of references kept more and more objects alive over the 3 dumps compared: static field Shop.Cache.Entries > System.Collections.Generic.List<Shop.CacheEntry>, each holding the next, gained 3.8 MiB and 2,000 objects. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects.",
+                        Text = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 3.8 MiB and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
                     },
                     SameProcess = true,
                     Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },

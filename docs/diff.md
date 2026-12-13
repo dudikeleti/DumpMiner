@@ -72,17 +72,24 @@ roots keep them alive from then on, and they move to an owner rooted in
 The growth of an owner also shows in the owners above it, so a leak shows as a
 **chain** of growing owners: a growing owner whose parent is not growing, its
 top, and the growing owners below it, down to where the objects accumulate. The
-verdict counts chains, not owners, and names the chain that gained the most
-before the type that grew the most: the owner is what a fix changes, while that
-type is often only what the owner holds, such as byte arrays. It names the chain
-whole, from its root down to its end, following from each owner the growing
-owner below it that gained the most, so a leak of subscribers that each own a
-buffer reads `static field Feed.Changed > System.EventHandler >
-System.Delegate+Wrapper[] > System.EventHandler > Widget > System.Byte[]`: the
-event, the subscribers and their buffers. A chain of more than six steps shows
-its first step and its last four. The verdict then says how many of the types
-that grew are steps of that chain, since a type that grew is often what the
-chain holds.
+verdict counts chains, not owners, and leads with the chain that gained the
+most, before the type that grew the most: the owner is what a fix changes, while
+that type is often only what the owner holds, such as byte arrays. It names the
+chain's root and what it gained, then the types that grew on the chain in the
+chain's order, each with its gain, then the chain whole, from its root down to
+its end, following from each owner the growing owner below it that gained the
+most. A leak of subscribers that each own a buffer reads:
+
+> The static field Feed.Changed kept more and more objects alive over the 3
+> dumps compared: 16.1 MiB and 12,000 objects more. 3 types grew, all of them on
+> its chain of references: System.EventHandler (+4,000 objects, +218.8 KiB),
+> Widget (+4,000 objects, +125.0 KiB) and System.Byte[] (+4,000 objects,
+> +15.7 MiB). The chain, each holding the next: System.EventHandler >
+> System.Delegate+Wrapper[] > System.EventHandler > Widget > System.Byte[].
+
+When some of the types that grew are not on the chain, or more than four are,
+the verdict says how many are on it and names the type that grew the most. A
+chain of more than six steps shows its first step and its last four.
 
 Owners are sorted like types, and when two gained the same, the one with
 fewer steps comes first, so an owner usually comes after those above it;
@@ -100,7 +107,7 @@ The verdict is one of:
 
 | `verdict.kind` | Meaning |
 |---|---|
-| `growth` | At least one type or owner grew. The text names the chain of growing owners that gained the most bytes, from its root to its end, the growing type that did, and what each gained. |
+| `growth` | At least one type or owner grew. The text names the root of the chain of growing owners that gained the most bytes and what it gained, the types that grew on that chain (or the one that grew the most), and the chain from its root to its end. |
 | `no-growth` | Every dump was compared and no type or owner grew. The text gives the live heap of the first and the last dump. |
 | `inconclusive` | No type or owner grew among the dumps that could be compared, but a dump could not be, so growth is not ruled out. |
 
