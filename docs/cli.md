@@ -643,11 +643,13 @@ The IL is read from the dump, at the address the runtime holds for it, so IL a
 profiler replaced while the process ran is what is shown. When the dump lacks
 it, as a Windows heap dump lacks module images, the same build of the module is
 used: the file on this machine, the symbol cache, or a symbol server for files of
-the runtime (see [Dump access](dump-access.md)); `il.source` says which. The
-names come from the module's metadata, read the same way; without it, tokens
-stand for them and `il.metadataSource` is null. A method with no IL, such as an
-abstract method or one the runtime implements, has `il` null and an `ilNote`
-that says why. A string literal is cut after 1,000 characters.
+the runtime (see [Dump access](dump-access.md)); `il.source` says which. When
+the dump lacks even where the IL is, as a heap dump can for a method that never
+ran, the method's metadata gives it, and `il.address` is where the runtime reads
+it from the module's image. The names come from the module's metadata, read the
+same way; without it, tokens stand for them and `il.metadataSource` is null. A
+method with no IL, such as an abstract method or one the runtime implements, has
+`il` null and an `ilNote` that says why. A string literal is cut after 1,000 characters.
 
 The native code is read the same way; `disassembly.source` says where. Code for
 other processors, such as Arm64, is not decoded yet: `disassembly` is null and
