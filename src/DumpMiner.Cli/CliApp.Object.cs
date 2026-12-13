@@ -25,6 +25,10 @@ internal sealed partial class CliApp
         var maxElements = NonNegative("--max-elements", "Show at most this many elements of an array; 0 shows all.", ObjectOptions.DefaultMaxElements);
         var elementOffset = NonNegative("--element-offset", "Start at this element of an array.", 0);
         var maxText = NonNegative("--max-text", "Show at most this many characters of a string; 0 shows all.", ObjectOptions.DefaultMaxTextLength);
+        var retained = new Option<bool>("--retained")
+        {
+            Description = "Also measure what the object keeps alive and what keeps it alive. This walks the whole heap, as the retained command does.",
+        };
 
         var command = new Command("object", "Show one object of a dump's heap: its type, size and fields, or an array's elements, or a string's text.")
         {
@@ -36,6 +40,7 @@ internal sealed partial class CliApp
             maxElements,
             elementOffset,
             maxText,
+            retained,
         };
         foreach (Option option in dumpOptions)
         {
@@ -49,6 +54,7 @@ internal sealed partial class CliApp
                 ElementOffset = parse.GetValue(elementOffset),
                 MaxElements = parse.GetValue(maxElements),
                 MaxTextLength = parse.GetValue(maxText),
+                Retained = parse.GetValue(retained),
             };
             ulong start = parse.GetValue(address);
             return ReadDump(
@@ -60,7 +66,7 @@ internal sealed partial class CliApp
                 Json.ObjectReport,
                 MarkdownObjectWriter.Write,
                 report => report.Status,
-                "the object was being read");
+                options.Retained ? "the heap was being measured" : "the object was being read");
         });
         return new FormattedCommand(command, json, format);
     }
