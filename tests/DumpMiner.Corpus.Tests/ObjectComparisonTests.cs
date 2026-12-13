@@ -74,8 +74,9 @@ public sealed class ObjectComparisonTests
                 ObjectComparison all = Compare(session, a, b, new ComparisonOptions { MaxElements = 0 });
                 Assert.Equal((ComparedContent.Elements, (long)differing.Length, (long)unreadable.Length, (int?)null), (all.Compared, all.Differences, all.NotCompared, all.Elements!.NextElement));
                 Assert.Equal(listed, all.Elements.Items.Select(i => i.Index));
+                // An element only one array has is listed as the object report reads it: one the dump lacks reads as null.
                 Assert.All(all.Elements.Items.Where(i => differing.Contains(i.Index)), i => Assert.Equal(
-                    (i.Index < leftValues.Length ? leftValues[i.Index] : null, i.Index < rightValues.Length ? rightValues[i.Index] : null, (bool?)false),
+                    (i.Index < leftValues.Length ? leftValues[i.Index] ?? "null" : null, i.Index < rightValues.Length ? rightValues[i.Index] ?? "null" : null, (bool?)false),
                     (i.Left is { } l ? l.Value ?? l.Address ?? "null" : null, i.Right is { } r ? r.Value ?? r.Address ?? "null" : null, i.Equal)));
                 Assert.All(all.Elements.Items.Where(i => unreadable.Contains(i.Index)), i => Assert.Null(i.Equal));
 
