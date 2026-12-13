@@ -8,6 +8,8 @@ using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 using DumpMiner.Memory;
+using DumpMiner.Modules;
+using DumpMiner.Symbols;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -185,8 +187,67 @@ public sealed class EngineTests
             JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.ObjectReport),
             JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.ObjectReport));
         Assert.Equal([1, 2], actual.Elements!.Items.Select(e => e.Index));
-        Assert.Equal(ErrorCode.UnknownObject, inside.Error.Code);
+        Assert.Equal((ErrorCode.UnknownObject, ObjectReport.AddressHint), (inside.Error.Code, inside.Error.Hint));
         Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (malformed.Error.Code, negative.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_decompile_request_writes_what_the_library_writes_and_refuses_a_module()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        const string Type = "DumpMiner.Corpus.Scenarios.DeadlockScenario";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = Type }));
+        await Open(engine, dump);
+        DecompileReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = DecompileReport.Read(session, Type, new DecompileOptions { WithholdStrings = true }, Cancellation);
+        }
+
+        DecompileReport actual = await Decompile(engine, new DecompileRequest { Target = Type, WithholdStrings = true });
+        var module = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "DumpMiner.Corpus.dll" }));
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType" }));
+        var noMethod = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = "0x10" }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.DecompileReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.DecompileReport));
+        Assert.True(actual.WithheldStrings > 0);
+        Assert.Equal(ErrorCode.InvalidArguments, module.Error.Code);
+        Assert.Equal((ErrorCode.UnknownType, DecompileReport.TargetHint), (noType.Error.Code, noType.Error.Hint));
+        Assert.Equal((ErrorCode.UnknownMethod, MethodReport.AddressHint), (noMethod.Error.Code, noMethod.Error.Hint));
+    }
+
+    [Fact]
+    public async Task A_metadata_request_reads_what_the_library_reads_and_refuses_a_method()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        const string Module = "DumpMiner.Corpus.dll";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module }));
+        await Open(engine, dump);
+        MetadataReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = MetadataReport.Read(session, Module, new MetadataOptions { Name = "Banking", Skip = 1, Top = 1, WithholdStrings = true }, Cancellation);
+        }
+
+        MetadataReport actual = await Metadata(engine, new MetadataRequest { Target = Module, Name = "Banking", Skip = 1, Top = 1, WithholdStrings = true });
+        var method = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "0x10" }));
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module, Skip = -1 }));
+
+        Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.MetadataReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.MetadataReport));
+        Assert.Single(actual.Types!.Items);
+        Assert.True(actual.WithheldStrings > 0);
+        Assert.Equal(ErrorCode.InvalidArguments, method.Error.Code);
+        Assert.Equal((ErrorCode.UnknownType, DecompileReport.TargetHint), (noType.Error.Code, noType.Error.Hint));
+        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
     }
 
     [Fact]
@@ -234,7 +295,7 @@ public sealed class EngineTests
         Assert.Equal(
             expected.Select(r => JsonSerializer.Serialize(r with { Tool = actual[0].Tool, Dump = actual[0].Dump }, AnalysisJsonContext.Default.RootPathReport)),
             actual.Select(r => JsonSerializer.Serialize(r, AnalysisJsonContext.Default.RootPathReport)));
-        Assert.Equal((ErrorCode.UnknownObject, ErrorCode.InvalidArguments), (inside.Error.Code, negative.Error.Code));
+        Assert.Equal((ErrorCode.UnknownObject, ObjectReport.AddressHint, ErrorCode.InvalidArguments), (inside.Error.Code, inside.Error.Hint, negative.Error.Code));
     }
 
     [Fact]
@@ -373,6 +434,137 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task An_extract_request_writes_what_the_library_writes_and_only_into_a_missing_or_empty_folder()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string[] names = ["DumpMiner.Corpus", "System.Private.CoreLib.dll"];
+        DirectoryInfo root = Directory.CreateTempSubdirectory("dumpminer-engine-extract-");
+        try
+        {
+            string engineFolder = Path.Combine(root.FullName, "engine");
+            string libraryFolder = Path.Combine(root.FullName, "library");
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+
+            ModuleReport actual = await Extract(engine, new ExtractRequest { Names = names, Folder = engineFolder });
+            string[] written = [.. Directory.EnumerateFiles(engineFolder).Order(StringComparer.Ordinal)];
+            var notEmpty = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { Names = names, Folder = engineFolder }));
+            var relative = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { Folder = "modules" }));
+
+            ModuleReport expected;
+            using (var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true } }, Cancellation))
+            {
+                var extractor = new ModuleExtractor(session);
+                IReadOnlyList<DumpModule> selected = extractor.Select(names);
+                expected = extractor.Report(selected, [.. extractor.Extract(selected, libraryFolder, Cancellation)]);
+            }
+
+            Assert.Equal(2, actual.Extractions.Count);
+            Assert.Equal(
+                JsonSerializer.Serialize(expected with { Dump = actual.Dump }, AnalysisJsonContext.Default.ModuleReport).Replace(JsonEncodedText.Encode(libraryFolder).Value, JsonEncodedText.Encode(engineFolder).Value, StringComparison.Ordinal),
+                JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.ModuleReport));
+            Assert.All(expected.Extractions, e => Assert.Equal(File.ReadAllBytes(e.OutputPath!), File.ReadAllBytes(Path.Combine(engineFolder, Path.GetFileName(e.OutputPath!)))));
+            Assert.Equal(ErrorCode.OutputNotWritable, notEmpty.Error.Code);
+            Assert.Equal(written, Directory.EnumerateFiles(engineFolder).Order(StringComparer.Ordinal));
+            Assert.Equal(ErrorCode.InvalidArguments, relative.Error.Code);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_object_is_saved_only_to_a_new_file_named_by_its_full_path()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-engine-save-");
+        try
+        {
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+            string address;
+            using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+            {
+                address = $"0x{session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.IsString == true && o.AsString(1) is not null).Address:x}";
+            }
+
+            string file = Path.Combine(folder.FullName, "text.txt");
+            ObjectReport saved = await ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file } });
+            var replace = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = file, Raw = true } }));
+            var relative = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = address, Save = new ObjectSave { Path = "text.txt" } }));
+
+            Assert.Equal((file, SavedContent.Text), (saved.Saved!.Path, saved.Saved.Content));
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.OutputNotWritable, replace.Error.Code);
+            Assert.Equal(saved.Saved.Bytes, new FileInfo(file).Length);
+            Assert.Equal(ErrorCode.InvalidArguments, relative.Error.Code);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Two_objects_compare_as_the_library_compares_them()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        ulong[] arrays;
+        ObjectComparison expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            arrays = [.. session.Runtime!.Heap.EnumerateObjects().Where(o => o.Type?.Name == "System.Byte[]").OrderByDescending(o => o.Size).Take(2).Select(o => o.Address)];
+            expected = ObjectComparison.Compare(session, arrays[0], arrays[1], new ComparisonOptions { ElementOffset = 1, MaxElements = 4 }, Cancellation);
+        }
+
+        ObjectComparison compared = await Compare(new CompareObjectsRequest { Left = $"0x{arrays[0]:x}", Right = $"0x{arrays[1]:x}", ElementOffset = 1, MaxElements = 4 });
+        var unknown = await Assert.ThrowsAsync<EngineException>(() => Compare(new CompareObjectsRequest { Left = $"0x{arrays[0]:x}", Right = "0x1000" }));
+        var malformed = await Assert.ThrowsAsync<EngineException>(() => Compare(new CompareObjectsRequest { Left = "1000", Right = $"0x{arrays[0]:x}" }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = compared.Tool, Dump = compared.Dump }, AnalysisJsonContext.Default.ObjectComparison),
+            JsonSerializer.Serialize(compared, AnalysisJsonContext.Default.ObjectComparison));
+        Assert.Equal(ErrorCode.UnknownObject, unknown.Error.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, malformed.Error.Code);
+        Assert.Contains("left", malformed.Error.Message, StringComparison.Ordinal);
+
+        Task<ObjectComparison> Compare(CompareObjectsRequest request) =>
+            engine.RequestAsync(EngineProtocol.CompareObjects, request, EngineJsonContext.Default.CompareObjectsRequest, AnalysisJsonContext.Default.ObjectComparison, null, Cancellation);
+    }
+
+    [Fact]
+    public async Task A_stack_reads_as_the_library_reads_it()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        int thread;
+        StackReport expected;
+        // Offline, as the engine opened it: PDBs only from this machine and the symbol cache.
+        using (var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, Cancellation))
+        {
+            thread = session.Runtime!.Threads.Where(t => t.IsAlive).MaxBy(t => t.EnumerateStackTrace().Count())!.ManagedThreadId;
+            expected = StackReport.Read(session, thread, new StackOptions { Skip = 1, Top = 3 }, Cancellation);
+        }
+
+        StackReport read = await Stack(new StackRequest { Thread = thread, Skip = 1, Top = 3 });
+        var unknown = await Assert.ThrowsAsync<EngineException>(() => Stack(new StackRequest { Thread = int.MaxValue }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Stack(new StackRequest { Thread = thread, Top = -1 }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = read.Tool, Dump = read.Dump }, AnalysisJsonContext.Default.StackReport),
+            JsonSerializer.Serialize(read, AnalysisJsonContext.Default.StackReport));
+        Assert.Equal(ErrorCode.UnknownThread, unknown.Error.Code);
+        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+
+        Task<StackReport> Stack(StackRequest request) =>
+            engine.RequestAsync(EngineProtocol.Stack, request, EngineJsonContext.Default.StackRequest, AnalysisJsonContext.Default.StackReport, null, Cancellation);
+    }
+
+    [Fact]
     public async Task Closing_with_no_dump_open_does_nothing()
     {
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -493,6 +685,12 @@ public sealed class EngineTests
     private static Task<RootPathReport> FindRoots(EngineClient engine, RootsRequest request) =>
         engine.RequestAsync(EngineProtocol.Roots, request, EngineJsonContext.Default.RootsRequest, AnalysisJsonContext.Default.RootPathReport, null, Cancellation);
 
+    private static Task<DecompileReport> Decompile(EngineClient engine, DecompileRequest request) =>
+        engine.RequestAsync(EngineProtocol.Decompile, request, EngineJsonContext.Default.DecompileRequest, AnalysisJsonContext.Default.DecompileReport, null, Cancellation);
+
+    private static Task<MetadataReport> Metadata(EngineClient engine, MetadataRequest request) =>
+        engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, Cancellation);
+
     private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
         engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);
 
@@ -501,6 +699,9 @@ public sealed class EngineTests
 
     private static Task<TypeReport> Types(EngineClient engine, TypeOptions options) =>
         engine.RequestAsync(EngineProtocol.Types, options, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, Cancellation);
+
+    private static Task<ModuleReport> Extract(EngineClient engine, ExtractRequest request) =>
+        engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, null, Cancellation);
 
     private static Task<DumpInfo> Open(EngineClient engine, string path) =>
         engine.RequestAsync(EngineProtocol.Open, new OpenRequest { Path = path, Offline = true }, EngineJsonContext.Default.OpenRequest, AnalysisJsonContext.Default.DumpInfo, null, Cancellation);

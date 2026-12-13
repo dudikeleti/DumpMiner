@@ -38,6 +38,10 @@ public sealed record SymbolKey
     public static SymbolKey ForPE(string fileName, int timeStamp, int sizeOfImage) =>
         new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{(uint)timeStamp:x8}{(uint)sizeOfImage:x}"));
 
+    /// <summary>Key of a portable PDB, indexed by the GUID of its ID, as the module's debug directory records it.</summary>
+    public static SymbolKey ForPortablePdb(string fileName, Guid id) =>
+        new(NormalizeFileName(fileName), string.Create(CultureInfo.InvariantCulture, $"{id:N}ffffffff"));
+
     /// <summary>Key of an ELF file indexed by a GNU build ID.</summary>
     /// <param name="fileName">Name of the file to fetch.</param>
     /// <param name="buildId">The build ID.</param>

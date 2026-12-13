@@ -47,7 +47,8 @@ change them.
 |---|---|
 | `--include-paths` | Keep file paths in results and error reports. By default the dump's, the runtime's and the DAC's paths become file names, and any other absolute path becomes `<path>`, because paths can contain user and machine names. |
 | `--include-exception-messages` | Include exception messages and the messages of rules that failed with an error. They are text from the process's memory and can contain personal data or secrets. |
-| `--include-object-contents` | Include the text of strings and the elements of arrays of numbers, characters and Booleans in `get_object` results. They are the process's data and can contain passwords, keys and personal data, and any string, an exception's message included, can then be read through `get_object`, whatever `--include-exception-messages` says. |
+| `--include-object-contents` | Include the text of strings and the elements of arrays of numbers, characters and Booleans in `get_object` results, string literals in `get_method` results, string literals in `decompile` results, and string constants and attribute arguments in `get_metadata` results. They are the process's data and can contain passwords, keys and personal data, and any string, an exception's message included, can then be read through `get_object`, whatever `--include-exception-messages` says. |
+| `--write-files-to <folder>` | Let tools write files into this folder, which is created when the server starts: `extract_modules` writes a dump's modules, each call into a new folder inside it, and `save_object` writes objects into a folder for each open dump. Without it no tool writes files, other than downloads into the symbol cache. |
 | `--max-open-dumps <n>` | Most dumps open at once, from 1 to 64. Default: 4. When one more dump has opened, the server closes the one used least recently, preferring one that is not busy, and its handle then fails with `unknown-handle`. |
 | `--call-time-limit <seconds>` | Most time a tool call may work on a dump, from 1 to 86400. Default: 600. An analysis that runs longer returns the rules that finished and marks the others `cancelled` with `reasonCode` `time-limit`; when the rule that runs does not stop, the server ends the dump's engine 15 seconds after the limit and still returns that report. Any other call that runs longer fails with `time-limit`. |
 | `--no-verify-dac-signature`, `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | How the runtime's data access component (DAC), which reads the dump, is found and checked; see [Opening dumps](dump-access.md). |
@@ -64,11 +65,22 @@ agent must not be able to choose one.
 | `get_finding` | `handle`, `findingId`, `maxFrames` | One finding with its rule, all the evidence it cites and its links ([schema](../schemas/0.2/mcp-finding-detail.schema.json)). |
 | `get_evidence` | `handle`, `evidenceIds` (up to 50), `maxFrames` | Evidence items by ID ([schema](../schemas/0.2/mcp-evidence-list.schema.json)). |
 | `list_modules` | `handle`, `nameContains`, `maxItems`, `cursor` | The PE modules of the dumped process, by address ([schema](../schemas/0.2/mcp-module-list.schema.json)). |
+| `extract_modules` | `handle`, `names` (1 to 20 parts of file names, such as `MyApp.dll`), `maxModules` (default 20, at most 200) | Only when the server runs with `--write-files-to`. Writes the modules whose file name contains one of `names` as files, as `dumpminer modules --extract` does ([Extracting modules](modules.md)), into a new folder inside the `--write-files-to` folder, named after the dump (`app-modules`, then `app-modules-2`, and so on), and never replaces a file ([schema](../schemas/0.2/mcp-extracted-modules.schema.json)). The result names that folder and each file written, by name only unless the server runs with `--include-paths`, with where each file's bytes came from, how many of its pages the dump lacked and its notes. When no module or more than `maxModules` modules match, the call fails with `invalid-arguments` before anything is written. |
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
+| `get_stack` | `handle`, `thread` (a managed thread ID, as `list_threads`, `list_locks` and findings give it), `maxItems`, `cursor` | One thread's stack, one page of frames at a time, innermost first, as `dumpminer stack --json` ([schema](../schemas/0.2/mcp-stack.schema.json)): each frame's method, stack pointer, IL offset, source line and the objects it keeps alive in its stack slots and registers, as the garbage collector reports them. Source files are reduced to their names unless the server runs with `--include-paths`. Portable PDBs are read from where the build wrote them, next to the module, embedded in the module, the symbol cache, and, for a .NET runtime's own modules only and unless the server runs with `--offline`, the symbol servers. A thread of .NET 10 or earlier that is throwing an exception lists no roots, with `rootsNote` `exception-dispatch`, because that runtime crashes while it reports them ([`stack`](cli.md#stack-dump---thread-id)). |
 | `list_locks` | `handle`, `maxItems`, `cursor` | The locks that threads wait for, each with its object, kind, the thread that holds it and the threads blocked acquiring it, and the threads blocked on a lock their stack does not identify, as `dumpminer locks --json` ([schema](../schemas/0.2/mcp-lock-list.schema.json)). Monitors and `System.Threading.Lock` only; a dump without the heap, such as a minidump, gives a `failed` result with `heap-not-in-dump`. |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap, unless `list_objects`, `get_retained` or `diff_dumps` already did. |
-| `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `maxItems`, `cursor` | The live objects of one type, largest first, each with its address, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. They are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing a type other than the last one listed walks the whole heap again; the pages of one type reuse that walk. |
-| `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths, `list_objects` and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
+| `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `minBytes` (default 0; above 0 when `type` is left out), `maxItems`, `cursor` | The live objects of one type, or of every type from `minBytes` on, largest first, each with its address, type, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. The objects of a type listed whole are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing another type or size than the last one listed walks the whole heap again; the pages of one listing reuse that walk. |
+| `list_handles` | `handle`, `kinds` (`strong`, `pinned`, `async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`, `sized-ref`, `weak-win-rt`; all when left out), `type`, `maxItems`, `cursor` | The GC handles, every one counted by kind, and one page of them with each handle's kind, object, the dependent object of a dependent handle and the count of a reference-counted one, as `dumpminer handles --json` ([schema](../schemas/0.2/mcp-handle-list.schema.json)). A dump without the heap gives a `failed` result with `heap-not-in-dump`. |
+| `get_finalizer_queue` | `handle`, `list` (`types`, the default, or `objects`), `readyOnly`, `type` (with `objects`), `maxItems`, `cursor` | The objects whose finalizers are still to run, as `dumpminer finalizer --json` ([schema](../schemas/0.2/mcp-finalizer-queue.schema.json)): how many are queued for the finalizer thread and how many only registered, the finalizer thread, and one page of their types or of the objects, queued ones first. |
+| `list_segments` | `handle`, `maxItems`, `cursor` | The garbage collector's mode, its heaps, the segments or regions added up by kind, and one page of them with each one's heap, kind, object range and allocated, committed and reserved bytes, as `dumpminer segments --json` ([schema](../schemas/0.2/mcp-segment-list.schema.json)). |
+| `list_exceptions` | `handle`, `type`, `liveOnly`, `maxItems`, `cursor` | The exception objects on the heap, every one counted by type, and one page of them: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, thread, throw site, frame count and inner exception, as `dumpminer exceptions --json` ([schema](../schemas/0.2/mcp-exception-list.schema.json)). Messages are withheld unless the server runs with `--include-exception-messages`. The first call walks the whole heap. |
+| `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `maxFrames` (default 30, at most 200), `retained` (default false), `cursor` | One object of the heap by the address where it starts, as findings, paths, `list_objects` and other objects' fields give it: its type, size and generation, its method table, module and type token, its decoded header (hash code, sync block, suppressed finalizer, the thread that holds its monitor), and its fields with their offsets, tokens, values and the objects they reference, one page of an array's elements or of the methods a delegate calls (each with its method and the object it calls it on), or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)); an exception object also has its exception, with at most `maxFrames` frames of each stack. With `retained`, what the object keeps alive and the object or root that keeps it alive, as `dumpminer object --retained`; the first such call on a dump computes the heap's dominator tree, which the server keeps until the dump closes. String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`, and exception messages unless it runs with `--include-exception-messages`. |
+| `compare_objects` | `handle`, `left`, `right` (addresses, as for `get_object`), `maxItems`, `cursor` | Two objects of the heap compared, as `dumpminer compare-objects --json` ([schema](../schemas/0.2/mcp-object-comparison.schema.json)): whether they have the same type, what was compared, whether it is equal, and how many fields, elements or characters differ or could not be compared. Two objects compare by their fields, matched by name and side by side with whether each holds the same bytes (a reference when it is to the same object); two arrays of one type, or of references, by every element, with one page of the elements that differ; two strings by their characters, with their lengths and the index where they first differ, never their text. Objects of other kinds give `compared: none`. The values of the differing elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`; their indexes and counts stay. |
+| `save_object` | `handle`, `address`, `raw` (default false) | Only when the server runs with `--write-files-to`. Writes the object to a new file, as `dumpminer object --save` does: a string's text as UTF-8, an array of numbers, characters or Booleans as its elements, any other object, or any object with `raw`, as the heap stores it ([schema](../schemas/0.2/mcp-saved-object.schema.json)). The file goes into a folder for the dump (`app-objects`, then `app-objects-2` for another open dump of the same name) and is named after the object's address and type, such as `0x7f3a2c4e1000-Byte.bin`, with `-2` and so on when that name is taken. Strings and those arrays hold the process's data, so they are saved only when the server also runs with `--include-object-contents`; otherwise the call fails with `invalid-arguments` and writes nothing. The result names the file by name only unless the server runs with `--include-paths`. |
+| `get_method` | `handle`, `address`, `list` (`il`, the default, or `native`), `maxItems` (instructions; default 200, at most 1000), `cursor` | One method by its method descriptor (`methodDesc` of a method reference) or any address in its native code, such as a frame's `instructionPointer` from `list_threads` or evidence: how it was compiled, where its native code is (with `codeNote` when that is unknown or a frame runs an earlier version), and which native code each IL offset became, with either its IL as IL assembly writes it, its exception clauses and local variables, or with `list` `native` its x64 or x86 instructions and the method or JIT helper each call reaches, as `dumpminer method --json` ([schema](../schemas/0.2/mcp-method-view.schema.json)), with the instructions paged. String literals (`ldstr`) are withheld unless the server runs with `--include-object-contents`. |
+| `decompile` | `handle`, `target`, `maxLines` (default 400, at most 2000), `cursor` | The C# of one method, by its method descriptor or any address in its native code, or of one type, by its full name (`Namespace.Type`, `Outer+Inner` for a nested type, ``List`1`` for a generic one) optionally after its module's file name and `!`, as `dumpminer decompile --json` ([schema](../schemas/0.2/mcp-decompile-view.schema.json)), with the lines paged: where the module's image came from, the decompiler and its version, and which referenced assemblies were read on this machine or are missing. A module, which decompiles into a project of files, is refused: this server writes no files, and `dumpminer decompile <dump> App.dll --project <folder>` does it. String literals are withheld unless the server runs with `--include-object-contents`. |
+| `get_metadata` | `handle`, `target`, `name` (modules only), `maxItems` (default 20, at most 200), `cursor` | What a module's metadata defines and references, by its file name, or one type's members, by its full name or `Module.dll!0x02…` token, as `dumpminer metadata --json` ([schema](../schemas/0.2/mcp-metadata-view.schema.json)): for a module, its identity and assembly attributes, the assemblies it references and whether the process had loaded them, and its types paged, with the method table the runtime made for each; for a type, its declaration, attributes and layout, and its fields, methods, properties, events and nested types paged together in that order, each with its token and C# declaration, and for a method its RVA, method descriptor and whether it was compiled. `name` keeps the types whose full name contains it. String constants and string attribute arguments are withheld unless the server runs with `--include-object-contents`. |
 | `find_roots` | `handle`, `address`, `maxItems` (default 10), `maxSteps` (default 30, at most 200), `cursor` | Why the object at the address is alive: each root that reaches it, nearest first, with a shortest chain of references from the root and the chain's `signature`, computed like the signature of a finding's object path, as `dumpminer roots --json` ([schema](../schemas/0.2/mcp-root-path-view.schema.json)). `live` false means no root reaches it: the object is garbage, unless it is in a frozen segment. The first call builds the heap's reference graph. |
 | `get_memory` | `handle`, `freeSpace` (default true) | Where the process's memory goes, as `dumpminer memory --json` ([schema](../schemas/0.2/mcp-memory-view.schema.json)): the totals, the operating system's counters as the dump recorded them, and the categories, largest first, each byte counted in one only: the managed heap by generation, the runtime's own heaps, thread stacks, images, mapped files, and native memory that none of these accounts for (see [Memory composition](memory.md)). A dump that does not describe all of the process's memory, such as a minidump written without the heap, gives a `partial` result whose unknown sizes are null. `freeSpace` false skips the walk of the heap that measures the free space between objects. Each call measures again. |
 | `get_retained` | `handle`, `list` (`owners`, the default, or `roots`), `minBytes` (default 1 MiB), `maxItems`, `cursor` | What keeps the live objects alive, largest first, as `dumpminer retained --json` ([schema](../schemas/0.2/mcp-retained-view.schema.json)): the owners, each a root and the chain of types by which it holds objects, with the bytes it retains, its own bytes and objects, and a `signature` that is the same for the same ownership in another dump of the same program; or the roots and the bytes each alone retains. Owners nest: an owner's bytes include those of the owners below it, and `parent` names the owner one step up. The first call builds the heap's reference graph and its dominator tree, unless `diff_dumps` with `owners` already did and the call asks for a `minBytes` of at least 1 MiB. |
@@ -80,15 +92,17 @@ agent must not be able to choose one.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_locks`, `list_types`, `list_objects`, `get_retained`, `diff_dumps` and the elements of an array in
-`get_object` are paged, and so are the roots of `find_roots`: `maxItems`
+`list_threads`, `get_stack`, `list_locks`, `list_types`, `list_objects`, `list_handles`, `get_finalizer_queue`, `list_segments`,
+`list_exceptions`, `get_retained`, `diff_dumps` and the elements of an array or the methods of a delegate in
+`get_object` are paged, and so are the elements that differ in `compare_objects` and the roots of `find_roots`: `maxItems`
 (default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
 only works with the same query; each page says its `total`, whether it was
 `truncated`, and the `nextCursor`. The engine reads a dump's threads and locks, counts its
 types, builds its reference graph, measures what is retained and takes its
 census for `diff_dumps` once (a census without owners is taken again the first
-time owners are asked for), and walks the heap once for the type `list_objects`
-last asked for, so their pages are consistent. `list_types`, `list_objects`,
+time owners are asked for), reads its handle table, finalization queues,
+segments and exceptions once, and walks the heap once for the type and size
+`list_objects` last asked for, so their pages are consistent. `list_types`, `list_objects`,
 `get_retained` and `diff_dumps` share these walks as the engine's `types`,
 `objects`, `retained` and `census` do ([Shared walks](engine.md#shared-walks)).
 `get_retained` measures again only for a smaller
@@ -99,7 +113,7 @@ and its owners.
 
 No tool changes the dump. Unless the server runs with `--offline`, the tools that
 read a dump can download the runtime's DAC and module images that the dump lacks
-into the symbol cache; nothing else is written. `open_dump` refuses network paths
+into the symbol cache, and `get_stack` the PDBs of the runtime's own modules; nothing else is written. `open_dump` refuses network paths
 such as `\\server\share\app.dmp`, because opening one sends the user's credentials
 to that server; on Windows it opens only drive paths, such as `C:\dumps\app.dmp`.
 
@@ -120,17 +134,27 @@ except those of `close_dump` and `list_rules` also has:
 - `next`: calls that usually come next, with their arguments filled in:
   `analyze_dump` after `open_dump`, `get_finding` for the first findings of the
   verdict or for linked findings, `list_threads` when the verdict cites no
-  finding, `get_retained` when the managed heap costs the most of a complete
+  finding, `get_stack` for a thread of the largest group of a `list_threads`
+  page that runs managed code, `get_object` on the exception a `get_stack`
+  thread is throwing, `get_retained` when the managed heap costs the most of a complete
   `get_memory` result, and when native memory that nothing accounts for does,
   DM0200's finding, or `analyze_dump` with DM0200 when the dump has no analysis
   yet, `get_object` on the lock the most threads of a `list_locks` page wait
   for, `list_objects` on the type with the most bytes of a `list_types` page,
   `find_roots` on the largest object of a `list_objects` page, `list_types` by
-  the short name when `list_objects` finds no object of a type, `what_if`
+  the short name when `list_objects` finds no object of a type, `get_object` on
+  the object of the first handle of a `list_handles` page and on the first
+  exception of a `list_exceptions` page, the objects of the type with the most
+  objects of a `get_finalizer_queue` page, `find_roots` on its first object, and
+  `list_threads` while objects wait for the finalizer thread, `what_if`
   on the largest owner (or static field or GC handle) of a
   `get_retained` page, the owners of a `diff_dumps` that found a growing owner,
   `what_if` on the last dump with the first growing owner of a `diff_dumps`
-  page, or the next page.
+  page, `get_object` with `retained` on the object that keeps a `get_object`
+  with `retained` alive, `get_object` on the object a delegate calls its first
+  method on, `compare_objects` on what the first three differing
+  reference fields of a `compare_objects` result reference, when both are of one
+  type, or the next page.
 
 A tool that fails returns a result marked as an error, without structured content.
 Its text is an [error report](cli.md#errors) with a `code`, a `message` and often a
@@ -143,7 +167,10 @@ results use:
 |---|---|
 | `unknown-handle` | The handle was not issued by this server, or its dump was closed. Open the dump again. |
 | `unknown-item` | The finding or evidence ID is not in the handle's latest analysis. |
-| `unknown-object` | No object of the heap starts at the address given to `get_object` or `find_roots`: it is inside an object, in free space, or outside the heap. |
+| `unknown-object` | No object of the heap starts at an address given to `get_object`, `compare_objects` or `find_roots`: it is inside an object, in free space, or outside the heap. |
+| `unknown-method` | The address given to `get_method` or `decompile` is neither a method descriptor nor in a method's native code. |
+| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `get_metadata`, or the dump's runtime has no module of the name given. |
+| `unknown-thread` | The runtime has no thread with the managed ID given to `get_stack`. |
 | `engine-crashed` | The dump's engine process stopped while it worked on the request, for example because the runtime's DAC crashed on a damaged dump, or because it did not end a cancelled request within 10 seconds. The handle stays valid, and the next call starts a new engine. `analyze_dump` does not fail this way once its rules run: it returns the rules that finished, with the rule that was running `failed` and the others `cancelled`, all with `reasonCode` `engine-crashed`. |
 | `time-limit` | The call ran past `--call-time-limit`, for example while the dump was opened; when the engine did not stop, it was ended, and the handle stays valid. |
 
@@ -154,13 +181,18 @@ talked to the process could have written. The server follows the same privacy
 rules as [`explain`](ai.md#what-is-sent):
 
 - Paths are reduced or replaced, unless the server runs with `--include-paths`.
-- Exception messages, and the messages of rules that failed with an error, are
-  withheld unless the server runs with `--include-exception-messages`. The
+- Exception messages, those `list_exceptions` lists included, and the messages
+  of rules that failed with an error, are withheld unless the server runs with
+  `--include-exception-messages`. The
   exception's type stays. A rule that failed because the engine crashed
   (`reasonCode` `engine-crashed`) keeps its message, which is DumpMiner's own text.
 - The text of strings and the elements of arrays of numbers, characters and
-  Booleans that `get_object` reads are withheld unless the server runs with
-  `--include-object-contents`, and `redactions.objectContents` counts them. The
+  Booleans that `get_object` reads, the string literals of the IL that
+  `get_method` reads, and the string literals and the text of interpolated
+  strings in the C# that `decompile` writes, and the string constants and string
+  attribute arguments that `get_metadata` reads (as `<withheld>`), are withheld
+  unless the server runs with `--include-object-contents`, and
+  `redactions.objectContents` counts them. The
   string's length and the array's length stay, with `truncated` false: asking
   for more does not help. The values of fields, the fields of struct elements
   included, and the elements of arrays of references and enums are sent, as

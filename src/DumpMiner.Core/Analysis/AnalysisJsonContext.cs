@@ -32,7 +32,16 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(TypeReport))]
 [JsonSerializable(typeof(ObjectListReport))]
 [JsonSerializable(typeof(ObjectReport))]
+[JsonSerializable(typeof(ObjectComparison))]
+[JsonSerializable(typeof(StackReport))]
+[JsonSerializable(typeof(MethodReport))]
+[JsonSerializable(typeof(DecompileReport))]
+[JsonSerializable(typeof(MetadataReport))]
 [JsonSerializable(typeof(RootPathReport))]
+[JsonSerializable(typeof(HandleReport))]
+[JsonSerializable(typeof(FinalizerQueueReport))]
+[JsonSerializable(typeof(SegmentReport))]
+[JsonSerializable(typeof(ExceptionListReport))]
 [JsonSerializable(typeof(Investigation))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {

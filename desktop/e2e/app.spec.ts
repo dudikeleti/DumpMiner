@@ -1,42 +1,26 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
+import { copyFileSync, existsSync, statSync, truncateSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { crashAfterRule, hangTimeLimitSeconds } from '../playwright.config';
-
-const corpus = process.env.DUMPMINER_CORPUS;
-const host = process.env.DUMPMINER_HOST ?? '';
-const everyDump = process.env.DUMPMINER_E2E_EVERY_DUMP === '1';
-
-/** The corpus cases that have a full dump. */
-const corpusCases = (): string[] =>
-    corpus === undefined || !existsSync(corpus)
-        ? []
-        : readdirSync(corpus, { withFileTypes: true })
-              .filter((entry) => entry.isDirectory() && existsSync(join(corpus, entry.name, 'dump.dmp')))
-              .map((entry) => entry.name)
-              .sort();
-
-/** Every test fails if the page wrote an error to the console or threw. */
-const test = base.extend<{ pageErrors: string[] }>({
-    pageErrors: [
-        async ({ page }, provide) => {
-            const errors: string[] = [];
-            page.on('console', (message) => {
-                if (message.type() === 'error') {
-                    errors.push(`${message.text()} (${message.location().url})`);
-                }
-            });
-            page.on('pageerror', (error) => errors.push(error.message));
-            await provide(errors);
-            expect(errors, 'errors in the page').toEqual([]);
-        },
-        { auto: true },
-    ],
-});
+import { expectExplorer, exploreWithCli } from './explorer';
+import {
+    analyze,
+    cliJson,
+    corpus,
+    corpusCases,
+    everyDump,
+    expectAccessible,
+    expectHost,
+    expectKeyboardReachesEverything,
+    expectNoOverflow,
+    expectReadsWell,
+    host,
+    openPage,
+    test,
+} from './support';
 
 interface CliReport {
     dump: { entryAssembly: string | null; capturedAt: string | null };
@@ -44,11 +28,6 @@ interface CliReport {
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string }[];
     links: { from: string; to: string; relation: string }[];
-}
-
-async function expectAccessible(page: Page): Promise<void> {
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 }
 
 /** The command-line tool's report on the same dump, which the page must show. */
@@ -109,21 +88,6 @@ interface CliRetained {
     owners: { items: { parent: string | null; root: { name: string | null } }[] } | null;
 }
 
-/** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
-function cliJson<T>(command: 'memory' | 'retained' | 'diff', ...dumps: string[]): Promise<T> {
-    return new Promise((resolve, reject) => {
-        execFile(host, [command, ...dumps, '--json', '--offline'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout, stderr) => {
-            // A report the tool could only partly measure still comes as JSON; no JSON is an error.
-            if (error !== null && stdout.trim() === '') {
-                reject(new Error(`${error.message}\n${stderr}`));
-                return;
-            }
-
-            resolve(JSON.parse(stdout) as T);
-        });
-    });
-}
-
 interface CliCatalog {
     rules: { id: string; whatToDo: string | null; whenItCanBeWrong: string | null }[];
 }
@@ -147,8 +111,8 @@ interface CliDiff {
 }
 
 /**
- * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it records each request and
- * answers with `answer`, or never, while `hang` is set.
+ * A model server on this machine that speaks OpenAI's chat API, as LM Studio or llama.cpp do: it lists one model,
+ * test-model, records each chat request and answers it with `answer`, or never, while `hang` is set.
  */
 async function startModelServer(
     answer: () => object,
@@ -156,6 +120,12 @@ async function startModelServer(
     const requests: { messages: { content: string }[] }[] = [];
     const hang = { on: false };
     const server = createServer((request, response) => {
+        if (request.method === 'GET' && request.url === '/v1/models') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ object: 'list', data: [{ id: 'test-model', object: 'model', created: 1, owned_by: 'test' }] }));
+            return;
+        }
+
         let body = '';
         request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
         request.on('end', () => {
@@ -179,26 +149,6 @@ async function startModelServer(
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     return { server, url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1`, requests, hang };
-}
-
-/**
- * Loads the page and waits for the open screen, which the page shows once the host it starts has answered. The first
- * start of a freshly built host can take longer than an assertion's usual 5 s: it did in 2 of 29 Windows CI runs, where
- * the whole first test otherwise takes under 2.5 s.
- */
-async function openPage(page: Page): Promise<void> {
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible({ timeout: 60_000 });
-}
-
-/** Opens a dump by its path and waits until its analysis ended. */
-async function analyze(page: Page, dump: string): Promise<void> {
-    await openPage(page);
-    await page.getByLabel('Full path of a dump on this machine').fill(dump);
-    await page.getByRole('button', { name: 'Open', exact: true }).click();
-
-    await expect(page.getByRole('heading', { name: basename(dump), level: 1 })).toBeFocused();
-    await expect(page.getByRole('status')).toContainText('Done', { timeout: 150_000 });
 }
 
 /** Checks that the page shows the report's verdict and each check with the report's outcome. */
@@ -227,18 +177,6 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     expect(shown.sort()).toEqual(expected.rules.map((rule) => `${rule.ruleId} ${rule.outcome}`).sort());
 }
 
-const WIDTHS = [1440, 720, 400];
-
-/** Fails if the page, or an open dialog, is wider than the window and so scrolls sideways. */
-async function expectNoOverflow(page: Page, state: string): Promise<void> {
-    const wider = await page.evaluate(() =>
-        [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
-            .filter((element) => element.scrollWidth > element.clientWidth + 1)
-            .map((element) => `${element.tagName.toLowerCase()}.${element.className}`),
-    );
-    expect(wider, `elements wider than the window: ${state}`).toEqual([]);
-}
-
 /**
  * Checks the report in both color schemes at every width, and each piece of evidence it cites in the drawer, which
  * must give focus back when it closes.
@@ -250,15 +188,7 @@ async function expectEveryState(page: Page): Promise<void> {
         await folded.first().click();
     }
 
-    for (const colorScheme of ['light', 'dark'] as const) {
-        // Without motion, so that no color is measured halfway through its transition to the other scheme.
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-        await expectAccessible(page);
-        for (const width of WIDTHS) {
-            await page.setViewportSize({ width, height: 900 });
-            await expectNoOverflow(page, `report, ${colorScheme}, ${String(width)} px`);
-        }
-    }
+    await expectReadsWell(page, 'report');
 
     const drawer = page.getByRole('dialog');
     for (const show of await page.getByRole('button', { name: /^Show the evidence/ }).all()) {
@@ -312,36 +242,10 @@ async function expectMemoryReadsWell(page: Page): Promise<void> {
         await summary.click();
     }
 
-    for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-        await expectAccessible(page);
-        for (const width of WIDTHS) {
-            await page.setViewportSize({ width, height: 900 });
-            await expectNoOverflow(page, `memory, ${colorScheme}, ${String(width)} px`);
-        }
-    }
+    await expectReadsWell(page, 'memory');
 }
 
-/** Tab alone must reach every control on the page. */
-async function expectKeyboardReachesEverything(page: Page): Promise<void> {
-    const controls = await page
-        .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
-        .evaluateAll((elements) =>
-            elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
-        );
-    const reached: string[] = [];
-    await page.locator('body').focus();
-    for (let i = 0; i < controls.length + 5; i++) {
-        await page.keyboard.press('Tab');
-        reached.push(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.control ?? 'other'));
-    }
-
-    expect(new Set(reached.filter((control) => control !== 'other'))).toEqual(new Set(controls));
-}
-
-test.beforeAll(() => {
-    expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
-});
+test.beforeAll(expectHost);
 
 test('the open screen is accessible and checks the path before it opens anything', async ({ page }) => {
     await openPage(page);
@@ -352,6 +256,104 @@ test('the open screen is accessible and checks the path before it opens anything
 
     await expect(page.getByText('Type the full path')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
+});
+
+/** The app's shell, as the key window sees it: a store that starts with `saved`, and a record of what was asked. */
+async function openKeyWindow(page: Page, saved: string | null, environmentKey: boolean, storeError: string | null = null): Promise<void> {
+    await page.addInitScript(
+        ({ initial, environment, error }) => {
+            let key = initial;
+            const asked: string[] = [];
+            Object.assign(window, {
+                asked,
+                __TAURI_INTERNALS__: {
+                    metadata: { currentWindow: { label: 'key' }, currentWebview: { windowLabel: 'key', label: 'key' } },
+                    invoke: (command: string, args: { key?: string }) => {
+                        asked.push(command === 'openai_key_save' ? `${command} ${args.key ?? ''}` : command);
+                        switch (command) {
+                            case 'openai_key_state':
+                                return Promise.resolve({
+                                    store: 'the test store',
+                                    savedEnding: key?.slice(-4) ?? null,
+                                    environmentKey: environment,
+                                    error,
+                                });
+                            case 'openai_key_save':
+                                if (/\s/.test((args.key ?? '').trim())) {
+                                    // As the shell refuses it (src-tauri/src/keys.rs).
+                                    return Promise.reject(new Error('An API key has no spaces or line breaks: copy only the key.'));
+                                }
+                                key = (args.key ?? '').trim();
+                                return Promise.resolve(null);
+                            case 'openai_key_remove':
+                                key = null;
+                                return Promise.resolve(null);
+                            case 'plugin:window|close':
+                                return Promise.resolve(null);
+                            default:
+                                return Promise.reject(new Error(`The key window may not ask for ${command}.`));
+                        }
+                    },
+                },
+            });
+        },
+        { initial: saved, environment: environmentKey, error: storeError },
+    );
+    await page.goto('/key.html');
+}
+
+const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
+test('the key window says whether a key is saved, refuses what is not one, and closes once it saved one', async ({ page }) => {
+    await openKeyWindow(page, null, false);
+    await expect(page.getByRole('status')).toHaveText('No key is saved yet.');
+    await expect(page.getByText('DumpMiner keeps it in the test store')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+    await expectAccessible(page);
+
+    const field = page.getByLabel('Key', { exact: true });
+    await expect(field).toHaveAttribute('type', 'password');
+    await field.fill('sk-test 0123');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('An API key has no spaces or line breaks: copy only the key.')).toBeVisible();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    // What was typed is wrong, not the store: the environment is no way out.
+    await expect(page.getByText('set OPENAI_API_KEY in DumpMiner’s environment instead')).toHaveCount(0);
+    await expectAccessible(page);
+
+    await field.fill('  sk-test-0123456789abcd\n');
+    await field.press('Enter');
+    await expect.poll(() => asked(page)).toContain('plugin:window|close');
+    expect(await asked(page)).toEqual(['openai_key_state', 'openai_key_save sk-test 0123', 'openai_key_save   sk-test-0123456789abcd', 'plugin:window|close']);
+});
+
+test('the key window says which key the app uses, and the saved key can be removed', async ({ page }) => {
+    await openKeyWindow(page, 'sk-test-0123456789abcd', true);
+    await expect(page.getByRole('status')).toHaveText(
+        'A key ending in abcd is saved, and DumpMiner uses it. OPENAI_API_KEY is set in DumpMiner’s environment too, but the saved key comes first.',
+    );
+    await expect(page.getByLabel('New key', { exact: true })).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole('button', { name: 'Remove the saved key' }).click();
+    await expect(page.getByRole('status')).toHaveText(
+        'No key is saved here. OPENAI_API_KEY is set in DumpMiner’s environment, and DumpMiner uses that key until you save one here.',
+    );
+    await expect(page.getByRole('button', { name: 'Remove the saved key' })).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect.poll(() => asked(page)).toEqual(['openai_key_state', 'openai_key_remove', 'openai_key_state', 'plugin:window|close']);
+});
+
+test('the key window says when the store is out of reach, and what to do then', async ({ page }) => {
+    const locked = 'DumpMiner could not read the key saved in the test store, which may be locked: unlock it, then try again. (locked)';
+    await openKeyWindow(page, null, false, locked);
+    await expect(page.getByRole('status')).toHaveText(locked);
+    await expect(
+        page.getByText('If the store stays out of reach, set OPENAI_API_KEY in DumpMiner’s environment instead: the AI settings say how.'),
+    ).toBeVisible();
+    await expectAccessible(page);
 });
 
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
@@ -490,7 +492,7 @@ test.describe('on the corpus', () => {
     test('deadlock.net11.0: Ctrl K goes to a view or a piece of evidence, and focus comes back', async ({ page }) => {
         await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
         const palette = page.getByRole('dialog', { name: 'Go to' });
-        const search = palette.getByRole('searchbox', { name: 'Go to a view, a finding or evidence' });
+        const search = palette.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
 
         await page.keyboard.press('Control+k');
         await expect(search).toBeFocused();
@@ -545,9 +547,12 @@ test.describe('on the corpus', () => {
             await expect(settings).toContainText('press Explain this finding or Explain this verdict in a report');
             await expect(settings).toContainText('reads the report, not the dump, so it finds nothing the checks did not');
             await settings.getByText('Explain with a language model').click();
+            await settings.getByRole('button', { name: 'Advanced' }).click();
             await settings.getByText('Another server on this machine').click();
-            await settings.getByLabel('Model name').fill('test-model');
             await settings.getByLabel('Server address').fill(model.url);
+            // The page asks the server for its models and chooses the only one.
+            await expect(settings.getByRole('status')).toHaveText(`The server at ${model.url} answers.`);
+            await expect(settings.getByRole('button', { name: /^test-model/ })).toBeVisible();
             await expectAccessible(page);
             await settings.getByRole('button', { name: 'Done' }).click();
             await expect(page.getByRole('button', { name: 'AI notes: on' })).toBeFocused();
@@ -605,20 +610,35 @@ test.describe('on the corpus', () => {
         }
     });
 
-    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
-        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+    test('the AI settings say what each place lacks: Ollama that does not run, an OpenAI key that is not set', async ({ page }) => {
+        await openPage(page);
         await page.getByRole('button', { name: 'AI notes: off' }).click();
         const settings = page.getByRole('dialog', { name: 'AI notes' });
         await settings.getByText('Explain with a language model').click();
-        await settings.getByText('OpenAI', { exact: true }).click();
-        await expect(settings.getByRole('alert')).toHaveText('Name the model.');
-        // The field says what to type, and only the alert says what is missing.
-        await expect(settings.getByLabel('Model name')).toHaveAccessibleDescription("A model ID from OpenAI's list of models, such as gpt-6.2-sol.");
-        await settings.getByLabel('Model name').fill('gpt-test');
-        await expect(settings.getByRole('alert')).toHaveCount(0);
-        await settings.getByRole('button', { name: 'Done' }).click();
 
-        // Not sent: the machine that runs the tests may have a key.
+        // The host's Ollama is at a port nothing listens on (playwright.config.ts).
+        await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');
+        await expect(settings.getByRole('status')).toContainText('Install Ollama from ollama.com and start it, then check again.');
+        await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
+        await expectAccessible(page);
+
+        // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the app's: a page in a browser
+        // can only say how to set the variable.
+        await settings.getByText('OpenAI', { exact: true }).click();
+        await expect(settings.getByRole('status')).toContainText("OPENAI_API_KEY is not set in DumpMiner's environment.");
+        await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
+        await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
+        await expectAccessible(page);
+    });
+
+    test('deadlock.net11.0: before anything goes to OpenAI, the preview says it leaves this machine', async ({ page }) => {
+        // A model chosen earlier, from the list a key gave then.
+        await page.addInitScript(() => {
+            localStorage.setItem('dumpminer.ai', JSON.stringify({ on: true, place: 'openai', model: 'gpt-test', endpoint: '' }));
+        });
+        await analyze(page, join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp'));
+
+        // Not sent: there is no key, and a preview needs none.
         await page.getByRole('button', { name: 'Explain this finding' }).first().click();
         const preview = page.getByRole('dialog', { name: 'Before anything is sent' });
         await expect(preview).toContainText('To gpt-test, api.openai.com, a service on the internet.');
@@ -732,14 +752,7 @@ test.describe('on the corpus', () => {
             await summary.click();
         }
 
-        for (const colorScheme of ['light', 'dark'] as const) {
-            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-            await expectAccessible(page);
-            for (const width of WIDTHS) {
-                await page.setViewportSize({ width, height: 900 });
-                await expectNoOverflow(page, `compare, ${colorScheme}, ${String(width)} px`);
-            }
-        }
+        await expectReadsWell(page, 'compare');
 
         await expectKeyboardReachesEverything(page);
 
@@ -764,12 +777,13 @@ test.describe('on the corpus', () => {
         test.skip(!everyDump, 'Set DUMPMINER_E2E_EVERY_DUMP=1 to run these tests.');
 
         for (const id of corpusCases()) {
-            test(`${id}: the page shows the command-line tool's report and memory, and every state of them reads well`, async ({ page }) => {
+            test(`${id}: the page shows the command-line tool's report, memory and explorer views, and every state of them reads well`, async ({ page }) => {
                 const dump = join(corpus ?? '', id, 'dump.dmp');
-                const [expected, memory, retained] = await Promise.all([
+                const [expected, memory, retained, explorer] = await Promise.all([
                     analyzeWithCliAsync(dump),
                     cliJson<CliMemory>('memory', dump),
                     cliJson<CliRetained>('retained', dump),
+                    exploreWithCli(dump),
                     analyze(page, dump),
                 ]);
                 await expectReport(page, expected);
@@ -778,6 +792,8 @@ test.describe('on the corpus', () => {
                 await openMemory(page);
                 await expectMemory(page, memory, retained);
                 await expectMemoryReadsWell(page);
+
+                await expectExplorer(page, explorer, ['light']);
             });
         }
     });

@@ -242,13 +242,22 @@ internal sealed partial class CliApp
         FormattedCommand types = CreateTypes(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand objects = CreateObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand heapObject = CreateObject(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand compareObjects = CreateCompareObjects(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand stack = CreateStack(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand method = CreateMethod(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand decompile = CreateDecompile(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand metadata = CreateMetadata(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand roots = CreateRoots(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand handles = CreateHandles(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand finalizer = CreateFinalizer(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand segments = CreateSegments(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand exceptions = CreateExceptions(dumpArgument, dumpOptions, OpenOptions);
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, roots.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, handles.Command, finalizer.Command, segments.Command, exceptions.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, roots];
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, compareObjects, stack, method, decompile, metadata, roots, handles, finalizer, segments, exceptions];
         bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
@@ -400,8 +409,7 @@ internal sealed partial class CliApp
             return failed;
         }
 
-        // Module names come from the dump, so files are only ever created, never replaced.
-        if (extractTo is not null && CannotExtractInto(extractTo) is { } problem)
+        if (extractTo is not null && ModuleExtractor.CannotExtractInto(extractTo.FullName) is { } problem)
         {
             return Fail(ErrorCode.OutputNotWritable, $"Refusing to extract into {extractTo.FullName}: {problem}", "Choose a new or empty folder.", json);
         }
@@ -425,11 +433,7 @@ internal sealed partial class CliApp
             {
                 try
                 {
-                    foreach (DumpModule module in selected)
-                    {
-                        _cancellationToken.ThrowIfCancellationRequested();
-                        extractions.Add(extractor.Extract(module, extractTo.FullName));
-                    }
+                    extractions.AddRange(extractor.Extract(selected, extractTo.FullName, _cancellationToken));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -441,8 +445,7 @@ internal sealed partial class CliApp
                 }
             }
 
-            // Lookups for missing pages add symbol notes after the dump was opened.
-            var report = ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, selected, extractor.ModulesWithoutImage, extractions);
+            ModuleReport report = extractor.Report(selected, extractions);
             if (json)
             {
                 _output.WriteLine(JsonSerializer.Serialize(report, Json.ModuleReport));
@@ -453,18 +456,6 @@ internal sealed partial class CliApp
             }
 
             return report.Dump.Runtimes.Any(r => r.Error is not null) || extractions.Any(e => !e.IsComplete) ? Incomplete : Success;
-        }
-    }
-
-    private static string? CannotExtractInto(DirectoryInfo folder)
-    {
-        try
-        {
-            return folder.Exists && folder.EnumerateFileSystemInfos().Any() ? "the folder is not empty." : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return ex.Message;
         }
     }
 

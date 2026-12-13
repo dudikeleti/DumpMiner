@@ -54,7 +54,12 @@ without claiming more than the evidence shows.
    are blocked acquiring a lock (`Monitor.Enter`, `Lock.Enter`), call
    `list_locks(handle)`: who holds each lock and who waits for it. Threads that
    each hold the lock the next one waits for are in a cycle; many waiters
-   behind one owner that is busy are queued, not stuck.
+   behind one owner that is busy are queued, not stuck. To see one thread in
+   detail, call `get_stack(handle, thread)` with its managed ID: each frame's
+   source line (from the program's PDB, when the build left it on this
+   machine), IL offset, and the objects the frame keeps alive, which
+   `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
+   thread throwing on .NET 10 or earlier were not read, not that it holds none.
 6. When the user asks what takes the memory, call `get_memory(handle)` first:
    where the process's memory goes among the managed heap, the runtime,
    thread stacks, images, mapped files and native memory that nothing accounts
@@ -65,15 +70,46 @@ without claiming more than the evidence shows.
    and `list_types(handle)` for the types of the live objects, most bytes
    first. Use `nameContains` to find a type, and cite the counts and bytes as
    returned. `list_objects(handle, type)` lists the live objects of one type,
-   largest first, with the addresses that steps 7 and 8 take.
+   largest first, with the addresses that steps 7 and 8 take, and
+   `list_objects(handle, minBytes)` the largest objects of every type.
+   `list_segments` shows how much memory each part of the managed heap has
+   committed, `list_handles` the GC handles (pinned ones keep objects from
+   moving), and `get_finalizer_queue` the objects waiting for their finalizers:
+   many queued ones mean the finalizer thread falls behind or is blocked.
+   `list_exceptions` lists the exception objects on the heap, also those no rule
+   reports; the runtime allocates an `OutOfMemoryException`, a
+   `StackOverflowException` and an `ExecutionEngineException` at startup, so
+   every dump has them, never thrown.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's
    length. Follow a reference with another `get_object` on its `address`. It
    reads what is at the address, which may be an object no longer in use;
-   findings, paths and `list_objects` say what is live. String text and the
-   elements of arrays of numbers, characters and Booleans are withheld unless
-   the user started the server with `--include-object-contents`.
+   findings, paths and `list_objects` say what is live. Its `header` says
+   which thread holds the object's monitor (`lock`) and how many times it
+   entered, and whether `GC.SuppressFinalize` was called; an exception object
+   also has its stack, and a delegate the methods it calls with the object each
+   is called on (an event that keeps subscribers alive lists every one). With `retained: true` it says how many bytes the object
+   alone keeps alive and which object (`dominator`) or root keeps it alive:
+   follow `dominator` the same way to climb to what holds the memory. String
+   text and the elements of arrays of numbers, characters and Booleans are
+   withheld unless the user started the server with
+   `--include-object-contents`. Likewise, `get_method(handle, address)` with a
+   frame's `instructionPointer` shows the
+   code of that frame's method: its IL, exception clauses, locals, and which
+   native code each IL offset became, or with `list` `native` its x64
+   instructions and the method each call reaches; its string literals are
+   withheld the same way. `decompile(handle, target)` with the same address,
+   or a type's full name, gives the C# the decompiler makes of it, which is
+   easier to read than IL; check what it says against the IL before you rely
+   on a detail, and read its `notes`. `get_metadata(handle, target)` with a
+   module's file name lists its references and types, and with a type's full
+   name its members with their tokens, C# declarations and attributes, and
+   which methods the runtime compiled.
+   `compare_objects(handle, left, right)` says what sets two objects apart:
+   two instances of a leaking type field by field, two arrays element by
+   element, or two strings by length and first difference. Its `next` calls
+   compare what differing reference fields point to.
 8. To find out why an object is still alive, call `find_roots(handle, address)`:
    each root that reaches it, nearest first, with a shortest chain of
    references and its `signature`, computed like the signature of a finding's

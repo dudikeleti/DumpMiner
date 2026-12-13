@@ -1,0 +1,432 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+using DumpMiner.Dumps;
+using DumpMiner.Serialization;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>
+/// One thread's stack, frame by frame, as <c>dumpminer stack --json</c> writes it: where each frame stands in its
+/// method's IL and source, and the objects each frame keeps alive.
+/// </summary>
+public sealed record StackReport
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The tool that wrote the report.</summary>
+    public required ToolInfo Tool { get; init; }
+
+    /// <summary>The dump.</summary>
+    public required DumpSummary Dump { get; init; }
+
+    /// <summary>
+    /// Complete when the stack was read and every runtime in the dump was opened; partial when another runtime could not
+    /// be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/> <c>no-runtime</c>.
+    /// </summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the stack was not read; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The thread; null when the stack was not read.</summary>
+    public required StackThread? Thread { get; init; }
+
+    /// <summary>The thread's frames, innermost first, from the requested position; null when the stack was not read.</summary>
+    public required StackFrames? Frames { get; init; }
+
+    /// <summary>Why the frames' roots were not read, and each frame's <see cref="ThreadFrame.Roots"/> is null; null when they were read.</summary>
+    public required StackRootsNote? RootsNote { get; init; }
+
+    /// <summary>Reads the stack of the thread with managed ID <paramref name="managedThreadId"/> of an open dump.</summary>
+    /// <param name="session">The open dump; it stays open.</param>
+    /// <param name="managedThreadId">The thread's managed ID, as thread reports and findings give it.</param>
+    /// <param name="options">Which frames to list.</param>
+    /// <param name="cancellationToken">Cancels reading the stack.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is negative.</exception>
+    /// <exception cref="UnknownThreadException">The dump's runtime has no thread with that managed ID.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static StackReport Read(DumpSession session, int managedThreadId, StackOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        StackOptions.Validate(options);
+        DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
+        if (session.Runtime is not { } runtime)
+        {
+            return new StackReport
+            {
+                SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+                Tool = ToolInfo.Current,
+                Dump = dump,
+                Status = AnalysisStatus.Failed,
+                ReasonCode = OutcomeReason.NoRuntime,
+                Thread = null,
+                Frames = null,
+                RootsNote = null,
+            };
+        }
+
+        // A thread that has ended can keep its ID in the runtime's list until its object is collected.
+        ClrThread thread = runtime.Threads.Where(t => t.ManagedThreadId == managedThreadId).OrderByDescending(t => t.IsAlive).FirstOrDefault()
+            ?? throw new UnknownThreadException(managedThreadId);
+        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)];
+        StackRootsNote? rootsNote = DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch : null;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
+            ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
+            : null;
+        using var sources = new SourceLines(session);
+        var items = new List<ThreadFrame>();
+        for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources));
+        }
+
+        return new StackReport
+        {
+            SchemaVersion = AnalysisReport.CurrentSchemaVersion,
+            Tool = ToolInfo.Current,
+            // Looking for PDBs can add notes.
+            Dump = dump with { SymbolNotes = session.SymbolNotes },
+            Status = RetainedAnalysis.StatusOf(dump, measured: true),
+            ReasonCode = null,
+            Thread = new StackThread
+            {
+                ManagedThreadId = thread.ManagedThreadId,
+                OSThreadId = thread.OSThreadId,
+                Address = Hex.Address(thread.Address),
+                IsAlive = thread.IsAlive,
+                IsFinalizer = thread.IsFinalizer,
+                IsGc = thread.IsGc,
+                StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
+                StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
+                CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
+            },
+            Frames = new StackFrames(frames.Length, options.Skip, options.Skip + items.Count < frames.Length, items),
+            RootsNote = rootsNote,
+        };
+    }
+
+    // The .NET 10 runtime's data access library reads a stack address of the dump as its own memory while it reports the
+    // references of a thread that throws from managed code, and crashes the process that asked (SOS's gcroot too).
+    // .NET 11 reads such threads; earlier runtimes, and a runtime of unknown version, report them as not read rather
+    // than risk it. ClrMD reads a Linux runtime's file version as 0.0, so the version is the product's.
+    private static bool DispatchesException(DumpSession session, ClrRuntime runtime, ClrStackFrame[] frames)
+    {
+        if (!frames.Any(f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: "SoftwareExceptionFrame" }))
+        {
+            return false;
+        }
+
+        string? version = session.Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName)?.Version;
+        return !(Version.TryParse(version?.Split('-', 2)[0], out Version? parsed) && parsed.Major >= FirstSafeMajorVersion);
+    }
+
+    private const int FirstSafeMajorVersion = 11;
+
+    // A ref to a location on the stack, such as the this of a struct's method, is reported as an interior root, and the
+    // runtime's data access library names the object that location references. The location is the root, and the frame
+    // that owns it reports it; the ref keeps nothing alive itself, so it is left out.
+    private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
+        root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
+
+    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources)
+    {
+        Frame mapped = ClrMapping.Frame(frame)!;
+        // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
+        ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
+        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, index == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1) : (null, null);
+        (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
+        {
+            (null, _) => (null, null),
+            (_, null) => (null, SourceNote.NoIlOffset),
+            ({ } managed, { } offset) => sources.Find(managed, offset),
+        };
+        return new ThreadFrame
+        {
+            Index = index,
+            Kind = mapped.Kind,
+            Name = mapped.Name,
+            Module = mapped.Module,
+            InstructionPointer = mapped.InstructionPointer,
+            StackPointer = Hex.Address(frame.StackPointer),
+            Method = frame.Method is { } called ? ClrMapping.Method(called) : null,
+            IlOffset = ilOffset,
+            IlOffsetNote = ilNote,
+            Source = source,
+            SourceNote = sourceNote,
+            Roots = roots is null ? null : [.. roots.Select(Root)],
+        };
+    }
+
+    // The IL offset the runtime maps the instruction at ip to. An entry's end is where the next one starts. ClrMD reads
+    // the map of the method's current native code only: a frame that still runs another version, such as tier-0 code or
+    // code compiled to replace a long-running loop on the stack, lies outside it.
+    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip)
+    {
+        ImmutableArray<ILToNativeMap> map = method.ILOffsetMap;
+        if (map.IsDefaultOrEmpty)
+        {
+            return (null, IlOffsetNote.MapNotRead);
+        }
+
+        foreach (ILToNativeMap entry in map)
+        {
+            if (entry.StartAddress <= ip && ip < entry.EndAddress)
+            {
+                return entry.ILOffset switch
+                {
+                    >= 0 and var offset => (offset, null),
+                    Prolog => (null, IlOffsetNote.Prolog),
+                    Epilog => (null, IlOffsetNote.Epilog),
+                    _ => (null, IlOffsetNote.NoMap),
+                };
+            }
+        }
+
+        return (null, InCurrentCode(method.HotColdInfo, ip) ? IlOffsetNote.NoMap : IlOffsetNote.OtherCode);
+    }
+
+    private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
+
+    private const int Prolog = -2;
+    private const int Epilog = -3;
+
+    private static StackRoot Root(ClrStackRoot root) => new(
+        root.Address == 0 ? null : Hex.Address(root.Address),
+        root.RegisterName is { Length: > 0 } register ? Register(register, root.RegisterOffset) : null,
+        ClrMapping.Reference(root.Object),
+        root.IsInterior,
+        root.IsPinned);
+
+    // "rbp-0x90", "rbx".
+    private static string Register(string name, int offset) => offset switch
+    {
+        0 => name,
+        < 0 => $"{name}-0x{-(long)offset:x}",
+        _ => $"{name}+0x{offset:x}",
+    };
+}
+
+/// <summary>The thread whose stack a <see cref="StackReport"/> reads.</summary>
+public sealed record StackThread
+{
+    /// <summary>The thread's managed ID.</summary>
+    public required int ManagedThreadId { get; init; }
+
+    /// <summary>The operating system's ID of the thread; 0 when it has none, such as a thread that has not started.</summary>
+    public required uint OSThreadId { get; init; }
+
+    /// <summary>Address of the runtime's native thread object.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while.</summary>
+    public required bool IsAlive { get; init; }
+
+    /// <summary>Whether it is the thread that runs finalizers.</summary>
+    public required bool IsFinalizer { get; init; }
+
+    /// <summary>Whether it is a thread of the garbage collector.</summary>
+    public required bool IsGc { get; init; }
+
+    /// <summary>The highest address of the thread's stack; null when the dump does not record it, as dumps of Linux and macOS do not.</summary>
+    public required string? StackBase { get; init; }
+
+    /// <summary>The lowest address of the thread's stack; null when the dump does not record it.</summary>
+    public required string? StackLimit { get; init; }
+
+    /// <summary>The exception the thread is throwing or handling; null when there is none.</summary>
+    public required ObjectRef? CurrentException { get; init; }
+}
+
+/// <summary>A page of a thread's frames.</summary>
+/// <param name="Total">Number of frames on the stack.</param>
+/// <param name="Skip">Number of frames left out before <see cref="Items"/>.</param>
+/// <param name="Truncated">Whether frames follow <see cref="Items"/>.</param>
+/// <param name="Items">The frames, innermost first.</param>
+public sealed record StackFrames(int Total, int Skip, bool Truncated, IReadOnlyList<ThreadFrame> Items);
+
+/// <summary>One frame of a thread's stack.</summary>
+public sealed record ThreadFrame
+{
+    /// <summary>Position on the stack, from 0 for the innermost frame.</summary>
+    public required int Index { get; init; }
+
+    /// <summary>What kind of frame it is.</summary>
+    public required FrameKind Kind { get; init; }
+
+    /// <summary><c>Namespace.Type.Method</c> for a managed frame, as other reports name frames; the runtime's name for a runtime frame.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>File name of the module that contains the method; null for runtime frames.</summary>
+    public required string? Module { get; init; }
+
+    /// <summary>Address of the next instruction to run in the frame: for every frame but the innermost, where the call it made returns to.</summary>
+    public required string InstructionPointer { get; init; }
+
+    /// <summary>The frame's stack pointer.</summary>
+    public required string StackPointer { get; init; }
+
+    /// <summary>
+    /// The frame's method; for a runtime frame, the method it stands for, such as the native method an InlinedCallFrame
+    /// calls, and null when it stands for none.
+    /// </summary>
+    public required MethodRef? Method { get; init; }
+
+    /// <summary>
+    /// Offset in the method's IL of the instruction the frame is at: for every frame but the innermost, of the call
+    /// it made, as debuggers show it. Null when not known; <see cref="IlOffsetNote"/> says why.
+    /// </summary>
+    public required int? IlOffset { get; init; }
+
+    /// <summary>Why <see cref="IlOffset"/> is not known; null when it is, and for runtime frames, which run no IL.</summary>
+    public required IlOffsetNote? IlOffsetNote { get; init; }
+
+    /// <summary>The source line of that IL instruction; null when not known, and <see cref="SourceNote"/> says why.</summary>
+    public required SourceLocation? Source { get; init; }
+
+    /// <summary>Why <see cref="Source"/> is not known; null when it is, and for runtime frames.</summary>
+    public required SourceNote? SourceNote { get; init; }
+
+    /// <summary>
+    /// The references to objects this frame holds, in its stack slots and registers, as the garbage collector reports
+    /// them; null when the thread's roots were not read, and the report's <c>rootsNote</c> says why.
+    /// </summary>
+    public required IReadOnlyList<StackRoot>? Roots { get; init; }
+}
+
+/// <summary>A line of source.</summary>
+/// <param name="File">The source file's path, as the compiler recorded it in the PDB.</param>
+/// <param name="Line">The line, from 1.</param>
+/// <param name="Column">The column, from 1.</param>
+public sealed record SourceLocation(string File, int Line, int Column);
+
+/// <summary>A reference to an object that a frame holds.</summary>
+/// <param name="Slot">Address of the stack slot that holds it; null when it is in a register.</param>
+/// <param name="Register">
+/// The register that holds it, or the one the slot is addressed from with the offset, such as <c>rbp-0x90</c>; null
+/// when the runtime names none.
+/// </param>
+/// <param name="Target">The object; null when the reference is not to a valid object.</param>
+/// <param name="Interior">Whether it points inside the object rather than at its start, as a <c>ref</c> or a span does.</param>
+/// <param name="Pinned">Whether it pins the object, as <c>fixed</c> does.</param>
+public sealed record StackRoot(string? Slot, string? Register, ObjectRef? Target, bool Interior, bool Pinned);
+
+/// <summary>Why a frame's IL offset is not known. New values may be added; treat an unknown one as "not known".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<IlOffsetNote>))]
+public enum IlOffsetNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The instruction is in the method's prolog, before its first IL instruction.</summary>
+    Prolog,
+
+    /// <summary>The instruction is in the method's epilog, after its last IL instruction.</summary>
+    Epilog,
+
+    /// <summary>The runtime maps no IL to the instruction, as for a stub or code the JIT added.</summary>
+    NoMap,
+
+    /// <summary>
+    /// The runtime's map from the method's current native code to its IL could not be read, as on heap dumps of Windows
+    /// of .NET 10.
+    /// </summary>
+    MapNotRead,
+
+    /// <summary>
+    /// The frame runs a version of the method's native code other than its current one, such as tier-0 code or code
+    /// compiled to replace a long-running loop on the stack, and the runtime's map of that version is not read.
+    /// </summary>
+    OtherCode,
+}
+
+/// <summary>Why a frame's source line is not known. New values may be added; treat an unknown one as "not known".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<SourceNote>))]
+public enum SourceNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The module records no PDB and embeds none, as a module built without debug information or emitted at run time.</summary>
+    NoPdb,
+
+    /// <summary>The module's PDB is neither where it was written, next to the module, in the symbol cache, nor on a symbol server asked; the dump's symbol notes say where to put it.</summary>
+    PdbNotFound,
+
+    /// <summary>The module's PDB is a Windows PDB, which DumpMiner does not read; build with portable PDBs.</summary>
+    WindowsPdb,
+
+    /// <summary>The PDB has no source line for the instruction, as for code the compiler generated.</summary>
+    NoSequencePoint,
+
+    /// <summary>The frame's IL offset is not known.</summary>
+    NoIlOffset,
+}
+
+/// <summary>Why a stack report does not list the frames' roots. New values may be added; treat an unknown one as "not read".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<StackRootsNote>))]
+public enum StackRootsNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>
+    /// The thread is throwing an exception from managed code on .NET 10 or earlier, whose runtime crashes the reading
+    /// process while it reports such a thread's references, as SOS's <c>gcroot</c> does on such a dump.
+    /// </summary>
+    ExceptionDispatch,
+}
+
+/// <summary>Which frames a <see cref="StackReport"/> lists.</summary>
+public sealed record StackOptions
+{
+    /// <summary>Default <see cref="Top"/>.</summary>
+    public const int DefaultTop = 100;
+
+    /// <summary>Number of frames to leave out first, from the innermost.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most frames listed; 0 for all.</summary>
+    public int Top { get; init; } = DefaultTop;
+
+    internal static void Validate(StackOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Skip);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Top);
+    }
+}
+
+/// <summary>The dump's runtime has no thread with the managed ID asked for.</summary>
+public sealed class UnknownThreadException : Exception
+{
+    /// <summary>Creates the exception for <paramref name="managedThreadId"/>.</summary>
+    public UnknownThreadException(int managedThreadId)
+        : base($"The dump has no managed thread {managedThreadId}.") => ManagedThreadId = managedThreadId;
+
+    /// <inheritdoc/>
+    public UnknownThreadException()
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownThreadException(string message)
+        : base(message)
+    {
+    }
+
+    /// <inheritdoc/>
+    public UnknownThreadException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The managed ID asked for.</summary>
+    public int ManagedThreadId { get; }
+}
