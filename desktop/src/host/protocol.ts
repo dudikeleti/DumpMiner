@@ -2,28 +2,46 @@
 // published schemas; the protocol's own messages, which have no schema because the page and the host ship together,
 // are typed here.
 import type { AnalysisReport } from '../generated/analysis-report';
+import type { DecompileReport } from '../generated/decompile-report';
 import type { DiffReport } from '../generated/diff-report';
 import type { DumpInfo } from '../generated/dump-info';
+import type { ExceptionListReport } from '../generated/exception-list-report';
 import type { Explanation } from '../generated/explanation';
+import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
+import type { HandleReport } from '../generated/handle-report';
 import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
+import type { MethodReport } from '../generated/method-report';
 import type { ModuleReport } from '../generated/module-report';
+import type { ObjectComparison } from '../generated/object-comparison';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
+import type { SegmentReport } from '../generated/segment-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '5';
+export const PROTOCOL_VERSION = '6';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
 export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
+export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport };
+export type MethodRef = NonNullable<MethodReport['method']>;
+export type ILInstruction = NonNullable<MethodReport['il']>['instructions'][number];
+export type ExceptionClause = NonNullable<MethodReport['il']>['exceptionClauses'][number];
+export type ILToNative = MethodReport['ilToNative'][number];
+export type NativeInstruction = NonNullable<MethodReport['disassembly']>['instructions'][number];
+export type ObjectHeader = NonNullable<ObjectReport['header']>;
+export type HeapException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
+export type GCHandle = NonNullable<HandleReport['handles']>['items'][number];
+export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][number];
+export type HeapSegment = SegmentReport['segments'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
 export type HeldLock = LockReport['locks'][number];
@@ -125,6 +143,80 @@ export interface ObjectParams {
     maxElements?: number;
     /** How many characters of a string to read; 0 for all. */
     maxTextLength?: number;
+}
+
+/** Parameters of the engine's `object` method that also measure what the object keeps alive. */
+export interface ObjectRetainedParams extends ObjectParams {
+    /** Also measure the bytes and objects the object alone keeps alive, and what keeps it alive. Walks the heap once. */
+    retained?: boolean;
+}
+
+/** Parameters of the engine's `method` method on an open dump. */
+export interface MethodParams {
+    handle: string;
+    /** A method descriptor, or any address in the method's native code such as a frame's instruction pointer. */
+    address: string;
+}
+
+/** Parameters of the engine's `decompile` method on an open dump. */
+export interface DecompileParams {
+    handle: string;
+    /** 0x and a method descriptor or an address in a method's native code, or a type's full name. */
+    target: string;
+}
+
+/** Parameters of the engine's `handles` method on an open dump. */
+export interface HandlesParams {
+    handle: string;
+    skip?: number;
+    /** How many handles to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `finalizer` method on an open dump. */
+export interface FinalizerParams {
+    handle: string;
+    skip?: number;
+    /** How many objects to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `compare-objects` method on an open dump. */
+export interface CompareObjectsParams {
+    handle: string;
+    left: string;
+    right: string;
+    /** The first index of two arrays from which their differing elements are listed. */
+    elementOffset?: number;
+    /** How many differing elements to list; 0 for all. Every element is compared. */
+    maxElements?: number;
+}
+
+/** Parameters of the engine's `exceptions` method on an open dump. */
+export interface ExceptionsParams {
+    handle: string;
+    skip?: number;
+    /** How many exceptions to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the host's `saveModules` method. */
+export interface SaveModulesParams {
+    handle: string;
+    /** The full path of the folder the user chose; the modules go into a new folder inside it. */
+    folder: string;
+    /** Parts of file names to write; all modules when left out. */
+    names?: string[];
+}
+
+/** Parameters of the host's `saveObject` method. */
+export interface SaveObjectParams {
+    handle: string;
+    address: string;
+    /** The full path of the folder the user chose; the file goes into a folder for the dump inside it. */
+    folder: string;
+    /** Write the object as the heap stores it, also a string or an array. */
+    raw?: boolean;
 }
 
 /** Parameters of the engine's `roots` method on an open dump. */
@@ -294,6 +386,8 @@ export const Methods = {
     diff: 'diff',
     explain: 'explain',
     ask: 'ask',
+    saveModules: 'saveModules',
+    saveObject: 'saveObject',
     models: 'models',
     pullModel: 'pullModel',
     close: 'close',
@@ -304,7 +398,14 @@ export const Methods = {
     locks: 'locks',
     types: 'types',
     objects: 'objects',
+    handles: 'handles',
+    finalizer: 'finalizer',
+    segments: 'segments',
+    exceptions: 'exceptions',
     object: 'object',
+    compareObjects: 'compare-objects',
+    method: 'method',
+    decompile: 'decompile',
     roots: 'roots',
     whatif: 'whatif',
     cancelRequest: '$/cancelRequest',

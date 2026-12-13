@@ -105,7 +105,8 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
                 new MessageArgument { Text = method, EvidenceId = stackId },
             ],
             subjects: [Subject.Method(method)],
-            evidenceIds: [countId, stackId]);
+            evidenceIds: [countId, stackId],
+            doubt: "One dump shows one moment, and 50 threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same.");
     }
 
     /// <summary>

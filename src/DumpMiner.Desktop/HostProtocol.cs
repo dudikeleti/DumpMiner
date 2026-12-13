@@ -21,7 +21,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "5";
+    public const string Version = "6";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -80,6 +80,20 @@ public static class HostProtocol
     /// </summary>
     public const string PullModel = "pullModel";
 
+    /// <summary>
+    /// Writes an open dump's modules into a new folder inside the folder the user chose: <see cref="SaveModulesParams"/>
+    /// in, the <see cref="Modules.ModuleReport"/> of <c>dumpminer modules --extract --json</c> out. The folder is named after the
+    /// dump, as <c>&lt;dump&gt;-modules</c>, <c>-2</c> and so on, so nothing the user has is replaced.
+    /// </summary>
+    public const string SaveModules = "saveModules";
+
+    /// <summary>
+    /// Writes one object of an open dump's heap to a new file, in a folder for the dump inside the folder the user chose:
+    /// <see cref="SaveObjectParams"/> in, the <see cref="ObjectReport"/> of <c>dumpminer object --save --json</c> out,
+    /// whose <c>saved</c> names the file. The file is named after the object's address and type and replaces nothing.
+    /// </summary>
+    public const string SaveObject = "saveObject";
+
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";
 
@@ -108,13 +122,19 @@ public static class HostProtocol
 
     /// <summary>
     /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
-    /// added, and the result is the engine's document (docs/engine.md).
+    /// added, and the result is the engine's document (docs/engine.md). They only read the dump: the engine's
+    /// <c>extract</c> and <c>object</c>'s <c>save</c>, which write files, come through <see cref="SaveModules"/> and
+    /// <see cref="SaveObject"/>, which choose the files themselves.
     /// </summary>
     public static IReadOnlyList<string> EngineMethods { get; } =
-        [EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.ReadObject, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory];
+    [
+        EngineProtocol.Modules, EngineProtocol.Threads, EngineProtocol.Locks, EngineProtocol.Types, EngineProtocol.Objects, EngineProtocol.Handles,
+        EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.CompareObjects, EngineProtocol.ReadMethod,
+        EngineProtocol.Decompile, EngineProtocol.Roots, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
+    ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -199,6 +219,35 @@ public sealed record DiffParams
 
     /// <summary>Most changed types, and as many owners, to list, growing ones first; 0 lists all.</summary>
     public int Top { get; init; } = DiffOptions.DefaultTop;
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.SaveModules"/>.</summary>
+public sealed record SaveModulesParams
+{
+    /// <summary>The open dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Full path of the folder the user chose, on this machine; the modules go into a new folder inside it.</summary>
+    public required string Folder { get; init; }
+
+    /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.SaveObject"/>.</summary>
+public sealed record SaveObjectParams
+{
+    /// <summary>The open dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Where the object starts: <c>0x</c> and hexadecimal digits.</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Full path of the folder the user chose, on this machine; the file goes into a folder for the dump inside it.</summary>
+    public required string Folder { get; init; }
+
+    /// <summary>Whether to write the object as the heap stores it, also for a string or an array.</summary>
+    public bool Raw { get; init; }
 }
 
 /// <summary>
@@ -396,6 +445,8 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(AnalyzeParams))]
 [JsonSerializable(typeof(DiffParams))]
 [JsonSerializable(typeof(ExplainParams))]
+[JsonSerializable(typeof(SaveModulesParams))]
+[JsonSerializable(typeof(SaveObjectParams))]
 [JsonSerializable(typeof(AnalysisProgress))]
 [JsonSerializable(typeof(AskParams))]
 [JsonSerializable(typeof(AskProgress))]

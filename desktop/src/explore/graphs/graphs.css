@@ -1,0 +1,155 @@
+/* Graphs of the explorer: HTML boxes, whose names are links, over SVG lines. Each graph keeps its own size and
+   scrolls on its own when the window is narrower; several graphs sit side by side when there is room. */
+
+.graphs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 2rem;
+    align-items: flex-start;
+    margin: 0.75rem 0;
+}
+
+.graphs .legend {
+    flex-basis: 100%;
+    margin: 0;
+}
+
+.graph {
+    margin: 0;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+}
+
+.graph figcaption {
+    font-weight: 600;
+    margin-block-end: 0.5rem;
+}
+
+.graph-scroll {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    padding-block-end: 4px;
+}
+
+.graph-canvas {
+    position: relative;
+}
+
+.graph-canvas svg {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+}
+
+.graph .edge path {
+    fill: none;
+    stroke: var(--mute);
+    stroke-width: 1.5;
+}
+
+.graph .edge polygon {
+    fill: var(--mute);
+}
+
+.graph .edge.cycle path {
+    stroke: var(--cause);
+    stroke-width: 2;
+}
+
+.graph .edge.cycle polygon {
+    fill: var(--cause);
+}
+
+.graph .node,
+.graph .edge-label {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 4px;
+    line-height: 1.3;
+    overflow-wrap: normal;
+}
+
+.graph .node {
+    padding: 0.25rem 0.6rem;
+    background: var(--panel);
+    border: 1px solid var(--mute);
+}
+
+.graph .node.cycle {
+    background: var(--causebg);
+    border: 2px solid var(--cause);
+}
+
+.graph .node-title {
+    font-weight: 600;
+}
+
+.graph .node-ids {
+    font-weight: 400;
+    font-size: 0.87rem;
+    overflow-wrap: anywhere;
+}
+
+.graph .node-sub {
+    color: var(--ink);
+}
+
+.graph .edge-label {
+    align-items: center;
+    padding: 0 0.4rem;
+    font-size: 0.8rem;
+    /* Each of its two links a target 24 pixels high. */
+    line-height: 24px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+}
+
+.graph .edge-label.cycle {
+    border-color: var(--cause);
+}
+
+/* A long type name keeps to one line; the table names it in full. */
+.graph .clamp {
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Which drawing of the same answer is shown: a graph or its table. */
+.view-switch {
+    display: inline-flex;
+    margin: 0.25rem 0 0.5rem;
+}
+
+.view-switch .react-aria-ToggleButton {
+    font: inherit;
+    font-size: 0.87rem;
+    color: var(--claim);
+    background: transparent;
+    border: 1px solid var(--claim);
+    padding: 0.15rem 0.8rem;
+    cursor: pointer;
+}
+
+.view-switch .react-aria-ToggleButton:first-child {
+    border-radius: 4px 0 0 4px;
+}
+
+.view-switch .react-aria-ToggleButton:last-child {
+    border-radius: 0 4px 4px 0;
+    border-inline-start: none;
+}
+
+.view-switch .react-aria-ToggleButton[data-selected] {
+    color: var(--bg);
+    background: var(--claim);
+}
+
+.view-switch .react-aria-ToggleButton[data-focus-visible] {
+    outline: 2px solid var(--claim);
+    outline-offset: 2px;
+}

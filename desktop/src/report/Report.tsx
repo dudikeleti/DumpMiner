@@ -78,7 +78,7 @@ export function Report({
             {report.verdict.kind !== 'not-analyzed' && (
                 <div className="cols">
                     <Undecided report={report} />
-                    <RuledOut report={report} />
+                    <RuledOut report={report} catalog={catalog} />
                 </div>
             )}
             <EvidenceDrawer report={report} open={open} onOpen={setOpen} onClose={() => setOpen(null)} />
@@ -273,7 +273,9 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                             className={`station ${unproven ? 'lead' : finding.role}${finding.evidenceIds.some((e) => cited.has(e)) ? ' cited' : ''}`}
                         >
                             {via !== null && <p className="small mute via">{via === 'causes' ? 'which causes' : 'which contributes to'}</p>}
-                            <p className="small label">{unproven ? 'Best lead, not proven' : roleLabel(finding.role)}</p>
+                            <p className="small label">
+                                {unproven ? `${finding.role === 'cause' ? 'Likely cause' : 'Best lead'}, not proven` : roleLabel(finding.role)}
+                            </p>
                             <h3>{title(finding)}</h3>
                             {gloss !== null && <p className="small mute">{gloss}</p>}
                             {twins.length > 0 && <p className="small mute">Also reported as {twins.map(title).join(', ')}.</p>}
@@ -286,6 +288,8 @@ function Chain({ report, catalog, stations, onOpen }: { report: AnalysisReport; 
                                     </>
                                 )}
                             </p>
+                            {/* What one dump can't show; the verdict already says it for its lead. */}
+                            {finding.doubt != null && !report.verdict.text.includes(finding.doubt) && <p className="small mute">{finding.doubt}</p>}
                             {rule?.whatToDo != null && (
                                 // The first station's advice is the one to act on; the others' stay folded.
                                 <details className="help what-to-do" open={station === 0}>
@@ -358,7 +362,12 @@ function Undecided({ report }: { report: AnalysisReport }) {
     );
 }
 
-function RuledOut({ report }: { report: AnalysisReport }) {
+/** What a check looks for, in a few plain words, so that a check ruled out by a name the reader does not know still says something. */
+function RuleGloss({ rule }: { rule: RuleCatalog['rules'][number] | undefined }) {
+    return rule === undefined ? null : <span className="small">: {ruleGloss(rule.description)}</span>;
+}
+
+function RuledOut({ report, catalog }: { report: AnalysisReport; catalog: RuleCatalog }) {
     const expert = useExpert();
     const [all, setAll] = useState(false);
     const out = report.rules.filter((r) => r.outcome === 'ruled-out');
@@ -377,6 +386,7 @@ function RuledOut({ report }: { report: AnalysisReport }) {
                     <li key={run.ruleId}>
                         <b>{run.title}</b>
                         {expert && <span className="small mute mono"> {run.ruleId}</span>}
+                        <RuleGloss rule={catalog.rules.find((r) => r.id === run.ruleId)} />
                         {run.message !== null && <p className="small mute">{run.message}</p>}
                     </li>
                 ))}

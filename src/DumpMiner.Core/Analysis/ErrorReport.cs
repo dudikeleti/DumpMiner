@@ -129,4 +129,7 @@ public enum ErrorCode
 
     /// <summary>No module of the dump defines a type of the name given, or the dump has no module of that name.</summary>
     UnknownType,
+
+    /// <summary>The dump's runtime has no thread with the managed ID given.</summary>
+    UnknownThread,
 }

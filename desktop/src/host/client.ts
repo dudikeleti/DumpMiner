@@ -6,24 +6,36 @@ import {
     type AnalyzeParams,
     type AskParams,
     type AskProgress,
+    type CompareObjectsParams,
+    type DecompileParams,
+    type DecompileReport,
     type DiffParams,
     type DiffReport,
     type ErrorDetail,
+    type ExceptionListReport,
+    type ExceptionsParams,
     type ExplainParams,
     type Explanation,
+    type FinalizerParams,
+    type FinalizerQueueReport,
     type HandleParams,
+    type HandleReport,
+    type HandlesParams,
     type HostInfo,
     type Investigation,
     type LockReport,
     type MemoryParams,
     type MemoryReport,
+    type MethodParams,
+    type MethodReport,
     type ModelList,
     type ModelsParams,
     type ModuleReport,
     type ModulesParams,
+    type ObjectComparison,
     type ObjectListReport,
-    type ObjectParams,
     type ObjectReport,
+    type ObjectRetainedParams,
     type ObjectsParams,
     type OpenResult,
     type PullModelProgress,
@@ -33,6 +45,9 @@ import {
     type RootPathReport,
     type RootsParams,
     type RuleCatalog,
+    type SaveModulesParams,
+    type SaveObjectParams,
+    type SegmentReport,
     type ThreadReport,
     type TypeReport,
     type TypesParams,
@@ -254,8 +269,52 @@ export class HostClient {
     }
 
     /** One object: its fields, its array elements or its text. */
-    object(params: ObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
+    object(params: ObjectRetainedParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.object, params, signal).result;
+    }
+
+    /** One method by its descriptor or an address in its native code: its IL, exception clauses, locals and native code. */
+    method(params: MethodParams, signal?: AbortSignal): Promise<MethodReport> {
+        return this.#request<MethodReport>(Methods.method, params, signal).result;
+    }
+
+    /** The C# the decompiler makes of a method or a type, from the module's image in the dump or on this machine. */
+    decompile(params: DecompileParams, signal?: AbortSignal): Promise<DecompileReport> {
+        return this.#request<DecompileReport>(Methods.decompile, params, signal).result;
+    }
+
+    /** The open dump's GC handles, every one counted by kind. */
+    handles(params: HandlesParams, signal?: AbortSignal): Promise<HandleReport> {
+        return this.#request<HandleReport>(Methods.handles, params, signal).result;
+    }
+
+    /** The objects whose finalizers are still to run, those queued for the finalizer thread first. */
+    finalizer(params: FinalizerParams, signal?: AbortSignal): Promise<FinalizerQueueReport> {
+        return this.#request<FinalizerQueueReport>(Methods.finalizer, params, signal).result;
+    }
+
+    /** The managed heap's segments or regions, and the garbage collector's mode. */
+    segments(params: HandleParams, signal?: AbortSignal): Promise<SegmentReport> {
+        return this.#request<SegmentReport>(Methods.segments, params, signal).result;
+    }
+
+    /** The exception objects on the heap, those threads are throwing first. */
+    exceptions(params: ExceptionsParams, signal?: AbortSignal): Promise<ExceptionListReport> {
+        return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
+    }
+
+    compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {
+        return this.#request<ObjectComparison>(Methods.compareObjects, params, signal).result;
+    }
+
+    /** Writes the dump's modules into a new folder inside the one the user chose. */
+    saveModules(params: SaveModulesParams, signal?: AbortSignal): Promise<ModuleReport> {
+        return this.#request<ModuleReport>(Methods.saveModules, params, signal).result;
+    }
+
+    /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
+    saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
+        return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
     }
 
     /** The roots that keep one object alive, each with a shortest chain of references to it. */

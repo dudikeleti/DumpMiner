@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
@@ -50,6 +51,18 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
             return null;
         }
     }
+
+    /// <summary>
+    /// How the module's image is laid out in the process: as the runtime says, or, where it does not say (the .NET
+    /// Framework), as loaded when Windows lists a module at its image base, since the Windows loader maps an image by its
+    /// sections; null when neither tells.
+    /// </summary>
+    public ImageLayout? Layout() =>
+        PeImageRebuilder.LayoutOf(module.Layout)
+        ?? (module.ImageBase != 0 && session.Target.DataReader.TargetPlatform == OSPlatform.Windows
+            && session.Target.EnumerateModules().Any(m => m.ImageBase == module.ImageBase)
+            ? ImageLayout.Loaded
+            : null);
 
     /// <summary>
     /// The module's PE file: rebuilt from the dump when it holds every page of the image, else the same build of the file

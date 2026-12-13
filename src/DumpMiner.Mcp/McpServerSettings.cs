@@ -29,6 +29,12 @@ public sealed record McpServerSettings
     /// </summary>
     public bool IncludeObjectContents { get; init; }
 
+    /// <summary>
+    /// Full path of the folder the tools that write files write into, such as <c>extract_modules</c>, each call into a
+    /// new folder inside it; null leaves those tools out, so that an agent cannot write files.
+    /// </summary>
+    public string? WriteFilesTo { get; init; }
+
     /// <summary>Whether DAC signatures are checked on Windows.</summary>
     public bool VerifyDacSignature { get; init; } = true;
 

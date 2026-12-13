@@ -109,10 +109,11 @@ export async function expectReadsWell(page: Page, state: string, schemes: readon
     }
 }
 
-/** Tab alone must reach every control on the page. */
+/** Tab alone must reach every control on the page; in a group of radio buttons, Tab reaches the checked one and arrows the others. */
 export async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const controls = await page
         .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
+        .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]))'))
         .evaluateAll((elements) =>
             elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
         );

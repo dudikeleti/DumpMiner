@@ -135,6 +135,29 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_modules", "More modules follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.ModuleList),
+            "mcp-extracted-modules" => Serialize(
+                new ExtractedModules
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Folder = redactor.Folder("/srv/extracted/app-modules"),
+                    Extractions =
+                    [
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.dll", ModuleFileSource.Dump, PagesMissing: 0, Error: null)),
+                        redactor.Extraction(new ModuleExtraction(
+                            new DumpModule("Shop.Data.dll", "/app/Shop.Data.dll", "0x7f3a40100000", 131_072, InLoaderList: true, InRuntimeList: true),
+                            "/srv/extracted/app-modules/Shop.Data.dll", ModuleFileSource.Dump, PagesMissing: 2, Error: null)
+                        {
+                            Notes = ["The dump lacks 2 of the module's 32 pages.", "No file of the same build was found.", "The missing pages were written as zeros."],
+                        }),
+                    ],
+                    ModulesWithoutImage = ["Shop.Plugins.Generated"],
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.ExtractedModules),
             "mcp-thread-list" => Serialize(
                 new ThreadList
                 {
@@ -295,6 +318,7 @@ public sealed class McpCompatibilityTests
                     TypeToken = "0x0200002a",
                     Header = new ObjectHeader { Value = "0x0d1c7a8c", Content = HeaderContent.HashCode, HashCode = 0x011c7a8c, HashCodeKnown = true, SyncBlockIndex = null, FinalizerSuppressed = false, Monitor = null },
                     Exception = null,
+                    Delegate = null,
                     Retained = null,
                     Fields =
                     [
@@ -310,6 +334,90 @@ public sealed class McpCompatibilityTests
                     Next = [],
                 },
                 McpJsonContext.Default.ObjectView),
+            "mcp-object-comparison" => Serialize(
+                new ObjectComparisonView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Left = new ComparedObject("0x7f3a2c4e1000", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen2),
+                    Right = new ComparedObject("0x7f3a2c4e2018", "System.Byte[]", "0x7f3a3a1b9cd0", 4_120, ObjectGeneration.Gen0),
+                    SameType = true,
+                    Compared = ComparedContent.Elements,
+                    Equal = false,
+                    Differences = 1_204,
+                    NotCompared = 0,
+                    Fields = null,
+                    Page = new Page { Total = 1_204, Truncated = true, NextCursor = "c2" },
+                    Elements = redactor.Elements(
+                        new ElementComparison(4_096, 4_096, 17,
+                        [
+                            new ElementDifference(3, Byte(3, "0"), Byte(3, "128"), false),
+                            new ElementDifference(9, Byte(9, "17"), Byte(9, "0"), false),
+                        ]),
+                        "System.Byte[]"),
+                    Text = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("compare_objects", "More differing elements follow.", ("left", "0x7f3a2c4e1000"), ("right", "0x7f3a2c4e2018"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ObjectComparisonView),
+            "mcp-stack" => Serialize(
+                new StackView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Thread = new StackThread
+                    {
+                        ManagedThreadId = 7,
+                        OSThreadId = 1_526,
+                        Address = "0x55c41f503050",
+                        IsAlive = true,
+                        IsFinalizer = false,
+                        IsGc = false,
+                        StackBase = null,
+                        StackLimit = null,
+                        CurrentException = null,
+                    },
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c1" },
+                    Frames =
+                    [
+                        redactor.Frame(new ThreadFrame
+                        {
+                            Index = 0,
+                            Kind = FrameKind.Managed,
+                            Name = "Shop.Banking.Account.Transfer",
+                            Module = "Shop.dll",
+                            InstructionPointer = "0x7f3a39b3d4f2",
+                            StackPointer = "0x7f3a24ffdbd0",
+                            Method = new MethodRef { Name = "Shop.Banking.Account.Transfer", Signature = "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)", Module = "Shop.dll", MetadataToken = "0x06000012", MethodDesc = "0x7f3a3a2071c8" },
+                            IlOffset = 42,
+                            IlOffsetNote = null,
+                            Source = new SourceLocation("/src/Shop/Banking/Account.cs", 28, 13),
+                            SourceNote = null,
+                            Roots = [new StackRoot("0x7f3a24ffdc00", "rbp-0x30", new ObjectRef { Address = "0x7f3a29c0b088", Type = "Shop.Banking.Account" }, Interior: false, Pinned: false)],
+                        }),
+                    ],
+                    RootsNote = null,
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_stack", "More frames follow, toward the thread's start.", ("thread", 7), ("cursor", "c1"), ("maxItems", 1))],
+                },
+                McpJsonContext.Default.StackView),
+            "mcp-saved-object" => Serialize(
+                new SavedObjectView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c4e1000", "System.Byte[]", 65_560, ObjectGeneration.Large),
+                    Saved = redactor.Saved(new SavedObject("/srv/saved/app-objects/0x7f3a2c4e1000-Byte.bin", SavedContent.Elements, 65_536)),
+                    Redactions = redactor.Redactions,
+                    Next = [],
+                },
+                McpJsonContext.Default.SavedObjectView),
             "mcp-method-view" => Serialize(
                 new MethodView
                 {
@@ -474,6 +582,30 @@ public sealed class McpCompatibilityTests
                     Next = [Next("find_roots", "More roots follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 1), ("maxSteps", 30))],
                 },
                 McpJsonContext.Default.RootPathView),
+            "mcp-referrer-view" => Serialize(
+                new ReferrerView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = new HeapObject("0x7f3a2c01d2e8", "System.String", 42, ObjectGeneration.Gen0),
+                    Live = true,
+                    UnscannedThreadStacks = 0,
+                    Roots = [new PathRoot { Kind = RootKind.Stack, Name = "local in thread 1" }],
+                    Total = 3,
+                    ByType = [new ReferrerTypeCount("Shop.Sessions.SessionState", 2), new ReferrerTypeCount("System.Collections.Generic.Dictionary<System.String, Shop.Sessions.SessionState>+Entry[]", 1)],
+                    Type = null,
+                    Page = new Page { Total = 3, Truncated = true, NextCursor = "c2" },
+                    Referrers =
+                    [
+                        new Referrer { Address = "0x7f3a2c01d310", Type = "Shop.Sessions.SessionState", Size = 32, Generation = ObjectGeneration.Gen0, Kind = ReferenceKind.Field, Field = "Id", Index = null, Slots = 1 },
+                        new Referrer { Address = "0x7f3a2c01d348", Type = "Shop.Sessions.SessionState", Size = 32, Generation = ObjectGeneration.Gen0, Kind = ReferenceKind.Field, Field = "Owner.Name", Index = null, Slots = 2 },
+                    ],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("find_referrers", "More referrers follow.", ("address", "0x7f3a2c01d2e8"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.ReferrerView),
             "mcp-memory-view" => Serialize(
                 new MemoryView
                 {
@@ -584,7 +716,7 @@ public sealed class McpCompatibilityTests
                     Verdict = new DiffVerdict
                     {
                         Kind = DiffVerdictKind.Growth,
-                        Text = "1 type grew over the 3 dumps compared; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. 1 chain of owners grew; the top of the one that gained the most, static field Shop.Cache.Entries > System.Collections.Generic.List<Shop.CacheEntry>, by 3.8 MiB and 2,000 objects.",
+                        Text = "The static field Shop.Cache.Entries kept more and more objects alive over the 3 dumps compared: 3.8 MiB and 2,000 objects more. 1 type grew; the most, Shop.CacheEntry, by 3.8 MiB and 2,000 objects. The chain, each holding the next: System.Collections.Generic.List<Shop.CacheEntry>.",
                     },
                     SameProcess = true,
                     Thresholds = new DiffThresholds { MinBytes = DiffOptions.DefaultMinBytes, MinCount = DiffOptions.DefaultMinCount },
@@ -638,6 +770,9 @@ public sealed class McpCompatibilityTests
 
     private static MemoryCategoryNode Category(MemoryCategory category, ulong bytes, int? count = null, ulong? freeBytes = null, IReadOnlyList<MemoryCategoryNode>? children = null) =>
         new() { Category = category, Bytes = bytes, Count = count, FreeBytes = freeBytes, WrittenBytes = null, MissingBytes = null, Children = children ?? [] };
+
+    private static ArrayElement Byte(int index, string value) =>
+        new() { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = null, Address = null, ObjectType = null, Fields = null };
 
     private static NextCall Next(string tool, string reason, params (string Name, JsonNode? Value)[] arguments)
     {
