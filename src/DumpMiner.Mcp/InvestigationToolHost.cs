@@ -17,12 +17,25 @@ namespace DumpMiner.Mcp;
 /// </summary>
 public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncDisposable
 {
+    private const string GetTraceTool = "get_trace";
+
     // The tools a model may ask for, in the order it reads them. The opening already called analyze_dump and
     // get_memory with every argument that matters, and analysing again would renumber the findings and evidence it
     // cites; list_rules, diff_dumps, open_dump and close_dump do not read this dump.
-    private const string GetTraceTool = "get_trace";
+    private static readonly string[] ModelTools =
+    [
+        "get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if",
+        "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "get_method", "decompile",
+    ];
 
-    private static readonly string[] ModelTools = ["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"];
+    // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
+    // change there: every tool's description in a small model's prompt changes which tools it picks.
+    private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata");
+
+    // Tools that only DumpMiner calls, to show the place a question is about. A model reads frames without their
+    // instruction pointers, so it has no address to give get_method; decompile waits for a check on code that calls a
+    // method whose name is a sentence.
+    private static readonly FrozenSet<string> PlaceOnly = FrozenSet.Create(StringComparer.Ordinal, "get_method", "decompile");
 
     // Shorter pages than an MCP client's, so that a result leaves room in a small model's context; the model can still
     // ask for more.
@@ -38,6 +51,13 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["get_retained"] = [("maxItems", 5)],
         ["what_if"] = [("maxItems", 5)],
         ["list_modules"] = [("maxItems", 10)],
+        ["list_exceptions"] = [("maxItems", 10)],
+        ["list_handles"] = [("maxItems", 10)],
+        ["get_finalizer_queue"] = [("maxItems", 10)],
+        ["list_segments"] = [("maxItems", 10)],
+        ["get_metadata"] = [("maxItems", 10)],
+        ["get_method"] = [("maxItems", 100)],
+        ["decompile"] = [("maxLines", 120)],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     // The most each limit takes. A model that wants everything asks for numbers such as 1000000000000000, which the
@@ -48,6 +68,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["maxFrames"] = Limits.MaxFrames,
         ["maxSteps"] = Limits.MaxSteps,
         ["maxTextLength"] = Limits.MaxTextLength,
+        ["maxLines"] = Limits.MaxLines,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly DumpMinerTools _tools;
@@ -80,9 +101,16 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     /// not offered: there is no ID it could be given, and a model asked to choose a call invents one. For the same
     /// reason <c>get_trace</c> is offered only once a result has shown a trace, and only with trace sources.
     /// </remarks>
-    public IReadOnlyList<InvestigationTool> Tools =>
+    public IReadOnlyList<InvestigationTool> Tools => [.. QuestionTools.Where(t => !QuestionOnly.Contains(t.Name))];
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The tools of an investigation, the exceptions, GC handles, finalizer queue and segments of the heap, and the
+    /// metadata of a module or type.
+    /// </remarks>
+    public IReadOnlyList<InvestigationTool> QuestionTools =>
         [
-            .. _offered.Where(t => !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence")),
+            .. _offered.Where(t => !PlaceOnly.Contains(t.Name) && !(_noFindings && t.Name == "get_finding") && !(_noEvidence && t.Name == "get_evidence")),
             .. _traceSources is not null && _traces.Count > 0 ? [GetTrace(_traceSources)] : Array.Empty<InvestigationTool>(),
         ];
 
@@ -174,6 +202,16 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
             });
         }
 
+        if (tool == "get_method" && call["address"] is var code && !Shown(code))
+        {
+            return new ToolObservation(null, new ErrorDetail
+            {
+                Code = ErrorCode.InvalidArguments,
+                Message = $"No result of this investigation shows a method at {code?.ToJsonString() ?? "null"}.",
+                Hint = "get_method reads only a method that a question is about, or one at an address that a result shows.",
+            });
+        }
+
         call["handle"] = _handle;
         foreach ((string name, int value) in Defaults.GetValueOrDefault(tool) ?? [])
         {
@@ -212,7 +250,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         // Calls the model cannot make, such as analyze_dump again, are left out of the suggested next calls.
         if (document["next"] is JsonArray next)
         {
-            foreach (JsonNode? suggestion in next.Where(s => s?["tool"]?.GetValue<string>() is not { } name || !ModelTools.Contains(name, StringComparer.Ordinal)).ToArray())
+            foreach (JsonNode? suggestion in next.Where(s => s?["tool"]?.GetValue<string>() is not { } name || !ModelTools.Contains(name, StringComparer.Ordinal) || PlaceOnly.Contains(name)).ToArray())
             {
                 next.Remove(suggestion);
             }
@@ -238,7 +276,40 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// An object or a lock shows as the object; a lock also with the table of locks, which names its owner and waiters.
+    /// A type shows as its largest objects, a thread among the stacks of every thread, a module among the modules, and a
+    /// method as its IL and code, and as C#.
+    /// </remarks>
+    public IReadOnlyList<PlannedCall> PlaceCalls(InvestigationPlace place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        PlannedCall[] calls = place.Kind switch
+        {
+            PlaceKind.HeapObject => [Call("get_object", ("address", place.Value))],
+            PlaceKind.Lock => [Call("list_locks"), Call("get_object", ("address", place.Value))],
+            PlaceKind.Type => [Call("list_objects", ("type", place.Value))],
+            PlaceKind.Thread => [Call("list_threads")],
+            PlaceKind.Module => [Call("list_modules")],
+            PlaceKind.Finding => [Call("get_finding", ("findingId", place.Value))],
+            PlaceKind.Evidence => [Call("get_evidence", ("evidenceIds", new JsonArray(place.Value)))],
+            PlaceKind.Method => [Call("get_method", ("address", place.Value)), Call("decompile", ("target", place.Value))],
+            _ => [],
+        };
+
+        if (place.Kind is PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method && ObjectReport.TryParseAddress(place.Value, out ulong address))
+        {
+            _shownAddresses.Add(address);
+        }
+
+        return calls;
+    }
+
+    /// <inheritdoc/>
     public ValueTask DisposeAsync() => _tools.DisposeAsync();
+
+    private static PlannedCall Call(string tool, params (string Name, JsonNode Value)[] arguments) =>
+        new(tool, new JsonObject(arguments.Select(a => KeyValuePair.Create<string, JsonNode?>(a.Name, a.Value))));
 
     private bool Shown(JsonNode? address) =>
         address is JsonValue value && value.TryGetValue(out string? text) && ObjectReport.TryParseAddress(text, out ulong parsed) && _shownAddresses.Contains(parsed);

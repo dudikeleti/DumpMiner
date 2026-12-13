@@ -174,6 +174,67 @@ public sealed record Statement
 
     /// <summary>Why the statement was rejected; null when it was accepted.</summary>
     public StatementRejection? Rejection { get; init; }
+
+    /// <summary>
+    /// What an accepted statement names that the check found in what it cites, each as the place it is there, so that a
+    /// program can link it; null for a rejected statement, and when the statement names no such place.
+    /// </summary>
+    public IReadOnlyList<Mention>? Mentions { get; init; }
+}
+
+/// <summary>A place an accepted statement names: an object, a thread, a type, a method, a module, a finding or evidence.</summary>
+public sealed record Mention
+{
+    /// <summary>The words of the statement that name it, as written.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>
+    /// Where <see cref="Text"/> starts in the statement's text, counted in UTF-16 code units, as .NET and JavaScript index
+    /// strings.
+    /// </summary>
+    public required int Start { get; init; }
+
+    /// <summary>What it is, as the result that shows it says.</summary>
+    public required PlaceKind Kind { get; init; }
+
+    /// <summary>
+    /// The value a command takes for it: an object's address, a thread's managed thread ID, a type's full name, a
+    /// method's address (its method descriptor or an address in its code), a module's file name, a finding or evidence ID.
+    /// </summary>
+    public required string Value { get; init; }
+}
+
+/// <summary>Kinds of place in a dump. New kinds may be added; treat an unknown one as text without a link.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<PlaceKind>))]
+public enum PlaceKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>An object on the heap, by its address.</summary>
+    [JsonStringEnumMemberName("object")]
+    HeapObject,
+
+    /// <summary>A managed thread, by its managed thread ID.</summary>
+    Thread,
+
+    /// <summary>A type, by its full name.</summary>
+    Type,
+
+    /// <summary>A lock, by the address of the object it locks.</summary>
+    Lock,
+
+    /// <summary>A method, by its method descriptor or an address in its native code.</summary>
+    Method,
+
+    /// <summary>A module, by its file name.</summary>
+    Module,
+
+    /// <summary>A finding of the analysis, by its ID.</summary>
+    Finding,
+
+    /// <summary>An evidence item of the analysis, by its ID.</summary>
+    Evidence,
 }
 
 /// <summary>Kinds of statement. New kinds may be added; treat an unknown one as an inference.</summary>

@@ -32,6 +32,11 @@ public static class MarkdownInvestigationWriter
             writer.WriteLine($"- Question: {Escape(question)}");
         }
 
+        if (investigation.Request.Place is { } place)
+        {
+            writer.WriteLine($"- About: {Words(place.Kind)} {Escape(place.Value)}");
+        }
+
         writer.WriteLine(string.Create(Invariant, $"- Tool calls: {investigation.Steps.Count - modelCalls} to open, then {modelCalls} of the {investigation.Request.MaxToolCalls} the model was allowed"));
 
         switch (investigation.Status)
@@ -42,9 +47,14 @@ public static class MarkdownInvestigationWriter
                 WriteStatements(investigation.Statements, writer);
                 WriteCapture(investigation.NextCapture, writer);
                 break;
+            case InvestigationStatus.Complete when investigation.Answer is { } answer:
+                WriteAnswer(answer, writer);
+                WriteStatements(investigation.Statements, writer);
+                WriteCapture(investigation.NextCapture, writer);
+                break;
             case InvestigationStatus.Failed when investigation.Error is { } error:
                 writer.WriteLine();
-                writer.WriteLine("## No conclusion");
+                writer.WriteLine(investigation.Request.Question is null ? "## No conclusion" : "## No answer");
                 writer.WriteLine();
                 writer.WriteLine(Escape(error.Hint is null ? error.Message : $"{error.Message} {error.Hint}"));
                 break;
@@ -91,6 +101,19 @@ public static class MarkdownInvestigationWriter
         {
             writer.WriteLine();
             writer.WriteLine("This disagrees with the problem the rules diagnosed. The rules' verdict stands; check the conclusion against the evidence it cites.");
+        }
+    }
+
+    private static void WriteAnswer(InvestigationAnswer answer, TextWriter writer)
+    {
+        writer.WriteLine();
+        writer.WriteLine("## The model's answer");
+        writer.WriteLine();
+        writer.WriteLine(StatementLine(answer.Summary));
+        if (answer.CannotTell)
+        {
+            writer.WriteLine();
+            writer.WriteLine("The model says the results cannot decide the question.");
         }
     }
 

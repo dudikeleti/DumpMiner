@@ -34,7 +34,9 @@ public sealed class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.All(host.Tools, t => Assert.DoesNotContain("handle", t.Arguments.GetRawText(), StringComparison.Ordinal));
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata"], host.QuestionTools.Select(t => t.Name));
+        Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
+        Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));
         Assert.Equal("dump.dmp", host.DumpName);
 
         ToolObservation refused = await host.CallAsync("list_rules", [], TestContext.Current.CancellationToken);
@@ -127,8 +129,11 @@ public sealed class InvestigationToolHostTests
 
         ToolObservation refused = await host.CallAsync("get_object", new JsonObject { ["address"] = JsonNode.Parse(address) }, TestContext.Current.CancellationToken);
         ToolObservation roots = await host.CallAsync("find_roots", new JsonObject { ["address"] = JsonNode.Parse(address) }, TestContext.Current.CancellationToken);
+        ToolObservation method = await host.CallAsync("get_method", new JsonObject { ["address"] = JsonNode.Parse(address) }, TestContext.Current.CancellationToken);
 
-        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (refused.Error?.Code, roots.Error?.Code));
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (refused.Error?.Code, roots.Error?.Code, method.Error?.Code));
+        Assert.StartsWith("No result of this investigation shows a method at ", method.Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("question is about", method.Error.Hint, StringComparison.Ordinal);
         Assert.StartsWith("No result of this investigation shows an object at ", refused.Error!.Message, StringComparison.Ordinal);
         Assert.Contains("list_objects", refused.Error.Hint, StringComparison.Ordinal);
     }
@@ -141,6 +146,65 @@ public sealed class InvestigationToolHostTests
         string address = locks.Document!["locks"]![0]!["lockObject"]!["address"]!.GetValue<string>();
 
         ToolObservation read = await host.CallAsync("get_object", new JsonObject { ["address"] = $"0x{ulong.Parse(address[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture):X16}" }, TestContext.Current.CancellationToken);
+
+        Assert.Null(read.Error);
+        Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_question_about_a_frame_s_method_reads_its_code_and_suggests_no_call_the_model_cannot_make()
+    {
+        string pointer;
+        await using (InvestigationToolHost other = await Open("deadlock.net11.0"))
+        {
+            ToolObservation threads = await other.CallAsync("list_threads", [], TestContext.Current.CancellationToken);
+            pointer = threads.Document!["groups"]!.AsArray().SelectMany(g => g!["frames"]!.AsArray())
+                .First(f => f!["name"]?.GetValue<string>()?.EndsWith(".Transfer", StringComparison.Ordinal) == true)!["instructionPointer"]!.GetValue<string>();
+        }
+
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        PlannedCall call = host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.Method, Value = pointer })[0];
+        ToolObservation method = await host.CallAsync(call.Tool, call.Arguments, TestContext.Current.CancellationToken);
+        ToolObservation all = await host.CallAsync(call.Tool, new JsonObject { ["address"] = pointer, ["maxItems"] = 1 }, TestContext.Current.CancellationToken);
+
+        Assert.Null(method.Error);
+        Assert.EndsWith(".Transfer", method.Document!["method"]!["name"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.InRange(method.Document["il"]!["instructions"]!.AsArray().Count, 1, 100);
+        Assert.Empty(all.Document!["next"]!.AsArray());
+        Assert.DoesNotContain(host.QuestionTools, t => t.Name is "get_method" or "decompile");
+    }
+
+    [Fact]
+    public async Task A_question_about_a_place_opens_with_the_calls_that_show_it()
+    {
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+
+        string Planned(PlaceKind kind, string value) =>
+            string.Join(" ", host.PlaceCalls(new InvestigationPlace { Kind = kind, Value = value }).Select(c => $"{c.Tool}{c.Arguments.ToJsonString()}"));
+
+        Assert.Equal("""get_object{"address":"0x10"}""", Planned(PlaceKind.HeapObject, "0x10"));
+        Assert.Equal("""list_locks{} get_object{"address":"0x20"}""", Planned(PlaceKind.Lock, "0x20"));
+        Assert.Equal("""list_objects{"type":"Banking.Account"}""", Planned(PlaceKind.Type, "Banking.Account"));
+        Assert.Equal("list_threads{}", Planned(PlaceKind.Thread, "7"));
+        Assert.Equal("list_modules{}", Planned(PlaceKind.Module, "Shop.dll"));
+        Assert.Equal("""get_finding{"findingId":"F1"}""", Planned(PlaceKind.Finding, "F1"));
+        Assert.Equal("""get_evidence{"evidenceIds":["E2"]}""", Planned(PlaceKind.Evidence, "E2"));
+        Assert.Equal("""get_method{"address":"0x7f00"} decompile{"target":"0x7f00"}""", Planned(PlaceKind.Method, "0x7f00"));
+    }
+
+    [Fact]
+    public async Task The_object_a_question_is_about_is_read_although_no_result_showed_it_yet()
+    {
+        string address;
+        await using (InvestigationToolHost other = await Open("deadlock.net11.0"))
+        {
+            ToolObservation locks = await other.CallAsync("list_locks", [], TestContext.Current.CancellationToken);
+            address = locks.Document!["locks"]![0]!["lockObject"]!["address"]!.GetValue<string>();
+        }
+
+        await using InvestigationToolHost host = await Open("deadlock.net11.0");
+        PlannedCall call = Assert.Single(host.PlaceCalls(new InvestigationPlace { Kind = PlaceKind.HeapObject, Value = address.ToUpperInvariant().Replace("0X", "0x", StringComparison.Ordinal) }));
+        ToolObservation read = await host.CallAsync(call.Tool, call.Arguments, TestContext.Current.CancellationToken);
 
         Assert.Null(read.Error);
         Assert.Equal(address, read.Document!["target"]!["address"]!.GetValue<string>());

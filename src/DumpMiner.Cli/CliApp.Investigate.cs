@@ -19,7 +19,30 @@ internal sealed partial class CliApp
 {
     private FormattedCommand CreateInvestigate(Argument<FileInfo> dump, Option<bool> noVerifyOption, Option<Uri[]> symbolServerOption, Option<DirectoryInfo?> symbolCacheOption, Option<bool> offlineOption)
     {
-        var question = new Option<string?>("--question", "-q") { Description = "What to find out. Default: what is wrong with the process, if anything, and why." };
+        var question = new Option<string?>("--question", "-q")
+        {
+            Description = "A question for the model to answer, with the evidence it rests on. Default: find out what is wrong with the process, if anything, and why.",
+        };
+        var about = new Option<string?>("--about")
+        {
+            Description = $"What the question is about, shown to the model before it starts, as kind:value with kind one of {string.Join(", ", PlaceKinds.Keys)}: object:0x7f3a2c01d2e8, thread:4 (managed thread ID), type:System.Byte[], lock:<address of the locked object>, module:Shop.dll, finding:F1.",
+        };
+        about.Validators.Add(result =>
+        {
+            if (result.GetValueOrDefault<string?>() is not { } value)
+            {
+                return;
+            }
+
+            if (ParsePlace(value) is not { } place)
+            {
+                result.AddError($"--about must be kind:value with kind one of {string.Join(", ", PlaceKinds.Keys)}, such as object:0x7f3a2c01d2e8.");
+            }
+            else if (Investigator.PlaceProblem(place) is { } problem)
+            {
+                result.AddError($"--about {value}: {problem}");
+            }
+        });
         var maxToolCalls = new Option<int>("--max-tool-calls")
         {
             Description = $"Most tool calls the model may ask for after the {IInvestigationTools.OpeningCalls.Count} that every investigation opens with; 0 asks for a conclusion from those alone.",
@@ -66,6 +89,7 @@ internal sealed partial class CliApp
         {
             dump,
             question,
+            about,
             maxToolCalls,
             modelOptions.Provider,
             modelOptions.Model,
@@ -85,11 +109,19 @@ internal sealed partial class CliApp
             symbolCacheOption,
             offlineOption,
         };
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(about) is not null && string.IsNullOrWhiteSpace(result.GetValue(question)))
+            {
+                result.AddError("--about needs --question: it says what a question is about.");
+            }
+        });
         command.SetAction((parse, _) =>
         {
             var request = new InvestigationRequest
             {
-                Question = parse.GetValue(question),
+                Question = parse.GetValue(question) is { } asked && !string.IsNullOrWhiteSpace(asked) ? asked.Trim() : null,
+                Place = parse.GetValue(about) is { } place ? ParsePlace(place) : null,
                 MaxToolCalls = parse.GetValue(maxToolCalls),
                 IncludePaths = parse.GetValue(includePaths),
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
@@ -121,6 +153,23 @@ internal sealed partial class CliApp
         });
         return new FormattedCommand(command, json, format);
     }
+
+    private static readonly Dictionary<string, PlaceKind> PlaceKinds = new(StringComparer.Ordinal)
+    {
+        ["object"] = PlaceKind.HeapObject,
+        ["thread"] = PlaceKind.Thread,
+        ["type"] = PlaceKind.Type,
+        ["lock"] = PlaceKind.Lock,
+        ["method"] = PlaceKind.Method,
+        ["module"] = PlaceKind.Module,
+        ["finding"] = PlaceKind.Finding,
+        ["evidence"] = PlaceKind.Evidence,
+    };
+
+    private static InvestigationPlace? ParsePlace(string text) =>
+        text.Split(':', 2) is [var kind, var value] && PlaceKinds.TryGetValue(kind.Trim(), out PlaceKind placeKind) && value.Trim() is { Length: > 0 } trimmed
+            ? new InvestigationPlace { Kind = placeKind, Value = trimmed }
+            : null;
 
     private async Task<int> InvestigateAsync(
         FileInfo dump,
