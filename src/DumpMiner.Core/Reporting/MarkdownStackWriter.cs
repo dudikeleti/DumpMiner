@@ -75,9 +75,12 @@ public static class MarkdownStackWriter
         if (report.RootsNote is { } note)
         {
             writer.WriteLine();
-            writer.WriteLine(note == StackRootsNote.ExceptionDispatch
-                ? "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread."
-                : $"The objects the frames keep alive were not read: {Words(note)}.");
+            writer.WriteLine(note switch
+            {
+                StackRootsNote.ExceptionDispatch => "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
+                StackRootsNote.NoThreadContext => "The stack was not walked: the dump holds no registers for this thread.",
+                _ => $"The objects the frames keep alive were not read: {Words(note)}.",
+            });
         }
 
         ThreadFrame[] holding = [.. frames.Items.Where(f => f.Roots is { Count: > 0 })];

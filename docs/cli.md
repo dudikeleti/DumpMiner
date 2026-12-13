@@ -314,6 +314,10 @@ from managed code; SOS's `gcroot` crashes on such a dump too. For such a thread
 the report lists no roots, each frame's `roots` is null, and `rootsNote` is
 `exception-dispatch`. .NET 11 reads them.
 
+A stack is walked from the registers the dump saved for the thread. For a thread
+the dump holds no registers for, the report lists no frames and `rootsNote` is
+`no-thread-context`.
+
 ```sh
 dumpminer stack app.dmp --thread 7
 ```
