@@ -1,0 +1,195 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>
+/// The stack report of every thread of every corpus dump, checked against the runtime's own stack walk and stack roots
+/// read independently, against the stack memory each root names, and against the corpus program's sources.
+/// </summary>
+public sealed class StackReportTests
+{
+    private const string CorpusModule = "DumpMiner.Corpus";
+
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_thread_lists_the_runtime_s_frames_and_the_objects_each_holds_in_its_own_stack_memory(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
+        {
+            StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+            ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Method is not null)];
+            ThreadFrame[] items = [.. report.Frames!.Items];
+
+            Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
+            Assert.Equal((frames.Length, 0, false), (report.Frames.Total, report.Frames.Skip, report.Frames.Truncated));
+            Assert.Equal(
+                frames.Select(f => (Hex.Address(f.StackPointer), Hex.Address(f.InstructionPointer), f.Method is { } m ? ClrMapping.Method(m) : null)),
+                items.Select(f => (f.StackPointer, f.InstructionPointer, f.Method)));
+
+            // Reading the roots of a thread that throws from managed code crashes the .NET 10 runtime's data access
+            // library, here as in the report: such a thread's roots are said to be not read.
+            if (report.RootsNote is not null)
+            {
+                Assert.Equal(StackRootsNote.ExceptionDispatch, report.RootsNote);
+                Assert.True(corpusCase.RuntimeMajorVersion < 11);
+                Assert.Contains(items, f => f is { Kind: FrameKind.Runtime, Name: "SoftwareExceptionFrame" });
+                Assert.All(items, f => Assert.Null(f.Roots));
+                continue;
+            }
+
+            // Every root the runtime reports for the thread belongs to one frame, and a slot holds the object's address,
+            // or an address inside it for an interior reference. A managed frame's slot lies in its own part of the stack
+            // or, for an argument, in its caller's: passed on the stack, or homed in the space the Windows x64 calling
+            // convention reserves there. A funclet, such as a catch block, reports the locals of its parent frame further
+            // out. A runtime frame's slots are in the native code that erected it, wherever that keeps them.
+            // A ref to a location on the stack, such as a struct method's this, is reported as an interior root of the
+            // object that location references; the report leaves it to the frame that owns the location, which has it.
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
+            ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
+            Assert.True(
+                roots.Length - toStack.Length == listed.Length,
+                $"Thread {thread.ManagedThreadId}: the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
+                + $"Frames: {string.Join(", ", items.Select(f => $"{f.Kind} {f.StackPointer}/{f.InstructionPointer}"))}\n"
+                + $"Roots: {string.Join(", ", roots.Take(40).Select(r => $"{r.StackFrame?.Kind} {r.StackFrame?.StackPointer:x}/{r.StackFrame?.InstructionPointer:x} {r.StackFrame?.Method?.Name ?? "no method"} slot {r.Address:x} {r.RegisterName}"))}");
+            Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));
+            for (int i = 0; i < items.Length; i++)
+            {
+                ThreadFrame frame = items[i];
+                ulong low = Address(frame.StackPointer);
+                ulong[] outer = [.. items.Skip(i + 1).Where(f => f.Kind == FrameKind.Managed).Select(f => Address(f.StackPointer)).Where(sp => sp > low).Take(2)];
+                foreach (StackRoot root in frame.Roots!)
+                {
+                    Assert.True(root.Slot is not null || root.Register is not null, $"A root of frame {i} of thread {thread.ManagedThreadId} says neither where nor how it is held.");
+                    if (root is not { Slot: { } slot, Target: { } target })
+                    {
+                        continue;
+                    }
+
+                    ulong address = Address(slot);
+                    if (frame.Kind == FrameKind.Managed)
+                    {
+                        Assert.True(address >= low, $"Slot {slot} of frame {i} ({frame.Name}, {frame.StackPointer}) of thread {thread.ManagedThreadId} is below the frame.");
+                        Assert.True(
+                            outer.Length < 2 || address < outer[1] || items.Skip(i + 1).Any(f => f.Method is { } parent && parent == frame.Method && Address(f.StackPointer) <= address),
+                            $"Slot {slot} of frame {i} ({frame.Name}, {frame.StackPointer}) of thread {thread.ManagedThreadId} is beyond its caller's part of the stack.");
+                    }
+
+                    ulong held = memory.ReadPointer(address);
+                    ulong start = Address(target.Address);
+                    if (root.Interior)
+                    {
+                        Assert.InRange(held, start, start + dump.Heap.GetObject(start).Size - 1);
+                    }
+                    else
+                    {
+                        Assert.Equal(start, held);
+                    }
+                }
+            }
+
+            // An IL offset lies in the method's IL, and the runtime's own frames have neither offset nor line.
+            Assert.All(items, frame =>
+            {
+                if (frame.Kind == FrameKind.Runtime)
+                {
+                    Assert.Equal((null, null, null, null), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
+                    return;
+                }
+
+                Assert.True(frame.IlOffset is null != frame.IlOffsetNote is null, $"Frame {frame.Index} has both or neither an IL offset and a note.");
+                ClrMethod method = frames[frame.Index].Method!;
+                Assert.Equal(method.ILOffsetMap.IsDefaultOrEmpty, frame.IlOffsetNote == IlOffsetNote.MapNotRead);
+                // A frame that runs none of the code the method's map and its current native code cover runs another version.
+                ulong at = Address(frame.InstructionPointer) - (frame.Index == 0 ? 0UL : 1UL);
+                HotColdRegions code = method.HotColdInfo;
+                bool otherCode = !method.ILOffsetMap.IsDefaultOrEmpty
+                    && !method.ILOffsetMap.Any(e => e.StartAddress <= at && at < e.EndAddress)
+                    && !(code.HotStart <= at && at < code.HotStart + code.HotSize)
+                    && !(code.ColdStart <= at && at < code.ColdStart + code.ColdSize);
+                Assert.True(otherCode == (frame.IlOffsetNote == IlOffsetNote.OtherCode), $"Frame {frame.Index} ({frame.Name}, {frame.InstructionPointer}) runs other code: {otherCode}, note {frame.IlOffsetNote}.");
+                Assert.True(frame.Source is null != frame.SourceNote is null, $"Frame {frame.Index} has both or neither a line and a note.");
+                if (frame.IlOffset is { } offset && frames[frame.Index].Method!.GetILInfo() is { Length: > 0 } il)
+                {
+                    Assert.InRange(offset, 0, il.Length - 1);
+                }
+            });
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Frames_of_the_corpus_program_name_a_line_of_its_sources(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+        using OpenDump dump = corpusCase.Open();
+
+        ThreadFrame[] program = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
+            .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items)
+            .Where(f => f.Kind == FrameKind.Managed && Path.GetFileNameWithoutExtension(f.Module) == CorpusModule)];
+        ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
+
+        // On heap dumps of Windows of .NET 10 no IL map of the program's methods is read, and then no frame has a line.
+        Assert.NotEmpty(program);
+        if (own.Length == 0)
+        {
+            Assert.All(program, f => Assert.Equal(IlOffsetNote.MapNotRead, f.IlOffsetNote));
+            return;
+        }
+
+        Assert.All(own, frame =>
+        {
+            SourceLocation source = Assert.IsType<SourceLocation>(frame.Source);
+            // A continuous integration build is deterministic: its PDBs name the sources from "/_/", the repository root.
+            string file = source.File.StartsWith("/_/", StringComparison.Ordinal) ? RepositoryFiles.PathOf(source.File[3..]) : source.File;
+            Assert.True(File.Exists(file), $"{frame.Name} names {source.File}, which does not exist.");
+            Assert.InRange(source.Line, 1, File.ReadLines(file).Count());
+            Assert.True(source.Column >= 1);
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Frames_come_a_page_at_a_time_and_an_unknown_thread_is_an_error(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+        int[] ids = [.. session.Runtime!.Threads.Select(t => t.ManagedThreadId)];
+        int busiest = session.Runtime.Threads.Where(t => t.IsAlive).MaxBy(t => t.EnumerateStackTrace().Count())!.ManagedThreadId;
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        StackFrames all = StackReport.Read(session, busiest, new StackOptions { Top = 0 }, cancellationToken).Frames!;
+        StackFrames page = StackReport.Read(session, busiest, new StackOptions { Skip = 1, Top = 2 }, cancellationToken).Frames!;
+        StackFrames past = StackReport.Read(session, busiest, new StackOptions { Skip = all.Total + 1 }, cancellationToken).Frames!;
+
+        Assert.Equal(all.Items.Skip(1).Take(2).Select(Text), page.Items.Select(Text));
+        Assert.Equal((all.Total, 1, all.Total > 3), (page.Total, page.Skip, page.Truncated));
+        Assert.Equal((all.Total, false), (past.Total, past.Truncated));
+        Assert.Empty(past.Items);
+        int unknown = ids.Max() + 1;
+        Assert.Equal(unknown, Assert.Throws<UnknownThreadException>(() => StackReport.Read(session, unknown, new StackOptions(), cancellationToken)).ManagedThreadId);
+    }
+
+    // Offline, as the corpus runs DumpMiner: only PDBs on this machine count.
+    private static DumpSession Open(CorpusCase corpusCase) =>
+        DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+
+    private static ulong Address(string hex) => Convert.ToUInt64(hex, 16);
+
+    // A frame's values and its roots', which a record compares by reference.
+    private static string Text(ThreadFrame frame) => $"{frame with { Roots = null }} {string.Join("; ", frame.Roots ?? [])}";
+}

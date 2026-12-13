@@ -35,6 +35,10 @@ public sealed class EngineServer : IDisposable
     private ThreadReport? _threads;
     private LockReport? _locks;
     private HeapMeasurements? _heap;
+    private HandleTable? _handles;
+    private FinalizationQueues? _finalizer;
+    private SegmentReport? _segments;
+    private HeapExceptions? _exceptions;
     private RootIndex? _roots;
     private (JsonElement Id, CancellationTokenSource Cancellation)? _current;
 
@@ -73,6 +77,7 @@ public sealed class EngineServer : IDisposable
     {
         _sessionCancellation.Cancel();
         _roots?.Dispose();
+        _heap?.Dispose();
         _session?.Dispose();
         _sessionCancellation.Dispose();
         _rpc.Dispose();
@@ -244,6 +249,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Modules:
                     await _rpc.WriteResultAsync(id, ListModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ModulesRequest)), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Extract:
+                    await _rpc.WriteResultAsync(id, ExtractModules(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExtractRequest), cancellationToken), AnalysisJsonContext.Default.ModuleReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Threads:
                     await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
@@ -256,8 +264,35 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Objects:
                     await _rpc.WriteResultAsync(id, ListObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectListOptions), cancellationToken), AnalysisJsonContext.Default.ObjectListReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Handles:
+                    await _rpc.WriteResultAsync(id, ListHandles(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.HandleOptions), cancellationToken), AnalysisJsonContext.Default.HandleReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Finalizer:
+                    await _rpc.WriteResultAsync(id, ListFinalizable(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.FinalizerQueueOptions), cancellationToken), AnalysisJsonContext.Default.FinalizerQueueReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Segments:
+                    await _rpc.WriteResultAsync(id, _segments ??= SegmentReport.Read(SessionOrFail()), AnalysisJsonContext.Default.SegmentReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Exceptions:
+                    await _rpc.WriteResultAsync(id, ListExceptions(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExceptionListOptions), cancellationToken), AnalysisJsonContext.Default.ExceptionListReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.ReadObject:
                     await _rpc.WriteResultAsync(id, ReadObject(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ObjectRequest), cancellationToken), AnalysisJsonContext.Default.ObjectReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.CompareObjects:
+                    await _rpc.WriteResultAsync(id, CompareObjects(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.CompareObjectsRequest), cancellationToken), AnalysisJsonContext.Default.ObjectComparison).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Stack:
+                    await _rpc.WriteResultAsync(id, ReadStack(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.StackRequest), cancellationToken), AnalysisJsonContext.Default.StackReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.ReadMethod:
+                    await _rpc.WriteResultAsync(id, ReadMethod(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MethodRequest)), AnalysisJsonContext.Default.MethodReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Decompile:
+                    await _rpc.WriteResultAsync(id, Decompile(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.DecompileRequest), cancellationToken), AnalysisJsonContext.Default.DecompileReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Metadata:
+                    await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
@@ -376,7 +411,12 @@ public sealed class EngineServer : IDisposable
         _session = null;
         _threads = null;
         _locks = null;
+        _heap?.Dispose();
         _heap = null;
+        _handles = null;
+        _finalizer = null;
+        _segments = null;
+        _exceptions = null;
     }
 
     // A host pages through the groups with one request per page, so the stacks are read once per dump.
@@ -395,12 +435,46 @@ public sealed class EngineServer : IDisposable
 
     private ObjectListReport ListObjects(ObjectListOptions options, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(options.Type) || options.Skip < 0 || options.Top < 0)
+        if (options.Type is { Length: 0 } || (options.Type is null && options.MinBytes <= 0) || options.MinBytes < 0 || options.Skip < 0 || options.Top < 0)
         {
-            throw new JsonRpcParamsException("type must name a type, and skip and top must be 0 or more.");
+            throw new JsonRpcParamsException("type must name a type, minBytes must be above 0 without one, and minBytes, skip and top must be 0 or more.");
         }
 
         return Heap().Objects(options, cancellationToken);
+    }
+
+    // The handle table, the finalization queues and the exceptions are each read once per dump, and every request pages
+    // through them with its own filters.
+    private HandleReport ListHandles(HandleOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        if (options.Kinds.Contains(GCHandleKind.Unknown))
+        {
+            throw new JsonRpcParamsException("kinds must name kinds of handles.");
+        }
+
+        return (_handles ??= HandleTable.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private FinalizerQueueReport ListFinalizable(FinalizerQueueOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return (_finalizer ??= FinalizationQueues.Take(SessionOrFail(), cancellationToken)).Report(options);
+    }
+
+    private ExceptionListReport ListExceptions(ExceptionListOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        DumpSession session = SessionOrFail();
+        return (_exceptions ??= OrResourceLimit(() => HeapExceptions.Take(session, cancellationToken))).Report(options);
+    }
+
+    private static void ThrowIfNegativePage(int skip, int top)
+    {
+        if (skip < 0 || top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
     }
 
     private ObjectReport ReadObject(ObjectRequest request, CancellationToken cancellationToken)
@@ -411,14 +485,130 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
-        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength };
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained, Save = request.Save };
         try
         {
-            return ObjectReport.Read(SessionOrFail(), address, options, cancellationToken);
+            // The dominator tree is kept for the next object, so a host that walks from object to object measures once.
+            return ObjectReport.Read(SessionOrFail(), address, options, () => OrResourceLimit(() => Heap().Dominators(cancellationToken)), cancellationToken);
+        }
+        catch (UnknownObjectException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
+        }
+    }
+
+    private ObjectComparison CompareObjects(CompareObjectsRequest request, CancellationToken cancellationToken)
+    {
+        ulong left = AddressOf(request.Left, "left");
+        ulong right = AddressOf(request.Right, "right");
+        if (request.ElementOffset < 0 || request.MaxElements < 0)
+        {
+            throw new JsonRpcParamsException("elementOffset and maxElements must be 0 or more.");
+        }
+
+        try
+        {
+            return ObjectComparison.Compare(SessionOrFail(), left, right, new ComparisonOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements }, cancellationToken);
         }
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+        }
+    }
+
+    private StackReport ReadStack(StackRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("skip and top must be 0 or more.");
+        }
+
+        try
+        {
+            return StackReport.Read(SessionOrFail(), request.Thread, new StackOptions { Skip = request.Skip, Top = request.Top }, cancellationToken);
+        }
+        catch (UnknownThreadException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownThread, ex.Message));
+        }
+    }
+
+    private MethodReport ReadMethod(MethodRequest request)
+    {
+        ulong address = AddressOf(request.Address);
+        try
+        {
+            return MethodReport.Read(SessionOrFail(), address);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message));
+        }
+    }
+
+    private DecompileReport Decompile(DecompileRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target))
+        {
+            throw new JsonRpcParamsException("target is empty.");
+        }
+
+        if (DecompileReport.IsModuleTarget(request.Target.Trim()))
+        {
+            throw new JsonRpcParamsException($"{request.Target} is a module: a module decompiles into a project of files, which the engine does not write.");
+        }
+
+        var options = new DecompileOptions { WithholdStrings = request.WithholdStrings };
+        try
+        {
+            return DecompileReport.Read(SessionOrFail(), request.Target, options, cancellationToken);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private MetadataReport ReadMetadata(MetadataRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target) || request.Skip < 0 || request.Top < 0)
+        {
+            throw new JsonRpcParamsException("target must not be empty, and skip and top must be 0 or more.");
+        }
+
+        var options = new MetadataOptions { Name = request.Name, Skip = request.Skip, Top = request.Top, WithholdStrings = request.WithholdStrings };
+        try
+        {
+            return MetadataReport.Read(SessionOrFail(), request.Target, options, cancellationToken);
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, MethodReport.AddressHint));
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
         }
     }
 
@@ -465,7 +655,7 @@ public sealed class EngineServer : IDisposable
         }
         catch (UnknownObjectException ex)
         {
-            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message));
+            throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
         }
     }
 
@@ -534,8 +724,8 @@ public sealed class EngineServer : IDisposable
         }
     }
 
-    private static ulong AddressOf(string text) =>
-        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"address must be {ObjectReport.AddressFormat}.");
+    private static ulong AddressOf(string text, string name = "address") =>
+        ObjectReport.TryParseAddress(text, out ulong address) ? address : throw new JsonRpcParamsException($"{name} must be {ObjectReport.AddressFormat}.");
 
     private async Task<AnalysisReport> AnalyzeAsync(JsonElement id, AnalyzeRequest request, CancellationToken cancellationToken)
     {
@@ -619,9 +809,33 @@ public sealed class EngineServer : IDisposable
 
     private ModuleReport ListModules(ModulesRequest request)
     {
+        var extractor = new ModuleExtractor(SessionOrFail());
+        return extractor.Report(extractor.Select(request.Names), []);
+    }
+
+    private ModuleReport ExtractModules(ExtractRequest request, CancellationToken cancellationToken)
+    {
         DumpSession session = SessionOrFail();
+        if (!Path.IsPathFullyQualified(request.Folder))
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "folder must be a full path: the engine's working folder is not the host's."));
+        }
+
+        if (ModuleExtractor.CannotExtractInto(request.Folder) is { } problem)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Refusing to extract into {request.Folder}: {problem}", "Choose a new or empty folder."));
+        }
+
         var extractor = new ModuleExtractor(session);
-        return ModuleReport.Create(session.Summary with { SymbolNotes = session.SymbolNotes }, extractor.Select(request.Names), extractor.ModulesWithoutImage, []);
+        IReadOnlyList<DumpModule> selected = extractor.Select(request.Names);
+        try
+        {
+            return extractor.Report(selected, [.. extractor.Extract(selected, request.Folder, cancellationToken)]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, $"Cannot write to {request.Folder}: {ex.Message}"));
+        }
     }
 
     private DumpSession SessionOrFail() =>

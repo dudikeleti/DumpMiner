@@ -1,6 +1,8 @@
 import {
     Button,
     Dialog,
+    Disclosure,
+    DisclosurePanel,
     Heading,
     Input,
     Label,
@@ -14,18 +16,15 @@ import {
     Text,
     TextField,
 } from 'react-aria-components';
-import { DEFAULT_OLLAMA_MODEL, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
+import type { HostClient } from '../host/client';
+import { ModelSetup } from './ModelSetup';
+import { isLocalUrl, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
 
-/** The AI notes settings: off or on, and which model. No API key is typed here: the host reads it from its environment. */
-// What to type as the model's name. OpenAI gets no default: it retires its models within a year or two, so a default
-// built into a release would stop working; the example only shows what a model ID looks like.
-const MODEL_HINTS: Record<ModelPlace, string> = {
-    ollama: `Empty for ${DEFAULT_OLLAMA_MODEL}.`,
-    local: 'The name the server lists the model under.',
-    openai: "A model ID from OpenAI's list of models, such as gpt-6.2-sol.",
-};
-
-export function AiSettingsDialog() {
+/**
+ * The AI notes settings: off or on, and which model, chosen from what the place really has. No API key is typed here:
+ * the host reads it from the system's credential store, where the key window puts it, or from its environment.
+ */
+export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | null; onSetKey: (() => void) | null }) {
     const isOpen = useAiSettingsOpen();
     const settings = useAiSettings();
     const problem = settings.on ? settingsProblem(settings) : null;
@@ -65,7 +64,8 @@ export function AiSettingsDialog() {
                         value={settings.place}
                         isDisabled={!settings.on}
                         onChange={(place) => {
-                            setAiSettings({ place: place as ModelPlace });
+                            // Each place has models of its own, chosen from its list.
+                            setAiSettings({ place: place as ModelPlace, model: '' });
                         }}
                     >
                         <Label>Which model</Label>
@@ -75,17 +75,7 @@ export function AiSettingsDialog() {
                                 Ollama on this machine
                             </RadioButton>
                             <Text slot="description" className="small mute">
-                                Free, and nothing leaves this machine. Install Ollama, then download a model once:{' '}
-                                <code>ollama pull {DEFAULT_OLLAMA_MODEL}</code>.
-                            </Text>
-                        </RadioField>
-                        <RadioField value="local" className="place">
-                            <RadioButton>
-                                <span className="mark" aria-hidden="true" />
-                                Another server on this machine
-                            </RadioButton>
-                            <Text slot="description" className="small mute">
-                                LM Studio, llama.cpp or vLLM, through their OpenAI-compatible API.
+                                Free, and nothing leaves this machine. Ollama runs models on your computer; get it from ollama.com.
                             </Text>
                         </RadioField>
                         <RadioField value="openai" className="place">
@@ -94,42 +84,49 @@ export function AiSettingsDialog() {
                                 OpenAI
                             </RadioButton>
                             <Text slot="description" className="small mute">
-                                A summary of the report goes to api.openai.com. DumpMiner reads the API key from OPENAI_API_KEY in the environment it started
-                                with, so start it again after you set the variable. It never stores the key, and this window never sees it.
+                                Fast on any computer, but a summary of the report goes to api.openai.com, and OpenAI charges your account for it.
                             </Text>
                         </RadioField>
+                        <Disclosure className="advanced" defaultExpanded={settings.place === 'local'}>
+                            <Button slot="trigger" className="react-aria-Button link">
+                                Advanced
+                            </Button>
+                            <DisclosurePanel>
+                                <RadioField value="local" className="place">
+                                    <RadioButton>
+                                        <span className="mark" aria-hidden="true" />
+                                        Another server on this machine
+                                    </RadioButton>
+                                    <Text slot="description" className="small mute">
+                                        For a model you already run in LM Studio, llama.cpp or vLLM, through their OpenAI-compatible API. Nothing leaves this
+                                        machine.
+                                    </Text>
+                                </RadioField>
+                            </DisclosurePanel>
+                        </Disclosure>
                     </RadioGroup>
-                    <TextField
-                        className="field"
-                        value={settings.model}
-                        isDisabled={!settings.on}
-                        onChange={(model) => {
-                            setAiSettings({ model });
-                        }}
-                    >
-                        <Label>Model name</Label>
-                        <Input spellCheck={false} autoComplete="off" placeholder={settings.place === 'ollama' ? DEFAULT_OLLAMA_MODEL : ''} />
-                        <Text slot="description" className="small mute">
-                            {MODEL_HINTS[settings.place]}
-                        </Text>
-                    </TextField>
                     {settings.place === 'local' && (
                         <TextField
                             className="field"
                             value={settings.endpoint}
                             isDisabled={!settings.on}
                             onChange={(endpoint) => {
-                                setAiSettings({ endpoint });
+                                setAiSettings({ endpoint, model: '' });
                             }}
                         >
                             <Label>Server address</Label>
                             <Input spellCheck={false} autoComplete="off" placeholder="http://127.0.0.1:1234/v1" />
+                            <Text slot="description" className="small mute">
+                                As the server shows it, such as http://127.0.0.1:1234/v1 for LM Studio.
+                            </Text>
                         </TextField>
                     )}
-                    {problem !== null && (
+                    {problem !== null && settings.place === 'local' && !isLocalUrl(settings.endpoint.trim()) ? (
                         <p className="field-error" role="alert">
                             {problem}
                         </p>
+                    ) : (
+                        <ModelSetup client={client} settings={settings} onSetKey={onSetKey} />
                     )}
                     <p className="small mute">
                         The app sends only to a model on this machine or to OpenAI. For other services, use <code>dumpminer explain</code>.

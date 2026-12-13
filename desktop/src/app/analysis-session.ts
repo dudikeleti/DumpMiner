@@ -2,6 +2,7 @@ import { HostError, type HostClient } from '../host/client';
 import type { AnalysisProgress, AnalysisReport, DumpInfo, Finding, RuleRun, Verdict } from '../host/protocol';
 import { AiNotes } from '../ai/notes';
 import { CompareSession } from '../compare/compare-session';
+import { ExploreSession } from '../explore/explore-session';
 import { MemorySession } from '../memory/memory-session';
 import { noteProgressReceived } from '../host/launch-test';
 
@@ -41,6 +42,7 @@ export class AnalysisSession {
     #memory: MemorySession | null = null;
     #compare: CompareSession | null = null;
     #notes: AiNotes | null = null;
+    #explore: ExploreSession | null = null;
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
@@ -102,6 +104,20 @@ export class AnalysisSession {
     }
 
     /**
+     * The explorer's requests on the dump: its threads, locks, heap and modules. Null until the analysis has ended, as
+     * for memory.
+     */
+    explore(): ExploreSession | null {
+        const ended = this.#state.phase === 'done' || this.#state.phase === 'stopped';
+        if (this.#handle === null || !ended || this.#client.closed !== null) {
+            return null;
+        }
+
+        this.#explore ??= new ExploreSession(this.#client, this.#handle);
+        return this.#explore;
+    }
+
+    /**
      * The AI notes on the report. Null until the analysis has ended: the host explains the report its analysis
      * returned.
      */
@@ -119,6 +135,7 @@ export class AnalysisSession {
     async close(): Promise<void> {
         this.stop();
         this.#memory?.stop();
+        this.#explore?.close();
         this.#notes?.close();
         this.#compare?.close();
         const handle = await this.#opened;

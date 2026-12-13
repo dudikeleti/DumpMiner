@@ -24,6 +24,21 @@ internal static class ClrMapping
 
     public static string MethodName(ClrMethod method) => $"{method.Type.Name ?? "?"}.{method.Name ?? "?"}";
 
+    /// <summary>The object, when it is one; null for a stale address, such as a handle's object once it was collected.</summary>
+    public static ObjectRef? Reference(ClrObject obj) =>
+        obj is { IsValid: true, IsFree: false } ? new ObjectRef { Address = Hex.Address(obj.Address), Type = obj.Type?.Name ?? HeapGraph.UnknownType } : null;
+
+    public static MethodRef Method(ClrMethod method) => new()
+    {
+        Name = MethodName(method),
+        Signature = method.Signature,
+        Module = FileName(method.Type.Module.Name),
+        // A method the runtime made, such as an IL stub for a call between managed and native code, has a token with no
+        // row in its module's metadata.
+        MetadataToken = (method.MetadataToken & 0xFFFFFF) == 0 ? null : $"0x{method.MetadataToken:x8}",
+        MethodDesc = method.MethodDesc == 0 ? null : Hex.Address(method.MethodDesc),
+    };
+
     public static Frame? Frame(ClrStackFrame frame) => frame switch
     {
         { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } => new Frame
