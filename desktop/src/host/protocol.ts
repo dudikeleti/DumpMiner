@@ -9,6 +9,7 @@ import type { ExceptionListReport } from '../generated/exception-list-report';
 import type { Explanation } from '../generated/explanation';
 import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
+import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
 import type { MemoryReport } from '../generated/memory-report';
 import type { MetadataReport } from '../generated/metadata-report';
@@ -25,9 +26,11 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '5';
+export const PROTOCOL_VERSION = '6';
 
-export type { AnalysisReport, DiffReport, DumpInfo, Explanation, MemoryReport, RetainedReport };
+export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
+export type InvestigationStep = Investigation['steps'][number];
+export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
 export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport };
 export type { MetadataReport };
@@ -286,6 +289,47 @@ export interface ExplainParams extends ModelChoice {
     send?: boolean;
 }
 
+/**
+ * Parameters of the host's `ask` method: a question about an open dump, which a model answers with DumpMiner's tools on
+ * the dump's own engine. API keys never pass through the page.
+ */
+export interface AskParams extends ModelChoice {
+    handle: string;
+    /** At most 2,000 characters. */
+    question: string;
+    /** What the question is about; left out for the whole dump. */
+    place?: InvestigationPlace;
+    /** Whether the question follows the dump's conversation, with the model and privacy settings it started with. */
+    continue?: boolean;
+    /** The most tool calls the model may choose, from 0 to 24; 8 when left out. */
+    maxToolCalls?: number;
+    includePaths?: boolean;
+    includeExceptionMessages?: boolean;
+    includeObjectContents?: boolean;
+    /** Whether to ask the model; false prepares the first request of a new conversation and sends nothing. */
+    send?: boolean;
+}
+
+/** A tool call that starts, from the `ask/progress` notification. */
+export interface InvestigationCall {
+    observationId: string;
+    origin: InvestigationStep['origin'];
+    tool: string;
+    arguments: Record<string, unknown>;
+    /** Why the model asked for it; null for a call DumpMiner chose. */
+    reason: string | null;
+}
+
+/** Parameters of the `ask/progress` notification: exactly one of `calling`, `called` and `asking` is set. */
+export interface AskProgress {
+    requestId: number | string;
+    handle: string;
+    calling: InvestigationCall | null;
+    called: InvestigationStep | null;
+    /** The number, from 1, of the request to the model being sent for this question. */
+    asking: number | null;
+}
+
 /** Parameters of the `analyze/progress` notification: a rule that completed, or a stage that completed. */
 export interface AnalysisProgress {
     requestId: number | string;
@@ -359,6 +403,7 @@ export const Methods = {
     analyze: 'analyze',
     diff: 'diff',
     explain: 'explain',
+    ask: 'ask',
     saveModules: 'saveModules',
     saveObject: 'saveObject',
     models: 'models',
@@ -385,4 +430,5 @@ export const Methods = {
     cancelRequest: '$/cancelRequest',
     analyzeProgress: 'analyze/progress',
     pullModelProgress: 'pullModel/progress',
+    askProgress: 'ask/progress',
 } as const;

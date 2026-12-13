@@ -20,6 +20,7 @@ const documents = {
     'diff-report': 'DiffReport',
     'retained-report': 'RetainedReport',
     explanation: 'Explanation',
+    investigation: 'Investigation',
     'thread-report': 'ThreadReport',
     'lock-report': 'LockReport',
     'type-report': 'TypeReport',

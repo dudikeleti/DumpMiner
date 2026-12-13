@@ -13,6 +13,7 @@
   },
   "request": {
     "question": null,
+    "place": null,
     "maxToolCalls": 8,
     "includePaths": false,
     "includeExceptionMessages": false,
@@ -132,11 +133,13 @@
         "F1"
       ],
       "status": "accepted",
-      "rejection": null
+      "rejection": null,
+      "mentions": null
     },
     "downgrade": null,
     "disagreesWithRules": false
   },
+  "answer": null,
   "alternatives": [
     {
       "problem": "blocked-finalizer",
@@ -148,7 +151,8 @@
           "DM9003"
         ],
         "status": "accepted",
-        "rejection": null
+        "rejection": null,
+        "mentions": null
       }
     }
   ],
@@ -160,7 +164,8 @@
         "O6"
       ],
       "status": "accepted",
-      "rejection": null
+      "rejection": null,
+      "mentions": null
     },
     {
       "kind": "fact",
@@ -172,7 +177,8 @@
       "rejection": {
         "code": "ungrounded-thread",
         "message": "It mentions thread 9, which is not in O3."
-      }
+      },
+      "mentions": null
     }
   ],
   "nextCapture": [
