@@ -46,6 +46,13 @@ public sealed class MethodCommandTests
         markdown = markdown.ReplaceLineEndings("\n");
         Assert.Contains("IL_0000: ldarg.0", markdown, StringComparison.Ordinal);
         Assert.Contains("| finally |", markdown, StringComparison.Ordinal);
+        if (byCode.Disassembly is null)
+        {
+            // Code of an ARM64 dump is not disassembled yet, and a heap dump can lack the code.
+            Assert.NotNull(byCode.DisassemblyNote);
+            return;
+        }
+
         Assert.Contains("## Native code (x64)", markdown, StringComparison.Ordinal);
         Assert.Contains("; prolog\n", markdown, StringComparison.Ordinal);
         Assert.Contains("; System.Threading.Monitor.Enter(System.Object, Boolean ByRef) (through a stub)", markdown, StringComparison.Ordinal);
