@@ -188,6 +188,7 @@ public sealed class InvestigatorTests
     [InlineData("not JSON", "it is not a JSON object")]
     [InlineData("""{"hypotheses":[]}""", "it has no \"next\"")]
     [InlineData("""{"hypotheses":[],"next":{"tool":"analyze_dump","arguments":{}}}""", "analyze_dump is not one of the tools you can call")]
+    [InlineData("""{"hypotheses":[],"next":{"tool":"list_exceptions","arguments":{}}}""", "list_exceptions is not one of the tools you can call")]
     [InlineData("""{"hypotheses":[],"next":{"tool":"get_object","arguments":"0x1"}}""", "\"arguments\" is not an object")]
     public async Task An_unusable_step_is_asked_again_then_the_model_concludes(string answer, string problem)
     {
@@ -518,6 +519,24 @@ public sealed class InvestigatorTests
     }
 
     [Fact]
+    public async Task A_question_may_ask_for_the_tools_that_only_a_question_is_offered()
+    {
+        var tools = new FakeTools();
+        var client = Scripted(
+            """{"hypotheses":[],"next":{"tool":"list_exceptions","arguments":{}}}""",
+            """{"answer":{"text":"Threads 4 and 5 are deadlocked.","citations":["F1"],"cannotTell":false},"statements":[],"nextCapture":[]}""");
+
+        Investigation investigation = await Investigate(client, tools, Question("What runs here?", TheEntry, maxToolCalls: 1));
+
+        Assert.Equal(["analyze_dump", "get_object", "list_exceptions"], tools.Calls.Select(c => c.Tool));
+        Assert.Contains("list_exceptions", investigation.Sent.Messages[0].Text, StringComparison.Ordinal);
+        Assert.Equal(StatementStatus.Accepted, investigation.Answer!.Summary.Status);
+
+        Investigation diagnosis = await Investigate(Scripted(Diagnosis), new FakeTools(), Request with { MaxToolCalls = 0 });
+        Assert.DoesNotContain("list_exceptions", diagnosis.Sent.Messages[0].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_question_about_the_whole_dump_opens_as_an_investigation_does()
     {
         var tools = new FakeTools();
@@ -732,6 +751,7 @@ public sealed class InvestigatorTests
             ["list_types"] = "mcp-type-list",
             ["get_finding"] = "mcp-finding-detail",
             ["get_object"] = "mcp-object-view",
+            ["list_exceptions"] = "mcp-exception-list",
         };
 
         public string DumpName => "shop.dmp";
@@ -748,6 +768,10 @@ public sealed class InvestigatorTests
 
         public IReadOnlyList<InvestigationTool> Tools =>
             NoFindings && Calls.Any(c => c.Tool == "analyze_dump") ? [.. All.Where(t => t.Name != "get_finding")] : All;
+
+        // As a host that offers the heap's exceptions only to a question.
+        public IReadOnlyList<InvestigationTool> QuestionTools =>
+            [.. Tools, new("list_exceptions", "List the exceptions on the heap.", JsonElement.Parse("""{"type":"object","properties":{"maxItems":{"type":"integer"}}}"""))];
 
         public List<(string Tool, JsonObject Arguments)> Calls { get; } = [];
 

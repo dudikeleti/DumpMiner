@@ -21,6 +21,14 @@ const documents = {
     'retained-report': 'RetainedReport',
     explanation: 'Explanation',
     investigation: 'Investigation',
+    'thread-report': 'ThreadReport',
+    'lock-report': 'LockReport',
+    'type-report': 'TypeReport',
+    'object-list-report': 'ObjectListReport',
+    'object-report': 'ObjectReport',
+    'root-path-report': 'RootPathReport',
+    'whatif-report': 'WhatIfReport',
+    'module-report': 'ModuleReport',
 };
 
 await mkdir(output, { recursive: true });

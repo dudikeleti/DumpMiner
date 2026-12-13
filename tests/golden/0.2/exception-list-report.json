@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "0.2",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "types": [
+    {
+      "type": "System.ExecutionEngineException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.NullReferenceException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.OutOfMemoryException",
+      "count": 1,
+      "live": 1
+    },
+    {
+      "type": "System.StackOverflowException",
+      "count": 1,
+      "live": 1
+    }
+  ],
+  "exceptions": {
+    "total": 4,
+    "skip": 0,
+    "truncated": true,
+    "items": [
+      {
+        "address": "0x7f4935c0b440",
+        "type": "System.NullReferenceException",
+        "message": "Object reference not set to an instance of an object.",
+        "hResult": -2147467261,
+        "live": true,
+        "generation": "gen0",
+        "thread": {
+          "managedThreadId": 4,
+          "osThreadId": 1537
+        },
+        "throwSite": {
+          "kind": "managed",
+          "name": "Shop.OrderService.Apply",
+          "module": "Shop.dll",
+          "instructionPointer": "0x7f55c94f5077"
+        },
+        "frameCount": 4,
+        "innerException": null
+      },
+      {
+        "address": "0x7f4935c00088",
+        "type": "System.OutOfMemoryException",
+        "message": null,
+        "hResult": -2147024882,
+        "live": true,
+        "generation": "gen0",
+        "thread": null,
+        "throwSite": null,
+        "frameCount": 0,
+        "innerException": null
+      }
+    ]
+  },
+  "timing": {
+    "totalMs": 12.5
+  }
+}
