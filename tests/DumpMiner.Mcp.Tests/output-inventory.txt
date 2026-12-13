@@ -170,6 +170,7 @@ FinalizerQueueView.registered            generated
 FinalizerQueueView.schemaVersion         generated
 FinalizerQueueView.status                generated
 Finding.confidence                       generated
+Finding.doubt                            generated-text
 Finding.evidenceIds                      generated
 Finding.id                               generated
 Finding.problem                          generated
