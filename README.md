@@ -69,7 +69,8 @@ watch the rules run, and read the verdict; the words in it that cite evidence
 open that evidence. A Memory tab shows where the process's memory goes and what keeps the
 heap alive, a Compare tab finds what grows across dumps of one process, an
 Expert view adds rule IDs, addresses, full stacks and the matching SOS commands,
-and optional AI notes explain the report next to what they explain.
+and an optional Ask AI panel answers questions about the dump or the view on
+screen, with each statement checked against what DumpMiner's tools read.
 
 [AGENTS.md](AGENTS.md) tells AI agents how to diagnose a dump with DumpMiner and
 how to work on this repository.
