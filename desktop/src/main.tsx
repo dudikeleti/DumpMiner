@@ -16,3 +16,5 @@ createRoot(root).render(
         <App />
     </StrictMode>,
 );
+
+// Probe only: a change to the desktop page alone.
