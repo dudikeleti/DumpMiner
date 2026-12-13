@@ -33,6 +33,16 @@ public sealed class StackReportTests
             ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Method is not null)];
             ThreadFrame[] items = [.. report.Frames!.Items];
 
+            // A stack is walked from the registers the dump saved for the thread; a thread without them is not walked.
+            if (ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)
+            {
+                Assert.Equal((StackRootsNote.NoThreadContext, 0), (report.RootsNote, report.Frames.Total));
+                Assert.Empty(frames);
+                continue;
+            }
+
+            Assert.NotEqual(StackRootsNote.NoThreadContext, report.RootsNote);
+
             Assert.Equal((thread.OSThreadId, Hex.Address(thread.Address)), (report.Thread!.OSThreadId, report.Thread.Address));
             Assert.Equal((frames.Length, 0, false), (report.Frames.Total, report.Frames.Skip, report.Frames.Truncated));
             Assert.Equal(
@@ -62,7 +72,7 @@ public sealed class StackReportTests
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
             Assert.True(
                 roots.Length - toStack.Length == listed.Length,
-                $"Thread {thread.ManagedThreadId}: the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
+                $"Thread {thread.ManagedThreadId} ({thread.State}, OS thread {thread.OSThreadId:x}): the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
                 + $"Frames: {string.Join(", ", items.Select(f => $"{f.Kind} {f.StackPointer}/{f.InstructionPointer}"))}\n"
                 + $"Roots: {string.Join(", ", roots.Take(40).Select(r => $"{r.StackFrame?.Kind} {r.StackFrame?.StackPointer:x}/{r.StackFrame?.InstructionPointer:x} {r.StackFrame?.Method?.Name ?? "no method"} slot {r.Address:x} {r.RegisterName}"))}");
             Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));

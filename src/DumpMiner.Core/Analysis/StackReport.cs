@@ -73,9 +73,14 @@ public sealed record StackReport
         // A thread that has ended can keep its ID in the runtime's list until its object is collected.
         ClrThread thread = runtime.Threads.Where(t => t.ManagedThreadId == managedThreadId).OrderByDescending(t => t.IsAlive).FirstOrDefault()
             ?? throw new UnknownThreadException(managedThreadId);
-        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)];
-        StackRootsNote? rootsNote = DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch : null;
         IDataReader memory = runtime.DataTarget.DataReader;
+        // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
+        // nothing, yet reports references for the thread from whatever registers it last read.
+        bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
+        ClrStackFrame[] frames = hasRegisters ? [.. thread.EnumerateStackTrace().Where(f => ClrMapping.Frame(f) is not null)] : [];
+        StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
+            : DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
+            : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
             ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
@@ -388,6 +393,12 @@ public enum StackRootsNote
     /// process while it reports such a thread's references, as SOS's <c>gcroot</c> does on such a dump.
     /// </summary>
     ExceptionDispatch,
+
+    /// <summary>
+    /// The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor
+    /// roots.
+    /// </summary>
+    NoThreadContext,
 }
 
 /// <summary>Which frames a <see cref="StackReport"/> lists.</summary>

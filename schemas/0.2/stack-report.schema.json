@@ -739,6 +739,10 @@
           "description": "The thread is throwing an exception from managed code on .NET 10 or earlier, whose runtime crashes the reading process while it reports such a thread's references, as SOS's gcroot does on such a dump."
         },
         {
+          "const": "no-thread-context",
+          "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
+        },
+        {
           "type": "null"
         }
       ],

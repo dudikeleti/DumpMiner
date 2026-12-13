@@ -32,6 +32,10 @@ const REASONS: Record<string, Reason> = {
         advice: 'Analyse the dump again; if it stops again, the dump may be damaged.',
     },
     'time-limit': { text: 'the analysis ran out of time', advice: 'Analyse the dump again with more time.' },
+    'image-not-found': {
+        text: "neither the dump nor this machine holds the module's file",
+        advice: "Put the same build of the module's file where the dump says it was loaded from, or in the symbol cache, and open the dump again.",
+    },
 };
 
 /** Why a check did not decide; a code this version does not know shows as itself. */
