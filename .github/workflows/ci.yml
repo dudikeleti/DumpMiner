@@ -391,7 +391,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules), (Join-Path $out handles), (Join-Path $out finalizer), (Join-Path $out segments), (Join-Path $out exceptions), (Join-Path $out objects), (Join-Path $out compare) | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $out analysis), (Join-Path $out info), (Join-Path $out modules), (Join-Path $out memory), (Join-Path $out retained), (Join-Path $out whatif), (Join-Path $out threads), (Join-Path $out types), (Join-Path $out object), (Join-Path $out roots), (Join-Path $out explanation), (Join-Path $out error), (Join-Path $out diff), (Join-Path $out rules), (Join-Path $out handles), (Join-Path $out finalizer), (Join-Path $out segments), (Join-Path $out exceptions), (Join-Path $out objects), (Join-Path $out compare), (Join-Path $out stack) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
             $text = dotnet $env:DUMPMINER_CLI @arguments
@@ -435,6 +435,17 @@ jobs:
             $root = @((Get-Content (Join-Path $out retained "$name.json") -Raw | ConvertFrom-Json).roots.items)[0]
             if ($root) { Invoke-DumpMiner 0 (Join-Path $out whatif "$name.json") @('whatif', $dump.FullName, '--cut', "root:$($root.name)", '--json') }
             Invoke-DumpMiner 0 '' @('threads', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out threads "$name.json"))
+            # The whole stack of a thread of the largest group that runs managed code, online, so that the runtime's own
+            # PDBs come from the symbol server: the log says how many frames got a line from them.
+            $group = (Get-Content (Join-Path $out threads "$name.json") -Raw | ConvertFrom-Json).groups |
+              Where-Object { $_.frames | Where-Object kind -eq 'managed' } | Select-Object -First 1
+            if ($group) {
+              $stack = Join-Path $out stack "$name.json"
+              Invoke-DumpMiner 0 '' @('stack', $dump.FullName, '--thread', $group.threads[0].managedThreadId, '--top', '0', '--json', '--output', $stack)
+              $frames = @((Get-Content $stack -Raw | ConvertFrom-Json).frames.items | Where-Object kind -eq 'managed')
+              $runtimeLines = @($frames | Where-Object { $_.source -and $_.module -like 'System.*' }).Count
+              Write-Host "stack ${name}: managed=$($frames.Count) lines=$(@($frames | Where-Object source).Count) runtimeLines=$runtimeLines notes=$(($frames | Group-Object sourceNote | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' ')"
+            }
             Invoke-DumpMiner 0 '' @('types', $dump.FullName, '--offline', '--json', '--output', (Join-Path $out types "$name.json"))
             # The object at the end of the first object path the analysis cites, when it cites one, and what keeps it alive.
             $path = (Get-Content (Join-Path $out analysis "$name.json") -Raw | ConvertFrom-Json).evidence.PSObject.Properties.Value |
@@ -486,6 +497,7 @@ jobs:
           Invoke-DumpMiner 1 (Join-Path $out object "$($mini.Directory.Name).mini.json") @('object', $mini.FullName, '0x1000', '--json')
           Invoke-DumpMiner 1 (Join-Path $out roots "$($mini.Directory.Name).mini.json") @('roots', $mini.FullName, '0x1000', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error unknown-object.json) @('object', $dumps[0].FullName, '0x1000', '--offline', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error unknown-thread.json) @('stack', $dumps[0].FullName, '--thread', '999999', '--offline', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
 
@@ -503,7 +515,7 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation, handles, finalizer, segments, exceptions, objects, compare
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected analysis, info, modules, memory, retained, whatif, threads, types, object, roots, rules, error, explanation, diff, evaluation, handles, finalizer, segments, exceptions, objects, compare, stack
 
       - name: Upload the rule accuracy report
         if: ${{ !cancelled() }}

@@ -74,7 +74,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `roots`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -267,6 +267,81 @@ It takes the same DAC and symbol options as `analyze`. The exit code is 1, with 
 `failed` report that has no groups and the `reasonCode` `no-runtime`, when no
 runtime could be opened; and 1, with a `partial` report, when the threads were
 read but another runtime in the dump could not be opened.
+
+### `stack <dump> --thread <id>`
+
+Shows one thread's stack, innermost frame first: for each frame its method, the
+module, the stack pointer and instruction pointer, where the frame stands in its
+method's IL and source, and the objects the frame keeps alive. Take the thread's
+managed ID from `threads`, `locks` or a finding.
+
+- The IL offset is the runtime's own map from native code to IL. For every frame
+  but the innermost, the instruction is the call the frame made, as debuggers show
+  it, not the instruction it returns to. An instruction in the method's prolog or
+  epilog, or one the runtime maps to no IL, has no offset and `ilOffsetNote` says
+  which. The map is read through the method's current native code, as ClrMD
+  offers it. On heap dumps of Windows of .NET 10 that read finds no map, and
+  every managed frame has `ilOffsetNote` `map-not-read` and no source line. A
+  frame that still runs another version of its method's code than the current
+  one, such as tier-0 code or code compiled to replace a long-running loop on the
+  stack, has `ilOffsetNote` `other-code`. In both cases SOS, which asks the
+  runtime for the offset of the frame's own instruction, can name the line.
+- The source line comes from the module's portable PDB, the last line that starts
+  at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
+  for where the module's debug directory says it was written, next to the module,
+  embedded in the module, in the symbol cache, and, for the modules of a .NET
+  runtime only, on the symbol servers; a PDB counts only when its ID is the one
+  the module records. Other modules' PDBs are never looked up on a server,
+  because their names and IDs describe your program. `sourceNote` says why a frame
+  has no line: no PDB, a PDB that was not found (the dump's symbol notes say
+  where to put it), a Windows PDB, which DumpMiner does not read, or no line for
+  the instruction.
+- The objects a frame keeps alive are the references the runtime's garbage
+  collector reports for it: each in a stack slot, with the register and offset
+  the slot is addressed from (`rbp-0x90`), or in a register, and whether it points
+  inside the object or pins it. A catch or finally block runs as a separate frame
+  and reports the locals of the method it belongs to, so its slots can lie in
+  that method's frame further out. An argument can lie in the caller's frame,
+  where the caller passed it or, on Windows x64, where the callee stores it. A ref
+  to a location on the stack, such as the `this` of a struct's method, is not a
+  root: the frame that owns the location lists what it references. Dumps of Linux
+  and macOS do not record a thread's stack bounds; `stackBase` and `stackLimit`
+  are then null.
+
+On .NET 10 and earlier, the runtime's data access library crashes the reading
+process while it reports the references of a thread that throws an exception
+from managed code; SOS's `gcroot` crashes on such a dump too. For such a thread
+the report lists no roots, each frame's `roots` is null, and `rootsNote` is
+`exception-dispatch`. .NET 11 reads them.
+
+```sh
+dumpminer stack app.dmp --thread 7
+```
+
+The corpus tests check every thread of every corpus dump against SOS
+`clrstack -all`, with no symbol server: the same frames, stack pointers,
+instruction pointers, methods and source lines, but for the lines SOS alone
+names for frames whose note is `other-code` or `map-not-read`. The class of the
+runtime's IL stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as
+ClrMD names it. They also check
+that each root is one the runtime reports for the thread, that its slot holds
+the object's address, and that each ref to the stack the report leaves out is
+listed by the frame that owns the location.
+
+| Option | Meaning |
+|---|---|
+| `--thread`, `-t <id>` | The thread's managed ID. Required. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | Show at most this many frames; 0 shows all. Default: 100. |
+| `--skip <n>` | Leave out this many frames first, from the innermost. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 2, with
+the error `unknown-thread`, when the runtime has no thread with that managed ID; 1,
+with a `failed` report and the `reasonCode` `no-runtime`, when no runtime could be
+opened; and 1, with a `partial` report, when the stack was read but another
+runtime in the dump could not be opened.
 
 ### `locks <dump>`
 
@@ -899,12 +974,12 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
+`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 
@@ -949,6 +1024,7 @@ program that expects JSON always gets it:
 | `unknown-object` | No object of the heap starts at the address given to `object` or `roots`: it is inside an object, in free space, or outside the heap. |
 | `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
 | `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given. |
+| `unknown-thread` | The runtime has no thread with the managed ID given to `stack`. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |
 | `resource-limit` | `retained`, `whatif` or `roots` cannot measure the dump: it has more live objects or references than an index can number, or the temporary folder has no room for the reference graph. |

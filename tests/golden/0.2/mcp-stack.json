@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "thread": {
+    "managedThreadId": 7,
+    "osThreadId": 1526,
+    "address": "0x55c41f503050",
+    "isAlive": true,
+    "isFinalizer": false,
+    "isGc": false,
+    "stackBase": null,
+    "stackLimit": null,
+    "currentException": null
+  },
+  "page": {
+    "total": 14,
+    "truncated": true,
+    "nextCursor": "c1"
+  },
+  "frames": [
+    {
+      "index": 0,
+      "kind": "managed",
+      "name": "Shop.Banking.Account.Transfer",
+      "module": "Shop.dll",
+      "instructionPointer": "0x7f3a39b3d4f2",
+      "stackPointer": "0x7f3a24ffdbd0",
+      "method": {
+        "name": "Shop.Banking.Account.Transfer",
+        "signature": "Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000012",
+        "methodDesc": "0x7f3a3a2071c8"
+      },
+      "ilOffset": 42,
+      "ilOffsetNote": null,
+      "source": {
+        "file": "Account.cs",
+        "line": 28,
+        "column": 13
+      },
+      "sourceNote": null,
+      "roots": [
+        {
+          "slot": "0x7f3a24ffdc00",
+          "register": "rbp-0x30",
+          "target": {
+            "address": "0x7f3a29c0b088",
+            "type": "Shop.Banking.Account"
+          },
+          "interior": false,
+          "pinned": false
+        }
+      ]
+    }
+  ],
+  "rootsNote": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "get_stack",
+      "arguments": {
+        "handle": "abcd-1",
+        "thread": 7,
+        "cursor": "c1",
+        "maxItems": 1
+      },
+      "reason": "More frames follow, toward the thread's start."
+    }
+  ]
+}

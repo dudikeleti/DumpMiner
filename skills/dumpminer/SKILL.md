@@ -54,7 +54,12 @@ without claiming more than the evidence shows.
    are blocked acquiring a lock (`Monitor.Enter`, `Lock.Enter`), call
    `list_locks(handle)`: who holds each lock and who waits for it. Threads that
    each hold the lock the next one waits for are in a cycle; many waiters
-   behind one owner that is busy are queued, not stuck.
+   behind one owner that is busy are queued, not stuck. To see one thread in
+   detail, call `get_stack(handle, thread)` with its managed ID: each frame's
+   source line (from the program's PDB, when the build left it on this
+   machine), IL offset, and the objects the frame keeps alive, which
+   `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
+   thread throwing on .NET 10 or earlier were not read, not that it holds none.
 6. When the user asks what takes the memory, call `get_memory(handle)` first:
    where the process's memory goes among the managed heap, the runtime,
    thread stacks, images, mapped files and native memory that nothing accounts
