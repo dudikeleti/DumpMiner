@@ -286,7 +286,10 @@ managed ID from `threads`, `locks` or a finding.
   Where the library has no map for the instruction, as for the precompiled
   marshalling code of some platform calls, the map of the method's current native
   code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is
-  `map-not-read`, or `other-code` when the frame runs another version.
+  `map-not-read`, or `other-code` when the frame runs another version. Runtimes
+  older than .NET 5, .NET Framework among them, only have that map read: their
+  library can answer with the statement before the instruction, and SOS reads
+  their map too.
 - The source line comes from the module's portable PDB, the last line that starts
   at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
   for where the module's debug directory says it was written, next to the module,

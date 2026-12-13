@@ -189,7 +189,15 @@ public sealed class StackReportTests
     [MemberData(nameof(Cases))]
     public void The_runtime_s_library_is_asked_for_IL_offsets_directly(string id)
     {
-        using DumpSession session = Open(CorpusCase.Load(id));
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+
+        if (corpusCase.IsNetFramework)
+        {
+            Assert.Null(session.IlOffsets);
+            Assert.StartsWith("The runtime is older than .NET 5", session.IlOffsetsFailure, StringComparison.Ordinal);
+            return;
+        }
 
         Assert.True(session.IlOffsets is not null, session.IlOffsetsFailure);
         Assert.Null(session.IlOffsets.Find(0));

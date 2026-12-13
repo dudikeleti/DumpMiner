@@ -60,7 +60,7 @@ public sealed partial class DumpSession : IDisposable
 
     /// <summary>
     /// Gets the IL offsets of native code as the runtime's data access library reads them, made on first use; null when
-    /// no runtime was opened or a second instance of its library could not be made.
+    /// no runtime was opened, the runtime is older than .NET 5, or a second instance of its library could not be made.
     /// </summary>
     internal IlOffsetLookup? IlOffsets
     {
@@ -71,11 +71,20 @@ public sealed partial class DumpSession : IDisposable
                 if (!_ilOffsetsMade)
                 {
                     _ilOffsetsMade = true;
-                    string? failure = "No runtime was opened.";
-                    _ilOffsets = Runtime is { } runtime && _dacPath is { } dacPath
-                        ? IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out failure)
-                        : null;
-                    IlOffsetsFailure = failure;
+                    if (Runtime is not { } runtime || _dacPath is not { } dacPath)
+                    {
+                        IlOffsetsFailure = "No runtime was opened.";
+                    }
+                    else if (MapsToStatementBefore(Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName)))
+                    {
+                        IlOffsetsFailure = "The runtime is older than .NET 5, whose library can map an instruction to the statement before it.";
+                    }
+                    else
+                    {
+                        _ilOffsets = IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out string? failure);
+                        IlOffsetsFailure = failure;
+                    }
+
                     if (_ilOffsets is not null)
                     {
                         // Disposed first, before the runtime and the dump it reads.
@@ -87,6 +96,12 @@ public sealed partial class DumpSession : IDisposable
             }
         }
     }
+
+    // Before .NET 5 the library's GetILOffsetsByAddress answers with the IL of the statement before the instruction, so
+    // SOS reads those runtimes' maps itself. A runtime of unknown version is taken to be newer.
+    private static bool MapsToStatementBefore(RuntimeSummary? runtime) =>
+        runtime is { Kind: RuntimeKind.Framework }
+        || (Version.TryParse((runtime?.Version ?? runtime?.FileVersion)?.Split('-', 2)[0], out Version? version) && version.Major < 5);
 
     /// <summary>Opens the dump at <paramref name="dumpPath"/> and its runtimes.</summary>
     /// <exception cref="FileNotFoundException">The dump does not exist.</exception>
