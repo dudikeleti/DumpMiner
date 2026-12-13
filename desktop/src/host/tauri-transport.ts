@@ -27,5 +27,8 @@ export function tauriTransport(): Transport {
         async stop() {
             await invoke('host_stop');
         },
+        async loadOpenAIKey() {
+            await invoke('openai_key_load');
+        },
     };
 }

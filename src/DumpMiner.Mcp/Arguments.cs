@@ -132,10 +132,97 @@ internal sealed record ListObjectsArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type).")]
-    public required string Type { get; init; }
+    [Description("The full name of the type, exactly as list_types gives it, such as System.Byte[] or (unknown type). Omit it, with minBytes, to list the largest objects of every type.")]
+    public string? Type { get; init; }
+
+    [Description("Only objects of at least this many bytes, with their headers (default 0). Needed above 0 when type is omitted.")]
+    public long MinBytes { get; init; }
 
     [Description("Most objects to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_handles</c>.</summary>
+internal sealed record ListHandlesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only GC handles of these kinds; omit for every kind.")]
+    public IReadOnlyList<GCHandleKind>? Kinds { get; init; }
+
+    [Description("Only GC handles whose object has this full type name, exactly as list_types gives it.")]
+    public string? Type { get; init; }
+
+    [Description("Most handles to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>get_finalizer_queue</c>.</summary>
+internal sealed record GetFinalizerQueueArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("types, the default, counts the objects by type; objects lists them, those queued for the finalizer thread first.")]
+    public FinalizerList List { get; init; } = FinalizerList.Types;
+
+    [Description("Only objects queued for the finalizer thread, not those only registered for finalization.")]
+    public bool ReadyOnly { get; init; }
+
+    [Description("With list=objects, only objects of this full type name, exactly as the types list gives it.")]
+    public string? Type { get; init; }
+
+    [Description("Most types or objects to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>The list that <c>get_finalizer_queue</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FinalizerList>))]
+internal enum FinalizerList
+{
+    /// <summary>The finalizable objects counted by type.</summary>
+    Types,
+
+    /// <summary>The finalizable objects themselves.</summary>
+    Objects,
+}
+
+/// <summary>Arguments of <c>list_segments</c>.</summary>
+internal sealed record ListSegmentsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Most segments or regions to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>list_exceptions</c>.</summary>
+internal sealed record ListExceptionsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Only exceptions of this full type name, such as System.InvalidOperationException.")]
+    public string? Type { get; init; }
+
+    [Description("Only exceptions that are still in use; by default garbage ones are listed too, after them.")]
+    public bool LiveOnly { get; init; }
+
+    [Description("Most exceptions to return (1-200, default 20).")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -158,6 +245,71 @@ internal sealed record GetObjectArguments
     public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
 
     [Description("nextCursor of the previous page of an array's elements, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>get_method</c>.</summary>
+internal sealed record GetMethodArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("The method's descriptor (methodDesc of a method reference), or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits.")]
+    public required string Address { get; init; }
+
+    [Description("il, the default, returns the method's IL with exception clauses and locals; native returns its native instructions with what each call reaches.")]
+    public MethodList List { get; init; } = MethodList.IL;
+
+    [Description("Most instructions to return (1-1000, default 200).")]
+    public int MaxItems { get; init; } = Limits.DefaultInstructions;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>The instructions that <c>get_method</c> returns.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<MethodList>))]
+internal enum MethodList
+{
+    /// <summary>The IL, with its exception clauses and local variables.</summary>
+    IL,
+
+    /// <summary>The native instructions, with what each call or jump out of the method reaches.</summary>
+    Native,
+}
+
+/// <summary>Arguments of <c>decompile</c>.</summary>
+internal sealed record DecompileArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A method, by its descriptor (methodDesc of a method reference) or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    public required string Target { get; init; }
+
+    [Description("Most lines of C# to return (1-2000, default 400).")]
+    public int MaxLines { get; init; } = Limits.DefaultLines;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>get_metadata</c>.</summary>
+internal sealed record GetMetadataArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A module, by its file name such as App.dll; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, or by its metadata token (0x02...), optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    public required string Target { get; init; }
+
+    [Description("For a module: only types whose full name contains this text, ignoring case.")]
+    public string? Name { get; init; }
+
+    [Description("Most items to return (1-200, default 20): a module's types, or a type's members.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
     public string? Cursor { get; init; }
 }
 
@@ -280,6 +432,10 @@ internal static class Limits
 {
     public const int DefaultItems = 20;
     public const int MaxItems = 200;
+    public const int DefaultInstructions = 200;
+    public const int MaxInstructions = 1000;
+    public const int DefaultLines = 400;
+    public const int MaxLines = 2000;
     public const int DefaultFrames = 30;
     public const int MaxFrames = 200;
     public const int MaxEvidenceIds = 50;

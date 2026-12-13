@@ -60,6 +60,32 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return elements with { Items = [], Truncated = false };
     }
 
+    /// <summary>
+    /// The string literals of IL instructions withheld, unless object contents are included: a program's own strings can
+    /// hold connection strings and keys. The token stays.
+    /// </summary>
+    public IReadOnlyList<ILInstruction> Instructions(IReadOnlyList<ILInstruction> instructions)
+    {
+        if (includeObjectContents)
+        {
+            return instructions;
+        }
+
+        return [.. instructions.Select(i =>
+        {
+            if (i.OpCode != "ldstr" || i.Operand is null)
+            {
+                return i;
+            }
+
+            _objectContents++;
+            return i with { Operand = null };
+        })];
+    }
+
+    /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
+    public void WithheldStrings(int count) => _objectContents += count;
+
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with
     {
@@ -108,6 +134,18 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
         _exceptionMessages++;
         return $"{note[..(end + 2)]}{Redaction.WithoutExceptionMessage(note[(end + 2)..])}";
+    }
+
+    /// <summary>The exception with its message withheld, unless exception messages are included.</summary>
+    public ExceptionEntry Exception(ExceptionEntry exception)
+    {
+        if (exception.Message is null || includeExceptionMessages)
+        {
+            return exception;
+        }
+
+        _exceptionMessages++;
+        return exception with { Message = null };
     }
 
     /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>

@@ -16,7 +16,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "2";
+    public const string Version = "3";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -46,17 +46,60 @@ public static class EngineProtocol
     public const string Types = "types";
 
     /// <summary>
-    /// Lists the live objects of one type of the open dump, largest first: <see cref="ObjectListOptions"/> in,
-    /// <see cref="ObjectListReport"/> out. The heap is walked once per type; later requests for the same type list the
-    /// same objects with their own <see cref="ObjectListOptions.Skip"/> and <see cref="ObjectListOptions.Top"/>.
+    /// Lists the live objects of one type of the open dump, or of every type from a size on, largest first:
+    /// <see cref="ObjectListOptions"/> in, <see cref="ObjectListReport"/> out. The heap is walked once per type and size;
+    /// later requests for the same ones list the same objects with their own <see cref="ObjectListOptions.Skip"/> and
+    /// <see cref="ObjectListOptions.Top"/>.
     /// </summary>
     public const string Objects = "objects";
+
+    /// <summary>
+    /// Lists the open dump's GC handles: <see cref="HandleOptions"/> in, <see cref="HandleReport"/> out. The handle table
+    /// is read once per open dump; later requests list it with their own options.
+    /// </summary>
+    public const string Handles = "handles";
+
+    /// <summary>
+    /// Lists the open dump's finalizable objects, those queued for the finalizer thread first:
+    /// <see cref="FinalizerQueueOptions"/> in, <see cref="FinalizerQueueReport"/> out. The queues are read once per open
+    /// dump; later requests list them with their own options.
+    /// </summary>
+    public const string Finalizer = "finalizer";
+
+    /// <summary>The open dump's GC heaps and their segments or regions: no parameters, <see cref="SegmentReport"/> out.</summary>
+    public const string Segments = "segments";
+
+    /// <summary>
+    /// Lists the exception objects on the open dump's heap: <see cref="ExceptionListOptions"/> in,
+    /// <see cref="ExceptionListReport"/> out. The heap is walked once per open dump; later requests list the same
+    /// exceptions with their own options.
+    /// </summary>
+    public const string Exceptions = "exceptions";
 
     /// <summary>
     /// Reads one object of the open dump's heap: <see cref="ObjectRequest"/> in, <see cref="ObjectReport"/> out. An
     /// address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
     /// </summary>
     public const string ReadObject = "object";
+
+    /// <summary>
+    /// Reads one method of the open dump: <see cref="MethodRequest"/> in, <see cref="MethodReport"/> out. An address
+    /// that is neither a method descriptor nor in a method's native code fails with <see cref="ErrorCode.UnknownMethod"/>.
+    /// </summary>
+    public const string ReadMethod = "method";
+
+    /// <summary>
+    /// Decompiles a method or a type of the open dump into C#: <see cref="DecompileRequest"/> in,
+    /// <see cref="DecompileReport"/> out. An address that is no method fails with <see cref="ErrorCode.UnknownMethod"/>,
+    /// a name that is no type with <see cref="ErrorCode.UnknownType"/>.
+    /// </summary>
+    public const string Decompile = "decompile";
+
+    /// <summary>
+    /// Reads the metadata of a module or a type of the open dump: <see cref="MetadataRequest"/> in,
+    /// <see cref="MetadataReport"/> out. A name that is no module or type fails with <see cref="ErrorCode.UnknownType"/>.
+    /// </summary>
+    public const string Metadata = "metadata";
 
     /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
@@ -120,7 +163,7 @@ public static class EngineProtocol
     public const string HangOnVariable = "DUMPMINER_ENGINE_HANG_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, ReadObject, Roots, Retained, WhatIf, Memory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Threads, Locks, Types, Objects, Handles, Finalizer, Segments, Exceptions, ReadObject, ReadMethod, Decompile, Metadata, Roots, Retained, WhatIf, Memory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -228,6 +271,45 @@ public sealed record CensusRequest
     public bool Owners { get; init; } = true;
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.ReadMethod"/>.</summary>
+public sealed record MethodRequest
+{
+    /// <summary>The method's descriptor, or an address in its native code: <c>0x</c> and up to 16 hexadecimal digits.</summary>
+    public required string Address { get; init; }
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Decompile"/>.</summary>
+public sealed record DecompileRequest
+{
+    /// <summary>
+    /// The method or type to decompile, as <see cref="DecompileReport.Read"/> takes it. A module is refused: its project
+    /// is files, and the engine writes none.
+    /// </summary>
+    public required string Target { get; init; }
+
+    /// <summary>Whether to replace string literals with <see cref="DecompileReport.WithheldString"/>.</summary>
+    public bool WithholdStrings { get; init; }
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
+public sealed record MetadataRequest
+{
+    /// <summary>A module's file name, or a type, as <see cref="MetadataReport.Read"/> takes it.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>Only a module's types whose full name contains this text, ignoring case; null for all.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Matching types of a module to leave out before the first one listed.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most types of a module listed; 0 for all.</summary>
+    public int Top { get; init; } = MetadataReport.DefaultTop;
+
+    /// <summary>Whether to replace string constants and string arguments of attributes with <see cref="DecompileReport.WithheldString"/>.</summary>
+    public bool WithholdStrings { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.ReadObject"/>.</summary>
 public sealed record ObjectRequest
 {
@@ -294,7 +376,13 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ModulesRequest))]
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
+[JsonSerializable(typeof(HandleOptions))]
+[JsonSerializable(typeof(FinalizerQueueOptions))]
+[JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
+[JsonSerializable(typeof(MethodRequest))]
+[JsonSerializable(typeof(DecompileRequest))]
+[JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(RetainedOptions))]
 [JsonSerializable(typeof(WhatIfRequest))]
