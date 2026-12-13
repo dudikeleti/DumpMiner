@@ -151,17 +151,17 @@ function Objects({ type, skip }: { type: string; skip: number }) {
             </h2>
             {shortName(type) !== type && <p className="small mute mono">{type}</p>}
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
-                {(report) => <ObjectTable report={report} />}
+                {(report) => <ObjectTable report={report} type={type} />}
             </Answered>
             {expert && <Sos commands={[`dumpheap -type ${type}`]} />}
         </section>
     );
 }
 
-function ObjectTable({ report }: { report: ObjectListReport }) {
+function ObjectTable({ report, type }: { report: ObjectListReport; type: string }) {
     const explorer = useExplorer();
     const { objects } = report;
-    const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'objects', type: report.type, skip } });
+    const turn = (skip: number) => explorer?.replace({ tab: 'heap', heap: { kind: 'objects', type, skip } });
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -189,7 +189,7 @@ function ObjectTable({ report }: { report: ObjectListReport }) {
                                         <tr key={item.address}>
                                             <th scope="row">
                                                 <ObjectLink address={item.address} />
-                                                {item.type !== report.type && <span className="small mute mono"> {shortName(item.type)}</span>}
+                                                {item.type !== type && <span className="small mute mono"> {shortName(item.type)}</span>}
                                             </th>
                                             <td className="num">{bytes(item.size)}</td>
                                             <td>{generationText(item.generation)}</td>
