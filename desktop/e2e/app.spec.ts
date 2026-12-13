@@ -792,7 +792,12 @@ test.describe('on the corpus', () => {
                 .filter((file) => file.endsWith('.dmp') && file !== 'step1.dmp')
                 .sort((a, b) => statSync(join(series, a)).mtimeMs - statSync(join(series, b)).mtimeMs || a.localeCompare(b)),
         );
-        await expect(beside).toContainText('file written');
+        // File times that are all one, as when the files were copied together, are left out rather than guessed from.
+        const times = ['step1.dmp', ...readdirSync(series).filter((file) => file.endsWith('.dmp') && file !== 'step1.dmp')].map((file) =>
+            Math.floor(statSync(join(series, file)).mtimeMs / 1000),
+        );
+        const timesTell = new Set(times).size === times.length;
+        await expect(beside.getByText('file written', { exact: false })).toHaveCount(timesTell ? times.length - 1 : 0);
         const path = panel.getByLabel('Or another dump, by its full path');
 
         // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
@@ -814,7 +819,8 @@ test.describe('on the corpus', () => {
             await expect(panel).toContainText('These dumps do not record when they were written, so put them in that order yourself');
             // Their file times hint at the order when the files are as the dumps were taken.
             const hint = panel.locator('.banner', { hasText: 'Check the order' });
-            await expect(hint).toHaveCount(statSync(second).mtimeMs < statSync(third).mtimeMs ? 1 : 0);
+            await expect(hint).toHaveCount(timesTell && statSync(second).mtimeMs < statSync(third).mtimeMs ? 1 : 0);
+            await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(timesTell ? 0 : 1);
         }
 
         if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {

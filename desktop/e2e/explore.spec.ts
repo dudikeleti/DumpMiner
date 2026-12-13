@@ -738,8 +738,8 @@ test.describe('the explorer', () => {
                 }
             }
 
-            // Wider than the window, the graph shows the object with as much of the chains as fits, and says what is
-            // out of view; a press shows the roots.
+            // The graph shows the chains from their start as far as the object, narrowing its boxes to fit, and says what
+            // is out of view; when the object lies beyond the view from the start, it shows the object and a press shows the roots.
             const inView = (key: string) =>
                 graph.locator('.graph-scroll').evaluate((view, k) => {
                     const box = view.querySelector(`[data-key="${CSS.escape(k)}"]`);
@@ -747,12 +747,21 @@ test.describe('the explorer', () => {
                     return inner !== undefined && inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
                 }, key);
             await expect.poll(() => inView(target)).toBe(true);
-            const left = graph.getByRole('button', { name: /^← Show the \d+ columns? to the left, where the chains start$/ });
+            const left = graph.getByRole('button', { name: /^← Show .+ to the left, where the chains start$/ });
             const firstRoot = roots.roots?.items[0]?.root;
-            if (firstRoot !== undefined && (await left.isVisible())) {
-                await left.click();
-                await expect.poll(() => inView(`root ${firstRoot.kind} ${firstRoot.name}`)).toBe(true);
-                await expect(left).toBeHidden();
+            if (firstRoot !== undefined) {
+                const root = `root ${firstRoot.kind} ${firstRoot.name}`;
+                const fits = await graph.locator('.graph-scroll').evaluate((view, k) => {
+                    const box = view.querySelector<HTMLElement>(`[data-key="${CSS.escape(k)}"]`);
+                    return box !== null && box.offsetLeft + box.offsetWidth + 8 <= view.clientWidth;
+                }, target);
+                if (fits) {
+                    await expect.poll(() => inView(root)).toBe(true);
+                } else {
+                    await left.click();
+                    await expect.poll(() => inView(root)).toBe(true);
+                    await expect(left).toBeHidden();
+                }
             }
 
             await expectGraphTextFits(graph);

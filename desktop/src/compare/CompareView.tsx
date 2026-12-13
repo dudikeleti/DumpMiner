@@ -56,6 +56,10 @@ export function CompareView({ session }: { session: CompareSession }) {
     const folder = state.beside?.folder ?? null;
     const listed = new Set(state.dumps.map((dump) => dump.path));
     const beside = state.beside?.dumps.filter((file) => !listed.has(file.path)) ?? [];
+    // File times that do not tell the files apart, as when they were copied together, would only invite a guess at the order.
+    const fileTimes = [...state.dumps.map((dump) => dump.modifiedAt), ...beside.map((file) => file.modifiedAt)].filter((at) => at !== null);
+    // Told apart as shown: to the second.
+    const timesTell = new Set(fileTimes.map(when)).size === fileTimes.length;
 
     const choose = async () => {
         const chosen = await chooseFiles({
@@ -91,7 +95,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                                     {fileName(dump.path)}
                                 </span>
                                 {dump.capturedAt !== null && <span className="small mute"> · written {when(dump.capturedAt)}</span>}
-                                {dump.capturedAt === null && dump.modifiedAt !== null && (
+                                {dump.capturedAt === null && dump.modifiedAt !== null && timesTell && (
                                     <span className="small mute"> · file written {when(dump.modifiedAt)}</span>
                                 )}
                                 {dump.own && <span className="small mute"> · the dump of this report</span>}
@@ -134,7 +138,12 @@ export function CompareView({ session }: { session: CompareSession }) {
                         first. Compared in the wrong order, growth reads as shrinking.
                     </p>
                 )}
-                {outOfOrder === null && againstFiles !== null && (
+                {!allTimed(opened) && fileTimes.length > 1 && !timesTell && (
+                    <p className="small mute">
+                        Their files were written at the same moment, as copied files often are, so the file times cannot tell their order either.
+                    </p>
+                )}
+                {outOfOrder === null && againstFiles !== null && timesTell && (
                     <p className="small banner">
                         <b>Check the order</b>: the file {fileName(againstFiles.writtenFirst.path)} was written before {fileName(againstFiles.listedFirst.path)}
                         . Copying a file changes its time, so this is only a hint; if these are the files as the dumps were taken, move{' '}
@@ -156,7 +165,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                                     <span className="mono">{fileName(file.path)}</span>
                                     <span className="small mute">
                                         {' '}
-                                        · file written {when(file.modifiedAt)} · {bytes(file.bytes)}
+                                        {timesTell && `· file written ${when(file.modifiedAt)} `}· {bytes(file.bytes)}
                                     </span>{' '}
                                     <Button
                                         className="react-aria-Button quiet"
@@ -177,7 +186,11 @@ export function CompareView({ session }: { session: CompareSession }) {
                     </section>
                 )}
                 {state.dumps.length < MAX_DUMPS && state.beside !== null && beside.length === 0 && (
-                    <p className="small mute">There are no other dumps in the folder of this dump{folder === null ? '' : `, ${folder}`}.</p>
+                    <p className="small mute">
+                        {state.beside.dumps.length === 0
+                            ? `There are no other dumps in the folder of this dump${folder === null ? '' : `, ${folder}`}.`
+                            : `Every other dump in the folder of this dump${folder === null ? '' : `, ${folder},`} is in the list.`}
+                    </p>
                 )}
                 {state.dumps.length < MAX_DUMPS && (
                     <Form

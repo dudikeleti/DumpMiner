@@ -40,8 +40,8 @@ export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | '
     return (
         <div className="graphs wait-for">
             <p className="small mute legend">
-                An arrow goes from threads to the thread that holds the lock they wait for; its label is the object locked, with the first text it holds, and
-                each box says which lock its thread holds.
+                An arrow goes from threads to the thread that holds the lock they wait for; its label is the object locked, with the text of its first text
+                field, such as a Name, and each box says which lock its thread holds.
                 {graphs.some((g) => g.kind === 'cycle') && <span className="cause-text"> A red loop is a deadlock.</span>}
             </p>
             {graphs.map((graph) => (
