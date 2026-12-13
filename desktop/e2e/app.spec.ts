@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, statSync, truncateSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
@@ -783,17 +783,32 @@ test.describe('on the corpus', () => {
         expect(cli.status).toBe('complete');
         await page.getByRole('tab', { name: 'Compare' }).click();
         const panel = page.getByRole('tabpanel', { name: 'Compare' });
-        const path = panel.getByLabel('Full path of another dump of this process');
         const names = panel.locator('.dump-item .dump-name .mono');
+
+        // The other dumps of the folder are offered by name, with when each file was written; a path adds any other.
+        const beside = panel.locator('section.beside');
+        await expect(beside.locator('li .mono')).toHaveText(
+            readdirSync(series)
+                .filter((file) => file.endsWith('.dmp') && file !== 'step1.dmp')
+                .sort((a, b) => statSync(join(series, a)).mtimeMs - statSync(join(series, b)).mtimeMs || a.localeCompare(b)),
+        );
+        // File times that are all one, as when the files were copied together, are left out rather than guessed from.
+        const times = ['step1.dmp', ...readdirSync(series).filter((file) => file.endsWith('.dmp') && file !== 'step1.dmp')].map((file) =>
+            Math.floor(statSync(join(series, file)).mtimeMs / 1000),
+        );
+        const timesTell = new Set(times).size === times.length;
+        await expect(beside.getByText('file written', { exact: false })).toHaveCount(timesTell ? times.length - 1 : 0);
+        const path = panel.getByLabel('Or another dump, by its full path');
 
         // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
         // the order the user gives them.
-        for (const dump of [third, second]) {
-            await path.fill(dump);
-            await panel.getByRole('button', { name: 'Add', exact: true }).click();
-            await expect(names.filter({ hasText: basename(dump) })).toHaveCount(1);
-            await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
-        }
+        await beside.getByRole('button', { name: 'Add step3.dmp' }).click();
+        await expect(names.filter({ hasText: 'step3.dmp' })).toHaveCount(1);
+        await expect(beside.getByRole('button', { name: 'Add step3.dmp' })).toHaveCount(0);
+        await path.fill(second);
+        await panel.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(names.filter({ hasText: 'step2.dmp' })).toHaveCount(1);
+        await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
 
         // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
         const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
@@ -801,7 +816,11 @@ test.describe('on the corpus', () => {
         if (step2At != null && step3At != null) {
             await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
         } else {
-            await expect(panel).toContainText('only Windows dumps record when they were written');
+            await expect(panel).toContainText('These dumps do not record when they were written, so put them in that order yourself');
+            // Their file times hint at the order when the files are as the dumps were taken.
+            const hint = panel.locator('.banner', { hasText: 'Check the order' });
+            await expect(hint).toHaveCount(timesTell && statSync(second).mtimeMs < statSync(third).mtimeMs ? 1 : 0);
+            await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(timesTell ? 0 : 1);
         }
 
         if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {
@@ -817,6 +836,7 @@ test.describe('on the corpus', () => {
 
         await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
         await expect(outOfOrder).toHaveCount(0);
+        await expect(panel.locator('.banner', { hasText: 'Check the order' })).toHaveCount(0);
         await expect(panel.locator('.banner', { hasText: 'Different apps' })).toHaveCount(0);
 
         await path.fill(second);

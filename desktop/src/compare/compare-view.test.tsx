@@ -77,7 +77,10 @@ describe('DiffResult', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         expect(rowNames(markup, 'Types that grew')).toEqual(['System.Byte[] Growing', 'Auditing.AuditEntry Growing']);
         expect(rowNames(markup, 'Types that changed without growing')).toEqual(['Generic.Dictionary<System.Int64, Shop.Auditing.AuditEntry>+Entry[]']);
-        expect(textOf(markup)).toContain('1 more type changed without growing in every interval');
+        expect(textOf(markup)).toContain('1 more type changed without growing from each dump to the next');
+        expect(textOf(markup)).toContain(
+            'A type or an owner counts as growing when it gains at least 512.0 KiB or 500 objects in each step, A to B and B to C: 1.0 MiB or 1,000 objects in all.',
+        );
         expect(textOf(markup)).toContain('Only the first 3 of 5 changed types are listed.');
         expect(textOf(markup)).toContain('Only the first 3 of 8 changed owners are listed.');
         expect(textOf(markup)).toContain('+6.0 MiB +6,000 objects');
@@ -191,6 +194,8 @@ describe('the growth charts', () => {
         const sizes = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
         expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
         // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart says the line hides it.
-        expect(sizes.match(/Too small to see on the scale these charts share\./g)).toHaveLength(1);
+        expect(sizes.match(/Too small to see beside the largest line, which sets the scale these charts share\./g)).toHaveLength(1);
+        expect(sizes).toContain("A type's bytes are its objects' own size");
+        expect(counts).not.toContain("A type's bytes are its objects' own size");
     });
 });

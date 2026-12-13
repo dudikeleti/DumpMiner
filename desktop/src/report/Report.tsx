@@ -6,7 +6,7 @@ import { useExpert } from '../app/expert';
 import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
 import { EvidenceDrawer, evidenceTitle, type OpenEvidence } from './Evidence';
-import { ExploreLeads } from '../explore/Leads';
+import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
 import { messageSegments } from './message';
@@ -51,6 +51,7 @@ export function Report({
                 {lead?.message.arguments.some((a) => a.evidenceId !== null) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
+                <CompareLead ruleId={lead?.ruleId} />
                 {report.verdict.kind !== 'not-analyzed' && <PartialBanner report={report} />}
                 {report.verdict.kind !== 'not-analyzed' && (
                     <AskButton place={lead === undefined ? null : { kind: 'finding', value: lead.id }} question={EXPLAIN_VERDICT}>

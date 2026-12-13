@@ -63,9 +63,9 @@ export interface WaitGraph {
 }
 
 export const NODE_WIDTH = 168;
-export const NODE_HEIGHT = 76;
+export const NODE_HEIGHT = 84;
 export const LABEL_WIDTH = 168;
-export const LABEL_HEIGHT = 70;
+export const LABEL_HEIGHT = 94;
 const COLUMN = 200;
 const GAP = 18;
 const ROW = NODE_HEIGHT + 2 * GAP + LABEL_HEIGHT;

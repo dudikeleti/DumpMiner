@@ -30,6 +30,8 @@ export interface RefGraph {
     readonly edges: readonly PlacedRef[];
     readonly width: number;
     readonly height: number;
+    /** The width of every box: NODE_WIDTH, or less, down to MIN_NODE_WIDTH, when that makes the graph fit its room. */
+    readonly nodeWidth: number;
 }
 
 export interface PlacedRef {
@@ -41,27 +43,59 @@ export interface PlacedRef {
 }
 
 export const NODE_WIDTH = 184;
+/** The narrowest box that still holds a type name such as System.EventHandler<System.Decimal> in two lines. */
+export const MIN_NODE_WIDTH = 160;
 export const NODE_HEIGHT = 64;
+/** The widest gap between two columns, and the narrowest, for arrows that carry no label. */
 const GAP = 112;
-const PITCH = NODE_WIDTH + GAP;
+const MIN_GAP = 56;
+/** The width of a character of a label (0.75rem of IBM Plex Mono, at the page's 15px rem), and the room around a label. */
+const LABEL_CHAR = 6.75;
+const LABEL_ROOM = 16;
 const ROW = NODE_HEIGHT + 18;
 const LABEL_HEIGHT = 18;
 /** Room above the boxes for the arc of a reference back to a box. */
 const TOP = 20;
 
-/** How many columns of a graph wider than its view lie, wholly or partly, outside it on each side, and whether a root is among those on the left. */
+/**
+ * How many columns of a graph wider than its view lie, wholly or partly, outside it on each side, whether a root is
+ * among those on the left, and what the boxes of a side hold when they all lie in one column.
+ */
 export function hiddenColumns(
-    graph: Pick<RefGraph, 'nodes'>,
+    graph: Pick<RefGraph, 'nodes' | 'nodeWidth'>,
     scrollLeft: number,
     viewWidth: number,
-): { readonly left: number; readonly right: number; readonly roots: boolean } {
+): { readonly left: number; readonly right: number; readonly roots: boolean; readonly leftNodes: readonly RefNode[]; readonly rightNodes: readonly RefNode[] } {
     const columns = [...new Set(graph.nodes.map((node) => node.x))];
     const leftOf = (x: number) => x < scrollLeft - 1;
+    const rightOf = (x: number) => x + graph.nodeWidth > scrollLeft + viewWidth + 1;
+    const left = columns.filter(leftOf);
+    const right = columns.filter(rightOf);
     return {
-        left: columns.filter(leftOf).length,
-        right: columns.filter((x) => x + NODE_WIDTH > scrollLeft + viewWidth + 1).length,
+        left: left.length,
+        right: right.length,
         roots: graph.nodes.some((node) => node.kind === 'root' && leftOf(node.x)),
+        leftNodes: left.length === 1 ? graph.nodes.filter((node) => leftOf(node.x)) : [],
+        rightNodes: right.length === 1 ? graph.nodes.filter((node) => rightOf(node.x)) : [],
     };
+}
+
+/**
+ * Where to scroll a graph wider than its view so that the chains that lead to a box show from their start, where the
+ * roots are, as far as the box. Only when the box lies beyond the view from the start does the view end at the box, with
+ * the column after it, the objects it references, when there is room for both.
+ */
+export function scrollToEnd(graph: Pick<RefGraph, 'nodes' | 'nodeWidth'>, key: string, viewWidth: number): number | null {
+    const box = graph.nodes.find((node) => node.key === key);
+    if (box === undefined) {
+        return null;
+    }
+
+    const right = box.x + graph.nodeWidth;
+    const next = Math.min(...graph.nodes.filter((node) => node.x > box.x).map((node) => node.x));
+    const after = next + graph.nodeWidth;
+    const end = right + 8 > viewWidth && Number.isFinite(next) && after - box.x + 8 <= viewWidth ? after : right;
+    return Math.max(0, end - viewWidth + 8);
 }
 
 export const objectKey = (address: string) => `object ${address}`;
@@ -115,7 +149,16 @@ export function referencesOf(report: ObjectReport): { address: string; type: str
  * referrers or references, in the order opened. Columns are steps of reference: what references the object is to its
  * left, what it references to its right; a box is drawn once, in the column it was first reached in.
  */
-export function referenceGraph(target: { address: string; type: string }, roots: RootPathReport | null, opened: readonly Opened[]): RefGraph {
+/**
+ * The boxes and arrows of a graph. Each gap between two columns is as wide as the longest label it holds; when the
+ * graph is still wider than `room`, the width the page can give it, its boxes narrow so that it fits.
+ */
+export function referenceGraph(
+    target: { address: string; type: string },
+    roots: RootPathReport | null,
+    opened: readonly Opened[],
+    room = Number.POSITIVE_INFINITY,
+): RefGraph {
     const columns = new Map<string, number>();
     const nodes = new Map<string, RefNode>();
     const edges: RefEdge[] = [];
@@ -218,10 +261,20 @@ export function referenceGraph(target: { address: string; type: string }, roots:
         }
     }
 
-    return layout(nodes, columns, edges);
+    return layout(nodes, columns, edges, room);
 }
 
-function layout(nodes: ReadonlyMap<string, RefNode>, columns: ReadonlyMap<string, number>, edges: readonly RefEdge[]): RefGraph {
+/** The column whose gap to the next column holds an arrow's label, or null when the arrow has none. */
+function labelGap(edge: RefEdge, from: number, to: number): number | null {
+    if (edge.label === null || to <= from) {
+        return null;
+    }
+
+    // The label sits by the box away from the object, where the fan of a box's referrers or references spreads.
+    return to <= 0 ? from : to - 1;
+}
+
+function layout(nodes: ReadonlyMap<string, RefNode>, columns: ReadonlyMap<string, number>, edges: readonly RefEdge[], room: number): RefGraph {
     const byColumn = new Map<number, string[]>();
     for (const [key, column] of columns) {
         byColumn.set(column, [...(byColumn.get(column) ?? []), key]);
@@ -260,17 +313,43 @@ function layout(nodes: ReadonlyMap<string, RefNode>, columns: ReadonlyMap<string
         sortColumn(column, column - 1);
     }
 
+    const gaps = new Map<number, number>();
+    for (let column = first; column < last; column++) {
+        gaps.set(column, MIN_GAP);
+    }
+
+    for (const edge of edges) {
+        const at = labelGap(edge, columns.get(edge.from) ?? 0, columns.get(edge.to) ?? 0);
+        if (at !== null && edge.label !== null) {
+            const wide = Math.min(GAP, Math.ceil(edge.label.length * LABEL_CHAR) + LABEL_ROOM);
+            gaps.set(at, Math.max(gaps.get(at) ?? MIN_GAP, wide));
+        }
+    }
+
+    const between = [...gaps.values()].reduce((a, b) => a + b, 0);
+    const count = last - first + 1;
+    const nodeWidth = Math.max(MIN_NODE_WIDTH, Math.min(NODE_WIDTH, Math.floor((room - between) / count)));
+    const xs = new Map<number, number>([[first, 0]]);
+    for (let column = first + 1; column <= last; column++) {
+        xs.set(column, (xs.get(column - 1) ?? 0) + nodeWidth + (gaps.get(column - 1) ?? MIN_GAP));
+    }
+
     const tallest = Math.max(...[...byColumn.values()].map((keys) => keys.length));
     const position = new Map<string, { x: number; y: number; column: number }>();
     for (const [column, keys] of byColumn) {
         const top = TOP + ((tallest - keys.length) * ROW) / 2;
-        keys.forEach((key, i) => position.set(key, { x: (column - first) * PITCH, y: top + i * ROW, column }));
+        keys.forEach((key, i) => position.set(key, { x: xs.get(column) ?? 0, y: top + i * ROW, column }));
     }
 
     const placed: PlacedRef[] = edges.flatMap((edge) => {
         const from = position.get(edge.from);
         const to = position.get(edge.to);
-        return from === undefined || to === undefined ? [] : [route(edge, from, to)];
+        if (from === undefined || to === undefined) {
+            return [];
+        }
+
+        const at = labelGap(edge, from.column, to.column);
+        return [route(edge, from, to, nodeWidth, at === null ? MIN_GAP : (gaps.get(at) ?? MIN_GAP))];
     });
     return {
         nodes: [...byColumn.entries()]
@@ -283,17 +362,23 @@ function layout(nodes: ReadonlyMap<string, RefNode>, columns: ReadonlyMap<string
                 }),
             ),
         edges: placed,
-        width: (last - first) * PITCH + NODE_WIDTH,
+        width: (xs.get(last) ?? 0) + nodeWidth,
         height: TOP + tallest * ROW - (ROW - NODE_HEIGHT),
+        nodeWidth,
     };
 }
 
-function route(edge: RefEdge, from: { x: number; y: number; column: number }, to: { x: number; y: number; column: number }): PlacedRef {
+function route(
+    edge: RefEdge,
+    from: { x: number; y: number; column: number },
+    to: { x: number; y: number; column: number },
+    width: number,
+    gap: number,
+): PlacedRef {
     if (to.column > from.column) {
-        const [x1, y1] = [from.x + NODE_WIDTH, from.y + NODE_HEIGHT / 2];
+        const [x1, y1] = [from.x + width, from.y + NODE_HEIGHT / 2];
         const [x2, y2] = [to.x, to.y + NODE_HEIGHT / 2];
         const bend = (x2 - x1) / 2;
-        // The label sits by the box away from the object, where the fan of a box's referrers or references spreads.
         const left = to.column <= 0;
         return {
             edge,
@@ -303,14 +388,14 @@ function route(edge: RefEdge, from: { x: number; y: number; column: number }, to
                 edge.label === null
                     ? null
                     : left
-                      ? { x: x1 + 4, y: y1 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'start' }
-                      : { x: x2 - GAP + 4, y: y2 - LABEL_HEIGHT - 2, width: GAP - 8, align: 'end' },
+                      ? { x: x1 + 4, y: y1 - LABEL_HEIGHT - 2, width: gap - 8, align: 'start' }
+                      : { x: x2 - gap + 4, y: y2 - LABEL_HEIGHT - 2, width: gap - 8, align: 'end' },
         };
     }
 
     // A reference back to a box in the same column or nearer the roots: an arc over the boxes.
-    const [x1, y1] = [from.x + NODE_WIDTH / 2, from.y];
-    const [x2, y2] = [to.x + NODE_WIDTH / 2, to.y];
+    const [x1, y1] = [from.x + width / 2, from.y];
+    const [x2, y2] = [to.x + width / 2, to.y];
     const top = Math.min(y1, y2) - TOP;
     return {
         edge,

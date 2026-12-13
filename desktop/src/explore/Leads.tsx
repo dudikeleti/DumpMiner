@@ -37,3 +37,17 @@ export function ExploreLeads() {
         </section>
     );
 }
+
+/** Checks that find memory held on to, which one dump shows at one moment: whether it grows takes later dumps. */
+const GROWTH_RULES = new Set(['DM0100', 'DM0101', 'DM0102', 'DM0105']);
+
+/** Under a verdict on memory held on to, where to see whether it grows; nothing outside the views of a dump. */
+export function CompareLead({ ruleId }: { ruleId: string | undefined }) {
+    const explorer = useExplorer();
+    return explorer?.session == null || ruleId === undefined || !GROWTH_RULES.has(ruleId) ? null : (
+        <p className="compare-lead">
+            Whether it keeps growing, one dump cannot show:{' '}
+            <PlaceLink to={{ tab: 'compare' }}>compare this dump with later dumps of the same process</PlaceLink>.
+        </p>
+    );
+}

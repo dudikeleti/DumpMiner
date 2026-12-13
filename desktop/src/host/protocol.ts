@@ -28,7 +28,7 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '7';
+export const PROTOCOL_VERSION = '8';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -252,6 +252,25 @@ export interface SaveObjectParams {
     raw?: boolean;
 }
 
+/** A dump file beside another, as the host's `dumpsBeside` lists it. */
+export interface DumpFile {
+    path: string;
+    bytes: number;
+    /** When the file was last written, as the file system records it; copying a file can change it. */
+    modifiedAt: string;
+}
+
+/** The other dumps in the folder of an open dump: the host's `dumpsBeside` result. */
+export interface DumpFolder {
+    folder: string;
+    /** The dump itself. */
+    dump: DumpFile;
+    /** The one written longest ago first. */
+    dumps: DumpFile[];
+    /** Whether the folder may hold more dumps than are listed. */
+    truncated: boolean;
+}
+
 /** Parameters of the engine's `roots` method on an open dump. */
 export interface RootsParams {
     handle: string;
@@ -433,6 +452,7 @@ export const Methods = {
     ask: 'ask',
     saveModules: 'saveModules',
     saveObject: 'saveObject',
+    dumpsBeside: 'dumpsBeside',
     models: 'models',
     pullModel: 'pullModel',
     close: 'close',

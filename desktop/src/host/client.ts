@@ -51,6 +51,7 @@ import {
     type RuleCatalog,
     type SaveModulesParams,
     type SaveObjectParams,
+    type DumpFolder,
     type SegmentReport,
     type StackParams,
     type StackReport,
@@ -331,6 +332,11 @@ export class HostClient {
     /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
     saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
+    }
+
+    /** The other dumps in the folder of an open dump, so the page offers them instead of asking for paths. */
+    dumpsBeside(handle: string, signal?: AbortSignal): Promise<DumpFolder> {
+        return this.#request<DumpFolder>(Methods.dumpsBeside, { handle }, signal).result;
     }
 
     /** The roots that keep one object alive, each with a shortest chain of references to it. */

@@ -173,6 +173,26 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task The_dumps_beside_an_open_dump_are_the_other_dumps_in_its_folder()
+    {
+        string step1 = SeriesDump("event-subscriber-growth.net11.0", "step1.dmp");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = step1 })).GetProperty("handle").GetString()!;
+
+        JsonElement beside = await host.ResultAsync("dumpsBeside", new { handle });
+
+        Assert.Equal(Path.GetDirectoryName(step1), beside.GetProperty("folder").GetString());
+        Assert.Equal(step1, beside.GetProperty("dump").GetProperty("path").GetString());
+        Assert.Equal(
+            ["after-fix.dmp", "step2.dmp", "step3.dmp"],
+            beside.GetProperty("dumps").EnumerateArray().Select(d => Path.GetFileName(d.GetProperty("path").GetString()!)).Order(StringComparer.Ordinal));
+        Assert.All(beside.GetProperty("dumps").EnumerateArray(), d => Assert.True(d.GetProperty("bytes").GetInt64() > 0));
+        Assert.False(beside.GetProperty("truncated").GetBoolean());
+        await host.ResultAsync("close", new { handle });
+        Assert.Equal("unknown-handle", (await host.ErrorAsync("dumpsBeside", new { handle })).GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task A_diff_of_open_dumps_is_the_command_line_tools()
     {
         string[] dumps = [.. Enumerable.Range(1, 3).Select(step => SeriesDump("event-subscriber-growth.net11.0", $"step{step}.dmp"))];

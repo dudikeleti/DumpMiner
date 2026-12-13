@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HostError, type HostClient } from '../host/client';
-import type { DiffReport, OpenResult } from '../host/protocol';
-import { CompareSession, MAX_DUMPS, TOP, againstTime, apps, type DumpOrigin } from './compare-session';
+import type { DiffReport, DumpFolder, OpenResult } from '../host/protocol';
+import { CompareSession, MAX_DUMPS, TOP, againstFileTimes, againstTime, apps, type DumpOrigin } from './compare-session';
 
 const report = { status: 'complete', verdict: { kind: 'growth', text: 'Grew.' } } as unknown as DiffReport;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -10,8 +10,21 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const opened = (handle: string, capturedAt: string | null = null, entryAssembly: string | null = null): OpenResult =>
     ({ handle, info: { schemaVersion: '0.2', dump: { capturedAt, entryAssembly } } }) as unknown as OpenResult;
 
-function fake(open: (path: string) => Promise<OpenResult> = (path) => Promise.resolve(opened(`h-${path}`)), origin: DumpOrigin | null = null) {
+/** The folder of the report's dump: the dump itself, then each other dump with when its file was written. */
+const folder = (others: Record<string, string>): DumpFolder => ({
+    folder: '/d',
+    dump: { path: '/d/a.dmp', bytes: 100, modifiedAt: '2026-12-11T03:00:00Z' },
+    dumps: Object.entries(others).map(([path, modifiedAt]) => ({ path, bytes: 100, modifiedAt })),
+    truncated: false,
+});
+
+function fake(
+    open: (path: string) => Promise<OpenResult> = (path) => Promise.resolve(opened(`h-${path}`)),
+    origin: DumpOrigin | null = null,
+    beside: () => Promise<DumpFolder> = () => Promise.resolve(folder({})),
+) {
     const client = {
+        dumpsBeside: vi.fn(beside),
         open: vi.fn(open),
         close: vi.fn<(handle: string) => Promise<void>>(() => Promise.resolve()),
         diff: vi.fn<(params: unknown, signal?: AbortSignal) => Promise<DiffReport>>(() => Promise.resolve(report)),
@@ -37,6 +50,35 @@ describe('CompareSession', () => {
         await session.compare();
         expect(client.diff).toHaveBeenCalledWith({ handles: ['h-own', 'h-/d/c.dmp', 'h-/d/b.dmp'], top: TOP }, expect.any(AbortSignal));
         expect(session.getSnapshot()).toMatchObject({ phase: 'idle', report, stale: false, error: null });
+    });
+
+    it('lists the other dumps of the folder, and hints at the order by their file times when the dumps record none', async () => {
+        const { client, session } = fake(undefined, null, () =>
+            Promise.resolve(folder({ '/d/b.dmp': '2026-12-11T05:00:00Z', '/d/c.dmp': '2026-12-11T04:00:00Z' })),
+        );
+        await tick();
+        expect(client.dumpsBeside).toHaveBeenCalledWith('h-own');
+        expect(session.getSnapshot().beside?.dumps.map((d) => d.path)).toEqual(['/d/b.dmp', '/d/c.dmp']);
+        expect(session.getSnapshot().dumps[0]?.modifiedAt).toBe('2026-12-11T03:00:00Z');
+
+        await session.add('/d/b.dmp');
+        await session.add('/d/c.dmp');
+        expect(session.getSnapshot().dumps.map((d) => d.modifiedAt)).toEqual(['2026-12-11T03:00:00Z', '2026-12-11T05:00:00Z', '2026-12-11T04:00:00Z']);
+        expect(againstFileTimes(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
+        session.move(2, -1);
+        expect(againstFileTimes(session.getSnapshot().dumps)).toBeNull();
+
+        // A dump from elsewhere has no file time, so there is nothing to hint with.
+        await session.add('/e/d.dmp');
+        expect(againstFileTimes(session.getSnapshot().dumps)).toBeNull();
+    });
+
+    it('says why the folder could not be listed, and works without it', async () => {
+        const { session } = fake(undefined, null, () => Promise.reject(new HostError('dumpsBeside', -32000, 'Access denied', null)));
+        await tick();
+        expect(session.getSnapshot()).toMatchObject({ beside: null, besideError: { message: 'Access denied' } });
+        await session.add('/d/b.dmp');
+        expect(session.canCompare).toBe(true);
     });
 
     it('lists the dumps by when each was written when every one records it, and as the user orders them otherwise', async () => {

@@ -39,7 +39,7 @@ export function MemoryView({ session }: { session: MemorySession }) {
             </div>
             {state.composition !== null && <Composition report={state.composition} />}
             {state.compositionError !== null && <Failure title="Where the memory goes could not be measured" failure={state.compositionError} />}
-            {state.retained !== null && <Owners report={state.retained} />}
+            {state.retained !== null && <Owners report={state.retained} composition={state.composition} />}
             {state.retainedError !== null && <Failure title="What keeps the objects alive could not be measured" failure={state.retainedError} />}
         </div>
     );
@@ -107,7 +107,13 @@ export function Composition({ report }: { report: MemoryReport }) {
             <CompositionBar report={report} />
             <ul className="plain parts">
                 {measured.map((category) => (
-                    <Part key={category.category} category={category} total={total} />
+                    <Part
+                        key={category.category}
+                        category={category}
+                        total={total}
+                        dotnetThreads={report.dump.runtimes[0]?.threads ?? null}
+                        os={report.dump.os}
+                    />
                 ))}
             </ul>
             {unmeasured.length > 0 && <p className="small mute">Not measured: {unmeasured.map((c) => categoryLabel(c.category)).join('; ')}.</p>}
@@ -115,7 +121,18 @@ export function Composition({ report }: { report: MemoryReport }) {
     );
 }
 
-function Part({ category, total }: { category: MemoryCategory | MemoryCategory['children'][number]; total: number }) {
+function Part({
+    category,
+    total,
+    dotnetThreads = null,
+    os = 'windows',
+}: {
+    category: MemoryCategory | MemoryCategory['children'][number];
+    total: number;
+    /** How many threads .NET knows, which the Report counts. */
+    dotnetThreads?: number | null;
+    os?: MemoryReport['dump']['os'];
+}) {
     const size = category.bytes ?? 0;
     const children = category.children.filter((c) => c.bytes !== null && c.bytes > 0).sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0));
     const row = (
@@ -160,8 +177,10 @@ function Part({ category, total }: { category: MemoryCategory | MemoryCategory['
             {category.category === 'stacks' && (
                 <p className="small mute">
                     The room each thread sets aside for its calls
-                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. Native threads count too, not only
-                    .NET&apos;s. It grows with the number of threads, not with the data the program keeps.
+                    {category.count !== null && category.count > 0 && `, about ${bytes(size / category.count)} each`}. It counts every thread of the process,
+                    native ones too{dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
+                    {os === 'linux' && ' On Linux a stack counts in full, as the room it was given, though a thread writes only the part it uses.'} It grows
+                    with the number of threads, not with the data the program keeps.
                 </p>
             )}
             {category.category === 'images' && (
@@ -187,10 +206,26 @@ function countOf(category: string, value: number): string {
     }
 }
 
+/**
+ * Why the heap's sizes differ between this view and the Report: each counts something else, and a reader who meets three
+ * sizes of one heap must not have to guess which is right.
+ */
+function Sizes({ live, composition }: { live: number; composition: MemoryReport | null }) {
+    const gc = composition?.categories.find((c) => c.category === 'managed-heap')?.bytes ?? null;
+    return (
+        <p className="small mute">
+            Sizes of the heap count different things: the live objects, {bytes(live)}, are those still in use
+            {gc !== null && gc > live && `; the GC holds ${bytes(gc)}, with objects it has not freed yet, free space and its own tables`}. An owner&apos;s size
+            counts every object that only it keeps alive. Where a check of the Report says &ldquo;at least&rdquo;, it counts only objects that a single
+            reference holds, so an object that two of the owner&apos;s own objects reference, such as a dictionary&apos;s key, counts here but not there.
+        </p>
+    );
+}
+
 const rootWords = (root: Owner['root']): string => (root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)} ${shortName(root.name)}`);
 
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
-export function Owners({ report }: { report: RetainedReport }) {
+export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
     const { heap, owners } = report;
     const top = owners?.items.find((owner) => owner.parent === null);
     const explorer = useExplorer();
@@ -223,6 +258,7 @@ export function Owners({ report }: { report: RetainedReport }) {
                     )}
                 </p>
             )}
+            {heap !== null && top !== undefined && <Sizes live={heap.liveBytes} composition={composition} />}
             {drawable && (
                 <ViewSwitch
                     graph={treemap}
