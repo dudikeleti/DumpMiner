@@ -476,7 +476,12 @@ public sealed class EngineServer : IDisposable
             throw new JsonRpcParamsException("elementOffset, maxElements and maxTextLength must be 0 or more.");
         }
 
-        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained };
+        if (request.Save is { } save && !Path.IsPathFullyQualified(save.Path))
+        {
+            throw new JsonRpcParamsException("save.path must be a full path: the engine's working folder is not the host's.");
+        }
+
+        var options = new ObjectOptions { ElementOffset = request.ElementOffset, MaxElements = request.MaxElements, MaxTextLength = request.MaxTextLength, Retained = request.Retained, Save = request.Save };
         try
         {
             // The dominator tree is kept for the next object, so a host that walks from object to object measures once.
@@ -485,6 +490,10 @@ public sealed class EngineServer : IDisposable
         catch (UnknownObjectException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownObject, ex.Message, ObjectReport.AddressHint));
+        }
+        catch (ObjectSaveException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.OutputNotWritable, ex.Message));
         }
     }
 

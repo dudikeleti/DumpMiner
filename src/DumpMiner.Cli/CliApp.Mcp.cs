@@ -29,7 +29,7 @@ internal sealed partial class CliApp
         };
         var writeFilesTo = new Option<DirectoryInfo?>("--write-files-to")
         {
-            Description = "Let tools write files into this folder: extract_modules writes a dump's modules, each call into a new folder inside it. Without it, no tool writes files.",
+            Description = "Let tools write files into this folder: extract_modules writes a dump's modules, each call into a new folder inside it, and save_object writes objects into a folder for each dump. Without it, no tool writes files.",
         };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {

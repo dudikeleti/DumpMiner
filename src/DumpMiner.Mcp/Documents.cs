@@ -196,6 +196,38 @@ public sealed record ExtractedModules
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>Result of <c>save_object</c>: the object and the file it was saved to.</summary>
+public sealed record SavedObjectView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Whether the object could be read; <c>failed</c> with a reason code when the dump does not hold the heap.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the status is not <c>completed</c>; null when it is.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The object: its address, type, size and generation; null when the status is <c>failed</c>.</summary>
+    public required HeapObject? Target { get; init; }
+
+    /// <summary>
+    /// The file written, inside a folder for this dump in the folder the user gave the server with
+    /// <c>--write-files-to</c>; its path is only the file name unless the server runs with <c>--include-paths</c>.
+    /// Null when the status is <c>failed</c>.
+    /// </summary>
+    public required SavedObject? Saved { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_threads</c>: one page of the dump's live managed threads, grouped by identical stack.</summary>
 public sealed record ThreadList
 {

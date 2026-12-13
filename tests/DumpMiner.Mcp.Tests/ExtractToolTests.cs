@@ -34,7 +34,7 @@ public sealed class ExtractToolTests : IDisposable
         using var published = JsonDocument.Parse(McpSchemas.ExtractedModules.Open());
         Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
-        Assert.All(tools.Where(t => t != tool), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
+        Assert.All(tools.Where(t => t.Name is not ("extract_modules" or "save_object")), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
         Assert.True(Directory.Exists(FilesFolder));
     }
 

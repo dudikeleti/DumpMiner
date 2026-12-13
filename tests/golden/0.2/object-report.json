@@ -74,6 +74,11 @@
     },
     "root": null
   },
+  "saved": {
+    "path": "/srv/saved/0x7f3a29c0b088-PriceWidget.bin",
+    "content": "memory",
+    "bytes": 40
+  },
   "fields": [
     {
       "name": "_buffer",

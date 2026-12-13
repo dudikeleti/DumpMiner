@@ -51,6 +51,11 @@ public static class MarkdownObjectWriter
             writer.WriteLine($"- Retains: {RetainedText(retained)}");
         }
 
+        if (report.Saved is { } saved)
+        {
+            writer.WriteLine($"- Saved: {SavedText(saved)} to {Escape(saved.Path)}");
+        }
+
         if (report.Exception is { } exception)
         {
             for (ExceptionDetail? detail = exception; detail is not null; detail = detail.InnerException)
@@ -181,6 +186,14 @@ public static class MarkdownObjectWriter
             : "holder unknown";
         return string.Create(Invariant, $"{Size(retained.Bytes)} in {retained.Objects:N0} objects, {holder}");
     }
+
+    // "1.2 KB of its text as UTF-8", "4 KB of its elements", "48 bytes of its memory, header first".
+    private static string SavedText(SavedObject saved) => saved.Content switch
+    {
+        SavedContent.Text => $"{Size(saved.Bytes)} of its text as UTF-8",
+        SavedContent.Elements => $"{Size(saved.Bytes)} of its elements as they are in memory",
+        _ => $"{Size(saved.Bytes)} of its memory as the heap stores it, header word first",
+    };
 
     // "0x7f12 (System.String)", "null", "2 (Running)", "42", "(struct)".
     private static string Value(ObjectValueKind kind, string? value, string? enumMember, string? address, string? objectType) => kind switch
