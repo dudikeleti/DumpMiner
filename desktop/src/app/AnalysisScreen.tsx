@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, Tab, TabList, TabPanel, Tabs, type Key } from 'react-aria-components';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, Tab, TabList, TabPanel, Tabs, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
 import { AiContext } from '../ai/context';
 import { PrivacyPreview } from '../ai/PrivacyPreview';
 import { modelChoice, settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
@@ -7,6 +7,13 @@ import type { RuleCatalog, Verdict } from '../host/protocol';
 import { CompareView } from '../compare/CompareView';
 import type { CompareSession } from '../compare/compare-session';
 import { MemoryView } from '../memory/MemoryView';
+import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
+import { HeapView } from '../explore/HeapView';
+import { ModulesView } from '../explore/ModulesView';
+import { describePlace, isTab, Navigation, type Place } from '../explore/places';
+import { exploreItems, queryItems } from '../explore/palette';
+import { ThreadsView } from '../explore/ThreadsView';
+import '../explore/explore.css';
 import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
@@ -33,18 +40,46 @@ export function AnalysisScreen({
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const heading = useRef<HTMLHeadingElement>(null);
     const running = state.phase === 'opening' || state.phase === 'analyzing';
-    const [view, setView] = useState<Key>('report');
+    // Every view of the dump is a place that back and forward return to.
+    const navigation = useMemo(() => new Navigation(), []);
+    const moved = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot);
+    const { current: place, back, forward } = moved;
     // Measured on the first visit to the memory view: it walks the heap, which a large dump makes slow.
     const [memory, setMemory] = useState<MemorySession | null>(null);
     const [compare, setCompare] = useState<CompareSession | null>(null);
-    const show = (key: Key) => {
-        if (key === 'memory') {
+    const explore = useMemo(() => (state.report === null ? null : session.explore()), [session, state.report]);
+    // Starts what a view measures before the view shows, so that it never shows without it.
+    const prepare = (to: Place) => {
+        if (to.tab === 'memory') {
             setMemory(session.memory());
-        } else if (key === 'compare') {
+        } else if (to.tab === 'compare') {
             setCompare(session.compare());
         }
-
-        setView(key);
+    };
+    // A link, the palette, back and forward take focus to the view they went to; a tab keeps it.
+    const go = (to: Place) => {
+        prepare(to);
+        setEvidence(null);
+        navigation.go(to);
+    };
+    const show = (key: Key) => {
+        if (isTab(key)) {
+            const to = navigation.placeInTab(key);
+            prepare(to);
+            navigation.go(to, false);
+        }
+    };
+    const move = (backward: boolean) => {
+        const to = backward ? navigation.getSnapshot().back : navigation.getSnapshot().forward;
+        if (to !== null) {
+            prepare(to);
+            setEvidence(null);
+            if (backward) {
+                navigation.back();
+            } else {
+                navigation.forward();
+            }
+        }
     };
 
     useEffect(() => {
@@ -64,17 +99,56 @@ export function AnalysisScreen({
         }
     };
 
+    const onMove = useEffectEvent(move);
     useEffect(() => {
         const onKey = (event: globalThis.KeyboardEvent) => {
             if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
                 event.preventDefault();
                 setPalette(true);
+            } else if (
+                MAC
+                    ? event.metaKey && !event.altKey && (event.key === '[' || event.key === ']')
+                    : event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+            ) {
+                event.preventDefault();
+                onMove(event.key === '[' || event.key === 'ArrowLeft');
+            }
+        };
+        // The back and forward buttons of a mouse.
+        const onMouse = (event: MouseEvent) => {
+            if (event.button === 3 || event.button === 4) {
+                event.preventDefault();
+                onMove(event.button === 3);
             }
         };
         document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
+        document.addEventListener('mouseup', onMouse);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('mouseup', onMouse);
+        };
     }, []);
 
+    useEffect(() => {
+        const { current: place, focus } = moved;
+        // A thread or a module that was gone to takes focus itself.
+        if (!focus || (place.tab === 'threads' && place.thread !== null) || (place.tab === 'modules' && place.module !== null)) {
+            return;
+        }
+
+        const target =
+            place.tab === 'threads' || place.tab === 'heap' || place.tab === 'modules'
+                ? document.querySelector<HTMLElement>('.react-aria-TabPanel h2[tabindex]')
+                : document.querySelector<HTMLElement>('.views [role="tab"][aria-selected="true"]');
+        target?.focus();
+    }, [moved]);
+
+    const explorer = useMemo<Explorer>(
+        () => ({ go, replace: (to: Place) => navigation.replace(to), session: explore, dumpPath: state.path }),
+        // go reads only state that its calls change, through setters and the navigation.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [navigation, explore, state.path],
+    );
     const report = state.report;
     const ai = useAiSettings();
     // Once the analysis has ended; the host explains the report it returned.
@@ -84,9 +158,10 @@ export function AnalysisScreen({
         ...(report === null
             ? []
             : [
-                  { id: 'view-report', label: 'Report', group: 'View', run: () => show('report') },
-                  { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => show('memory') },
-                  { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => show('compare') },
+                  { id: 'view-report', label: 'Report', group: 'View', run: () => go({ tab: 'report' }) },
+                  { id: 'view-memory', label: 'Memory: where it goes and what keeps it', group: 'View', run: () => go({ tab: 'memory' }) },
+                  { id: 'view-compare', label: 'Compare with other dumps of this process', group: 'View', run: () => go({ tab: 'compare' }) },
+                  ...exploreItems(explore, go),
                   ...Object.entries(report.evidence).map(([evidenceId, item]) => {
                       const finding = report.findings.find((f) => f.evidenceIds.includes(evidenceId));
                       return {
@@ -97,7 +172,7 @@ export function AnalysisScreen({
                                   ? 'Evidence'
                                   : `Evidence for ${report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId}`,
                           run: () => {
-                              show('report');
+                              navigation.go({ tab: 'report' });
                               fromPalette.current = true;
                               setEvidence({ evidenceId, findingId: finding?.id ?? null });
                           },
@@ -111,7 +186,7 @@ export function AnalysisScreen({
                       label: 'Explain the verdict with AI',
                       group: 'AI note',
                       run: () => {
-                          show('report');
+                          navigation.go({ tab: 'report' });
                           if (settingsProblem(ai) === null) {
                               notes.ask({ kind: 'verdict' }, modelChoice(ai));
                           } else {
@@ -153,6 +228,24 @@ export function AnalysisScreen({
                     <p className="mute small path-text">{state.path}</p>
                 </div>
                 <div className="title-actions">
+                    {state.report !== null && (
+                        <>
+                            <Move
+                                label="Back"
+                                to={back}
+                                keys={MAC ? '⌘ [' : 'Alt ←'}
+                                shortcut={MAC ? 'Meta+BracketLeft' : 'Alt+ArrowLeft'}
+                                onPress={() => move(true)}
+                            />
+                            <Move
+                                label="Forward"
+                                to={forward}
+                                keys={MAC ? '⌘ ]' : 'Alt →'}
+                                shortcut={MAC ? 'Meta+BracketRight' : 'Alt+ArrowRight'}
+                                onPress={() => move(false)}
+                            />
+                        </>
+                    )}
                     <Button className="react-aria-Button quiet" onPress={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K">
                         Go to… <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
                     </Button>
@@ -172,33 +265,43 @@ export function AnalysisScreen({
                 </div>
             )}
             {state.report !== null ? (
-                <Tabs selectedKey={view} onSelectionChange={show}>
-                    <TabList aria-label="Views of this dump" className="views">
-                        <Tab id="report">Report</Tab>
-                        <Tab id="memory">Memory</Tab>
-                        <Tab id="compare">Compare</Tab>
-                    </TabList>
-                    <TabPanel id="report">
-                        <AiContext value={aiContext}>
-                            <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
-                        </AiContext>
-                        <Checks state={state} catalog={catalog} />
-                    </TabPanel>
-                    <TabPanel id="memory">
-                        {memory === null ? (
-                            <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
-                        ) : (
-                            <MemoryView session={memory} />
-                        )}
-                    </TabPanel>
-                    <TabPanel id="compare">
-                        {compare === null ? (
-                            <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
-                        ) : (
-                            <CompareView session={compare} />
-                        )}
-                    </TabPanel>
-                </Tabs>
+                <ExploreContext value={explorer}>
+                    <PlaceContext value={place}>
+                        <Tabs selectedKey={place.tab} onSelectionChange={show}>
+                            <TabList aria-label="Views of this dump" className="views">
+                                <Tab id="report">Report</Tab>
+                                <Tab id="memory">Memory</Tab>
+                                <Tab id="compare">Compare</Tab>
+                                <Tab id="threads">Threads</Tab>
+                                <Tab id="heap">Heap</Tab>
+                                <Tab id="modules">Modules</Tab>
+                            </TabList>
+                            <TabPanel id="report">
+                                <AiContext value={aiContext}>
+                                    <Report report={state.report} catalog={catalog} open={evidence} onOpenChange={closeEvidence} onAgain={onAgain} />
+                                </AiContext>
+                                <Checks state={state} catalog={catalog} />
+                            </TabPanel>
+                            <TabPanel id="memory">
+                                {memory === null ? (
+                                    <p className="mute">The host stopped, so the memory cannot be measured. Open the dump again.</p>
+                                ) : (
+                                    <MemoryView session={memory} />
+                                )}
+                            </TabPanel>
+                            <TabPanel id="compare">
+                                {compare === null ? (
+                                    <p className="mute">The host stopped, so no dump can be compared. Open the dump again.</p>
+                                ) : (
+                                    <CompareView session={compare} />
+                                )}
+                            </TabPanel>
+                            <TabPanel id="threads">{place.tab === 'threads' && <ThreadsView thread={place.thread} />}</TabPanel>
+                            <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
+                            <TabPanel id="modules">{place.tab === 'modules' && <ModulesView module={place.module} />}</TabPanel>
+                        </Tabs>
+                    </PlaceContext>
+                </ExploreContext>
             ) : (
                 <>
                     {state.firstVerdict !== null && (
@@ -211,9 +314,25 @@ export function AnalysisScreen({
                     <Checks state={state} catalog={catalog} />
                 </>
             )}
-            <Palette isOpen={palette} onOpenChange={setPalette} items={items} />
+            <Palette isOpen={palette} onOpenChange={setPalette} items={items} fromQuery={(query) => queryItems(explore, query, go)} />
             {notes !== null && <PrivacyPreview notes={notes} />}
         </main>
+    );
+}
+
+/** Back or forward, which names where it goes when pointed at or focused. */
+function Move({ label, to, keys, shortcut, onPress }: { label: string; to: Place | null; keys: string; shortcut: string; onPress: () => void }) {
+    return (
+        <TooltipTrigger delay={300} closeDelay={0}>
+            <Button className="react-aria-Button quiet" isDisabled={to === null} aria-keyshortcuts={shortcut} onPress={onPress}>
+                {label === 'Back' ? '← ' : ''}
+                {label}
+                {label === 'Forward' ? ' →' : ''}
+            </Button>
+            <Tooltip className="tip" placement="bottom">
+                {label} to {to === null ? '' : describePlace(to)} <kbd>{keys}</kbd>
+            </Tooltip>
+        </TooltipTrigger>
     );
 }
 

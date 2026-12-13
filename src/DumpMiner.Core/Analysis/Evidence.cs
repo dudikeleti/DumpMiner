@@ -378,6 +378,25 @@ public sealed record Frame
     public required string InstructionPointer { get; init; }
 }
 
+/// <summary>A reference to a managed method, enough to find it again in the same dump or in another dump of the same build.</summary>
+public sealed record MethodRef
+{
+    /// <summary><c>Namespace.Type.Method</c>, the same name frames use.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The method's signature with parameter types; null when the runtime cannot name it.</summary>
+    public string? Signature { get; init; }
+
+    /// <summary>File name of the module that defines the method; null when it is not known.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>The method's metadata token in its module (<c>0x06xxxxxx</c>), stable across dumps of the same build; null when it is not known.</summary>
+    public string? MetadataToken { get; init; }
+
+    /// <summary>Address of the runtime's method descriptor, unique to this dump; null when it is not known.</summary>
+    public string? MethodDesc { get; init; }
+}
+
 /// <summary>Kinds of stack frame.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<FrameKind>))]
 public enum FrameKind

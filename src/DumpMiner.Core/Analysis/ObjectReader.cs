@@ -77,14 +77,17 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return text is null ? new StringText(length, null, Truncated: false) : new StringText(length, Sanitize(text), text.Length < length);
     }
 
-    /// <summary>The fields of the object or struct at <paramref name="address"/>, those of structs held inline flattened.</summary>
+    /// <summary>
+    /// The fields of the object or struct at <paramref name="address"/>, those of structs held inline flattened, with
+    /// their offsets from <paramref name="address"/>.
+    /// </summary>
     /// <param name="type">The type of the object or struct.</param>
     /// <param name="address">The object's address, or the address of the struct's first field when <paramref name="interior"/>.</param>
     /// <param name="interior">Whether <paramref name="address"/> is a struct held inline rather than an object.</param>
     public List<ObjectField> Fields(ClrType type, ulong address, bool interior)
     {
         List<ObjectField> fields = [];
-        AddFields(fields, type, address, interior, prefix: string.Empty, depth: 0);
+        AddFields(fields, type, address, interior, start: address, prefix: string.Empty, depth: 0);
         return fields;
     }
 
@@ -153,7 +156,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null };
     }
 
-    private void AddFields(List<ObjectField> fields, ClrType type, ulong address, bool interior, string prefix, int depth)
+    private void AddFields(List<ObjectField> fields, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth)
     {
         // A field can hide a base type's field of the same name; then both say which type declares them. A struct has
         // no base type, so only an object's own fields can.
@@ -164,32 +167,35 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             string name = prefix + fieldName;
             string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : null;
             ClrType? fieldType = field.Type;
+            ulong at = field.GetAddress(address, interior);
+            int offset = (int)(at - start);
+            string? token = Hex.Token(field.Token);
             if (IsReference(field.ElementType))
             {
                 // No declared type: for a field of a generic type, ClrMD names it with the type's arguments or with
                 // placeholders depending on which types it has already met, so the name would depend on what was read
                 // before. The referenced object's own type is exact.
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = null, Offset = offset, Token = token, Kind = ObjectValueKind.Reference, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
             }
             else if (field.ElementType == ClrElementType.Struct && !(fieldType?.IsEnum ?? false))
             {
                 int listed = fields.Count;
                 if (fieldType is not null && depth < MaxStructDepth)
                 {
-                    AddFields(fields, fieldType, field.GetAddress(address, interior), interior: true, name + ".", depth + 1);
+                    AddFields(fields, fieldType, at, interior: true, start, name + ".", depth + 1);
                 }
 
                 // A struct nested too deep, of a type the dump does not describe, or without fields appears whole.
                 if (fields.Count == listed)
                 {
-                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null });
+                    fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Struct, Value = null, EnumMember = null, Address = null, ObjectType = null });
                 }
             }
             else
             {
-                (string? value, string? member) = Value(field.ElementType, fieldType, field.GetAddress(address, interior));
-                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null });
+                (string? value, string? member) = Value(field.ElementType, fieldType, at);
+                fields.Add(new ObjectField { Name = name, DeclaringType = declaringType, Type = fieldType?.Name, Offset = offset, Token = token, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null });
             }
         }
     }

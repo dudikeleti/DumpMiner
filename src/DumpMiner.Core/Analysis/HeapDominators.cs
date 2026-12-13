@@ -27,6 +27,30 @@ internal sealed class HeapDominators : IDisposable
     /// <summary>The bytes a node keeps alive by itself, its own size included; 0 for a node no root reaches.</summary>
     public long Retained(int node) => Index.Retained(node);
 
+    /// <summary>
+    /// What the object at <paramref name="address"/> keeps alive by itself, and what keeps it alive; an object no root
+    /// reaches retains nothing.
+    /// </summary>
+    public ObjectRetained Object(ulong address)
+    {
+        int node = Graph.NodeOf(address);
+        if (node < 0)
+        {
+            return new ObjectRetained(Live: false, Bytes: 0, Objects: 0, Dominator: null, Root: null);
+        }
+
+        long objects = 0;
+        Index.VisitDominated(node, _ => objects++);
+        int dominator = Index.Dominator(node);
+        ObjectRef? holder = Graph.IsObject(dominator)
+            ? new ObjectRef { Address = Hex.Address(Graph.Address(dominator)), Type = Graph.Type(dominator)?.Name ?? HeapGraph.UnknownType }
+            : null;
+        OwnerRoot? root = dominator == ReferenceGraph.VirtualRoot ? new OwnerRoot(RootKind.Multiple, null)
+            : Graph.Root(dominator) is { } single ? new OwnerRoot(single.Kind, single.Name)
+            : null;
+        return new ObjectRetained(Live: true, Retained(node), objects, holder, root);
+    }
+
     public static HeapDominators Compute(HeapGraph heap, CancellationToken cancellationToken) =>
         Compute(ReferenceGraph.Build(heap, cancellationToken), cancellationToken);
 
