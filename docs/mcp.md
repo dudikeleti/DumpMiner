@@ -67,7 +67,11 @@ agent must not be able to choose one.
 | `list_threads` | `handle`, `maxItems`, `maxFrames`, `cursor` | The live managed threads, grouped by identical stack, most threads first, as `dumpminer threads --json`; shows what every thread was doing, also where no rule found a problem ([schema](../schemas/0.2/mcp-thread-list.schema.json)). |
 | `list_locks` | `handle`, `maxItems`, `cursor` | The locks that threads wait for, each with its object, kind, the thread that holds it and the threads blocked acquiring it, and the threads blocked on a lock their stack does not identify, as `dumpminer locks --json` ([schema](../schemas/0.2/mcp-lock-list.schema.json)). Monitors and `System.Threading.Lock` only; a dump without the heap, such as a minidump, gives a `failed` result with `heap-not-in-dump`. |
 | `list_types` | `handle`, `nameContains`, `minBytes`, `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/0.2/mcp-type-list.schema.json)). The first call walks the whole heap, unless `list_objects`, `get_retained` or `diff_dumps` already did. |
-| `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `maxItems`, `cursor` | The live objects of one type, largest first, each with its address, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. They are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing a type other than the last one listed walks the whole heap again; the pages of one type reuse that walk. |
+| `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `minBytes` (default 0; above 0 when `type` is left out), `maxItems`, `cursor` | The live objects of one type, or of every type from `minBytes` on, largest first, each with its address, type, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/0.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. The objects of a type listed whole are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Listing another type or size than the last one listed walks the whole heap again; the pages of one listing reuse that walk. |
+| `list_handles` | `handle`, `kinds` (`strong`, `pinned`, `async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`, `sized-ref`, `weak-win-rt`; all when left out), `type`, `maxItems`, `cursor` | The GC handles, every one counted by kind, and one page of them with each handle's kind, object, the dependent object of a dependent handle and the count of a reference-counted one, as `dumpminer handles --json` ([schema](../schemas/0.2/mcp-handle-list.schema.json)). A dump without the heap gives a `failed` result with `heap-not-in-dump`. |
+| `get_finalizer_queue` | `handle`, `list` (`types`, the default, or `objects`), `readyOnly`, `type` (with `objects`), `maxItems`, `cursor` | The objects whose finalizers are still to run, as `dumpminer finalizer --json` ([schema](../schemas/0.2/mcp-finalizer-queue.schema.json)): how many are queued for the finalizer thread and how many only registered, the finalizer thread, and one page of their types or of the objects, queued ones first. |
+| `list_segments` | `handle`, `maxItems`, `cursor` | The garbage collector's mode, its heaps, the segments or regions added up by kind, and one page of them with each one's heap, kind, object range and allocated, committed and reserved bytes, as `dumpminer segments --json` ([schema](../schemas/0.2/mcp-segment-list.schema.json)). |
+| `list_exceptions` | `handle`, `type`, `liveOnly`, `maxItems`, `cursor` | The exception objects on the heap, every one counted by type, and one page of them: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, thread, throw site, frame count and inner exception, as `dumpminer exceptions --json` ([schema](../schemas/0.2/mcp-exception-list.schema.json)). Messages are withheld unless the server runs with `--include-exception-messages`. The first call walks the whole heap. |
 | `get_object` | `handle`, `address`, `maxItems`, `maxTextLength` (default 1024, at most 65536), `cursor` | One object of the heap by the address where it starts, as findings, paths, `list_objects` and other objects' fields give it: its type, size and generation, and its fields with their values and the objects they reference, one page of an array's elements, or a string's length and text, as `dumpminer object --json` ([schema](../schemas/0.2/mcp-object-view.schema.json)). String text and the elements of arrays of numbers, characters and Booleans are withheld unless the server runs with `--include-object-contents`. |
 | `find_roots` | `handle`, `address`, `maxItems` (default 10), `maxSteps` (default 30, at most 200), `cursor` | Why the object at the address is alive: each root that reaches it, nearest first, with a shortest chain of references from the root and the chain's `signature`, computed like the signature of a finding's object path, as `dumpminer roots --json` ([schema](../schemas/0.2/mcp-root-path-view.schema.json)). `live` false means no root reaches it: the object is garbage, unless it is in a frozen segment. The first call builds the heap's reference graph. |
 | `get_memory` | `handle`, `freeSpace` (default true) | Where the process's memory goes, as `dumpminer memory --json` ([schema](../schemas/0.2/mcp-memory-view.schema.json)): the totals, the operating system's counters as the dump recorded them, and the categories, largest first, each byte counted in one only: the managed heap by generation, the runtime's own heaps, thread stacks, images, mapped files, and native memory that none of these accounts for (see [Memory composition](memory.md)). A dump that does not describe all of the process's memory, such as a minidump written without the heap, gives a `partial` result whose unknown sizes are null. `freeSpace` false skips the walk of the heap that measures the free space between objects. Each call measures again. |
@@ -80,15 +84,17 @@ agent must not be able to choose one.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `list_locks`, `list_types`, `list_objects`, `get_retained`, `diff_dumps` and the elements of an array in
+`list_threads`, `list_locks`, `list_types`, `list_objects`, `list_handles`, `get_finalizer_queue`, `list_segments`,
+`list_exceptions`, `get_retained`, `diff_dumps` and the elements of an array in
 `get_object` are paged, and so are the roots of `find_roots`: `maxItems`
 (default 20, or 10 for `find_roots`, at most 200) and an opaque `cursor`, which
 only works with the same query; each page says its `total`, whether it was
 `truncated`, and the `nextCursor`. The engine reads a dump's threads and locks, counts its
 types, builds its reference graph, measures what is retained and takes its
 census for `diff_dumps` once (a census without owners is taken again the first
-time owners are asked for), and walks the heap once for the type `list_objects`
-last asked for, so their pages are consistent. `list_types`, `list_objects`,
+time owners are asked for), reads its handle table, finalization queues,
+segments and exceptions once, and walks the heap once for the type and size
+`list_objects` last asked for, so their pages are consistent. `list_types`, `list_objects`,
 `get_retained` and `diff_dumps` share these walks as the engine's `types`,
 `objects`, `retained` and `census` do ([Shared walks](engine.md#shared-walks)).
 `get_retained` measures again only for a smaller
@@ -126,7 +132,11 @@ except those of `close_dump` and `list_rules` also has:
   yet, `get_object` on the lock the most threads of a `list_locks` page wait
   for, `list_objects` on the type with the most bytes of a `list_types` page,
   `find_roots` on the largest object of a `list_objects` page, `list_types` by
-  the short name when `list_objects` finds no object of a type, `what_if`
+  the short name when `list_objects` finds no object of a type, `get_object` on
+  the object of the first handle of a `list_handles` page and on the first
+  exception of a `list_exceptions` page, the objects of the type with the most
+  objects of a `get_finalizer_queue` page, `find_roots` on its first object, and
+  `list_threads` while objects wait for the finalizer thread, `what_if`
   on the largest owner (or static field or GC handle) of a
   `get_retained` page, the owners of a `diff_dumps` that found a growing owner,
   `what_if` on the last dump with the first growing owner of a `diff_dumps`
@@ -154,8 +164,9 @@ talked to the process could have written. The server follows the same privacy
 rules as [`explain`](ai.md#what-is-sent):
 
 - Paths are reduced or replaced, unless the server runs with `--include-paths`.
-- Exception messages, and the messages of rules that failed with an error, are
-  withheld unless the server runs with `--include-exception-messages`. The
+- Exception messages, those `list_exceptions` lists included, and the messages
+  of rules that failed with an error, are withheld unless the server runs with
+  `--include-exception-messages`. The
   exception's type stays. A rule that failed because the engine crashed
   (`reasonCode` `engine-crashed`) keeps its message, which is DumpMiner's own text.
 - The text of strings and the elements of arrays of numbers, characters and

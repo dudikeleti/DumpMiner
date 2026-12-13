@@ -15,6 +15,7 @@ using DumpMiner.Diff;
 using DumpMiner.Engine;
 using DumpMiner.Memory;
 using DumpMiner.Modules;
+using DumpMiner.Serialization;
 
 namespace DumpMiner.Mcp;
 
@@ -69,8 +70,20 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the types of an open dump's live objects, most bytes first, with how many objects of each are live and how many bytes they take; list_objects lists the objects of one. Unless get_retained, list_objects or diff_dumps already walked the heap, the first call walks it, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListTypesArguments, McpSchemas.TypeList, openWorld: online, ListTypesAsync),
             Define("list_objects", "List the objects of a type",
-                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it; the objects add up to its count and bytes there. Listing a type other than the last one listed walks the whole heap again, which takes a while on a large dump; the pages of one type reuse that walk. Paged.",
+                "List the live objects of one type of an open dump, largest first, each with its address, size and generation, for get_object and find_roots. Name the type exactly as list_types gives it; the objects add up to its count and bytes there. With minBytes, only objects from that size on; without a type, the largest objects of every type. Listing another type or size than the last one listed walks the whole heap again, which takes a while on a large dump; the pages of one listing reuse that walk. Paged.",
                 McpArgumentsContext.Default.ListObjectsArguments, McpSchemas.ObjectListView, openWorld: online, ListObjectsAsync),
+            Define("list_handles", "List GC handles",
+                "List the GC handles of an open dump: each handle's kind (strong, pinned, weak, dependent and others) and the object it refers to, with every handle counted by kind. Strong and pinned handles keep their objects alive, and a pinned one keeps it from moving; find_roots shows which handles keep an object alive. Paged.",
+                McpArgumentsContext.Default.ListHandlesArguments, McpSchemas.HandleListView, openWorld: online, ListHandlesAsync),
+            Define("get_finalizer_queue", "Show the finalizer queue",
+                "Show the objects of an open dump whose finalizers are still to run: how many are queued for the finalizer thread (garbage that stays in memory, with everything it references, until its finalizer runs) and how many are registered for finalization and not queued, by type, or with list=objects the objects themselves. Many queued objects mean the finalizer thread falls behind or is blocked: see what it is doing with list_threads. Paged.",
+                McpArgumentsContext.Default.GetFinalizerQueueArguments, McpSchemas.FinalizerQueueView, openWorld: online, GetFinalizerQueueAsync),
+            Define("list_segments", "List the managed heap's segments",
+                "List the segments or regions of an open dump's managed heap: which garbage collector the process ran, and for each segment its heap, kind (a generation, the large or pinned object heap, frozen), where its objects are, and the bytes it has allocated, committed and reserved, with all of them added up by kind. Paged.",
+                McpArgumentsContext.Default.ListSegmentsArguments, McpSchemas.SegmentListView, openWorld: online, ListSegmentsAsync),
+            Define("list_exceptions", "List the exceptions on the heap",
+                "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
+                McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, and its fields with their values and the objects they reference, or one page of an array's elements, or a string's length. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings and the elements of arrays of numbers, characters and Booleans are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
@@ -389,15 +402,16 @@ internal sealed class DumpMinerTools : IAsyncDisposable
 
     private async Task<ToolResult> ListObjectsAsync(ListObjectsArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(arguments.Type))
+        if (arguments.Type is { Length: 0 } || (arguments.Type is null && arguments.MinBytes <= 0))
         {
-            throw new ArgumentException("type must name a type, exactly as list_types gives it.");
+            throw new ArgumentException("type must name a type, exactly as list_types gives it, or minBytes must be above 0 to list the largest objects of every type.");
         }
 
+        long minBytes = NotNegative(arguments.MinBytes, "minBytes");
         int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
-        string query = $"list_objects\n{arguments.Handle}\n{arguments.Type}";
+        string query = string.Create(CultureInfo.InvariantCulture, $"list_objects\n{arguments.Handle}\n{arguments.Type}\n{minBytes}");
         int offset = Paging.OffsetOf(arguments.Cursor, query);
-        var request = new ObjectListOptions { Type = arguments.Type, Skip = offset, Top = maxItems };
+        var request = new ObjectListOptions { Type = arguments.Type, MinBytes = minBytes, Skip = offset, Top = maxItems };
         ObjectListReport report = await _dumps.UseAsync(
             arguments.Handle,
             (_, engine, budget) => engine.RequestAsync(EngineProtocol.Objects, request, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, budget.Token),
@@ -412,6 +426,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Status = report.Status,
             ReasonCode = report.ReasonCode,
             Type = report.Type,
+            MinBytes = report.MinBytes,
             Heap = report.Heap,
             Bytes = report.Objects?.Bytes,
             Page = position,
@@ -419,12 +434,164 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Redactions = redactor.Redactions,
             Next =
             [
-                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. position.NextCursor is { } cursor ? [Next("list_objects", arguments.Handle, "More objects follow.", ("type", report.Type), ("minBytes", minBytes), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
                 .. page is [var largest, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the largest object on this page alive.", ("address", largest.Address))] : Array.Empty<NextCall>(),
-                .. report.Objects is { Total: 0 } ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(report.Type)))] : Array.Empty<NextCall>(),
+                .. report.Objects is { Total: 0 } && report.Type is { } type ? [Next("list_types", arguments.Handle, "No live object has this exact type name; find the name as list_types gives it.", ("nameContains", ShortName(type)))] : Array.Empty<NextCall>(),
             ],
         };
         return Success(document, McpJsonContext.Default.ObjectListView, redactor);
+    }
+
+    private async Task<ToolResult> ListHandlesAsync(ListHandlesArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        if (arguments.Kinds?.Contains(GCHandleKind.Unknown) == true)
+        {
+            throw new ArgumentException($"kinds must name kinds of handles: {string.Join(", ", Enum.GetValues<GCHandleKind>().Where(k => k != GCHandleKind.Unknown).Select(AnalysisJsonContext.Wire))}.");
+        }
+
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        GCHandleKind[] kinds = [.. (arguments.Kinds ?? []).Distinct().Order()];
+        string query = $"list_handles\n{arguments.Handle}\n{string.Join(',', kinds)}\n{arguments.Type}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new HandleOptions { Kinds = kinds, Type = arguments.Type, Skip = offset, Top = maxItems };
+        HandleReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Handles, request, EngineJsonContext.Default.HandleOptions, AnalysisJsonContext.Default.HandleReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<GCHandleEntry> page = report.Handles?.Items ?? [];
+        Page position = Paging.PageOf(report.Handles?.Total ?? 0, offset, page.Count, query);
+        var redactor = Redactor();
+        var document = new HandleListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Kinds = report.Kinds,
+            Page = position,
+            Handles = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_handles", arguments.Handle, "More handles follow.", ("kinds", kinds.Length > 0 ? kinds.Select(AnalysisJsonContext.Wire).ToArray() : null), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. page.FirstOrDefault(h => h.Target is not null) is { Target: { } target } ? [Next("get_object", arguments.Handle, "See the object of the first handle on this page.", ("address", target.Address))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.HandleListView, redactor);
+    }
+
+    private async Task<ToolResult> GetFinalizerQueueAsync(GetFinalizerQueueArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        if (arguments.Type is not null && arguments.List != FinalizerList.Objects)
+        {
+            throw new ArgumentException("type filters the objects: pass list=objects with it.");
+        }
+
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        bool objects = arguments.List == FinalizerList.Objects;
+        string query = $"get_finalizer_queue\n{arguments.Handle}\n{arguments.List}\n{arguments.ReadyOnly}\n{arguments.Type}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        // The types come whole with every request; the objects one page at a time.
+        var request = new FinalizerQueueOptions { ReadyOnly = arguments.ReadyOnly, Type = arguments.Type, Skip = objects ? offset : 0, Top = objects ? maxItems : 1 };
+        FinalizerQueueReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Finalizer, request, EngineJsonContext.Default.FinalizerQueueOptions, AnalysisJsonContext.Default.FinalizerQueueReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        FinalizableType[] types = objects ? [] : [.. report.Types.Where(t => !arguments.ReadyOnly || t.Ready > 0)];
+        FinalizableType[]? typePage = objects ? null : [.. types.Skip(offset).Take(maxItems)];
+        IReadOnlyList<FinalizableObject>? objectPage = objects ? report.Objects?.Items ?? [] : null;
+        Page position = objects
+            ? Paging.PageOf((int)Math.Min(report.Objects?.Total ?? 0, int.MaxValue), offset, objectPage!.Count, query)
+            : Paging.PageOf(types.Length, offset, typePage!.Length, query);
+        var redactor = Redactor();
+        var document = new FinalizerQueueView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            FinalizerThread = report.FinalizerThread,
+            Ready = report.Ready,
+            Registered = report.Registered,
+            Page = position,
+            Types = typePage,
+            Objects = objectPage,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("get_finalizer_queue", arguments.Handle, objects ? "More objects follow." : "More types follow.", ("list", objects ? "objects" : "types"), ("readyOnly", arguments.ReadyOnly), ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. typePage is [var most, ..] ? [Next("get_finalizer_queue", arguments.Handle, "List the objects of the type with the most objects on this page.", ("list", "objects"), ("readyOnly", arguments.ReadyOnly), ("type", most.Type))] : Array.Empty<NextCall>(),
+                .. objectPage is [var first, ..] ? [Next("find_roots", arguments.Handle, "Find what keeps the first object on this page alive; a queued object is kept by the finalization queue.", ("address", first.Address))] : Array.Empty<NextCall>(),
+                .. report.FinalizerThread is { } finalizer && report.Ready > 0 ? [Next("list_threads", arguments.Handle, string.Create(CultureInfo.InvariantCulture, $"See what the finalizer thread (managed thread {finalizer.ManagedThreadId}) is doing while objects wait for it."))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.FinalizerQueueView, redactor);
+    }
+
+    private async Task<ToolResult> ListSegmentsAsync(ListSegmentsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_segments\n{arguments.Handle}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        SegmentReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Segments, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.SegmentReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        HeapSegment[] page = [.. report.Segments.Skip(offset).Take(maxItems)];
+        Page position = Paging.PageOf(report.Segments.Count, offset, page.Length, query);
+        var redactor = Redactor();
+        var document = new SegmentListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Server = report.Server,
+            Regions = report.Regions,
+            Heaps = report.Heaps,
+            Kinds = report.Kinds,
+            Page = position,
+            Segments = page,
+            Redactions = redactor.Redactions,
+            Next = position.NextCursor is { } cursor
+                ? [Next("list_segments", arguments.Handle, "More segments follow.", ("cursor", cursor), ("maxItems", maxItems))]
+                : [Next("get_memory", arguments.Handle, "See how the managed heap compares with the rest of the process's memory.")],
+        };
+        return Success(document, McpJsonContext.Default.SegmentListView, redactor);
+    }
+
+    private async Task<ToolResult> ListExceptionsAsync(ListExceptionsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"list_exceptions\n{arguments.Handle}\n{arguments.Type}\n{arguments.LiveOnly}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new ExceptionListOptions { Type = arguments.Type, LiveOnly = arguments.LiveOnly, Skip = offset, Top = maxItems };
+        ExceptionListReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Exceptions, request, EngineJsonContext.Default.ExceptionListOptions, AnalysisJsonContext.Default.ExceptionListReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        ExceptionEntry[] page = [.. (report.Exceptions?.Items ?? []).Select(redactor.Exception)];
+        Page position = Paging.PageOf(report.Exceptions?.Total ?? 0, offset, page.Length, query);
+        var document = new ExceptionListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Types = report.Types,
+            Page = position,
+            Exceptions = page,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor ? [Next("list_exceptions", arguments.Handle, "More exceptions follow.", ("type", arguments.Type), ("liveOnly", arguments.LiveOnly), ("cursor", cursor), ("maxItems", maxItems))] : Array.Empty<NextCall>(),
+                .. page is [var first, ..] ? [Next("get_object", arguments.Handle, "See the first exception on this page whole, with its fields.", ("address", first.Address))] : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.ExceptionListView, redactor);
     }
 
     // The part of a type name that a near miss most likely shares: "List" of "System.Collections.Generic.List<Shop.Item>".
@@ -962,6 +1129,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     {
                         schema["type"] = "string";
                         schema["enum"] = new JsonArray([.. Enum.GetValues<RuleCost>().Select(c => JsonValue.Create(AnalysisJsonContext.Wire(c)))]);
+                    }
+                    else if (OpenEnums.IsOpen(context.TypeInfo.Type) && schema["enum"] is JsonArray values)
+                    {
+                        // A caller names a known value: the one for a value of a later version is never an argument.
+                        foreach (JsonNode? unknown in values.Where(v => v?.GetValue<string>() == "unknown").ToList())
+                        {
+                            values.Remove(unknown);
+                        }
                     }
                 }
 

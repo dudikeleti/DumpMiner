@@ -17,6 +17,11 @@ dumpminer whatif app.dmp --cut root:Shop.Cache.Entries  # what removing referenc
 dumpminer threads app.dmp                   # what every thread was doing, grouped by stack
 dumpminer types app.dmp                     # the live objects by type, most bytes first
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
+dumpminer objects app.dmp --min-bytes 85000 # the largest live objects of every type
+dumpminer handles app.dmp                   # the GC handles: strong, pinned, weak, dependent, with their objects
+dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
+dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
+dumpminer exceptions app.dmp                # the exception objects on the heap, thrown, live and garbage
 dumpminer object app.dmp 0x7f3a2c01d2e8     # one object: its fields, an array's elements or a string's text
 dumpminer roots app.dmp 0x7f3a2c01d2e8      # why one object is alive: the roots that reach it, and how
 dumpminer rules --json                      # the rules this version runs
@@ -302,19 +307,22 @@ load contexts add up.
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
 
-### `objects <dump> --type <name>`
+### `objects <dump> --type <name>`, `objects <dump> --min-bytes <n>`
 
-Shows the live objects of one type, largest first, then by address: each
-object's address, size and the part of the heap it is in, for `object` and
-`roots`. The type is its full name as `types` lists it, such as
-`System.Byte[]`; objects of that name in several application domains or load
-contexts are listed together, and `(unknown type)` lists the objects whose type
-has no name. The objects are the live objects `types` counts, so they add up to
-the type's count and bytes there. A name no live object has lists none.
+Shows the live objects of one type, or of every type from a size on, largest
+first, then by address: each object's address, type, size and the part of the
+heap it is in, for `object` and `roots`. The type is its full name as `types`
+lists it, such as `System.Byte[]`; objects of that name in several application
+domains or load contexts are listed together, and `(unknown type)` lists the
+objects whose type has no name. The objects of a type are the live objects
+`types` counts, so they add up to the type's count and bytes there. A name no
+live object has lists none. `--min-bytes 85000` lists the objects of the large
+object heap and any other object of that size.
 
 | Option | Meaning |
 |---|---|
-| `--type <name>` | The full name of the type. Required. |
+| `--type <name>` | The full name of the type. Needed unless `--min-bytes` is above 0. |
+| `--min-bytes <n>` | List only objects of at least this many bytes, with their headers. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`object-list-report.schema.json`](../schemas/0.2/object-list-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -323,6 +331,124 @@ the type's count and bytes there. A name no live object has lists none.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
+
+### `handles <dump>`
+
+Shows the GC handles of the dump, every one counted by kind, then one page of
+them in the order of the runtime's handle table: each handle's address, kind
+and the object it refers to; for a dependent handle, the object it keeps alive
+for as long as its own object lives (none once that object was let go of); for
+a reference-counted handle, its count. Strong and pinned handles keep their
+objects alive, and a pinned one keeps its object from moving; `roots` shows
+which handles keep an object alive. The kinds are `strong`, `pinned`,
+`async-pinned`, `weak-short`, `weak-long`, `dependent`, `ref-counted`,
+`sized-ref` and `weak-win-rt`.
+
+| Option | Meaning |
+|---|---|
+| `--kind <kind>` | List only handles of this kind; repeat it for several kinds. |
+| `--type <name>` | List only handles whose object has this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`handle-report.schema.json`](../schemas/0.2/handle-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many handles; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many handles first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `gchandles` lists the same handles.
+
+### `finalizer <dump>`
+
+Shows the objects whose finalizers are still to run: how many the garbage
+collector found unreachable and queued for the finalizer thread, which stay in
+memory with everything they reference until their finalizers run, and how many
+are registered for finalization and not queued, because they are in use or no
+collection of their generation found them yet. An object whose finalizer
+`GC.SuppressFinalize` turned off stays registered. The types come with both
+counts, most objects first, then one page of the objects, the queued ones first
+in the order the finalizer thread takes them. Many queued objects mean the
+finalizer thread falls behind or is blocked: `threads` shows what it is doing,
+and rules DM0005 (a blocked finalizer thread) and DM0103 (a finalizer backlog)
+report it.
+
+| Option | Meaning |
+|---|---|
+| `--ready` | List only the objects queued for the finalizer thread. |
+| `--type <name>` | List only the objects of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`finalizer-queue-report.schema.json`](../schemas/0.2/finalizer-queue-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many objects; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many objects first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `finalizequeue` counts and lists the same objects.
+
+### `segments <dump>`
+
+Shows the memory the garbage collector manages: whether the process ran the
+workstation or the server collector, with how many heaps, and whether the heap
+is made of regions (.NET 7 and later) or of segments; the segments or regions
+added up by kind; and each one's heap, kind, where its objects start and end,
+and the bytes it has allocated, committed and reserved. The kinds are `gen0`,
+`gen1` and `gen2` for the generations of regions, `ephemeral` for the
+segment of generations 0 and 1 before regions, `large` and `pinned` for the
+large and pinned object heaps, and `frozen` for segments the collector never
+frees, such as those of string literals. A segment is named by the address of
+the runtime's description of it, as SOS `eeheap -gc` names it.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/0.2/segment-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1,
+with a `failed` report, when no runtime could be opened (`no-runtime`); a
+minidump lists its segments, which the runtime describes, though not their
+objects.
+
+### `exceptions <dump>`
+
+Shows the exception objects on the heap, also those no rule reports: every one
+counted by type, then one page of them, those threads are throwing first, then
+live ones, then garbage ones, each by address. Each comes with its type,
+message, HRESULT, the thread throwing it, its throw site (the innermost frame of
+the stack it was thrown through), the number of frames of that stack, and the
+address of its inner exception; `object` shows one whole. The runtime allocates
+an `OutOfMemoryException`, a `StackOverflowException` and an
+`ExecutionEngineException` when it starts, so that it can throw them when it
+cannot allocate: every dump lists them, live and never thrown. The first call
+walks the heap.
+
+| Option | Meaning |
+|---|---|
+| `--live` | List only the exceptions that are still in use. |
+| `--type <name>` | List only the exceptions of this full type name. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`exception-list-report.schema.json`](../schemas/0.2/exception-list-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many exceptions; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many exceptions first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS `pe` shows the same type, message, HRESULT, inner exception and
+frames for each. Its instruction pointers are the addresses the runtime
+recorded; the throw site's here is, as ClrMD reads it, one byte lower when the
+runtime recorded a call's return address, so that it is always in the frame's
+own method.
+
+#### Where DumpMiner and SOS differ
+
+The CLI tests compare these lists with SOS, as `dotnet-dump analyze` prints
+them, on every corpus dump of .NET on Linux and Windows. Two differences are
+expected:
+
+- SOS's `dumpheap -live` and `gcroot` miss thread-static roots on .NET 9 and
+  later, so an object only a `[ThreadStatic]` field keeps alive is live to
+  DumpMiner and garbage to SOS.
+- An instruction pointer of an exception's stack can be one byte lower than
+  `pe` prints, as said above.
 
 ### `object <dump> <address>`
 

@@ -59,6 +59,10 @@ public sealed class McpCompatibilityTests
         });
     }
 
+    // The CLI's golden document of the same data, which the tool's result pages through.
+    private static T CliGolden<T>(string name) =>
+        (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
+
     private static JsonNode Sample(string name)
     {
         AnalysisReport report = SampleReport.Create();
@@ -186,6 +190,7 @@ public sealed class McpCompatibilityTests
                     Status = report.Status,
                     ReasonCode = null,
                     Type = "Shop.CacheEntry",
+                    MinBytes = 0,
                     Heap = new LiveHeapTotals(LiveObjects: 1_200_000, LiveBytes: 96_000_000, TypeCount: 840, UnscannedThreadStacks: 0),
                     Bytes = 196_608,
                     Page = new Page { Total = 4_096, Truncated = true, NextCursor = "c3" },
@@ -197,11 +202,86 @@ public sealed class McpCompatibilityTests
                     Redactions = redactor.Redactions,
                     Next =
                     [
-                        Next("list_objects", "More objects follow.", ("type", "Shop.CacheEntry"), ("cursor", "c3"), ("maxItems", 2)),
+                        Next("list_objects", "More objects follow.", ("type", "Shop.CacheEntry"), ("minBytes", 0L), ("cursor", "c3"), ("maxItems", 2)),
                         Next("find_roots", "Find what keeps the largest object on this page alive.", ("address", "0x7f3a1c02d6e8")),
                     ],
                 },
                 McpJsonContext.Default.ObjectListView),
+            "mcp-handle-list" => Serialize(
+                new HandleListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Kinds = CliGolden<HandleReport>("handle-report").Kinds,
+                    Page = new Page { Total = 18, Truncated = true, NextCursor = "c3" },
+                    Handles = CliGolden<HandleReport>("handle-report").Handles!.Items,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_handles", "More handles follow.", ("kinds", new JsonArray("strong", "pinned", "dependent")), ("cursor", "c3"), ("maxItems", 3)),
+                        Next("get_object", "See the object of the first handle on this page.", ("address", "0x7f679d4022e8")),
+                    ],
+                },
+                McpJsonContext.Default.HandleListView),
+            "mcp-finalizer-queue" => Serialize(
+                new FinalizerQueueView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    FinalizerThread = CliGolden<FinalizerQueueReport>("finalizer-queue-report").FinalizerThread,
+                    Ready = 10_001,
+                    Registered = 36,
+                    Page = new Page { Total = 16, Truncated = true, NextCursor = "c2" },
+                    Types = [.. CliGolden<FinalizerQueueReport>("finalizer-queue-report").Types.Take(2)],
+                    Objects = null,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("get_finalizer_queue", "More types follow.", ("list", "types"), ("readyOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("get_finalizer_queue", "List the objects of the type with the most objects on this page.", ("list", "objects"), ("readyOnly", false), ("type", "Shop.NativeBuffer")),
+                        Next("list_threads", "See what the finalizer thread (managed thread 2) is doing while objects wait for it."),
+                    ],
+                },
+                McpJsonContext.Default.FinalizerQueueView),
+            "mcp-segment-list" => Serialize(
+                new SegmentListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Server = false,
+                    Regions = true,
+                    Heaps = 1,
+                    Kinds = CliGolden<SegmentReport>("segment-report").Kinds,
+                    Page = new Page { Total = 7, Truncated = true, NextCursor = "c2" },
+                    Segments = [.. CliGolden<SegmentReport>("segment-report").Segments.Take(2)],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.SegmentListView),
+            "mcp-exception-list" => Serialize(
+                new ExceptionListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Types = CliGolden<ExceptionListReport>("exception-list-report").Types,
+                    Page = new Page { Total = 4, Truncated = true, NextCursor = "c2" },
+                    Exceptions = [.. CliGolden<ExceptionListReport>("exception-list-report").Exceptions!.Items.Select(redactor.Exception)],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_exceptions", "More exceptions follow.", ("liveOnly", false), ("cursor", "c2"), ("maxItems", 2)),
+                        Next("get_object", "See the first exception on this page whole, with its fields.", ("address", "0x7f4935c0b440")),
+                    ],
+                },
+                McpJsonContext.Default.ExceptionListView),
             "mcp-object-view" => Serialize(
                 new ObjectView
                 {
