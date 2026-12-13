@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
+using Microsoft.Win32.SafeHandles;
 
 namespace DumpMiner.Dumps;
 
@@ -64,7 +65,8 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     private readonly SymbolStoreFileLocator _files;
     private readonly ulong _runtimeBase;
     private readonly ModuleInfo[] _modules;
-    private readonly Dictionary<ulong, PEReader?> _images = [];
+    private readonly Dictionary<ulong, ImageFile?> _images = [];
+    private readonly List<ulong> _unreadable = [];
     private GCHandle _self;
     private nint _target;
     private nint _locator;
@@ -91,10 +93,12 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     /// <param name="dacPath">The library.</param>
     /// <param name="runtimeBase">Where the runtime module is loaded in the dumped process.</param>
     /// <param name="verifySignature">Whether a Windows library must be signed by Microsoft, as ClrMD checks it.</param>
-    public static IlOffsetLookup? TryCreate(IDataReader reader, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature)
+    /// <param name="failure">Why it could not be made; null when it was.</param>
+    public static IlOffsetLookup? TryCreate(IDataReader reader, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
     {
         if (reader.PointerSize != 8 || !Environment.Is64BitProcess)
         {
+            failure = "Only 64-bit processes are read.";
             return null;
         }
 
@@ -102,10 +106,12 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         try
         {
             lookup.Open(dacPath, verifySignature);
+            failure = null;
             return lookup;
         }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or InvalidOperationException or IOException)
         {
+            failure = $"{ex.GetType().Name}: {ex.Message}";
             lookup.Dispose();
             return null;
         }
@@ -143,7 +149,8 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
         int result = create(&iid, _target, &process);
         if (result != S_OK || process == 0)
         {
-            throw new InvalidOperationException($"The DAC {dacPath} could not read the dump (0x{result:X8}).");
+            string unread = _unreadable.Count == 0 ? string.Empty : $" Unreadable: {string.Join(", ", _unreadable.Select(Describe))}.";
+            throw new InvalidOperationException($"The DAC {dacPath} could not read the dump (0x{result:X8}).{unread}");
         }
 
         _process = process;
@@ -226,7 +233,7 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
                 _self.Free();
             }
 
-            foreach (PEReader? image in _images.Values)
+            foreach (ImageFile? image in _images.Values)
             {
                 image?.Dispose();
             }
@@ -258,28 +265,74 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
     // Where the dump lacks memory of a module, as heap dumps lack most images, the same build of the module's file has it.
     private int ReadImage(ulong address, Span<byte> buffer)
     {
-        int index = Array.FindLastIndex(_modules, m => m.ImageBase <= address);
-        if (index < 0 || _modules[index] is not { FileName: { Length: > 0 } } module || address - module.ImageBase >= (ulong)module.ImageSize)
+        if (Module(address) is not { FileName: { Length: > 0 } } module)
         {
             return 0;
         }
 
-        if (!_images.TryGetValue(module.ImageBase, out PEReader? image))
+        if (!_images.TryGetValue(module.ImageBase, out ImageFile? image))
         {
             string? path = _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true);
-            image = path is null ? null : new PEReader(File.OpenRead(path));
+            image = path is null ? null : ImageFile.Open(path);
             _images[module.ImageBase] = image;
         }
 
-        if (image is null)
+        return image?.Read(checked((int)(address - module.ImageBase)), buffer) ?? 0;
+    }
+
+    private ModuleInfo? Module(ulong address)
+    {
+        int index = Array.FindLastIndex(_modules, m => m.ImageBase <= address);
+        return index >= 0 && address - _modules[index].ImageBase < (ulong)_modules[index].ImageSize ? _modules[index] : null;
+    }
+
+    private string Describe(ulong address) =>
+        Module(address) is { } module ? $"0x{address:x} ({Path.GetFileName(module.FileName)}+0x{address - module.ImageBase:x})" : $"0x{address:x}";
+
+    // A PE file read as the loader lays it out: the headers at the start, each section at its relative address.
+    private sealed class ImageFile(SafeFileHandle file, PEHeaders headers) : IDisposable
+    {
+        public static ImageFile? Open(string path)
         {
+            PEHeaders headers;
+            try
+            {
+                using FileStream stream = File.OpenRead(path);
+                headers = new PEHeaders(stream);
+            }
+            catch (BadImageFormatException)
+            {
+                return null;
+            }
+
+            return new ImageFile(File.OpenHandle(path), headers);
+        }
+
+        public int Read(int rva, Span<byte> buffer)
+        {
+            if (headers.PEHeader is { } pe && rva < pe.SizeOfHeaders)
+            {
+                return RandomAccess.Read(file, buffer[..Math.Min(buffer.Length, pe.SizeOfHeaders - rva)], rva);
+            }
+
+            foreach (SectionHeader section in headers.SectionHeaders)
+            {
+                int offset = rva - section.VirtualAddress;
+                if (offset >= 0 && offset < Math.Max(section.VirtualSize, section.SizeOfRawData))
+                {
+                    // Past the file's data a section is zeros up to its size in memory.
+                    int length = Math.Min(buffer.Length, Math.Max(section.VirtualSize, section.SizeOfRawData) - offset);
+                    int fromFile = Math.Clamp(section.SizeOfRawData - offset, 0, length);
+                    int read = fromFile == 0 ? 0 : RandomAccess.Read(file, buffer[..fromFile], section.PointerToRawData + (long)offset);
+                    buffer[read..length].Clear();
+                    return length;
+                }
+            }
+
             return 0;
         }
 
-        PEMemoryBlock section = image.GetSectionData(checked((int)(address - module.ImageBase)));
-        int length = Math.Min(section.Length, buffer.Length);
-        new ReadOnlySpan<byte>(section.Pointer, length).CopyTo(buffer);
-        return length;
+        public void Dispose() => file.Dispose();
     }
 
     [UnmanagedCallersOnly]
@@ -338,6 +391,11 @@ internal sealed unsafe class IlOffsetLookup : IDisposable
             if (count <= 0)
             {
                 count = lookup.ReadImage(address, span);
+            }
+
+            if (count <= 0 && lookup._process == 0 && lookup._unreadable.Count < 5)
+            {
+                lookup._unreadable.Add(address);
             }
 
             *read = (uint)Math.Max(count, 0);

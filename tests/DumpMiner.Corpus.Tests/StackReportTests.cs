@@ -191,7 +191,7 @@ public sealed class StackReportTests
     {
         using DumpSession session = Open(CorpusCase.Load(id));
 
-        Assert.NotNull(session.IlOffsets);
+        Assert.True(session.IlOffsets is not null, session.IlOffsetsFailure);
         Assert.Null(session.IlOffsets.Find(0));
     }
 

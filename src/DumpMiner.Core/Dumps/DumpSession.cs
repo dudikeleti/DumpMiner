@@ -55,6 +55,9 @@ public sealed partial class DumpSession : IDisposable
     /// <summary>Gets the address space as the dump file describes it; null when the file's index cannot be read.</summary>
     internal DumpMemoryMap? MemoryMap { get; }
 
+    /// <summary>Gets why <see cref="IlOffsets"/> is null; null before it is first read, or when it is not null.</summary>
+    internal string? IlOffsetsFailure { get; private set; }
+
     /// <summary>
     /// Gets the IL offsets of native code as the runtime's data access library reads them, made on first use; null when
     /// no runtime was opened or a second instance of its library could not be made.
@@ -68,9 +71,11 @@ public sealed partial class DumpSession : IDisposable
                 if (!_ilOffsetsMade)
                 {
                     _ilOffsetsMade = true;
+                    string? failure = "No runtime was opened.";
                     _ilOffsets = Runtime is { } runtime && _dacPath is { } dacPath
-                        ? IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac)
+                        ? IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out failure)
                         : null;
+                    IlOffsetsFailure = failure;
                     if (_ilOffsets is not null)
                     {
                         // Disposed first, before the runtime and the dump it reads.
