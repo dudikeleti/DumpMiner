@@ -321,7 +321,9 @@ dumpminer stack app.dmp --thread 7
 The corpus tests check every thread of every corpus dump against SOS
 `clrstack -all`, with no symbol server: the same frames, stack pointers,
 instruction pointers, methods and source lines, but for the lines SOS alone
-names for frames whose note is `other-code` or `map-not-read`. They also check
+names for frames whose note is `other-code` or `map-not-read`. The class of the
+runtime's IL stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as
+ClrMD names it. They also check
 that each root is one the runtime reports for the thread, that its slot holds
 the object's address, and that each ref to the stack the report leaves out is
 listed by the frame that owns the location.

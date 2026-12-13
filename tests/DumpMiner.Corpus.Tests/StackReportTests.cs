@@ -60,7 +60,11 @@ public sealed class StackReportTests
             ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
             StackRoot[] listed = [.. items.SelectMany(f => f.Roots!)];
             ClrStackRoot[] toStack = [.. roots.Where(r => r.IsInterior && r.Address != 0 && dump.Heap.GetSegmentByAddress(memory.ReadPointer(r.Address)) is null)];
-            Assert.Equal(roots.Length - toStack.Length, listed.Length);
+            Assert.True(
+                roots.Length - toStack.Length == listed.Length,
+                $"Thread {thread.ManagedThreadId}: the runtime reports {roots.Length} roots ({toStack.Length} refs to the stack), the report lists {listed.Length}.\n"
+                + $"Frames: {string.Join(", ", items.Select(f => $"{f.Kind} {f.StackPointer}/{f.InstructionPointer}"))}\n"
+                + $"Roots: {string.Join(", ", roots.Take(40).Select(r => $"{r.StackFrame?.Kind} {r.StackFrame?.StackPointer:x}/{r.StackFrame?.InstructionPointer:x} {r.StackFrame?.Method?.Name ?? "no method"} slot {r.Address:x} {r.RegisterName}"))}");
             Assert.All(toStack, r => Assert.Contains(listed, l => l.Slot is { } s && Address(s) == memory.ReadPointer(r.Address) && l.Target?.Address == Hex.Address(r.Object.Address)));
             for (int i = 0; i < items.Length; i++)
             {

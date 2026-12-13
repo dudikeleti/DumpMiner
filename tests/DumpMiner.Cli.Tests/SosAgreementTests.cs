@@ -188,7 +188,9 @@ public sealed partial class SosAgreementTests
                         continue;
                     }
 
-                    Assert.StartsWith(WithoutGenericArguments($"{frame.Name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
+                    // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
+                    string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
+                    Assert.StartsWith(WithoutGenericArguments($"{name}("), WithoutGenericArguments(site), StringComparison.Ordinal);
                     // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. SOS asks the runtime for the
                     // IL offset of the instruction itself; ClrMD reads the map of the method's current code only, which a
                     // frame that runs another version lies outside, and which a heap dump of Windows can lack. Such frames
@@ -499,6 +501,8 @@ public sealed partial class SosAgreementTests
     private static partial Regex DelegateRow();
 
     private const string UnknownMethod = "(unknown)";
+
+    private const string DynamicClass = "(dynamicClass).";
 
     [GeneratedRegex("^[0-9A-Fa-f]{16}$")]
     private static partial Regex Hex64();
