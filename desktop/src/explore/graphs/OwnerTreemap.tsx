@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RetainedReport } from '../../host/protocol';
-import { bytes, count, plural, rootKind, share, shortName } from '../../report/format';
+import { bytes, count, plural, rootKind, rootName, share, shortName } from '../../report/format';
 import { PlaceLink } from '../links';
 import { typePlace } from '../places';
 import { HEADER, ownerTiles, type Tile } from './treemap';
@@ -211,7 +211,8 @@ function describe(tile: Tile, report: RetainedReport): string {
             }
 
             const { root, steps } = tile.owner;
-            return [`${rootKind(root.kind)}${root.name === null ? '' : ` ${shortName(root.name)}`}`, ...steps.map((s) => shortName(s.type))].join(' → ');
+            const name = rootName(root);
+            return [`${rootKind(root.kind)}${name === null ? '' : ` ${shortName(name)}`}`, ...steps.map((s) => shortName(s.type))].join(' → ');
         }
     }
 }

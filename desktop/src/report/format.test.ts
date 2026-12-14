@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bytes, duration, firstSentence, isUserFrame, nameParts, plural, ruleGloss, shortName } from './format';
+import { bytes, duration, firstSentence, isUserFrame, nameParts, plural, rootKind, rootName, ruleGloss, shortName } from './format';
 
 describe('format', () => {
+    it('gives a root’s name only where it says more than the root’s kind', () => {
+        expect(rootName({ kind: 'static-field', name: 'Shop.Cache.Items' })).toBe('Shop.Cache.Items');
+        expect(rootName({ kind: 'stack', name: null })).toBeNull();
+        expect(rootKind('finalizer-queue')).toBe('finalization queue');
+        expect(rootName({ kind: 'finalizer-queue', name: 'finalization queue' })).toBeNull();
+    });
+
     it('counts with a separator and a plural', () => {
         expect(plural(1, 'thread')).toBe('1 thread');
         expect(plural(12_345, 'thread')).toBe('12,345 threads');

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { useExpert } from '../app/expert';
 import { Button } from 'react-aria-components';
 import type { MemoryCategory, MemoryReport, Owner, RetainedReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, share, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, share, shortName } from '../report/format';
 import { categoryLabel } from './categories';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { CompositionBar } from '../explore/graphs/CompositionBar';
@@ -222,7 +222,10 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
     );
 }
 
-const rootWords = (root: Owner['root']): string => (root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)} ${shortName(root.name)}`);
+const rootWords = (root: Owner['root']): string => {
+    const name = rootName(root);
+    return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${shortName(name)}`}`;
+};
 
 /** What keeps the managed heap's objects alive: the owners that retain the most, each under the owner that holds it. */
 export function Owners({ report, composition = null }: { report: RetainedReport; composition?: MemoryReport | null }) {
@@ -306,15 +309,16 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
             {items.map((owner) => {
                 const last = owner.steps.at(-1);
                 const level = depth(owner);
+                const name = rootName(owner.root);
                 return (
                     <li key={owner.signature} className="owner" style={{ paddingInlineStart: `${String(level * 1.25)}rem` }}>
                         <span className="owner-name">
                             {level === 0 ? (
                                 <span className="mute">
                                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
-                                    {owner.root.name !== null && (
-                                        <span className="mono" title={owner.root.name}>
-                                            {shortName(owner.root.name)}
+                                    {name !== null && (
+                                        <span className="mono" title={name}>
+                                            {shortName(name)}
                                         </span>
                                     )}{' '}
                                     →{' '}
