@@ -263,7 +263,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         AssertSameJson(domainReport.Domains ?? [], McpJsonContext.Default.IReadOnlyListRuntimeDomain, runtimeDomains.GetProperty("domains"));
         AssertSameJson(domainReport.CodeManagers ?? [], McpJsonContext.Default.IReadOnlyListCodeManager, runtimeDomains.GetProperty("codeManagers"));
 
-        var slots = new JsonArray();
+        JsonArray? slots = new();
         string? slotCursor = null;
         do
         {
@@ -274,7 +274,15 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
             }
 
             JsonElement runtimePage = await Call("get_runtime", McpSchemas.RuntimeView.Name, call);
-            foreach (JsonElement slot in runtimePage.GetProperty("type").GetProperty("slots").EnumerateArray())
+            JsonElement pageSlots = runtimePage.GetProperty("type").GetProperty("slots");
+            if (pageSlots.ValueKind == JsonValueKind.Null)
+            {
+                // Without the runtime's data access library, as for .NET Framework: no slots, and a note says why.
+                slots = null;
+                break;
+            }
+
+            foreach (JsonElement slot in pageSlots.EnumerateArray())
             {
                 slots.Add(JsonNode.Parse(slot.GetRawText()));
             }
@@ -283,7 +291,15 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         }
         while (slotCursor is not null);
         RuntimeReport typeReport = Cli(["runtime", dump, "--json", "--type", "System.String"], AnalysisJsonContext.Default.RuntimeReport);
-        AssertSameJson(typeReport.Type?.Slots ?? [], McpJsonContext.Default.IReadOnlyListRuntimeSlot, slots);
+        if (slots is null)
+        {
+            Assert.Null(typeReport.Type?.Slots);
+            Assert.NotEmpty(typeReport.Notes);
+        }
+        else
+        {
+            AssertSameJson(typeReport.Type?.Slots ?? [], McpJsonContext.Default.IReadOnlyListRuntimeSlot, slots);
+        }
 
         var (exceptions, _) = await PageAll("list_exceptions", McpSchemas.ExceptionListView.Name, "exceptions", new JsonObject { ["handle"] = handle, ["maxItems"] = 3 });
         ExceptionListReport exceptionReport = Cli(["exceptions", dump, "--json", "--top", "0"], AnalysisJsonContext.Default.ExceptionListReport);
