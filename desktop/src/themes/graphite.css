@@ -33,6 +33,11 @@
     --tone-ok: oklch(0.78 0.13 155);
     --tone-warn: oklch(0.8 0.12 78);
     --tone-warn-wash: oklch(0.26 0.035 78);
+    --tone-code-string: oklch(0.78 0.12 145);
+    --tone-code-number: oklch(0.76 0.13 330);
+    --tone-code-def: oklch(0.83 0.11 90);
+    --tone-code-punct: oklch(0.635 0.008 255);
+    --tone-code-comment: oklch(0.67 0.035 85);
     --tone-scrim: oklch(0 0 0 / 0.5);
     --tone-shade: oklch(0 0 0 / 0.4);
     --tone-shade-deep: oklch(0 0 0 / 0.5);
@@ -70,7 +75,12 @@
     --placeholder: var(--tone-quiet);
     --caret: var(--tone-claim);
     --scrollbar: var(--tone-edge);
-    --code-here: var(--tone-warn-wash);
+    --code-string: var(--tone-code-string);
+    --code-number: var(--tone-code-number);
+    --code-def: var(--tone-code-def);
+    --code-punct: var(--tone-code-punct);
+    --code-comment: var(--tone-code-comment);
+    --code-here: var(--tone-cause-wash);
 
     --viz-cat-1: #338ced;
     --viz-cat-1-label: #0b0b0b;
