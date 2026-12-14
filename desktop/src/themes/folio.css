@@ -2,6 +2,8 @@
  * A theme gives every token a value, and only a theme names a color: the page's rules read the tokens alone, and the
  * lint fails on a color written anywhere outside this folder. A token says what a color is for, not what it looks like.
  * Every theme sets every token, so that a theme can take another's place without a rule that falls back to nothing.
+ *
+ * Folio, the light theme, is set on :root itself: the other themes' selectors, which name data-theme, take its place.
  */
 :root {
     color-scheme: light;

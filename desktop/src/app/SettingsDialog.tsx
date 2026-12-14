@@ -1,5 +1,19 @@
 import { useSyncExternalStore } from 'react';
-import { Button, Dialog, Heading, Modal, ModalOverlay, SwitchButton, SwitchField, Text } from 'react-aria-components';
+import {
+    Button,
+    Dialog,
+    Heading,
+    Label,
+    Modal,
+    ModalOverlay,
+    RadioButton,
+    RadioField,
+    RadioGroup,
+    SwitchButton,
+    SwitchField,
+    Text,
+} from 'react-aria-components';
+import { choiceName, FOLLOW_DESCRIPTION, parseThemeChoice, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { setShowCheckIds, useShowCheckIds } from './expert';
 
 const listeners = new Set<() => void>();
@@ -31,6 +45,7 @@ const useSettingsOpen = (): boolean =>
 export function SettingsDialog() {
     const isOpen = useSettingsOpen();
     const checkIds = useShowCheckIds();
+    const theme = useThemeChoice();
     return (
         <ModalOverlay className="drawer-overlay" isDismissable isOpen={isOpen} onOpenChange={showSettings}>
             <Modal className="drawer">
@@ -41,6 +56,22 @@ export function SettingsDialog() {
                             Done
                         </Button>
                     </div>
+                    <RadioGroup className="places" value={theme} onChange={(value) => setThemeChoice(parseThemeChoice(value))}>
+                        <Label>Theme</Label>
+                        {THEME_CHOICES.map((choice) => (
+                            <RadioField key={choice} value={choice} className="place">
+                                <RadioButton>
+                                    <span className="mark" aria-hidden="true" />
+                                    {choiceName(choice)}
+                                </RadioButton>
+                                {choice === 'system' && (
+                                    <Text slot="description" className="small mute">
+                                        {FOLLOW_DESCRIPTION}
+                                    </Text>
+                                )}
+                            </RadioField>
+                        ))}
+                    </RadioGroup>
                     <SwitchField className="switch" isSelected={checkIds} onChange={setShowCheckIds}>
                         <SwitchButton>
                             <span className="track" aria-hidden="true" />

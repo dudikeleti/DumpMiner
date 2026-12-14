@@ -3,6 +3,7 @@
 
 mod host;
 mod keys;
+mod look;
 mod navigation;
 mod opened;
 #[cfg(feature = "smoke-test")]
@@ -11,6 +12,7 @@ mod update;
 
 use host::{Host, HostEvent};
 use keys::{KeyState, Keys};
+use look::{Look, Looks};
 use opened::Opened;
 use tauri::ipc::Channel;
 use tauri::webview::NewWindowResponse;
@@ -56,6 +58,17 @@ async fn update_install(app: AppHandle, pending: State<'_, Pending>, progress: C
     pending.install(&app, &progress).await
 }
 
+/// Gives every window the page's look, and keeps it for the windows that open later and the next start.
+#[tauri::command]
+async fn window_look(app: AppHandle, looks: State<'_, Looks>, look: Look) -> Result<(), String> {
+    looks.set(look);
+    for window in app.webview_windows().values() {
+        look.to_window(window).map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
 /// The window in which the person types the OpenAI key. Only its page may save, remove or see the end of the key
 /// (capabilities/key.json): the main window's page shows text from dumps, and never has the key.
 const KEY_WINDOW: &str = "key";
@@ -70,7 +83,11 @@ async fn key_window_open(app: AppHandle) -> Result<(), String> {
         return window.set_focus().map_err(|error| error.to_string());
     }
 
-    let mut window = WebviewWindowBuilder::new(&app, KEY_WINDOW, WebviewUrl::App("key.html".into()))
+    let builder = WebviewWindowBuilder::new(&app, KEY_WINDOW, WebviewUrl::App("key.html".into()));
+    let mut window = app
+        .state::<Looks>()
+        .get()
+        .to_builder(builder)
         .title("OpenAI API key")
         .inner_size(560.0, 440.0)
         .min_inner_size(420.0, 360.0)
@@ -169,6 +186,7 @@ pub fn run() {
         opened_paths,
         update_check,
         update_install,
+        window_look,
         key_window_open,
         openai_key_load,
         openai_key_state,
@@ -183,6 +201,7 @@ pub fn run() {
         opened_paths,
         update_check,
         update_install,
+        window_look,
         key_window_open,
         openai_key_load,
         openai_key_state,
@@ -195,13 +214,17 @@ pub fn run() {
     builder
         .setup(|app| {
             let config = app.config().app.windows.first().ok_or("tauri.conf.json defines no window")?.clone();
+            let looks = Looks::load(app.path().app_config_dir().ok().map(|folder| folder.join("look.json")));
             // The page shows text from the dump; a script injected there must not take the window elsewhere, where
             // it could send what the page shows, or open other windows.
-            let window = WebviewWindowBuilder::from_config(app, &config)?
+            let window = looks
+                .get()
+                .to_builder(WebviewWindowBuilder::from_config(app, &config)?)
                 .on_navigation(|url| navigation::allowed(url, tauri::is_dev()))
                 .on_new_window(|_, _| NewWindowResponse::Deny);
             #[cfg(feature = "smoke-test")]
             let window = window.initialization_script(smoke::initialization_script());
+            app.manage(looks);
             window.build()?;
 
             // Only installers update themselves: the release build's configuration names where releases come from

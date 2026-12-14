@@ -1,0 +1,56 @@
+/* Graphite, the dark theme. Darkroom and Petrol show its colors until they have their own. */
+:root[data-theme='graphite'],
+:root[data-theme='darkroom'],
+:root[data-theme='petrol'] {
+    color-scheme: dark;
+
+    --font-text: 'IBM Plex Sans', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    --surface-page: #0e1116;
+    --surface-raised: #151a21;
+    --surface-sunken: #1b212a;
+    --surface-overlay: var(--surface-page);
+    --scrim: rgb(0 0 0 / 0.25);
+    --shadow-1: 0 2px 8px rgb(0 0 0 / 0.15);
+    --shadow-2: 0 12px 32px rgb(0 0 0 / 0.2);
+
+    --text: #e8ebf0;
+    --text-quiet: #9ea6b4;
+    --text-on-claim: var(--surface-page);
+
+    --rule: #262c36;
+    --edge: #3a414d;
+
+    --claim: #8ea8ff;
+    --cause: #ff7d61;
+    --cause-wash: #3a1d17;
+    --ok: #6fd39d;
+    --warn: #f3c065;
+    --warn-wash: #2f2614;
+
+    --focus-ring: var(--claim);
+    --code-here: var(--warn-wash);
+
+    --viz-cat-1: #338ced;
+    --viz-cat-1-label: #0b0b0b;
+    --viz-cat-2: #e76624;
+    --viz-cat-2-label: #0b0b0b;
+    --viz-cat-3: #00a888;
+    --viz-cat-3-label: #0b0b0b;
+    --viz-cat-4: #d28e05;
+    --viz-cat-4-label: #0b0b0b;
+    --viz-cat-5: #e24d8b;
+    --viz-cat-5-label: #0b0b0b;
+    --viz-cat-6: #0aac23;
+    --viz-cat-6-label: #0b0b0b;
+    --viz-other: var(--edge);
+    --viz-ramp-1: color-mix(in oklab, var(--claim) 24%, var(--surface-page));
+    --viz-ramp-2: color-mix(in oklab, var(--claim) 33%, var(--surface-page));
+    --viz-ramp-3: color-mix(in oklab, var(--claim) 42%, var(--surface-page));
+    --viz-ramp-4: color-mix(in oklab, var(--claim) 51%, var(--surface-page));
+    --viz-ramp-5: color-mix(in oklab, var(--claim) 60%, var(--surface-page));
+    --viz-ramp-edge: color-mix(in oklab, var(--claim) 60%, var(--surface-page));
+    --viz-grid: var(--rule);
+    --viz-axis: var(--text-quiet);
+}
