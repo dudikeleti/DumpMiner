@@ -19,12 +19,43 @@ internal sealed partial class ObservationGrounding : IGrounding
     private readonly Dictionary<string, List<JsonNode>> _items = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _references = new(StringComparer.Ordinal);
 
+    // The results each ID was shown in: a result's own ID, and each finding, evidence item and rule inside it.
+    private readonly Dictionary<string, List<string>> _shownIn = new(StringComparer.Ordinal);
+    private string _adding = "";
+
     /// <summary>Adds the result shown to the model as <paramref name="observationId"/>.</summary>
     public void Add(string observationId, JsonNode shown)
     {
+        _adding = observationId;
         Item(observationId).Add(shown);
         Index(shown);
         Given.Collect(shown);
+    }
+
+    /// <summary>
+    /// The results that hold the items with <paramref name="ids"/> and the items they refer to, as <see cref="NodesOf"/>
+    /// finds them, in the order they are first reached. Unknown IDs add nothing.
+    /// </summary>
+    public IReadOnlyList<string> ResultsOf(IEnumerable<string> ids)
+    {
+        List<string> results = [];
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(ids.Reverse());
+        while (pending.TryPop(out string? id))
+        {
+            if (!visited.Add(id) || !_shownIn.TryGetValue(id, out List<string>? shownIn))
+            {
+                continue;
+            }
+
+            results.AddRange(shownIn.Where(r => !results.Contains(r)));
+            foreach (string reference in _references.GetValueOrDefault(id) ?? [])
+            {
+                pending.Push(reference);
+            }
+        }
+
+        return results;
     }
 
     /// <inheritdoc/>
@@ -77,6 +108,16 @@ internal sealed partial class ObservationGrounding : IGrounding
         if (!_items.TryGetValue(id, out List<JsonNode>? nodes))
         {
             _items[id] = nodes = [];
+        }
+
+        if (!_shownIn.TryGetValue(id, out List<string>? shownIn))
+        {
+            _shownIn[id] = shownIn = [];
+        }
+
+        if (!shownIn.Contains(_adding))
+        {
+            shownIn.Add(_adding);
         }
 
         return nodes;

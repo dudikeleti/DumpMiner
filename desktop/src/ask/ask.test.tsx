@@ -22,7 +22,7 @@ import {
     whyQuestion,
     type Mention,
 } from './ask-places';
-import { AskPanel } from './AskPanel';
+import { AskPanel, carriedWords } from './AskPanel';
 import { AskSession, EVERYTHING, MAX_QUESTION, NOTHING_MORE } from './ask-session';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -429,6 +429,26 @@ describe('The Ask AI panel', () => {
         expect(markup.match(/>Why\?</g)).toHaveLength(2);
         expect(text.match(/Ask next about a place this answer names/g)).toHaveLength(1);
         expect(text.lastIndexOf('Ask next about')).toBeGreaterThan(text.indexOf('“Is it part of the problem?”'.slice(1, -1)));
+    });
+
+    it('says when a question went on in a new window, with what came along and what the model can no longer cite', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
+        const investigation = answered();
+        calls[0]?.resolve({
+            ...investigation,
+            sent: { ...investigation.sent, carried: { questions: 2, questionsLeftOut: 1, results: ['O1', 'O6'], dropped: ['O2', 'O3'] } },
+        });
+        await tick();
+        const { text } = render(session);
+        expect(text).toContain(
+            'The conversation had run out of room, so this question went on in a new one with what the evidence check accepted of 2 earlier answers (1 older question left out), and O1, O6 shown again. The model can no longer cite O2, O3.',
+        );
+        expect(carriedWords({ questions: 0, questionsLeftOut: 0, results: [], dropped: [] })).toBe(
+            'The conversation had run out of room, so this question went on in a new one with none of the earlier answers, since none had a statement the evidence check accepted.',
+        );
     });
 
     it('says when the dump cannot tell, and what to capture next time', async () => {

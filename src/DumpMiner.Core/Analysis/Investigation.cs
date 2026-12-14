@@ -381,6 +381,32 @@ public sealed record InvestigationTranscript
 
     /// <summary>Requests made to the model.</summary>
     public required int Requests { get; init; }
+
+    /// <summary>
+    /// What came along when the conversation had run out of room before this question and went on in a new window of
+    /// the same size; null when it did not. <see cref="Messages"/> are then those of the new window.
+    /// </summary>
+    public CarriedConversation? Carried { get; init; }
+}
+
+/// <summary>
+/// What of a conversation goes on in a new window: the earlier questions with the statements of their answers that
+/// the evidence check accepted, and the results those statements cite, under the IDs they had. Other results are no
+/// longer shown, and a statement that cites one is rejected.
+/// </summary>
+public sealed record CarriedConversation
+{
+    /// <summary>Earlier questions whose accepted statements came along, as text.</summary>
+    public required int Questions { get; init; }
+
+    /// <summary>Earlier questions left out, the oldest first, so that the newer ones fit.</summary>
+    public required int QuestionsLeftOut { get; init; }
+
+    /// <summary>The results shown again, by ID: the analysis, then those the accepted statements cite, newest question first, while they fit.</summary>
+    public required IReadOnlyList<string> Results { get; init; }
+
+    /// <summary>The results no longer shown, by ID.</summary>
+    public required IReadOnlyList<string> Dropped { get; init; }
 }
 
 /// <summary>One message of an investigation's conversation with the model.</summary>
