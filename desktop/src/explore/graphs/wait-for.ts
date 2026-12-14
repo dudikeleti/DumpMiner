@@ -184,7 +184,8 @@ function cycleGraph(order: readonly number[], waitsFor: ReadonlyMap<number, Held
         nodes: nodes.map((node, row) => ({ item: node, x, y: row * ROW })),
         edges,
         width: right + RETURN + LABEL_WIDTH / 2 + 4,
-        height: last * ROW + NODE_HEIGHT,
+        // The label of the arrow back sits at the middle of the last box, and is taller than half of it.
+        height: last * ROW + Math.max(NODE_HEIGHT, NODE_HEIGHT / 2 + LABEL_HEIGHT / 2 + 2),
     };
 }
 

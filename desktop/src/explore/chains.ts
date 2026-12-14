@@ -19,9 +19,10 @@ const isInvocationList = (step: RootPath['steps'][number]): boolean => step.type
 
 /**
  * What a delegate on a chain is to the event it belongs to: the delegate the event calls, which lists every subscriber,
- * or one subscriber's own delegate in that list. Null for other steps, and next to steps left out.
+ * or one subscriber's own delegate in that list; `pressable` adds what pressing the first shows. Null for other steps,
+ * and next to steps left out.
  */
-export function delegateRole(path: RootPath, i: number): string | null {
+export function delegateRole(path: RootPath, i: number, pressable = true): string | null {
     const step = path.steps[i];
     if (step === undefined || !DELEGATE.test(step.type)) {
         return null;
@@ -29,12 +30,19 @@ export function delegateRole(path: RootPath, i: number): string | null {
 
     const next = path.omittedAfter === i + 1 ? undefined : path.steps[i + 1];
     if (next !== undefined && isInvocationList(next)) {
-        return 'the delegate the event calls, which calls each subscriber in turn; press it for the methods it calls and the objects it calls them on';
+        return `the delegate the event calls, which calls each subscriber in turn${pressable ? '; press it for the methods it calls and the objects it calls them on' : ''}`;
     }
 
     const previous = path.omittedAfter === i ? undefined : path.steps[i - 1];
     return previous !== undefined && isInvocationList(previous) ? "one subscriber's own delegate, an entry of that list" : null;
 }
+
+/** What the fields of .NET's own delegates that a reference graph labels arrows with hold, by label. */
+export const RUNTIME_LABELS: Readonly<Record<string, string>> = {
+    '._invocationList': "the list of an event's subscribers, one entry for each +=",
+    '._helperObject': "the list of an event's subscribers, one entry for each +=",
+    '._target': 'the object whose method the delegate calls',
+};
 
 /** The cuts that would remove a chain's references: its root, when it has a name a cut can take, and each field on it. */
 export function chainCuts(path: RootPath): { cut: string; words: string }[] {

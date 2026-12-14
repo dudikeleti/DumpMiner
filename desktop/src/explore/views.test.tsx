@@ -286,6 +286,13 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Stack signature');
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
+        // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
+        const { render } = await explorer([ask.threads(), ask.locks()]);
+        const m = render(<ThreadsView thread={null} />);
+        console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
+        expect(render(<ThreadsView thread={null} />)).toMatch(
+            /class="node wait[^"]*"[^>]*><span class="node-title thread-title"><span class="go"[^>]*>Thread \d+<\/span><span class="small mute mono"> \(OS 0x[0-9a-f]+\)/,
+        );
     });
 
     it('says what it is reading while the host works, and why it cannot read once the host stopped', async () => {
@@ -342,6 +349,14 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Show what references it');
         expect(markup).not.toContain('Find what keeps it alive');
         expect(markup).not.toContain('LastPrice._flags');
+        const text = textOf(markup);
+        expect(text).toContain('System.EventHandler<System.Decimal> (the delegate the event calls, which calls each subscriber in turn)');
+        expect(text).toContain("System.EventHandler<System.Decimal> (one subscriber's own delegate, an entry of that list)");
+        expect(text).toContain('._target is the object whose method the delegate calls.');
+        expect(text).not.toContain('dumpobj');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        expect(expert).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):dumpobj 0x7f3a29c0b088gcroot 0x7f3a29c0b088');
     });
 
     it('once a search has run, shows the chains of references from each root, with the fixes it could take', async () => {

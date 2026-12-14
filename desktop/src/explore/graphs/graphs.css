@@ -90,6 +90,12 @@
 }
 
 /* A thread's box links its thread and the lock it holds, one above the other: each a target 24 pixels high. */
+.graph .node.wait .thread-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .graph .node.wait {
     line-height: 24px;
 }
