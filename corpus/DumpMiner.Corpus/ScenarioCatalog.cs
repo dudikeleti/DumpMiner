@@ -51,6 +51,7 @@ internal static class ScenarioCatalog
         HttpClientScenario.Shared,
         AsyncHangScenario.Hung,
         AsyncHangScenario.Waiting,
+        new AsyncGateScenario(),
         LohFragmentationScenario.Fragmented,
         LohFragmentationScenario.Compacted,
         LohFragmentationScenario.FewHoles,

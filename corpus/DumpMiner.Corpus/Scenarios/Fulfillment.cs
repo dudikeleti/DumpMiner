@@ -735,3 +735,67 @@ internal static class ParcelLedger
 
     public static void Close(int claim, string result) => Claims[claim].TrySetResult(result);
 }
+
+/// <summary>
+/// Takes orders before the warehouse opens: each waits for the opening, which a thread of its own runs. The thread holds
+/// the completion source while it waits for the first delivery, and completes it then.
+/// </summary>
+internal static class WarehouseOpening
+{
+    private static readonly TaskCompletionSource Opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly ManualResetEventSlim Opening = new();
+    private static readonly ManualResetEventSlim FirstDelivery = new();
+
+    public static readonly List<Task> Waiting = [];
+
+    public static void Start()
+    {
+        var thread = new Thread(() => Open(Opened))
+        {
+            IsBackground = true,
+            Name = "Opening",
+        };
+        thread.Start();
+        Opening.Wait();
+    }
+
+    public static async Task TakeOrderAsync() => await Opened.Task.ConfigureAwait(false);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Open(TaskCompletionSource opened)
+    {
+        Opening.Set();
+        FirstDelivery.Wait();
+        opened.TrySetResult();
+    }
+}
+
+/// <summary>Holds stock until a release that a timer makes in an hour: each pick waits for the release.</summary>
+internal static class StockRelease
+{
+    private static readonly TaskCompletionSource Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static readonly List<Task> Waiting = [];
+
+    /// <summary>The timer that releases the stock; its state is the completion source.</summary>
+    public static System.Threading.Timer? Releaser { get; private set; }
+
+    public static void Schedule() =>
+        Releaser = new System.Threading.Timer(static state => ((TaskCompletionSource)state!).TrySetResult(), Released, TimeSpan.FromHours(1), Timeout.InfiniteTimeSpan);
+
+    public static async Task PickAsync() => await Released.Task.ConfigureAwait(false);
+}
+
+/// <summary>Flushes the outbox when the process exits: each flush waits for a handler of <c>AppDomain.ProcessExit</c>.</summary>
+internal static class ExitFlush
+{
+    private static readonly TaskCompletionSource Exiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static readonly List<Task> Waiting = [];
+
+    public static void Start() => CompleteOnExit(Exiting);
+
+    public static async Task FlushAsync() => await Exiting.Task.ConfigureAwait(false);
+
+    private static void CompleteOnExit(TaskCompletionSource exiting) => AppDomain.CurrentDomain.ProcessExit += (_, _) => exiting.TrySetResult();
+}

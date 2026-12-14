@@ -59,6 +59,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.FinalizerQueueView"/>, the result of <c>get_finalizer_queue</c>.</summary>
     public static PublishedSchema FinalizerQueueView { get; } = new("mcp-finalizer-queue", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_finalizer_queue result", typeof(FinalizerQueueView));
 
+    /// <summary>The schema of <see cref="Mcp.RuntimeView"/>, the result of <c>get_runtime</c>.</summary>
+    public static PublishedSchema RuntimeView { get; } = new("mcp-runtime-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_runtime result", typeof(RuntimeView));
+
     /// <summary>The schema of <see cref="Mcp.SegmentListView"/>, the result of <c>list_segments</c>.</summary>
     public static PublishedSchema SegmentListView { get; } = new("mcp-segment-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_segments result", typeof(SegmentListView));
 
@@ -96,5 +99,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, RuntimeView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
 }

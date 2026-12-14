@@ -305,6 +305,9 @@ public sealed class UnknownTypeException : Exception
     public UnknownTypeException(string target, string message)
         : base(message) => Target = target;
 
+    /// <summary>Gets what to give instead, for messages; null for <see cref="DecompileReport.TargetHint"/>.</summary>
+    public string? Hint { get; init; }
+
     /// <inheritdoc/>
     public UnknownTypeException()
     {

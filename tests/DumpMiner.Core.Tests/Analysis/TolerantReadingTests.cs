@@ -18,11 +18,11 @@ public sealed class TolerantReadingTests
     private static readonly string[] Open =
     [
         nameof(CausalRelation), nameof(CodeItemKind), nameof(CodeLinkKind), nameof(CodeRegionKind), nameof(CodeTier), nameof(ComparedContent), nameof(CounterUnit), nameof(DacSource), nameof(DacVerification), nameof(DowngradeCode), nameof(DumpOS),
-        nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(FrameVariablesNote), nameof(GCHandleKind), nameof(HeaderContent), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LockKind),
+        nameof(ErrorCode), nameof(ExceptionClauseKind), nameof(ExplanationStatus), nameof(FrameKind), nameof(FrameVariablesNote), nameof(GCHandleKind), nameof(HeaderContent), nameof(ILToNativeKind), nameof(IlOffsetNote), nameof(InvestigationStatus), nameof(LoaderHeapKind), nameof(LockKind),
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason),
-        nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeKind),
-        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
+        nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason), nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind),
+        nameof(RuntimeOpenError), nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(DumpMiner.Diff.Trend),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

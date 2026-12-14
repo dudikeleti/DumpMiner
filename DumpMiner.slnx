@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/corpus/">
     <Project Path="corpus/DumpMiner.Corpus/DumpMiner.Corpus.csproj" />
+    <Project Path="corpus/DumpMiner.UnoptimizedCorpus/DumpMiner.UnoptimizedCorpus.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/DumpMiner.AI/DumpMiner.AI.csproj" />

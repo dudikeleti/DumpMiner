@@ -105,7 +105,11 @@ without claiming more than the evidence shows.
    on a detail, and read its `notes`. `get_metadata(handle, target)` with a
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
-   which methods the runtime compiled.
+   which methods the runtime compiled. `get_runtime(handle, type)` with a
+   method table or a loaded type's full name shows what the runtime keeps of
+   the type: its method table, interface map, slots, and static fields with
+   their values, a thread-static one on each thread; without `type`, the
+   application domains with their loader heaps.
    `compare_objects(handle, left, right)` says what sets two objects apart:
    two instances of a leaking type field by field, two arrays element by
    element, or two strings by length and first difference. Its `next` calls

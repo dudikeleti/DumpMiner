@@ -294,6 +294,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Metadata:
                     await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Runtime:
+                    await _rpc.WriteResultAsync(id, ReadRuntime(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RuntimeRequest), cancellationToken), AnalysisJsonContext.Default.RuntimeReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -608,6 +611,27 @@ public sealed class EngineServer : IDisposable
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private RuntimeReport ReadRuntime(RuntimeRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Type is not { } type)
+        {
+            return RuntimeReport.ReadDomains(SessionOrFail(), cancellationToken);
+        }
+
+        try
+        {
+            return RuntimeReport.ReadType(SessionOrFail(), type, cancellationToken);
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? RuntimeReport.TypeHint));
         }
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
         {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
+import { Button, FieldError, Form, Input, Label, SearchField, TextField } from 'react-aria-components';
 import type { ObjectComparison } from '../host/protocol';
 import { bytes, count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
@@ -15,30 +15,37 @@ type Side = NonNullable<ObjectComparison['left']>;
 type FieldPair = NonNullable<ObjectComparison['fields']>[number];
 type ElementPair = NonNullable<ObjectComparison['elements']>['items'][number];
 
+/** How many objects of each list the picker offers before it asks the user to find one by its address. */
+const OFFERED = 20;
+
 /**
- * Asks for a second object to compare one with: another of its type, to see what sets a leaking one apart. A locked
- * object offers the other locked objects of its type, once the Threads view has read the locks.
+ * Asks for a second object to compare one with, from lists rather than typed: the objects the user opened, the other
+ * objects of its type, largest first, and for a locked object the other locked objects of its type, once the Threads
+ * view has read the locks. An address from elsewhere can still be pasted.
  */
 export function CompareWith({ address, type }: { address: string; type: string | null }) {
     const explorer = useExplorer();
     const [other, setOther] = useState('');
+    const [listed, setListed] = useState(false);
     if (explorer === null) {
         return null;
     }
 
-    const locks = explorer.session?.answer(ask.locks());
+    const session = explorer.session;
+    const locks = session?.answer(ask.locks());
     const locked = locks?.status === 'done' ? locks.result.locks : [];
     const others = locked.some((l) => l.lockObject.address === address)
         ? locked.filter((l) => l.lockObject.address !== address && l.lockObject.type === type)
         : [];
+    const opened = (session?.openedObjects() ?? []).filter((o) => o.address !== address);
+    const sameType = opened.filter((o) => o.type === type);
+    const otherTypes = opened.filter((o) => o.type !== type);
+    const typeListed = type !== null && (listed || session?.answer(ask.objects(type, 0))?.status === 'done');
 
     return (
         <section aria-labelledby="compare-with">
             <h3 id="compare-with">Compare it with another object</h3>
-            <p>
-                Compare it with another object, such as another of its type, to see which fields, elements or characters set them apart. Copy the other
-                object&apos;s address from its list or its view.
-            </p>
+            <p>Pick the other object, such as another of its type, to see which fields, elements or characters set them apart.</p>
             {others.length > 0 && (
                 <ul className="plain">
                     {others.map((lock) => (
@@ -50,6 +57,30 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     ))}
                 </ul>
             )}
+            {sameType.length + otherTypes.length > 0 && (
+                <>
+                    <h4>Objects you opened</h4>
+                    <ul className="plain">
+                        {[...sameType, ...otherTypes].slice(0, OFFERED).map((o) => (
+                            <li key={o.address}>
+                                <PlaceLink to={comparePlace(address, o.address)} mono>
+                                    {o.address}
+                                </PlaceLink>{' '}
+                                <span className="small mute mono">{o.type}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+            {type !== null &&
+                (typeListed ? (
+                    <SameType address={address} type={type} />
+                ) : (
+                    <p>
+                        <Button onPress={() => setListed(true)}>List the other objects of its type</Button>{' '}
+                        <span className="small mute">This walks the heap once, which takes a while on a large dump.</span>
+                    </p>
+                ))}
             <Form
                 className="path"
                 onSubmit={(event) => {
@@ -63,18 +94,69 @@ export function CompareWith({ address, type }: { address: string; type: string |
                     onChange={setOther}
                     isRequired
                     validate={(value) =>
-                        value.trim() === '' || isAddress(value.trim()) ? null : 'Type an address: 0x and hexadecimal digits, such as 0x7f3a2c01d2e8.'
+                        value.trim() === '' || isAddress(value.trim()) ? null : 'Paste an address: 0x and hexadecimal digits, such as 0x7f3a2c01d2e8.'
                     }
                 >
-                    <Label>Address of the other object</Label>
+                    <Label>Or paste the address of an object from elsewhere</Label>
                     <div className="row">
-                        <Input spellCheck={false} autoComplete="off" placeholder="0x7f3a2c01d2e8" />
+                        <Input spellCheck={false} autoComplete="off" />
                         <Button type="submit">Compare</Button>
                     </div>
                     <FieldError />
                 </TextField>
             </Form>
         </section>
+    );
+}
+
+/** The other objects of a type, largest first, to compare one with: those whose address has the text typed. */
+function SameType({ address, type }: { address: string; type: string }) {
+    const session = useExplorer()?.session ?? null;
+    const query = ask.objects(type, 0);
+    const answer = useAnswer(session, query);
+    const [filter, setFilter] = useKept(`compare.${type}.filter`, '');
+    return (
+        <>
+            <h4>
+                Other objects of type <span className="mono">{shortName(type)}</span>
+            </h4>
+            <Answered answer={answer} query={query} doing="Listing the objects of its type">
+                {(report) => {
+                    const all = (report.objects?.items ?? []).filter((o) => o.address !== address);
+                    const wanted = filter.trim().toLowerCase();
+                    const matching = wanted === '' ? all : all.filter((o) => o.address.includes(wanted));
+                    const total = report.objects?.total ?? 0;
+                    return all.length === 0 ? (
+                        <p className="small mute">It is the only live object of its type.</p>
+                    ) : (
+                        <>
+                            <SearchField className="filter" value={filter} onChange={setFilter}>
+                                <Label>Find one by its address</Label>
+                                <Input spellCheck={false} />
+                            </SearchField>
+                            <ul className="plain">
+                                {matching.slice(0, OFFERED).map((o) => (
+                                    <li key={o.address}>
+                                        <PlaceLink to={comparePlace(address, o.address)} mono>
+                                            {o.address}
+                                        </PlaceLink>{' '}
+                                        <span className="small mute">
+                                            {bytes(o.size)}, {generationText(o.generation)}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="small mute">
+                                {matching.length === 0
+                                    ? 'None of the listed objects has that address.'
+                                    : `${plural(Math.min(matching.length, OFFERED), 'object')} shown of the ${plural(total - 1, 'other live object')} of its type, largest first.`}
+                                {total > all.length + 1 && ' The list holds the largest ones; paste the address of another below.'}
+                            </p>
+                        </>
+                    );
+                }}
+            </Answered>
+        </>
     );
 }
 

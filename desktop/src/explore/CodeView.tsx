@@ -29,16 +29,32 @@ export function CodeView({ target }: { target: string | null }) {
     );
 }
 
+/** How many methods each list offers before the user asks for the rest. */
+const OFFERED = 20;
+
 function CodeStart() {
     const explorer = useExplorer();
     const [text, setText] = useState('');
+    const opened = explorer?.session?.openedMethods() ?? [];
     return (
         <>
             <p>
                 The code that ran, as the dump holds it: a method's C#, its IL with its exception handlers and local variables, the native code the JIT made of
-                it, and what the runtime keeps of that code. To read a method, press its name in a thread's stack, or give its address here. A type's full name
-                gives the type's C#.
+                it, and what the runtime keeps of that code. Pick a method below, or press its name in a thread's stack.
             </p>
+            {opened.length > 0 && (
+                <>
+                    <h3>Methods you opened</h3>
+                    <ul className="plain">
+                        {opened.slice(0, OFFERED).map((method) => (
+                            <li key={method.address}>
+                                <PlaceLink to={codePlace(method.address)}>{method.name}</PlaceLink>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+            <Running />
             <Form
                 className="code-open"
                 onSubmit={(event) => {
@@ -50,12 +66,48 @@ function CodeStart() {
                 }}
             >
                 <TextField value={text} onChange={setText}>
-                    <Label>A method's address, or a type's full name</Label>
-                    <Input className="react-aria-Input mono" placeholder="0x7f3a80586868 or Shop.Pricing.PriceWidget" />
+                    <Label>Or paste a method's address, or a type's full name for the type's C#</Label>
+                    <Input className="react-aria-Input mono" />
                 </TextField>
                 <Button type="submit">Open</Button>
             </Form>
         </>
+    );
+}
+
+/** The method each distinct stack was running, innermost managed frame first, as the threads report groups them. */
+function Running() {
+    const explorer = useExplorer();
+    const query = ask.threads();
+    const answer = useAnswer(explorer?.session ?? null, query);
+    const [all, setAll] = useState(false);
+    return (
+        <Answered answer={answer} query={query} doing="Reading the threads">
+            {(report) => {
+                const running = report.groups.flatMap((group) => {
+                    const frame = group.frames.find((f) => f.kind === 'managed');
+                    return frame === undefined ? [] : [{ frame, group }];
+                });
+                if (running.length === 0) {
+                    return <p className="mute">No thread was running managed code.</p>;
+                }
+
+                return (
+                    <>
+                        <h3>What the threads were running</h3>
+                        <ul className="plain">
+                            {(all ? running : running.slice(0, OFFERED)).map(({ frame, group }) => (
+                                <li key={`${group.stackSignature} ${frame.instructionPointer}`}>
+                                    <PlaceLink to={codePlace(frame.instructionPointer)}>{frame.name}</PlaceLink>{' '}
+                                    <span className="small mute">{group.title}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        {!all && running.length > OFFERED && <Button onPress={() => setAll(true)}>Show all {count(running.length)}</Button>}
+                    </>
+                );
+            }}
+        </Answered>
     );
 }
 
