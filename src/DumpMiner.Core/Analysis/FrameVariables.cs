@@ -58,6 +58,11 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return (null, null, FrameVariablesNote.NotWalked);
         }
 
+        if (walked[0] is { Failed: true })
+        {
+            return (null, null, FrameVariablesNote.VariablesNotRead);
+        }
+
         if (walked[0] is not { Arguments: { } arguments } found)
         {
             return (null, null, FrameVariablesNote.SignatureNotRead);

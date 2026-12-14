@@ -169,8 +169,14 @@ public sealed class StackReportTests
                     continue;
                 }
 
-                // The arguments are this, then the parameters the signature declares.
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
+                {
+                    Assert.Equal((null, null), (frame.Arguments, frame.Locals));
+                    continue;
+                }
+
+                // The arguments are this, then the parameters the signature declares.
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
                 ClrMethod method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer))!;
                 // A method without metadata, such as an IL stub, has no attributes; the library names its this.

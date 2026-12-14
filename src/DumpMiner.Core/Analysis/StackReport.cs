@@ -441,6 +441,9 @@ public enum FrameVariablesNote
     /// the dump lacks, as a heap dump can, or which a method made while the program ran does not keep.
     /// </summary>
     LocalsNotRead,
+
+    /// <summary>The runtime's data access library failed to read a variable of the frame from the dump, so neither was read.</summary>
+    VariablesNotRead,
 }
 
 /// <summary>A line of source.</summary>

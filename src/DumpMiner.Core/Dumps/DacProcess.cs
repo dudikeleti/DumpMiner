@@ -328,7 +328,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex), Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex)));
+                List<DacVariable>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex, out bool failed);
+                List<DacVariable>? locals = failed ? null : Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex, out failed);
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed));
             }
             finally
             {
@@ -341,9 +343,10 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     // The arguments, or the local variables, of a frame; null when the library cannot read the method's signature, or
-    // for locals its IL header, which lists them. The library knows no names of locals.
-    private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot)
+    // for locals its IL header, which lists them, or fails to read one of them. The library knows no names of locals.
+    private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot, out bool failed)
     {
+        failed = false;
         nint* methods = *(nint**)frame;
         uint count;
         // S_FALSE with a count of 0 when the method has no arguments, or its signature no locals.
@@ -364,8 +367,9 @@ internal sealed unsafe class DacProcess : IDisposable
             string variableName = new(name);
             if (result != S_OK || value == 0)
             {
-                variables.Add(new DacVariable(variableName, 0, null, null, InRegister: false));
-                continue;
+                // SOS prints no further variable of the frame either.
+                failed = true;
+                return null;
             }
 
             try
@@ -936,7 +940,8 @@ internal sealed unsafe class DacProcess : IDisposable
 /// The local variables, by slot; null when the library cannot read the method's IL header, as for a method without
 /// locals or a dump that lacks the header.
 /// </param>
-internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals);
+/// <param name="Failed">Whether the library failed to read one of the variables, when neither list is given.</param>
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed);
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
 /// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>

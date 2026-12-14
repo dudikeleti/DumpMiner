@@ -674,6 +674,10 @@
                 "description": "The arguments were read, the locals not: the runtime reads which locals a method has from its IL header, which the dump lacks, as a heap dump can, or which a method made while the program ran does not keep."
               },
               {
+                "const": "variables-not-read",
+                "description": "The runtime's data access library failed to read a variable of the frame from the dump, so neither was read."
+              },
+              {
                 "type": "null"
               }
             ],

@@ -249,6 +249,13 @@ public sealed partial class SosAgreementTests
                 }
 
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
+                {
+                    // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's.
+                    Assert.Equal((null, null), (frame.Arguments, frame.Locals));
+                    continue;
+                }
+
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
                 Assert.True(parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments.Count}:\n{string.Join('\n', parameters)}");
                 Assert.True(locals.Length == (frame.Locals?.Count ?? 0), $"{where}: SOS printed {locals.Length} locals, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
@@ -755,7 +762,7 @@ public sealed partial class SosAgreementTests
     private static partial Regex StackRow();
 
     // clrstack -a, a parameter: "name (0x00007FFE1A2B3C40) = 0x00007f1d0dc0c3b8", "name (<CLR reg>) = 0x4", "name = <no data>".
-    [GeneratedRegex(@"^(?<name>[^\s(=]*)\s?(?:\((?<location>0x[0-9A-Fa-f]+|<CLR reg>)\) )?(?:= )?(?<value>.+)$")]
+    [GeneratedRegex(@"^(?:(?<name>[^\s(=<][^\s(=]*) )?(?:\((?<location>0x[0-9A-Fa-f]+|<CLR reg>)\) )?(?:= )?(?<value>.+)$")]
     private static partial Regex SosParameter();
 
     // clrstack -a, a local: "0x00007FFE1A2B3C40 = 0x0000000000000001", "<CLR reg> = 0x16", "<no data>".

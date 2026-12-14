@@ -335,8 +335,8 @@ there, and the objects the frame keeps alive. Take the thread's managed ID from
   a generic struct, whose type the dump does not describe by name, are not read.
   `variablesNote` says why a frame's variables, or the stack's, were not read:
   DumpMiner reads them from dumps of x64 processes, with the runtime's data
-  access library, and a frame's locals need the method's IL header, which lists
-  them.
+  access library, which can fail to read a frame's variables from the dump, and
+  a frame's locals need the method's IL header, which lists them.
 
 On .NET 10 and earlier, the runtime's data access library crashes the reading
 process while it reports the references of a thread that throws an exception

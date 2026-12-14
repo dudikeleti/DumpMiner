@@ -10,6 +10,7 @@ const FRAME_NOTES: Record<NonNullable<StackFrame['variablesNote']>, string> = {
     'signature-not-read':
         'Its arguments and locals are not read: the runtime’s data access library could not read the method’s signature, which says what its arguments are, from its module’s metadata.',
     'locals-not-read': 'Its locals are not read: the dump lacks the method’s IL header, which lists them.',
+    'variables-not-read': 'Its arguments and locals are not read: the runtime’s data access library failed to read them from the dump.',
 };
 
 /** Why a frame's arguments or locals were not read; a note from a newer engine gets a plain sentence. */
