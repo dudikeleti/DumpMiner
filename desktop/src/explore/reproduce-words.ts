@@ -13,6 +13,9 @@ const TIERS: Record<NonNullable<ReproducedFrame['tier']>, string> = {
     'ready-to-run': 'precompiled (ReadyToRun)',
 };
 
+/** A tier of native code in words, such as "tier 0, the quick first compilation". */
+export const tierName = (tier: NonNullable<ReproducedFrame['tier']>): string => TIERS[tier];
+
 /** The code a frame ran, in words: its tier, and whether it was optimized, which decides whether its arguments are still there. */
 export function tierWords(frame: ReproducedFrame): string {
     const tier = frame.tier === null ? 'Code of an unknown tier' : `Code ${TIERS[frame.tier]}`;

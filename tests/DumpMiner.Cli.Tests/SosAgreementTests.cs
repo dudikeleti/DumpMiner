@@ -229,12 +229,18 @@ public sealed partial class SosAgreementTests
             .OrderByDescending(static r => r.NativeExceptionClauses?.Count ?? 0)
             .Take(MaxMethods)];
         Assert.NotEmpty(reports);
-        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(static r => $"ehinfo {r.Address}")]);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.SelectMany(static r => (string[])[$"ehinfo {r.Address}", $"gcinfo {r.Address}"])]);
 
         int clauses = 0;
-        foreach ((MethodReport report, string output) in reports.Zip(outputs))
+        foreach ((MethodReport report, int i) in reports.Select(static (r, i) => (r, i)))
         {
             string method = report.Method!.Name;
+            string output = outputs[2 * i];
+            // gcinfo: "GC info 00007F3DDFC78160", then "Code size: 9c" among the header's fields.
+            string gcInfo = outputs[(2 * i) + 1];
+            Assert.Equal(
+                GCInfoLine().Match(gcInfo) is { Success: true } line ? Parse(line.Groups[1].Value) : null,
+                report.CodeHeader is { } header ? Address(header.GCInfo) : (ulong?)null);
             Assert.Equal(
                 CodeVersionRow().Matches(output).Select(static m => (Parse(m.Groups["start"].Value), m.Groups["tier"].Value)),
                 report.CodeVersions!.Select(static v => (Address(v.Start), SosTier(v.Tier))));
@@ -570,6 +576,9 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@"^[\w`]+(\.[\w`]+)+([+][\w`]+)*(\[.*\])?$")]
     private static partial Regex TypeName();
+
+    [GeneratedRegex(@"^GC info ([0-9a-fA-F]+)", RegexOptions.Multiline)]
+    private static partial Regex GCInfoLine();
 
     // dumpmd's version history: "     CodeAddr:           00007f3ddf4bef20  (QuickJitted)".
     [GeneratedRegex(@"^\s+CodeAddr:\s+(?<start>[0-9a-fA-F]+)\s+\((?<tier>[^)]+)\)", RegexOptions.Multiline)]

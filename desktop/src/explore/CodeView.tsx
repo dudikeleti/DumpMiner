@@ -5,6 +5,7 @@ import type { DecompileReport, ExceptionClause, ILInstruction, ILToNative, Metho
 import { Sos } from '../report/Evidence';
 import { count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
+import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
@@ -33,8 +34,9 @@ function CodeStart() {
     return (
         <>
             <p>
-                The code that ran, as the dump holds it: a method's C#, its IL with its exception handlers and local variables, and the native code the JIT made
-                of it. To read a method, press its name in a thread's stack, or give its address here. A type's full name gives the type's C#.
+                The code that ran, as the dump holds it: a method's C#, its IL with its exception handlers and local variables, the native code the JIT made of
+                it, and what the runtime keeps of that code. To read a method, press its name in a thread's stack, or give its address here. A type's full name
+                gives the type's C#.
             </p>
             <Form
                 className="code-open"
@@ -200,6 +202,7 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                     <Tab id="csharp">C#</Tab>
                     <Tab id="il">IL</Tab>
                     <Tab id="native">Native code</Tab>
+                    <Tab id="jit">JIT</Tab>
                 </TabList>
                 <TabPanel id="csharp">
                     <CSharp target={method.methodDesc ?? address} method />
@@ -210,8 +213,18 @@ function Method({ report, address }: { report: MethodReport; address: string }) 
                 <TabPanel id="native">
                     <Native report={report} here={fromFrame ? where : null} />
                 </TabPanel>
+                <TabPanel id="jit">
+                    <JitView report={report} here={fromFrame ? where : null} />
+                </TabPanel>
             </Tabs>
-            {expert && <Sos commands={[`ip2md ${address}`, `dumpil ${method.methodDesc ?? address}`, `u ${method.methodDesc ?? address}`]} />}
+            {expert && (
+                <Sos
+                    commands={[
+                        `ip2md ${address}`,
+                        ...['dumpil', 'u', 'dumpmd', 'ehinfo', 'gcinfo'].map((command) => `${command} ${method.methodDesc ?? address}`),
+                    ]}
+                />
+            )}
         </>
     );
 }
