@@ -156,6 +156,17 @@ describe('Owners', () => {
         );
     });
 
+    it('names the finalization queue once, though its name only says its kind', () => {
+        const report = retained();
+        for (const owner of report.owners?.items ?? []) {
+            Object.assign(owner, { root: { kind: 'finalizer-queue', name: 'finalization queue' } });
+        }
+
+        const text = textOf(renderToStaticMarkup(<Owners report={report} />));
+        expect(text).toContain('The finalization queue keeps 9.7 MiB alive');
+        expect(text).not.toContain('finalization queue finalization queue');
+    });
+
     it('says what each size of the heap counts, and why a check of the Report says at least', () => {
         const alone = textOf(renderToStaticMarkup(<Owners report={retained()} />));
         expect(alone).toContain('Sizes of the heap count different things: the live objects, 9.8 MiB, are those still in use. An owner');

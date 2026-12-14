@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, shortName } from './format';
+import { bytes, count, duration, hresult, isUserFrame, plural, rootKind, rootName, shortName } from './format';
 import { stepGloss } from '../explore/chains';
 import { ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
 import { codePlace } from '../explore/places';
@@ -225,8 +225,12 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             return (
                 <>
                     <p>
-                        What keeps it alive, from the root down. The root is a {rootKind(evidence.root.kind)}:{' '}
-                        <span className="mono">{evidence.root.name}</span>
+                        What keeps it alive, from the root down. The root is a {rootKind(evidence.root.kind)}
+                        {rootName(evidence.root) !== null && (
+                            <>
+                                : <span className="mono">{rootName(evidence.root)}</span>
+                            </>
+                        )}
                     </p>
                     <ol className="path-steps">
                         {evidence.steps.map((step, i) => {
