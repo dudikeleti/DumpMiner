@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
@@ -200,6 +201,9 @@ internal sealed class HeapGraph
 
     /// <summary>An array, a multicast delegate or a recognized collection: an object that holds many others.</summary>
     internal bool IsContainer(ClrType type) => type.IsArray || ShapeOf(type) is { Delegate: not null } or { Collection: not null };
+
+    /// <summary>The name of the root that stands for the stack and registers of a thread.</summary>
+    internal static string StackRootName(int managedThreadId) => string.Create(CultureInfo.InvariantCulture, $"stack of thread {managedThreadId}");
 
     /// <summary>An array in which the runtime stores static fields; its references are the static fields themselves.</summary>
     internal bool IsStaticStorage(ulong address) => _staticStorage.Contains(address);
@@ -870,9 +874,11 @@ internal sealed class HeapGraph
     /// <summary>
     /// The next references at <paramref name="cursor"/>, at most a chunk, and moves it past them: every reference, null
     /// ones included, and those of an array straight from the dump, so a large array costs no more memory than a small
-    /// one. The span is a shared buffer, valid until the next call.
+    /// one. With <paramref name="withoutStaticFields"/>, the slots of the runtime's storage for static fields are left
+    /// out, as are null references and an object's references to itself: a static field is a root of its own in
+    /// <see cref="RootReferences"/>. The span is a shared buffer, valid until the next call.
     /// </summary>
-    internal ReadOnlySpan<ulong> NextReferences(ref ReferenceCursor cursor)
+    internal ReadOnlySpan<ulong> NextReferences(ref ReferenceCursor cursor, bool withoutStaticFields = false)
     {
         if (cursor.Next == Unvisited)
         {
@@ -882,7 +888,9 @@ internal sealed class HeapGraph
                 : ReferenceCursor.After(obj.Address);
         }
 
-        return cursor.IsDone ? [] : NextReferences(cursor.Address, ref cursor.Next, cursor.References, out _);
+        return cursor.IsDone ? []
+            : withoutStaticFields ? NextChildren(cursor.Address, ref cursor.Next, cursor.References)
+            : NextReferences(cursor.Address, ref cursor.Next, cursor.References, out _);
     }
 
     /// <summary>
@@ -1023,7 +1031,7 @@ internal sealed class HeapGraph
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
-                string rootName = $"stack of thread {thread.ManagedThreadId}";
+                string rootName = StackRootName(thread.ManagedThreadId);
                 referenced.Clear();
                 foreach (ulong register in registers)
                 {
@@ -1327,7 +1335,7 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Where a walk is in the references of one object, for <see cref="NextReferences(ref ReferenceCursor)"/>, with
+    /// Where a walk is in the references of one object, for <see cref="NextReferences(ref ReferenceCursor, bool)"/>, with
     /// <see cref="MarkFrame"/>'s encoding of <c>Next</c>.
     /// </summary>
     internal struct ReferenceCursor

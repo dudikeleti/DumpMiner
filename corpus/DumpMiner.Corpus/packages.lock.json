@@ -231,6 +231,9 @@
         "type": "Transitive",
         "resolved": "10.0.15",
         "contentHash": "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
+      },
+      "dumpminer.unoptimizedcorpus": {
+        "type": "Project"
       }
     },
     "net10.0/win-x64": {},
@@ -365,6 +368,9 @@
         "type": "Transitive",
         "resolved": "10.0.15",
         "contentHash": "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
+      },
+      "dumpminer.unoptimizedcorpus": {
+        "type": "Project"
       }
     },
     "net10.0-windows7.0/win-x64": {},
@@ -433,6 +439,9 @@
         "dependencies": {
           "Microsoft.Extensions.Configuration.Binder": "11.0.0"
         }
+      },
+      "dumpminer.unoptimizedcorpus": {
+        "type": "Project"
       }
     },
     "net11.0/win-x64": {},
@@ -501,6 +510,9 @@
         "dependencies": {
           "Microsoft.Extensions.Configuration.Binder": "11.0.0"
         }
+      },
+      "dumpminer.unoptimizedcorpus": {
+        "type": "Project"
       }
     },
     "net11.0-windows7.0/win-x64": {}
