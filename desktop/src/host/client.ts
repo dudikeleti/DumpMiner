@@ -53,6 +53,8 @@ import {
     type SaveObjectParams,
     type DumpFolder,
     type SegmentReport,
+    type ReproduceParams,
+    type ReproduceReport,
     type StackParams,
     type StackReport,
     type ThreadReport,
@@ -283,6 +285,11 @@ export class HostClient {
     /** One method by its descriptor or an address in its native code: its IL, exception clauses, locals and native code. */
     method(params: MethodParams, signal?: AbortSignal): Promise<MethodReport> {
         return this.#request<MethodReport>(Methods.method, params, signal).result;
+    }
+
+    /** Runs the program's frames of a thread's exception again in a sandbox; aborting `signal` ends the rerun that runs. */
+    reproduce(params: ReproduceParams, signal?: AbortSignal): Promise<ReproduceReport> {
+        return this.#request<ReproduceReport>(Methods.reproduce, params, signal).result;
     }
 
     /** One thread's stack: each frame's IL offset and source line, and the objects it keeps alive. */

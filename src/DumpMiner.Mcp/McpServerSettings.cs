@@ -35,6 +35,12 @@ public sealed record McpServerSettings
     /// </summary>
     public string? WriteFilesTo { get; init; }
 
+    /// <summary>
+    /// How to start a sandboxed rerun of a frame of a dump's exception, for <c>reproduce_exception</c>, which runs the
+    /// program's code from the dump; null leaves that tool out, so that an agent cannot run code from a dump.
+    /// </summary>
+    public EngineLaunch? Rerun { get; init; }
+
     /// <summary>Whether DAC signatures are checked on Windows.</summary>
     public bool VerifyDacSignature { get; init; } = true;
 

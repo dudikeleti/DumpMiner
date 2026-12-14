@@ -211,7 +211,8 @@ call that runs past `--call-time-limit` (600 seconds by default) is stopped. Pat
 and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. No tool writes
 files unless `--write-files-to <folder>` is given, which offers the tools that
-write files, such as a dump's modules, into that folder. See
+write files, such as a dump's modules, into that folder. No tool runs code from
+a dump unless `--allow-reproduce` is given, which offers `reproduce_exception`. See
 [Serving AI agents over MCP](mcp.md) for the setup, the tools and the options.
 
 ### `retained <dump>`
@@ -543,6 +544,87 @@ expected:
   DumpMiner and garbage to SOS.
 - An instruction pointer of an exception's stack can be one byte lower than
   `pe` prints, as said above.
+
+### `reproduce <dump>`
+
+Runs the program's own frames of a dump's exception again, each with the
+arguments, objects and static fields the dump holds, and tells whether a rerun
+throws the dump's exception again: the same class and message, from the same
+frames, at the same IL offset where the frame's code is unoptimized (optimized
+code maps its instructions to IL offsets only roughly). Frames run innermost first, until one throws it
+again; with `--fixed`, every frame runs, and each one that reproduces runs again
+with the fixed build, so that a fix in a caller shows too.
+
+The exception is the one of the thread the crash record names, else of the
+first thread that has one (`--thread` picks another). Unoptimized code (tier 0,
+or a module built for debugging) keeps each argument in its home on the stack,
+so the dump holds every argument. Optimized code keeps an argument only while
+the method still needs it, and inlines callees, which then have no frame of
+their own. For an argument of a class that the dump does not hold, the objects
+of that class that the stack refers to between the innermost frame and the
+frame's caller are candidates, nearest first; where none is there and the heap
+has at most 20 objects of the class, those are. The frame then runs with choices
+of candidates, nearest first, at most 32 of them, until one throws the dump's
+exception again; the report marks each argument it guessed, with the object's
+address. A guess can be wrong: another object may throw the same exception. An
+argument of a struct or primitive type that the dump does not hold has no
+candidates, so its frame does not run; nor does a frame of an inlined method,
+whose caller runs in its place. The report gives each frame's code tier and
+which of its arguments the dump holds, and says why a frame did not run: its
+arguments are not held, it is no longer on the stack (as for an `async void`
+method whose exception is rethrown on another stack), or the dump's build of
+its assembly was not found.
+
+Code from a dump runs only in a sandbox: on Linux, an unprivileged user
+namespace with no network, its own process IDs, IPC and host name, and a new
+root file system that holds only the system's programs, libraries and settings
+(`/usr`, `/etc` and the like), the .NET runtime, DumpMiner, the program's build
+and an empty temporary folder, the only one it may write; everything else, such
+as home folders, `/tmp` and the sockets of services under `/run`, is not there.
+The code runs with no capabilities, so it cannot change its mounts, and with a
+new kernel session keyring; it gets an environment of only what the runtime
+needs, a time limit and a managed heap of at most 2 GiB. The clock is the real
+one. On Windows, each rerun runs in a new app container with no capabilities:
+no network, not even this machine's loopback, and none of the user's files,
+registry keys or processes. It reads what every app container may, such as the
+Windows and program files folders, and the folders granted to it for the run
+(the .NET runtime, DumpMiner and the program's build where every app container
+may not already read them, and the temporary folder, the only one it may
+write); the grants are taken back and the container deleted after the run. A
+job object ends it at the time limit or when DumpMiner ends, limits its memory
+to 4 GiB and, with the process creation policy, lets it start no other process.
+`--program` and `--fixed` must name the build's own folder: a home, temporary
+or system folder is refused, as the sandbox never shows one. Where no sandbox
+can be made (macOS in this version, or Linux where unprivileged user namespaces
+are restricted, as Ubuntu restricts them from 23.10), the frames are read but
+not run, and the report says why. On Ubuntu,
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts the
+restriction for every program until the next restart; an AppArmor profile that
+allows `userns` for `unshare` lifts it for that program alone.
+
+The reruns load the dump's own build of the program: the same build of each
+assembly found on this machine, else the image the dump holds. Another build is
+never loaded in its place; `--program` names one to run instead. The runtime's
+own libraries come from the runtime DumpMiner runs on; where its version is not
+the dump's, only the program's own frames of a rerun's exception are compared.
+What cannot be rebuilt as the dump holds it, such as operating system handles
+and addresses of the dumped process, is set to null or zero and listed in the
+report's notes. A rerun that depends on time, on other threads or on resources
+of the dumped process, such as an `OutOfMemoryException`, may not throw again.
+
+| Option | Meaning |
+|---|---|
+| `--thread <id>` | Run the exception of the thread with this managed ID. |
+| `--program <folder>` | Run this build of the program instead of the dump's own. |
+| `--fixed <folder>` | Run each frame that throws the dump's exception again with this build too, and say whether it still throws. |
+| `--frame <n>` | Run only this frame, by its position in the exception's stack trace (0 is the innermost). |
+| `--time-limit <seconds>` | How long each rerun may take. Default: 20. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`reproduce-report.schema.json`](../schemas/0.2/reproduce-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`: 0 when frames were run, whether or not one reproduced.
 
 ### `object <dump> <address>`
 

@@ -19,6 +19,7 @@ import goldenHandles from '../../../tests/golden/0.2/handle-report.json';
 import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
 import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
 import goldenStack from '../../../tests/golden/0.2/stack-report.json';
+import goldenReproduce from '../../../tests/golden/0.2/reproduce-report.json';
 import { setExpert } from '../app/expert';
 import { plural } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
@@ -32,6 +33,7 @@ import type {
     ObjectComparison,
     ObjectField,
     ObjectReport,
+    ReproduceReport,
     RootPath,
     StackFrame,
     StackReport,
@@ -51,6 +53,8 @@ import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
 import { ThreadsView } from './ThreadsView';
+import { Reproduction } from './ReproduceView';
+import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
@@ -286,6 +290,13 @@ describe('ThreadsView', () => {
         expect(shown).toContain('Stack signature');
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
+        // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
+        const { render } = await explorer([ask.threads(), ask.locks()]);
+        const m = render(<ThreadsView thread={null} />);
+        console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
+        expect(render(<ThreadsView thread={null} />)).toMatch(
+            /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
+        );
     });
 
     it('says what it is reading while the host works, and why it cannot read once the host stopped', async () => {
@@ -342,6 +353,14 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Show what references it');
         expect(markup).not.toContain('Find what keeps it alive');
         expect(markup).not.toContain('LastPrice._flags');
+        const text = textOf(markup);
+        expect(text).toContain('System.EventHandler<System.Decimal> (the delegate the event calls, which calls each subscriber in turn)');
+        expect(text).toContain("System.EventHandler<System.Decimal> (one subscriber's own delegate, an entry of that list)");
+        expect(text).toContain('._target is the object whose method the delegate calls.');
+        expect(text).not.toContain('dumpobj');
+        setExpert(true);
+        const expert = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        expect(expert).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):dumpobj 0x7f3a29c0b088gcroot 0x7f3a29c0b088');
     });
 
     it('once a search has run, shows the chains of references from each root, with the fixes it could take', async () => {
@@ -598,6 +617,59 @@ describe('HeapView', () => {
         expect(shown).toContain('No object of the managed heap starts at 0x10.');
         expect(shown).toContain('Take addresses from a type list, an object view or a root path.');
         expect(shown).not.toContain('Try again');
+    });
+});
+
+describe('Reproduction', () => {
+    const report = goldenReproduce as unknown as ReproduceReport;
+
+    it('offers to run a thread’s frames again under its exception, and never runs them by itself', async () => {
+        const reproduce = vi.fn(() => Promise.resolve(structuredClone(report)));
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack, reproduce });
+        const shown = textOf(render(<ThreadsView thread={5} />));
+        expect(shown).toContain('Run again in a sandbox');
+        expect(shown).toContain('This runs your program’s code, in a sandbox that cannot reach the network or your files');
+        expect(reproduce).not.toHaveBeenCalled();
+    });
+
+    it('says whether the exception came back, from which frame, and each frame’s rerun, arguments and sandbox', () => {
+        const markup = renderToStaticMarkup(<Reproduction report={report} />);
+        const shown = textOf(markup);
+        expect(shown).toContain(
+            '2 frames threw System.DivideByZeroException again with the dump’s state, the outermost frame 1, Program+<>c.<Main>b__0_7: the failure reproduces outside the process. The fixed build no longer throws it.',
+        );
+        expect(shown).toContain('The dump’s exception: System.DivideByZeroException, “Attempted to divide by zero.”.');
+        expect(shown).toContain('2 frames of your program, the innermost first:');
+        expect(shown).toContain(
+            'Arguments: this not held by the dump, guessed as 0x7f894dc05028; order not held by the dump, guessed as 0x7f894dc05098 of 2 candidates.',
+        );
+        expect(shown).toContain('Threw the dump’s exception againWith the fixed build: Returned without throwingFrame 1 ');
+        expect(shown).toContain('At IL_0023. Code compiled once, without tiering, optimized.');
+        expect(shown).toContain('Code compiled once, without tiering, optimized.');
+        expect(sandboxWords(report)).toBe(
+            'Sandbox: Linux namespaces, with no capabilities; no network, no reading your files, writing only in an empty temporary folder, deleted after, no other processes, the real clock; each rerun up to 20 seconds and 2.0 GiB of heap. The reruns ran on .NET 11.0.0; the process ran on .NET 11.0.0.',
+        );
+        expect(programWords(report)).toBe('The program’s assemblies, loaded from: Shop from /app/Shop.dll.');
+    });
+
+    it('says plainly why nothing ran where no sandbox can be made, and still shows what the dump holds of each frame', () => {
+        const unavailable: ReproduceReport = {
+            ...report,
+            status: 'failed',
+            reasonCode: 'sandbox-unavailable',
+            reproduced: false,
+            fixConfirmed: null,
+            sandbox: { ...report.sandbox, kind: null, unavailable: 'Windows has no sandbox for the reruns yet.' },
+            frames: report.frames.map((f) => ({ ...f, outcome: 'not-run', thrown: null, fixed: null, tried: null, reason: null })),
+        };
+        const markup = renderToStaticMarkup(<Reproduction report={unavailable} />);
+        const shown = textOf(markup);
+        expect(shown).toContain('No frame was run: Windows has no sandbox for the reruns yet.');
+        expect(markup).not.toContain('error');
+        expect(shown).not.toContain('Not read');
+        expect(shown).toContain('Not run');
+        expect(shown).toContain('The reruns would run on .NET 11.0.0; the process ran on .NET 11.0.0.');
     });
 });
 

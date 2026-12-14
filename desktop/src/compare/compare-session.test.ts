@@ -61,16 +61,41 @@ describe('CompareSession', () => {
         expect(session.getSnapshot().beside?.dumps.map((d) => d.path)).toEqual(['/d/b.dmp', '/d/c.dmp']);
         expect(session.getSnapshot().dumps[0]?.modifiedAt).toBe('2026-12-11T03:00:00Z');
 
+        // Added out of order, they are listed by when their files were written.
         await session.add('/d/b.dmp');
         await session.add('/d/c.dmp');
-        expect(session.getSnapshot().dumps.map((d) => d.modifiedAt)).toEqual(['2026-12-11T03:00:00Z', '2026-12-11T05:00:00Z', '2026-12-11T04:00:00Z']);
-        expect(againstFileTimes(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
-        session.move(2, -1);
+        expect(session.getSnapshot()).toMatchObject({ order: 'file times' });
+        expect(session.getSnapshot().dumps.map((d) => d.path)).toEqual(['/d/a.dmp', '/d/c.dmp', '/d/b.dmp']);
         expect(againstFileTimes(session.getSnapshot().dumps)).toBeNull();
 
-        // A dump from elsewhere has no file time, so there is nothing to hint with.
+        // The user's order wins, and the file times only hint against it.
+        session.move(1, 1);
+        expect(session.getSnapshot()).toMatchObject({ order: 'yours' });
+        expect(againstFileTimes(session.getSnapshot().dumps)).toMatchObject({ listedFirst: { path: '/d/b.dmp' }, writtenFirst: { path: '/d/c.dmp' } });
+
+        // A dump from elsewhere has no file time, so there is nothing to hint with, and it goes last.
         await session.add('/e/d.dmp');
+        expect(session.getSnapshot().dumps.map((d) => d.path)).toEqual(['/d/a.dmp', '/d/b.dmp', '/d/c.dmp', '/e/d.dmp']);
         expect(againstFileTimes(session.getSnapshot().dumps)).toBeNull();
+    });
+
+    it('lists dumps that record no time by name, numbers counted as numbers, when their file times cannot tell them apart', async () => {
+        const same = '2026-12-11T03:00:00.250Z';
+        const { session } = fake(undefined, null, () =>
+            Promise.resolve({
+                ...folder({ '/d/step10.dmp': same, '/d/step2.dmp': '2026-12-11T03:00:00.900Z' }),
+                dump: { path: '/d/a.dmp', bytes: 1, modifiedAt: same },
+            }),
+        );
+        await tick();
+        await session.add('/d/step10.dmp');
+        await session.add('/d/step2.dmp');
+        expect(session.getSnapshot()).toMatchObject({ order: 'names' });
+        expect(session.getSnapshot().dumps.map((d) => d.path)).toEqual(['/d/a.dmp', '/d/step2.dmp', '/d/step10.dmp']);
+
+        // A dump from elsewhere, with no file time, is put by its name too.
+        await session.add('/e/b.dmp');
+        expect(session.getSnapshot().dumps.map((d) => d.path)).toEqual(['/d/a.dmp', '/e/b.dmp', '/d/step2.dmp', '/d/step10.dmp']);
     });
 
     it('says why the folder could not be listed, and works without it', async () => {

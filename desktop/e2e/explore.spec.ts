@@ -18,6 +18,8 @@ import {
     expectModules,
     expectThreads,
 } from './explorer';
+import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
+import type { ReproduceReport } from '../src/host/protocol';
 import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
 
 interface CliReferenceField {
@@ -475,6 +477,43 @@ test.describe('the explorer', () => {
         await expect(heap.locator('li.root-path')).toHaveCount(roots.roots?.items.length ?? 0);
         await heap.getByRole('navigation', { name: 'Where you are in the heap' }).getByRole('link', { name: 'All types' }).click();
         await expect(heap.getByLabel('Find types by name')).toHaveValue('PriceWidget');
+    });
+
+    test("unhandled-exception.net11.0: the crash thread's frames run again in a sandbox, as the command-line tool reruns them", async ({ page }) => {
+        test.setTimeout(600_000);
+        const dump = corpusDump('unhandled-exception.net11.0');
+        const [cli] = await Promise.all([cliJson<ReproduceReport>('reproduce', dump), analyze(page, dump)]);
+        const thread = String(cli.thread?.managedThreadId ?? 0);
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(thread);
+        await page
+            .getByRole('menuitem', { name: `Thread ${thread}` })
+            .first()
+            .click();
+        const own = page.locator('.thread-group.focused .thread-stack');
+        await expect(own.locator('.answer-wait')).toHaveCount(0, { timeout: 150_000 });
+
+        // Nothing runs until the user asks; then the same frames, outcomes and sandbox as the tool's.
+        const rerun = own.getByRole('region', { name: 'Run again in a sandbox' });
+        await expect(rerun).toContainText('This runs your program’s code, in a sandbox');
+        await rerun.getByRole('button', { name: 'Run again in a sandbox' }).click();
+        await expect(rerun.getByRole('status')).toContainText('Running the frames again');
+        await expect(rerun.locator('.reproduction')).toBeVisible({ timeout: 540_000 });
+        if (cli.sandbox.kind === null) {
+            await expect(rerun).toContainText(`No frame was run: ${cli.sandbox.unavailable ?? ''}`);
+        } else {
+            await expect(rerun).toContainText(verdictWords(cli));
+        }
+
+        const rows = rerun.locator('ol.frames-run > li');
+        await expect(rows).toHaveCount(cli.frames.length);
+        for (const [i, frame] of cli.frames.entries()) {
+            await expect(rows.nth(i).locator('div').first()).toContainText(`Frame ${String(frame.index)} ${shortName(frame.method.name)}`);
+        }
+
+        await expect(rerun).toContainText(sandboxWords(cli));
+        await expectAccessible(page);
+        await expect(rerun.getByRole('button', { name: 'Run again', exact: true })).toBeVisible();
     });
 
     test("deadlock.net11.0: a thread's own stack and a delegate's method, as the command-line tool reads them", async ({ page }) => {

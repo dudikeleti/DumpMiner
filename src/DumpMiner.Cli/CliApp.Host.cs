@@ -56,6 +56,7 @@ internal sealed partial class CliApp
             {
                 ShellToken = shellToken,
                 Engine = CurrentEngine(),
+                Rerun = Self(RerunCommand),
                 Log = log.WriteLine,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),

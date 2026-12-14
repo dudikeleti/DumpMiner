@@ -39,6 +39,7 @@ const documents = {
     'exception-list-report': 'ExceptionListReport',
     'object-comparison': 'ObjectComparison',
     'stack-report': 'StackReport',
+    'reproduce-report': 'ReproduceReport',
 };
 
 await mkdir(output, { recursive: true });

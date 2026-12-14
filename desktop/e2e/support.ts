@@ -116,12 +116,29 @@ export async function choose(scope: Locator, name: string): Promise<void> {
 
 /** Tab alone must reach every control on the page; in a group of radio buttons, Tab reaches the checked one and arrows the others. */
 export async function expectKeyboardReachesEverything(page: Page): Promise<void> {
-    const controls = await page
+    const reachable = page
         .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
-        .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]), [role="radiogroup"] input[type="radio"]:not(:checked))'))
-        .evaluateAll((elements) =>
-            elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
+        .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]), [role="radiogroup"] input[type="radio"]:not(:checked))'));
+    // A page can still be laying out after a resize, as a graph that fits its boxes to the new width and scrolls to
+    // where its chains start, adding and removing the buttons that show what is out of view. Counted before they hold
+    // still, a button replaced meanwhile would read as one Tab never reaches.
+    const shown = () =>
+        reachable.evaluateAll((elements) =>
+            elements
+                .filter((element) => element.checkVisibility())
+                .map((element) => element.textContent)
+                .join('\n'),
         );
+    await expect
+        .poll(async () => {
+            const before = await shown();
+            await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+            return before === (await shown());
+        })
+        .toBe(true);
+    const controls = await reachable.evaluateAll((elements) =>
+        elements.filter((element) => element.checkVisibility()).map((element, i) => ((element as HTMLElement).dataset.control = String(i))),
+    );
     const reached: string[] = [];
     await page.locator('body').focus();
     for (let i = 0; i < controls.length + 5; i++) {
