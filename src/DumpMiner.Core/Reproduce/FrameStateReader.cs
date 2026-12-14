@@ -206,7 +206,7 @@ internal sealed class FrameStateReader
             return (null, null);
         }
 
-        CodeTier code = tier.Reported();
+        CodeTier? code = tier.Reported();
         bool? optimized = code switch
         {
             CodeTier.QuickJitted or CodeTier.QuickJittedInstrumented or CodeTier.MinOpts => false,

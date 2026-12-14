@@ -597,7 +597,7 @@ public sealed record MethodView
     /// <summary>The exception handling clauses of the native code, as the JIT compiler laid them out.</summary>
     public required IReadOnlyList<NativeExceptionClause>? NativeExceptionClauses { get; init; }
 
-    /// <summary>Why <see cref="NativeExceptionClauses"/> is null; null when it is not.</summary>
+    /// <summary>Why <see cref="NativeExceptionClauses"/> is null, or which clauses it leaves out; null otherwise.</summary>
     public required string? NativeExceptionClausesNote { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>

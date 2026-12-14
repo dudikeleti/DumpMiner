@@ -254,7 +254,7 @@ public static class MarkdownMethodWriter
             writer.WriteLine($"- Versions of native code: {Escape(versionsNote)}");
         }
 
-        if (report.NativeExceptionClauses is null && report.NativeExceptionClausesNote is { } clausesNote)
+        if (report.NativeExceptionClausesNote is { } clausesNote)
         {
             writer.WriteLine($"- Native exception clauses: {Escape(clausesNote)}");
         }
@@ -296,7 +296,7 @@ public static class MarkdownMethodWriter
         string size = version.SizeBytes is { } bytes ? string.Create(Invariant, $", {bytes:N0} bytes") : string.Empty;
         string current = version.Current ? ", the code the runtime calls now" : string.Empty;
         string holds = version.HoldsAddress ? ", holds the address" : string.Empty;
-        return $"{Words(version.Tier)} at {version.Start}{size}{current}{holds}";
+        return $"{(version.Tier is { } tier ? Words(tier) : "a tier the runtime does not name")} at {version.Start}{size}{current}{holds}";
     }
 
     private static string Range(int offset, int length) => $"{ILDecoder.Label(offset)} to {ILDecoder.Label(offset + length)}";

@@ -57,7 +57,7 @@ internal sealed record JitRecords(
                 DacJitKind.Jit => NativeCodeMaker.Jit,
                 DacJitKind.Precompiled => NativeCodeMaker.Precompiled,
                 DacJitKind.Interpreter => NativeCodeMaker.Interpreter,
-                _ => NativeCodeMaker.Unknown,
+                _ => null,
             },
             Hex.Address(header.GCInfo));
         const string HeaderMissing = "The dump lacks the header the runtime keeps of the method's native code.";
@@ -71,29 +71,30 @@ internal sealed record JitRecords(
         ulong coldStart = header is { ColdSize: > 0 } ? header.ColdStart : regions.ColdStart;
         string At(ulong offset) => Hex.Address(offset < hotSize || coldStart == 0 ? start + offset : coldStart + (offset - hotSize));
         Dictionary<ulong, Dictionary<int, ulong>> tokens = [];
+        NativeExceptionClause[] known = [.. clauses.Where(static c => c.Kind is not DacClauseKind.Unknown).Select(c => new NativeExceptionClause(
+            c.Kind switch
+            {
+                DacClauseKind.Typed => ExceptionClauseKind.Catch,
+                DacClauseKind.Filter => ExceptionClauseKind.Filter,
+                DacClauseKind.Finally => ExceptionClauseKind.Finally,
+                _ => ExceptionClauseKind.Fault,
+            },
+            At(c.TryStart),
+            At(c.TryEnd),
+            At(c.HandlerStart),
+            At(c.HandlerEnd),
+            c.FilterStart is { } filter ? At(filter) : null,
+            c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, tokens) : null,
+            c.Kind == DacClauseKind.Typed && c.CatchAll,
+            c.Duplicate))];
+        int unknown = clauses.Count - known.Length;
         return new JitRecords(
             reported,
             reported is null ? HeaderMissing : null,
             versions,
             versionsNote,
-            [.. clauses.Select(c => new NativeExceptionClause(
-                c.Kind switch
-                {
-                    DacClauseKind.Typed => ExceptionClauseKind.Catch,
-                    DacClauseKind.Filter => ExceptionClauseKind.Filter,
-                    DacClauseKind.Finally => ExceptionClauseKind.Finally,
-                    DacClauseKind.Fault => ExceptionClauseKind.Fault,
-                    _ => ExceptionClauseKind.Unknown,
-                },
-                At(c.TryStart),
-                At(c.TryEnd),
-                At(c.HandlerStart),
-                At(c.HandlerEnd),
-                c.FilterStart is { } filter ? At(filter) : null,
-                c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, tokens) : null,
-                c.Kind == DacClauseKind.Typed && c.CatchAll,
-                c.Duplicate))],
-            null);
+            known,
+            unknown == 0 ? null : $"The runtime lists {unknown} more clauses of a kind it does not name; they are left out.");
     }
 
     // The runtime names the caught type by its method table once it cached it, else by the token of the method's module,

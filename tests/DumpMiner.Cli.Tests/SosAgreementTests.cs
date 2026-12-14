@@ -273,7 +273,7 @@ public sealed partial class SosAgreementTests
     }
 
     // SOS's names of the tiers.
-    private static string SosTier(CodeTier tier) => tier switch
+    private static string SosTier(CodeTier? tier) => tier switch
     {
         CodeTier.MinOpts => "MinOptJitted",
         CodeTier.Optimized => "Optimized",

@@ -108,7 +108,7 @@ public sealed record MethodReport
     /// </summary>
     public required IReadOnlyList<NativeExceptionClause>? NativeExceptionClauses { get; init; }
 
-    /// <summary>Why <see cref="NativeExceptionClauses"/> is null; null when it is not.</summary>
+    /// <summary>Why <see cref="NativeExceptionClauses"/> is null, or which clauses it leaves out; null otherwise.</summary>
     public required string? NativeExceptionClausesNote { get; init; }
 
     /// <summary>Reads the method that <paramref name="address"/> names in an open dump.</summary>
@@ -376,15 +376,15 @@ public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByR
 /// <summary>The header the runtime keeps of a method's native code.</summary>
 /// <param name="Start">Where the code starts.</param>
 /// <param name="SizeBytes">Its size in bytes, the rarely run part included.</param>
-/// <param name="MadeBy">What made the code.</param>
+/// <param name="MadeBy">What made the code; null when the runtime did not say, or names a maker this version does not know.</param>
 /// <param name="GCInfo">Where the information is that tells the garbage collector which slots and registers hold references at each instruction.</param>
-public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker MadeBy, string GCInfo);
+public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker? MadeBy, string GCInfo);
 
 /// <summary>What made a method's native code. New kinds may be added; treat an unknown one as opaque.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<NativeCodeMaker>))]
 public enum NativeCodeMaker
 {
-    /// <summary>A value this version does not know, or one the runtime did not say. Never written for a known maker.</summary>
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
     Unknown = -1,
 
     /// <summary>The JIT compiler, while the process ran.</summary>
@@ -400,10 +400,10 @@ public enum NativeCodeMaker
 /// <summary>A version of a method's native code that the runtime keeps.</summary>
 /// <param name="Start">Where the code starts.</param>
 /// <param name="SizeBytes">Its size in bytes; null when the dump lacks the code's header.</param>
-/// <param name="Tier">The tier it was compiled at.</param>
+/// <param name="Tier">The tier it was compiled at; null when the runtime names a tier this version does not know.</param>
 /// <param name="Current">Whether it is the code the runtime calls now, the code the report's <c>code</c> describes.</param>
 /// <param name="HoldsAddress">Whether the address the method was found by is in it.</param>
-public sealed record CodeVersion(string Start, ulong? SizeBytes, CodeTier Tier, bool Current, bool HoldsAddress);
+public sealed record CodeVersion(string Start, ulong? SizeBytes, CodeTier? Tier, bool Current, bool HoldsAddress);
 
 /// <summary>
 /// An exception handling clause of a method's native code, as the JIT compiler laid it out: the native code that the

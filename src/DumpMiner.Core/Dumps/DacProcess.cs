@@ -954,8 +954,8 @@ internal enum DacClauseKind
 
 internal static class DacCodeTiers
 {
-    /// <summary>The tier as reports name it.</summary>
-    public static CodeTier Reported(this DacCodeTier tier) => tier switch
+    /// <summary>The tier as reports name it; null for one this version does not know, which reports cannot write.</summary>
+    public static CodeTier? Reported(this DacCodeTier tier) => tier switch
     {
         DacCodeTier.Untiered => CodeTier.Untiered,
         DacCodeTier.MinOptJitted => CodeTier.MinOpts,
@@ -966,7 +966,7 @@ internal static class DacCodeTiers
         DacCodeTier.OptimizedTier1Instrumented => CodeTier.Tier1Instrumented,
         DacCodeTier.OptimizedTier1Osr => CodeTier.Tier1Osr,
         DacCodeTier.ReadyToRun => CodeTier.ReadyToRun,
-        _ => CodeTier.Unknown,
+        _ => null,
     };
 }
 

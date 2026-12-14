@@ -726,7 +726,7 @@
           "type": "integer"
         },
         "madeBy": {
-          "description": "What made the code.",
+          "description": "What made the code; null when the runtime did not say, or names a maker this version does not know.",
           "oneOf": [
             {
               "const": "jit",
@@ -739,6 +739,9 @@
             {
               "const": "interpreter",
               "description": "The runtime's interpreter."
+            },
+            {
+              "type": "null"
             }
           ],
           "x-dumpminer-open": true
@@ -784,7 +787,7 @@
             ]
           },
           "tier": {
-            "description": "The tier it was compiled at.",
+            "description": "The tier it was compiled at; null when the runtime names a tier this version does not know.",
             "oneOf": [
               {
                 "const": "untiered",
@@ -821,6 +824,9 @@
               {
                 "const": "ready-to-run",
                 "description": "Precompiled, optimized code from a ReadyToRun image."
+              },
+              {
+                "type": "null"
               }
             ],
             "x-dumpminer-open": true
@@ -935,7 +941,7 @@
       }
     },
     "nativeExceptionClausesNote": {
-      "description": "Why NativeExceptionClauses is null; null when it is not.",
+      "description": "Why NativeExceptionClauses is null, or which clauses it leaves out; null otherwise.",
       "type": [
         "string",
         "null"
