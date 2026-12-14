@@ -182,15 +182,15 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
             <h3 id="graph">References around it</h3>
             <p className="small mute">
                 An arrow goes from what holds a reference to the object it references, labelled with the field or element that holds it. Pick a box to open what
-                references it or what it references.
+                references it or what it references, one step at a time.
             </p>
             {rootsAsked ? (
                 <KeptAliveBy answer={roots} />
             ) : (
                 <>
                     <p>
-                        DumpMiner finds the roots that reach this object: static fields, local variables of threads, GC handles. It draws the chain of
-                        references from each root to the object.
+                        To see the whole chain at once, from each root that keeps this object alive (a static field, a local variable of a thread, a GC handle)
+                        to the object, press Find what keeps it alive.
                     </p>
                     <p>
                         <Button className="react-aria-Button" onPress={() => setRootsAsked(true)}>

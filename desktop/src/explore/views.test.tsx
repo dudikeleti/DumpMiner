@@ -291,7 +291,7 @@ describe('ThreadsView', () => {
         const m = render(<ThreadsView thread={null} />);
         console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
         expect(render(<ThreadsView thread={null} />)).toMatch(
-            /class="node wait[^"]*"[^>]*><span class="node-title thread-title"><span class="go"[^>]*>Thread \d+<\/span><span class="small mute mono"> \(OS 0x[0-9a-f]+\)/,
+            /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
     });
 

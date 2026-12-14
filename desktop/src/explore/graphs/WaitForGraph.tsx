@@ -175,9 +175,12 @@ function Node({ node, holds, os }: { node: WaitNode; holds: readonly string[]; o
             const note = node.note === null ? null : NOTES[node.note];
             return (
                 <>
-                    <span className="node-title thread-title">
+                    <span
+                        className="node-title thread-title"
+                        title={expert && os !== undefined && os !== 0 ? `Thread ${String(node.thread)}, OS thread 0x${os.toString(16)}` : undefined}
+                    >
                         <ThreadLink id={node.thread}>Thread {node.thread}</ThreadLink>
-                        {expert && os !== undefined && os !== 0 && <span className="small mute mono"> (OS 0x{os.toString(16)})</span>}
+                        {expert && os !== undefined && os !== 0 && <span className="os mute mono"> · OS 0x{os.toString(16)}</span>}
                     </span>
                     {holds[0] !== undefined && (
                         <span className="node-sub small clamp">
