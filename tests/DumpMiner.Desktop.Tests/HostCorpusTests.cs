@@ -204,17 +204,23 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         JsonElement sandbox = report.GetProperty("sandbox");
         JsonElement failing = report.GetProperty("frames")[0];
         Assert.Equal("Apply", failing.GetProperty("method").GetProperty("name").GetString()!.Split('.')[^1]);
+        // Arguments are read from the stack of x64 dumps only; elsewhere the frame cannot run, sandbox or not.
+        bool x64 = report.GetProperty("dump").GetProperty("architecture").GetString() == "X64";
         if (sandbox.GetProperty("kind").ValueKind == JsonValueKind.Null)
         {
             Assert.False(Environment.GetEnvironmentVariable("DUMPMINER_REQUIRE_SANDBOX") == "1", sandbox.GetProperty("unavailable").GetString());
             Assert.Equal(("failed", "sandbox-unavailable", false), (report.GetProperty("status").GetString(), report.GetProperty("reasonCode").GetString(), report.GetProperty("reproduced").GetBoolean()));
             Assert.False(string.IsNullOrWhiteSpace(sandbox.GetProperty("unavailable").GetString()));
-            Assert.Equal("not-run", failing.GetProperty("outcome").GetString());
+            Assert.Equal(x64 ? "not-run" : "arguments-unavailable", failing.GetProperty("outcome").GetString());
         }
-        else
+        else if (x64)
         {
             Assert.True(report.GetProperty("reproduced").GetBoolean(), report.GetRawText());
             Assert.Equal("reproduced", failing.GetProperty("outcome").GetString());
+        }
+        else
+        {
+            Assert.Equal("arguments-unavailable", failing.GetProperty("outcome").GetString());
         }
 
         Assert.Equal("invalid-arguments", (await host.ErrorAsync("reproduce", new { handle, timeLimitSeconds = 0 })).GetProperty("data").GetProperty("code").GetString());
