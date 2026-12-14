@@ -397,6 +397,8 @@ describe('The Ask AI panel', () => {
         expect(text).toContain('(rests on O6, read finding f1)');
         expect(markup).toContain('class="go"');
         expect(markup).toContain('class="go mono"');
+        // Each name the statement cites is marked as the AI's, around its link.
+        expect(markup).toMatch(/<mark class="ai-mark"><[^>]*class="go mono"/);
         expect(text).toContain('What to check or change next');
         expect(text).toContain('1 statement rejected by the evidence check');
         expect(text).toContain('What the model read: 1 result');

@@ -527,12 +527,21 @@ function Answer({
     );
 }
 
-/** A statement, with each name it mentions linked to its place in the views. */
+/**
+ * A statement, with each name it mentions linked to its place in the views and marked as what the AI cited: the evidence
+ * check found each in the results the statement rests on, which follow it.
+ */
 function Mentioned({ statement, onEvidence }: { statement: Statement | Answered['summary']; onEvidence: (evidenceId: string) => void }) {
     return (
         <>
             {splitMentions(statement.text, statement.status === 'accepted' ? statement.mentions : null).map((part, i) =>
-                typeof part === 'string' ? part : <MentionLink key={i} mention={part} onEvidence={onEvidence} />,
+                typeof part === 'string' ? (
+                    part
+                ) : (
+                    <mark key={i} className="ai-mark">
+                        <MentionLink mention={part} onEvidence={onEvidence} />
+                    </mark>
+                ),
             )}
         </>
     );

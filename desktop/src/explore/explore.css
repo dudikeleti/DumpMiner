@@ -128,7 +128,7 @@ table.explore-table tr.focused > th {
 }
 
 .thread-group .here {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     color: var(--text);
     background: var(--code-here);
     padding: 0 0.25rem;
@@ -167,7 +167,7 @@ pre.text {
     background: var(--surface-raised);
     border-radius: 4px;
     font-family: var(--font-mono);
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
 }
 
 .pager {
@@ -236,7 +236,7 @@ pre.text {
 
 .code-title {
     overflow-wrap: anywhere;
-    font-size: 1rem;
+    font-size: var(--fs-3);
 }
 
 .code-tabs {
@@ -251,7 +251,7 @@ pre.code {
     background: var(--surface-raised);
     border-radius: 4px;
     font-family: var(--font-mono);
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     tab-size: 4;
 }
 
@@ -263,7 +263,7 @@ table.explore-table tr.here > td {
 table.explore-table tr.part > th {
     padding-block-start: 0.75rem;
     color: var(--text-quiet);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 table.il td,
@@ -360,7 +360,7 @@ ol.frames-run > li {
 
 .stack-frames .frame-variables {
     margin: 0.15rem 0 0 1rem;
-    font-weight: normal;
+    font-weight: var(--weight-text);
 }
 
 .frame-variables .table-wrap {
@@ -368,7 +368,7 @@ ol.frames-run > li {
 }
 
 table.frame-variable-table tr.group > th {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .frame-variables p {
@@ -382,4 +382,14 @@ ul.struct-fields {
 table.frame-variable-table thead th {
     white-space: nowrap;
     overflow-wrap: normal;
+}
+
+/* High contrast drops the fill that marks the frame here and the rows that differ, so a line marks them. */
+@media (forced-colors: active) {
+    .thread-group .here,
+    table.explore-table tr.here > :is(th, td),
+    table.explore-table tr.differs > :is(th, td) {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
 }
