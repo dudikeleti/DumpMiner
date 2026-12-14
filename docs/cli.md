@@ -524,6 +524,59 @@ with a `failed` report, when no runtime could be opened (`no-runtime`); a
 minidump lists its segments, which the runtime describes, though not their
 objects.
 
+### `runtime <dump>`, `runtime <dump> --type <type>`
+
+Shows what the runtime keeps of the code it loaded. Without `--type`: its
+application domains (the system and shared domains where the runtime has them,
+then each application domain, of which .NET has one), each with its loader
+allocator, the number of modules it loaded, and the loader heaps that hold the
+runtime's own data of the types and methods it loaded: method tables and
+EEClasses (`high-frequency`, `low-frequency`), precode stubs a method's calls go
+through until it is compiled (`fixup-precode`, `stub-precode`), virtual stub
+dispatch's stubs and caches of interface calls (`indirection-cell`, `lookup`,
+`resolve`, `dispatch`, `cache-entry`, `vtable`), and other stubs; then the JIT
+compiler's code managers with their heaps of code. Each heap has its start, the
+bytes it spans and the bytes from its start the dump holds, as SOS
+`eeheap -loader` counts them, and is listed once, for the first domain whose
+loader allocator has it; a domain that shares an earlier domain's loader
+allocator says so and lists none.
+
+With `--type`, by its method table (`0x…`, as `types`, `objects`, `object`
+and `metadata` give it) or the full name of a loaded type as its metadata
+writes it, what the type's method table holds, as SOS `dumpmt -md` and
+`dumpclass` print it: its parent, module and token, base and element sizes,
+whether it holds references and belongs to a collectible assembly, its method
+count, its instance, static and thread-static field counts, the EEClass
+(before .NET 9; from .NET 9 the runtime's data access library gives the
+canonical method table in its place, which differs from the method table for
+a generic type's instantiations that share code), the runtime's interface map,
+the static fields with their values in each application domain (with whether
+the type's static constructor ran there, and `location` null when the runtime
+has not made room for the value yet), the thread-static fields with their
+values on each thread that has one, and the slots of its method table: those of
+its virtual table, then the methods it introduces, each with the address the
+runtime calls (null before the method has one), its method descriptor, its
+signature and whether the JIT compiled it (`jit`), it was precompiled
+(`ready-to-run`), it is implemented in the runtime itself (`runtime`, SOS's
+FCALL), the interpreter runs it (`interpreter`) or it has no native code yet
+(`none`), read as SOS's `dumpmt -md` reads it. The interface map is
+read from the method table where every runtime since .NET Framework 4 keeps it,
+once the fields before it match what the runtime's data access library gives;
+otherwise the report lists the interfaces the metadata names and says so.
+
+| Option | Meaning |
+|---|---|
+| `--type <type>` | A type's method table, or the full name of a loaded type, such as `System.String`. Instantiations of a generic type share its name: give their method tables. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`runtime-report.schema.json`](../schemas/0.2/runtime-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1,
+with a `failed` report, when no runtime could be opened (`no-runtime`); 2 with
+`unknown-type` when no type has its method table at the address given, or no
+loaded type has the name, and with `invalid-arguments` when several loaded
+types have the name.
+
 ### `exceptions <dump>`
 
 Shows the exception objects on the heap, also those no rule reports: every one
@@ -1183,7 +1236,7 @@ program that expects JSON always gets it:
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object`, `roots` or `referrers`: it is inside an object, in free space, or outside the heap. |
 | `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
-| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given. |
+| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given; or no type has its method table at the address given to `runtime`, or no loaded type has the name. |
 | `unknown-thread` | The runtime has no thread with the managed ID given to `stack`. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |

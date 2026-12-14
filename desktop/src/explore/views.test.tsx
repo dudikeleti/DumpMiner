@@ -20,8 +20,9 @@ import goldenSegments from '../../../tests/golden/0.2/segment-report.json';
 import goldenComparison from '../../../tests/golden/0.2/object-comparison.json';
 import goldenStack from '../../../tests/golden/0.2/stack-report.json';
 import goldenReproduce from '../../../tests/golden/0.2/reproduce-report.json';
+import goldenRuntime from '../../../tests/golden/0.2/runtime-report.json';
 import { setExpert } from '../app/expert';
-import { plural } from '../report/format';
+import { plural, shortName } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
 import type {
     AnalysisReport,
@@ -48,10 +49,23 @@ import { exceptionsSummary, finalizerVerdict } from './HeapLists';
 import { HeapView } from './HeapView';
 import { ExploreLeads } from './Leads';
 import { ModulesView } from './ModulesView';
+import { Domains, RuntimeTypeView } from './RuntimeView';
 import { CallsSummary, Value } from './ObjectView';
 import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
-import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
+import {
+    codePlace,
+    comparePlace,
+    describePlace,
+    metadataPlace,
+    moduleOf,
+    objectPlace,
+    runtimeTypePlace,
+    threadPlace,
+    typePlace,
+    whatIfPlace,
+    type Place,
+} from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { ThreadsView } from './ThreadsView';
@@ -93,6 +107,7 @@ const GOLDEN: Record<string, unknown> = {
     saveObject: goldenObject,
     compareObjects: goldenComparison,
     stack: goldenStack,
+    runtime: goldenRuntime,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -499,7 +514,7 @@ describe('HeapView', () => {
         const { text } = await explorer([ask.object('0x7f3a29c0b088')]);
         const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
         const shown = text(<HeapView place={place} />);
-        expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C#ModuleShop.Pricing.dll');
+        expect(shown).toContain('Shop.Pricing.PriceWidget · Read its C# · What the runtime keeps of itModuleShop.Pricing.dll');
         expect(shown).toContain('Lock and hash codeThread 7 holds its lock, taken on this object itself by a lock statement or Monitor.Enter.');
         expect(shown).not.toContain('Method table');
         expect(shown).not.toContain('0x7f3a29c0b0e0');
@@ -665,7 +680,9 @@ describe('HeapView', () => {
     it('offers to compare an object with another, and the palette compares two typed addresses', async () => {
         const go = vi.fn();
         const { text, session } = await explorer([ask.object('0x7f3a29c0b088')]);
-        expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain('Address of the other object');
+        expect(text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />)).toContain(
+            'Or paste the address of an object from elsewhere',
+        );
         const [item] = queryItems(session, '0x7F3A29C0B088 0x7f3a29c0b0e0', go);
         expect(item?.label).toBe('Compare the objects at 0x7f3a29c0b088 and 0x7f3a29c0b0e0');
         item?.run();
@@ -1121,11 +1138,6 @@ describe('CodeView', () => {
         expect(parts.filter((p) => p.part !== undefined).length).toBeGreaterThan(5);
         expect(parts[1]?.part).toBeUndefined();
     });
-
-    it("asks for a method's address or a type's name before one is opened", async () => {
-        const { text } = await explorer([]);
-        expect(text(<CodeView target={null} />)).toContain("A method's address, or a type's full name");
-    });
 });
 
 describe('MetadataView', () => {
@@ -1204,7 +1216,7 @@ describe('MetadataView', () => {
         expect(shown).toContain('All modules › DumpMiner.Corpus.dll');
         expect(shown).toContain('internal sealed class Ledger');
         expect(shown).toContain('[System.Runtime.CompilerServices.NullableContextAttribute(1)]');
-        expect(shown).toContain('Loaded by the runtimeyes · Its live objects');
+        expect(shown).toContain('Loaded by the runtimeyes · What the runtime keeps of it · Its live objects');
         expect(shown).not.toContain('Kindclass');
         expect(shown).toContain('Fields (1)private readonly object _gate');
         expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
@@ -1232,5 +1244,94 @@ describe('MetadataView', () => {
     it('gives each .NET module a link to its types', async () => {
         const { render } = await explorer([ask.modules()]);
         expect(textOf(render(<ModulesView module={null} />))).toContain('Its types');
+    });
+});
+
+describe('RuntimeView', () => {
+    it('prints what the runtime keeps of a type: its method table, statics with their values per thread, and its slots', async () => {
+        const { text } = await explorer([ask.runtime('0x7F29A5ED3650')]);
+        const shown = text(<RuntimeTypeView methodTable="0x7f29a5ed3650" />);
+        expect(shown).toContain('What the runtime keeps of System.Threading.Thread');
+        expect(shown).toContain("EEClassnot given: the runtime's data access library gives no EEClass address from .NET 9");
+        expect(shown).toContain('Base typeSystem.Runtime.ConstrainedExecution.CriticalFinalizerObjectModuleSystem.Private.CoreLib.dll');
+        expect(shown).toContain("Fields12 instance (its base types' included), 3 static, 1 thread-static");
+        expect(shown).toContain('OptimalMaxSpinWaitsPerSpinIterationSystem.Int320s_asyncLocalPrincipala referencenull');
+        expect(shown).toContain('t_currentThreada referencethread 10x7f1d0dc0c6f0 System.Threading.Thread');
+        expect(shown).toContain('2System.Object.Equals(System.Object)precompiled (ReadyToRun)');
+        expect(shown).not.toContain('dumpmt');
+        expect(describePlace(runtimeTypePlace('0x7F29A5ED3650'))).toBe('the method table 0x7f29a5ed3650');
+
+        setExpert(true);
+        const expert = text(<RuntimeTypeView methodTable="0x7f29a5ed3650" />);
+        expect(expert).toContain('dumpmt -md 0x7f29a5ed3650');
+        expect(expert).toContain('dumpclass 0x7f29a5ed3650');
+    });
+
+    it('lists the domains with their loader heaps by kind, and the heaps of JIT-compiled code', async () => {
+        const heap = (kind: string, address: string, size: number, inDumpBytes: number) => ({ kind, address, size, inDumpBytes });
+        const report = {
+            ...structuredClone(goldenRuntime),
+            type: null,
+            domains: [
+                {
+                    kind: 'application',
+                    address: '0x555bf7a2c4a0',
+                    id: 1,
+                    name: 'clrhost',
+                    loaderAllocator: '0x555bf7a2c4f0',
+                    modules: 16,
+                    sharesHeaps: false,
+                    heaps: [
+                        heap('low-frequency', '0x7f29a4c60000', 65536, 4096),
+                        heap('low-frequency', '0x7f29a4c70000', 65536, 8192),
+                        heap('stub', '0x7f29a4c80000', 4096, 4096),
+                    ],
+                },
+            ],
+            codeManagers: [{ address: '0x555bf7a2e260', heaps: [heap('code', '0x7f29a5000000', 262144, 98304)] }],
+        };
+        const { text } = await explorer([ask.runtime()], { ...GOLDEN, runtime: report });
+        const shown = text(<Domains />);
+        expect(shown).toContain('Application domain 1 (clrhost): 16 modules');
+        expect(shown).toContain(
+            'Low-frequency heap: data the runtime reads rarely once a type is loaded, such as EEClasses and field descriptors2128.0 KiB12.0 KiB',
+        );
+        expect(shown).toContain('All of them3132.0 KiB16.0 KiB');
+        expect(shown).toContain("The JIT compiler's codeKindHeapsSizeIn the dumpCode heap: the JIT compiler's code1256.0 KiB96.0 KiB");
+    });
+
+    it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {
+        const opened = (address: string, type: string) => ({
+            ...structuredClone(goldenObject),
+            target: { ...structuredClone(goldenObject.target), address, type },
+        });
+        const types: Record<string, string> = { '0x10': 'Shop.Cart', '0x20': 'Shop.Order', '0x30': 'Shop.Cart' };
+        const answers = { ...GOLDEN, object: ({ address }: { address: string }) => Promise.resolve(opened(address, types[address] ?? '')) };
+        const { render, session } = await explorer([ask.object('0x20'), ask.object('0x30'), ask.object('0x10')], answers);
+        expect(session.openedObjects().map((o) => o.address)).toEqual(['0x10', '0x30', '0x20']);
+        const markup = render(<CompareWith address="0x10" type="Shop.Cart" />);
+        expect(textOf(markup)).toContain('Objects you opened0x30 Shop.Cart0x20 Shop.Order');
+        expect(textOf(markup)).toContain('List the other objects of its type');
+        expect(textOf(markup)).toContain('Or paste the address of an object from elsewhere');
+
+        const type = goldenObjects.type;
+        const first = goldenObjects.objects.items[0]?.address ?? '';
+        const listed = await explorer([ask.objects(type, 0)]);
+        const shown = listed.text(<CompareWith address={first} type={type} />);
+        expect(shown).toContain(`Other objects of type ${shortName(type)}`);
+        expect(shown).not.toContain(`${first} `);
+        expect(shown).toContain('Find one by its address');
+    });
+});
+
+describe('CodeView', () => {
+    it('offers the methods opened and the method each stack was running, before one is opened', async () => {
+        const { text } = await explorer([ask.method('0x7f49ac0c4560'), ask.threads()]);
+        const shown = text(<CodeView target={null} />);
+        expect(shown).toContain(`Methods you opened${goldenMethod.method.name}`);
+        const group = goldenThreads.groups.find((g) => g.frames.some((f) => f.kind === 'managed'));
+        const frame = group?.frames.find((f) => f.kind === 'managed');
+        expect(shown).toContain(`What the threads were running${frame?.name ?? ''} ${group?.title ?? ''}`);
+        expect(shown).toContain("Or paste a method's address, or a type's full name for the type's C#");
     });
 });

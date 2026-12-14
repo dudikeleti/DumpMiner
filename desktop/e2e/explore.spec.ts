@@ -119,6 +119,11 @@ interface CliObjectDepth {
     saved: { path: string; bytes: number } | null;
 }
 
+interface CliRuntime {
+    domains: { kind: string; id: number | null; name: string | null; modules: number; heaps: { size: number; inDumpBytes: number }[] }[] | null;
+    type: { name: string; slots: { method: string | null }[] } | null;
+}
+
 interface CliComparison {
     compared: string | null;
     differences: number | null;
@@ -379,8 +384,9 @@ test.describe('the explorer', () => {
         await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(left ?? '');
         await page.getByRole('menuitem', { name: `Open the object at ${left ?? ''}` }).click();
         let heap = await answered(page, 'Heap', 'object');
-        await heap.getByLabel('Address of the other object').fill(right ?? '');
-        await heap.getByRole('button', { name: 'Compare', exact: true }).click();
+        // The other account is picked from the objects of its type, not typed.
+        await heap.getByRole('button', { name: 'List the other objects of its type' }).click();
+        await heap.getByRole('link', { name: right ?? '', exact: true }).click();
         heap = await answered(page, 'Heap', 'compare');
         await expect(heap.getByRole('heading', { level: 2 })).toBeFocused();
         expect(cli.compared).toBe('fields');
@@ -395,6 +401,46 @@ test.describe('the explorer', () => {
 
         await page.keyboard.press(backKey);
         await expect(heap.getByRole('heading', { level: 2 })).toContainText(left ?? '');
+    });
+
+    test("deadlock.net11.0: what the runtime keeps of a lock object's type, and the domains' loader heaps, as the command-line tool reads them", async ({
+        page,
+    }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const locks = await cliJson<CliLocks>('locks', dump);
+        const lock = locks.locks[0]?.lockObject;
+        expect(lock).toBeDefined();
+        const [type, domains] = await Promise.all([
+            cliJson<CliRuntime>('runtime', dump, '--type', lock?.type ?? ''),
+            cliJson<CliRuntime>('runtime', dump),
+            analyze(page, dump),
+        ]);
+
+        await page.keyboard.press('Control+k');
+        await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock?.address ?? '');
+        await page.getByRole('menuitem', { name: `Open the object at ${lock?.address ?? ''}` }).click();
+        await (await answered(page, 'Heap', 'object')).getByRole('link', { name: 'What the runtime keeps of it' }).click();
+        let modules = await answered(page, 'Modules', 'runtime-type');
+        await expect(modules.getByRole('heading', { level: 2 })).toHaveText(`What the runtime keeps of ${type.type?.name ?? ''}`);
+        const slots = type.type?.slots ?? [];
+        await expect(modules.locator('table.slots tbody tr')).toHaveCount(slots.length);
+        await expect(modules.locator('table.slots tbody tr').first()).toContainText(slots[0]?.method ?? '');
+        await expectReadsWell(page, "a type's method table");
+
+        await modules.getByRole('link', { name: 'All modules' }).click();
+        modules = await answered(page, 'Modules', 'domains');
+        const domain = domains.domains?.find((d) => d.kind === 'application');
+        const heaps = domain?.heaps ?? [];
+        const section = modules.locator('section[aria-labelledby="domains"]');
+        await expect(section).toContainText(
+            `Application domain ${String(domain?.id)}${domain?.name ? ` (${domain.name})` : ''}: ${plural(domain?.modules ?? 0, 'module')}`,
+        );
+        if (heaps.length > 0) {
+            await expect(section.locator('tfoot').first()).toHaveText(
+                `All of them${count(heaps.length)}${bytes(heaps.reduce((t, h) => t + h.size, 0))}${bytes(heaps.reduce((t, h) => t + h.inDumpBytes, 0))}`,
+            );
+        }
+        await expectReadsWell(page, 'the domains and their loader heaps');
     });
 
     test("deadlock.net11.0: the heap's lists of exceptions, objects to finalize, GC handles and segments show what the command-line tool reports", async ({

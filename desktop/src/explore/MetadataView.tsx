@@ -10,7 +10,7 @@ import { ask } from './explore-session';
 import { Pager } from './HeapParts';
 import { useLastDone, useSettled } from './HeapView';
 import { PlaceLink } from './links';
-import { codePlace, metadataPlace, moduleOf, typePlace } from './places';
+import { codePlace, metadataPlace, moduleOf, runtimeTypePlace, typePlace } from './places';
 
 /**
  * What a module defines and references, read from its metadata, or one type's members: the declarations, tokens and
@@ -305,6 +305,8 @@ function TypeFacts({ report }: { report: MetadataReport }) {
                     ) : (
                         <>
                             yes{expert && <span className="mono">, method table {type.methodTable}</span>}
+                            {' · '}
+                            <PlaceLink to={runtimeTypePlace(type.methodTable)}>What the runtime keeps of it</PlaceLink>
                             {hasObjects && (
                                 <>
                                     {' · '}

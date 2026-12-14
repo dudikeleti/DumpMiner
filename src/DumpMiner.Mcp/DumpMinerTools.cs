@@ -109,6 +109,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_segments", "List the managed heap's segments",
                 "List the segments or regions of an open dump's managed heap: which garbage collector the process ran, and for each segment its heap, kind (a generation, the large or pinned object heap, frozen), where its objects are, and the bytes it has allocated, committed and reserved, with all of them added up by kind. Paged.",
                 McpArgumentsContext.Default.ListSegmentsArguments, McpSchemas.SegmentListView, openWorld: online, ListSegmentsAsync),
+            Define("get_runtime", "Show what the runtime keeps of loaded code",
+                "Show what an open dump's runtime keeps of the code it loaded: without a type, its application domains, each with its loader allocator and the loader heaps that hold the runtime's data of the types and methods it loaded (method tables, EEClasses, precode and virtual stub dispatch stubs), and the JIT compiler's code heaps, with each heap's kind, start, size and the bytes the dump holds, as SOS's eeheap -loader lists them; with a type, by its method table or full name, what its method table holds, as SOS's dumpmt -md and dumpclass print it: the parent, module and token, base and element sizes, method and field counts, the EEClass (before .NET 9) or canonical method table, the runtime's interface map, its static fields with their values in each domain and its thread-static fields with their values on each thread, and its slots paged, each with its entry point, method descriptor, method and whether the JIT compiled it or it was precompiled.",
+                McpArgumentsContext.Default.GetRuntimeArguments, McpSchemas.RuntimeView, openWorld: online, GetRuntimeAsync),
             Define("list_exceptions", "List the exceptions on the heap",
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
@@ -706,6 +709,39 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ],
         };
         return Success(document, McpJsonContext.Default.FinalizerQueueView, redactor);
+    }
+
+    private async Task<ToolResult> GetRuntimeAsync(GetRuntimeArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = InRange(arguments.MaxItems, 1, Limits.MaxItems, "maxItems");
+        string query = $"get_runtime\n{arguments.Handle}\n{arguments.Type}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        RuntimeReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Runtime, new RuntimeRequest { Type = arguments.Type }, EngineJsonContext.Default.RuntimeRequest, AnalysisJsonContext.Default.RuntimeReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        RuntimeSlot[] page = report.Type?.Slots is { } slots ? [.. slots.Skip(offset).Take(maxItems)] : [];
+        Page? position = report.Type?.Slots is { } all ? Paging.PageOf(all.Count, offset, page.Length, query) : null;
+        var redactor = Redactor();
+        var document = new RuntimeView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Domains = report.Domains,
+            CodeManagers = report.CodeManagers,
+            Type = report.Type is { } type ? type with { Slots = type.Slots is null ? null : page } : null,
+            Page = position,
+            Notes = report.Notes,
+            Redactions = redactor.Redactions,
+            Next = report.Type is null
+                ? [Next("list_types", arguments.Handle, "Find a type's method table, to see what the runtime keeps of it with get_runtime.")]
+                : position?.NextCursor is { } cursor
+                    ? [Next("get_runtime", arguments.Handle, "More slots follow.", ("type", arguments.Type), ("cursor", cursor), ("maxItems", maxItems))]
+                    : [Next("list_objects", arguments.Handle, "List the type's objects.", ("type", report.Type.Name))],
+        };
+        return Success(document, McpJsonContext.Default.RuntimeView, redactor);
     }
 
     private async Task<ToolResult> ListSegmentsAsync(ListSegmentsArguments arguments, ToolCall call, CancellationToken cancellationToken)

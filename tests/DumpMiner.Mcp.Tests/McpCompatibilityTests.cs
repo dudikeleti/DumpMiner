@@ -287,6 +287,22 @@ public sealed class McpCompatibilityTests
                     Next = [Next("list_segments", "More segments follow.", ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.SegmentListView),
+            "mcp-runtime-view" => Serialize(
+                new RuntimeView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Domains = null,
+                    CodeManagers = null,
+                    Type = CliGolden<RuntimeReport>("runtime-report").Type! with { Slots = [.. CliGolden<RuntimeReport>("runtime-report").Type!.Slots!.Take(2)] },
+                    Page = new Page { Total = 148, Truncated = true, NextCursor = "c2" },
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_runtime", "More slots follow.", ("type", "0x7f29a5ed3650"), ("cursor", "c2"), ("maxItems", 2))],
+                },
+                McpJsonContext.Default.RuntimeView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {

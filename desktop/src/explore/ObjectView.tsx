@@ -14,7 +14,7 @@ import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { codePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** The most characters of a string the view asks for at once. */
@@ -60,6 +60,12 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                     <dd>
                                         <TypeLink type={report.target.type} full />
                                         <TypeCode type={report.target.type} module={report.typeModule} />
+                                        {report.methodTable !== null && (
+                                            <>
+                                                {' · '}
+                                                <PlaceLink to={runtimeTypePlace(report.methodTable)}>What the runtime keeps of it</PlaceLink>
+                                            </>
+                                        )}
                                     </dd>
                                     {report.typeModule !== null && (
                                         <>

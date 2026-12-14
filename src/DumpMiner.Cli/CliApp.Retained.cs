@@ -121,7 +121,7 @@ internal sealed partial class CliApp
             }
             catch (UnknownTypeException ex)
             {
-                return Fail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint, json);
+                return Fail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? DecompileReport.TargetHint, json);
             }
             catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
             {

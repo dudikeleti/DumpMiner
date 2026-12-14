@@ -14,6 +14,7 @@ import type {
     ReferrerReport,
     ReproduceReport,
     RootPathReport,
+    RuntimeReport,
     SegmentReport,
     StackReport,
     ThreadReport,
@@ -43,7 +44,8 @@ export type Query =
     | { readonly method: 'exceptions'; readonly skip: number }
     | { readonly method: 'finalizer'; readonly skip: number }
     | { readonly method: 'handles'; readonly skip: number }
-    | { readonly method: 'segments' };
+    | { readonly method: 'segments' }
+    | { readonly method: 'runtime'; readonly type: string | null };
 
 interface Results {
     threads: ThreadReport;
@@ -64,6 +66,7 @@ interface Results {
     finalizer: FinalizerQueueReport;
     handles: HandleReport;
     segments: SegmentReport;
+    runtime: RuntimeReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
@@ -115,6 +118,8 @@ export const ask = {
     finalizer: (skip: number): QueryOf<'finalizer'> => ({ method: 'finalizer', skip }),
     handles: (skip: number): QueryOf<'handles'> => ({ method: 'handles', skip }),
     segments: (): QueryOf<'segments'> => ({ method: 'segments' }),
+    /** The domains and their loader heaps, or with a method table what the runtime keeps of that type. */
+    runtime: (type: string | null = null): QueryOf<'runtime'> => ({ method: 'runtime', type: type === null ? null : type.toLowerCase() }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -158,6 +163,37 @@ export class ExploreSession {
     /** The answer to a query so far; undefined before it is asked. */
     answer<Q extends Query>(query: Q): Answer<ResultOf<Q>> | undefined {
         return this.#answers.get(key(query)) as Answer<ResultOf<Q>> | undefined;
+    }
+
+    /** The objects the explorer has read on this dump, each once, the last one opened first. */
+    openedObjects(): { readonly address: string; readonly type: string }[] {
+        return this.#opened('object', (report) => (report.target === null ? null : [report.target.address, report.target.type])).map(([address, type]) => ({
+            address,
+            type,
+        }));
+    }
+
+    /** The methods the explorer has read on this dump, each once, the last one opened first. */
+    openedMethods(): { readonly address: string; readonly name: string }[] {
+        return this.#opened('method', (report) => (report.method === null ? null : [report.address, report.method.name])).map(([address, name]) => ({
+            address,
+            name,
+        }));
+    }
+
+    #opened<M extends Query['method']>(method: M, read: (result: Results[M]) => readonly [string, string] | null): [string, string][] {
+        const opened = new Map<string, string>();
+        for (const [asked, answer] of this.#answers) {
+            if ((JSON.parse(asked) as Query).method === method && answer.status === 'done') {
+                const entry = read(answer.result as Results[M]);
+                if (entry !== null) {
+                    opened.delete(entry[0]);
+                    opened.set(entry[0], entry[1]);
+                }
+            }
+        }
+
+        return [...opened].reverse();
     }
 
     /**
@@ -290,6 +326,8 @@ export class ExploreSession {
                 return this.#client.handles({ handle, skip: query.skip, top: PAGE }, signal);
             case 'segments':
                 return this.#client.segments({ handle }, signal);
+            case 'runtime':
+                return this.#client.runtime({ handle, ...(query.type === null ? {} : { type: query.type }) }, signal);
         }
     }
 

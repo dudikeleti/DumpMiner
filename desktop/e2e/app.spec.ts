@@ -743,6 +743,9 @@ test.describe('on the corpus', () => {
             await settings.getByText('Use a language model').click();
             await settings.getByRole('button', { name: 'Advanced' }).click();
             await settings.getByText('Another server on this machine').click();
+            // The usual servers are offered at their own addresses; the test's server is at another one.
+            await expect(settings.getByRole('radio', { name: 'LM Studio' })).toBeChecked();
+            await settings.getByText('Another address').click();
             await settings.getByLabel('Server address').fill(model.url);
             // The page asks the server for its models and chooses the only one.
             await expect(settings.getByRole('status')).toHaveText(`The server at ${model.url} answers.`);

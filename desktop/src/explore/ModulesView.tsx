@@ -10,6 +10,7 @@ import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { MetadataView } from './MetadataView';
 import { metadataPlace } from './places';
+import { Domains, RuntimeTypeView } from './RuntimeView';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
@@ -19,10 +20,18 @@ export const moduleMatches = (module: LoadedModule, text: string): boolean => {
 };
 
 /** The modules loaded in the dumped process: .NET assemblies and native libraries. */
-export function ModulesView({ module, metadata = null }: { module: string | null; metadata?: string | null }) {
+export function ModulesView({ module, metadata = null, runtime = null }: { module: string | null; metadata?: string | null; runtime?: string | null }) {
     const explorer = useExplorer();
     const query = ask.modules();
     const answer = useAnswer(explorer?.session ?? null, query);
+    if (runtime !== null) {
+        return (
+            <div className="explore modules-view">
+                <RuntimeTypeView methodTable={runtime} />
+            </div>
+        );
+    }
+
     if (metadata !== null) {
         return (
             <div className="explore modules-view">
@@ -41,6 +50,7 @@ export function ModulesView({ module, metadata = null }: { module: string | null
                     {(report) => <Modules report={report} focus={module} />}
                 </Answered>
             </section>
+            {module === null && <Domains />}
         </div>
     );
 }
