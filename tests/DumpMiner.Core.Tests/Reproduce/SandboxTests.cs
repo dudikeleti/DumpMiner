@@ -27,7 +27,10 @@ public sealed class SandboxTests : IDisposable
         string nested = Directory.CreateDirectory(Path.Combine(build, "runtimes")).FullName;
         string work = Directory.CreateDirectory(Path.Combine(_root.FullName, "work")).FullName;
 
-        List<string> read = Sandbox.ReadPaths([library, nested, build + "/", Path.Combine(work, "state.json"), work, "/usr/lib", "relative/path", Path.Combine(_root.FullName, "gone")], work, Shared);
+        // The Linux sandbox shows the system's folders whole, so a path below them is not read again.
+        string[] system = OperatingSystem.IsLinux() ? ["/usr/lib"] : [];
+
+        List<string> read = Sandbox.ReadPaths([library, nested, build + "/", Path.Combine(work, "state.json"), work, .. system, "relative/path", Path.Combine(_root.FullName, "gone")], work, Shared);
 
         Assert.Equal([build], read);
     }
