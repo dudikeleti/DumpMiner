@@ -96,5 +96,21 @@ internal static partial class StatementCheck
         return null;
     }
 
+    /// <summary>
+    /// Why a question the model suggests asking next names something the model was not given: an ID, an address, a
+    /// thread, a link, a code name or a number that no result showed; null when it names nothing else.
+    /// </summary>
+    public static string? QuestionProblem(string text, IGrounding context)
+    {
+        GroundingFacts given = context.Given;
+        return context.IdsIn(text).FirstOrDefault(id => !context.Contains(id)) is { } unknown ? $"it refers to {unknown}"
+            : Mentions.Addresses(text).FirstOrDefault(a => !given.HasAddress(a)) is { } address ? $"it mentions {address}"
+            : Mentions.Threads(text).Where(t => !given.HasThread(t)).Select(t => (long?)t).FirstOrDefault() is { } thread ? $"it mentions thread {thread}"
+            : Mentions.Links(text).FirstOrDefault(l => !given.HasName(l)) is { } link ? $"it contains the link {link}"
+            : Mentions.Names(text).FirstOrDefault(n => !given.HasName(n)) is { } name ? $"it mentions {name}"
+            : Mentions.Quantities(text).FirstOrDefault(q => !given.HasNumber(q)) is { } quantity ? $"it states {quantity.Text}"
+            : null;
+    }
+
     private static StatementRejection Rejection(RejectionCode code, string message) => new() { Code = code, Message = message };
 }

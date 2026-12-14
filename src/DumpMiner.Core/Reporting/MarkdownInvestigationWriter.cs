@@ -51,6 +51,7 @@ public static class MarkdownInvestigationWriter
                 WriteAnswer(answer, writer);
                 WriteStatements(investigation.Statements, writer);
                 WriteCapture(investigation.NextCapture, writer);
+                WriteNextQuestions(answer.NextQuestions, writer);
                 break;
             case InvestigationStatus.Failed when investigation.Error is { } error:
                 writer.WriteLine();
@@ -171,6 +172,23 @@ public static class MarkdownInvestigationWriter
             writer.WriteLine(fence);
             writer.WriteLine(commands);
             writer.WriteLine(fence);
+        }
+    }
+
+    private static void WriteNextQuestions(IReadOnlyList<NextQuestion>? questions, TextWriter writer)
+    {
+        if (questions is not { Count: > 0 })
+        {
+            return;
+        }
+
+        writer.WriteLine();
+        writer.WriteLine("## Questions to ask next");
+        writer.WriteLine();
+        foreach (NextQuestion next in questions)
+        {
+            string about = next.About is { } place ? $"{Words(place.Kind)} {Escape(place.Value)}" : "the whole dump";
+            writer.WriteLine($"- {Escape(next.Question)} About: {about}.");
         }
     }
 

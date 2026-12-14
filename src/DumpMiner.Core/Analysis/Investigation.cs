@@ -157,6 +157,23 @@ public sealed record InvestigationAnswer
     /// what would.
     /// </summary>
     public required bool CannotTell { get; init; }
+
+    /// <summary>
+    /// Questions the model suggests asking next to go on investigating, at most three, the most useful first; each
+    /// mentions only names, threads, addresses and numbers that the results showed, and is about a place they showed.
+    /// Null when the model suggested none, or none passed that check.
+    /// </summary>
+    public IReadOnlyList<NextQuestion>? NextQuestions { get; init; }
+}
+
+/// <summary>A question the model suggests asking next.</summary>
+public sealed record NextQuestion
+{
+    /// <summary>The question, in the model's words.</summary>
+    public required string Question { get; init; }
+
+    /// <summary>What the question is about, as <see cref="InvestigationRequest.Place"/> takes it; null for the whole dump.</summary>
+    public InvestigationPlace? About { get; init; }
 }
 
 /// <summary>One tool call of an investigation.</summary>

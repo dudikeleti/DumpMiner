@@ -64,6 +64,7 @@ function answered(question = 'Why is this object still alive?'): Investigation {
                 ],
             },
             cannotTell: false,
+            nextQuestions: null,
         },
         statements: [
             {
@@ -451,6 +452,25 @@ describe('The Ask AI panel', () => {
         );
     });
 
+    it('offers the questions the model suggests asking next, each asked at once about its place', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
+        const investigation = answered();
+        const suggested = [
+            { question: 'What is thread 4 doing?', about: { kind: 'thread', value: '4' } },
+            { question: 'Which threads wait?', about: null },
+        ] as const;
+        calls[0]?.resolve({ ...investigation, answer: investigation.answer && { ...investigation.answer, nextQuestions: [...suggested] } });
+        await tick();
+        const { text, markup } = render(session);
+        expect(text).toContain(
+            'Questions the model suggests asking next, each asked at once: What is thread 4 doing? About thread 4. Which threads wait? About the whole dump.',
+        );
+        expect(markup.match(/class="react-aria-Button suggestion"[^>]*>What is thread 4 doing\?</g)).toHaveLength(1);
+    });
+
     it('says when the dump cannot tell, and what to capture next time', async () => {
         setAiSettings({ on: true, place: 'ollama', model: '' });
         const { client, calls } = host();
@@ -472,6 +492,7 @@ describe('The Ask AI panel', () => {
                     mentions: null,
                 },
                 cannotTell: true,
+                nextQuestions: null,
             },
             nextCapture: [
                 {

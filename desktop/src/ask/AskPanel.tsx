@@ -92,6 +92,11 @@ export function AskPanel({
             askWith(session, settings, whyQuestion(text), null);
         }
     };
+    const askNext = (question: string, place: InvestigationPlace | null) => {
+        if (session !== null) {
+            askWith(session, settings, question, place);
+        }
+    };
     return (
         <aside className="ask" aria-labelledby="ask-title">
             <div className="ask-head">
@@ -114,7 +119,7 @@ export function AskPanel({
                             read={state.exchanges.flatMap((e) => e.steps)}
                             words={words}
                             onEvidence={onEvidence}
-                            follow={problem === null && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy } : null}
+                            follow={problem === null && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
                     {problem === null ? (
@@ -309,6 +314,7 @@ interface Follow {
     readonly busy: boolean;
     readonly onAbout: (place: InvestigationPlace) => void;
     readonly onWhy: (statementText: string) => void;
+    readonly onAsk: (question: string, place: InvestigationPlace | null) => void;
 }
 
 function ExchangeView({
@@ -377,7 +383,7 @@ function ExchangeView({
                 <Answer investigation={investigation} answer={answer} steps={read} onEvidence={onEvidence} follow={follow} />
             )}
             {answer != null && investigation !== null && follow !== null && (
-                <KeepInvestigating places={namedPlaces(investigation, exchange.place)} words={words} follow={follow} />
+                <KeepInvestigating questions={answer.nextQuestions ?? []} places={namedPlaces(investigation, exchange.place)} words={words} follow={follow} />
             )}
             {investigation !== null && (
                 <div className="note-actions">
@@ -574,32 +580,59 @@ function Why({ statement, follow }: { statement: Statement | Answered['summary']
     );
 }
 
-/** The places the latest answer names, each a choice of what the next question is about. */
+type NextQuestion = NonNullable<Answered['nextQuestions']>[number];
+
+/** What the latest answer leads on to: the questions the model suggests asking next, and the places it names, each a choice of what the next question is about. */
 function KeepInvestigating({
+    questions,
     places,
     words,
     follow,
 }: {
+    questions: readonly NextQuestion[];
     places: readonly InvestigationPlace[];
     words: (place: InvestigationPlace | null) => string;
     follow: Follow;
 }) {
-    if (places.length === 0) {
+    if (questions.length === 0 && places.length === 0) {
         return null;
     }
 
     return (
         <section className="keep" aria-label="Keep investigating">
-            <p className="small mute">Ask next about a place this answer names:</p>
-            <ul className="plain places">
-                {places.map((place) => (
-                    <li key={`${place.kind} ${place.value}`}>
-                        <Button className="react-aria-Button suggestion" isDisabled={follow.busy} onPress={() => follow.onAbout(place)}>
-                            {words(place)}
-                        </Button>
-                    </li>
-                ))}
-            </ul>
+            {questions.length > 0 && (
+                <>
+                    <p className="small mute">Questions the model suggests asking next, each asked at once:</p>
+                    <ul className="plain next-questions">
+                        {questions.map((next) => (
+                            <li key={next.question}>
+                                <Button
+                                    className="react-aria-Button suggestion"
+                                    isDisabled={follow.busy}
+                                    onPress={() => follow.onAsk(next.question, next.about)}
+                                >
+                                    {next.question}
+                                </Button>
+                                <span className="small mute"> About {words(next.about)}.</span>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+            {places.length > 0 && (
+                <>
+                    <p className="small mute">Ask next about a place this answer names:</p>
+                    <ul className="plain places">
+                        {places.map((place) => (
+                            <li key={`${place.kind} ${place.value}`}>
+                                <Button className="react-aria-Button suggestion" isDisabled={follow.busy} onPress={() => follow.onAbout(place)}>
+                                    {words(place)}
+                                </Button>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
         </section>
     );
 }
