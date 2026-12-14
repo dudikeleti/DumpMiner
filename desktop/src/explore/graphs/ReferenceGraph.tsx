@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
-import { plural, rootKind, shortName } from '../../report/format';
+import { plural, rootKind, rootName, shortName } from '../../report/format';
 import { useExpert } from '../../app/expert';
 import { Sos } from '../../report/Evidence';
 import { delegateRole, delegateRoles, holderOf, RUNTIME_LABELS, stepGloss } from '../chains';
@@ -368,7 +368,13 @@ function ChainWords({ path }: { path: RootPath }) {
     const left = path.length - path.steps.length;
     return (
         <>
-            the {rootKind(path.root.kind)} <span className="mono">{path.root.name}</span>
+            the {rootKind(path.root.kind)}
+            {rootName(path.root) !== null && (
+                <>
+                    {' '}
+                    <span className="mono">{rootName(path.root)}</span>
+                </>
+            )}
             {through.length === 0 && left === 0 ? ', directly' : ', through '}
             {through.map((step, i) => {
                 const gloss = stepGloss(holderOf(path, i), step) ?? delegateRole(path, i, false);
@@ -393,7 +399,10 @@ function boxesText(nodes: readonly RefNode[]): string {
             case 'object':
                 return shortName(node.type);
             case 'root':
-                return `${rootKind(node.rootKind)} ${shortName(node.name)}`;
+                return [rootKind(node.rootKind), rootName({ kind: node.rootKind, name: node.name })]
+                    .filter((part) => part !== null)
+                    .map(shortName)
+                    .join(' ');
             case 'left-out':
                 return plural(node.objects, 'object');
             case 'more':
@@ -420,15 +429,18 @@ function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) 
                     {role === undefined ? <span className="small mono clip">{node.address}</span> : <span className="small clip role">{role}</span>}
                 </>
             );
-        case 'root':
+        case 'root': {
+            // A root whose name only says its kind, as the finalization queue's, is titled by its kind.
+            const name = rootName({ kind: node.rootKind, name: node.name });
             return (
                 <>
-                    <span className="small clip">{rootKind(node.rootKind)}</span>{' '}
-                    <span className="node-title mono two-lines">
-                        <Breakable text={shortName(node.name)} />
+                    <span className="small clip">{name === null ? 'root' : rootKind(node.rootKind)}</span>{' '}
+                    <span className={name === null ? 'node-title two-lines' : 'node-title mono two-lines'}>
+                        <Breakable text={name === null ? rootKind(node.rootKind) : shortName(name)} />
                     </span>
                 </>
             );
+        }
         case 'left-out':
             return <span className="small">{plural(node.objects, 'object')} left out</span>;
         case 'more':
@@ -478,7 +490,14 @@ function Selected({
             return (
                 <div className="graph-tools" role="group" aria-label="The box picked">
                     <span>
-                        A root, {rootKind(node.rootKind)} <span className="mono">{node.name}</span>: it keeps what it references alive.
+                        A root, {rootKind(node.rootKind)}
+                        {rootName({ kind: node.rootKind, name: node.name }) !== null && (
+                            <>
+                                {' '}
+                                <span className="mono">{node.name}</span>
+                            </>
+                        )}
+                        : it keeps what it references alive.
                     </span>
                 </div>
             );

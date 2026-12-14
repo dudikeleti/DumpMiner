@@ -111,10 +111,17 @@ const ROOT_KIND: Record<string, string> = {
     'static-field': 'static field',
     'thread-static': 'thread-static field',
     handle: 'GC handle',
-    'finalizer-queue': 'object waiting for its finalizer',
+    'finalizer-queue': 'finalization queue',
     multiple: 'several roots',
     other: 'root of another kind',
 };
 
 /** What kind of GC root a root is, in words: `static-field` is "static field". */
 export const rootKind = (kind: string): string => ROOT_KIND[kind] ?? kind;
+
+/**
+ * A root's name where it says more than its kind: the finalization queue's name only says its kind again, and a root
+ * named after its kind would read twice, as "finalization queue finalization queue".
+ */
+export const rootName = (root: { readonly kind: string; readonly name: string | null }): string | null =>
+    root.name === null || root.name.toLowerCase() === rootKind(root.kind).toLowerCase() ? null : root.name;

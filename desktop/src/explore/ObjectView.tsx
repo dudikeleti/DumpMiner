@@ -3,7 +3,7 @@ import { Button, Label, RadioButton, RadioField, RadioGroup } from 'react-aria-c
 import { useExpert } from '../app/expert';
 import type { ArrayElement, DelegateInvocation, ObjectField, ObjectHeader, ObjectReport, RootPath, RootPathReport } from '../host/protocol';
 import { Frames, Sos } from '../report/Evidence';
-import { bytes, count, hresult, plural, rootKind, shortName } from '../report/format';
+import { bytes, count, hresult, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
 import { ask, TEXT_PREVIEW } from './explore-session';
@@ -507,7 +507,13 @@ function RootChain({ path }: { path: RootPath }) {
     return (
         <li className="root-path">
             <p>
-                <span className="small mute">{rootKind(path.root.kind)}</span> <span className="mono">{path.root.name}</span>
+                <span className="small mute">{rootKind(path.root.kind)}</span>
+                {rootName(path.root) !== null && (
+                    <>
+                        {' '}
+                        <span className="mono">{rootName(path.root)}</span>
+                    </>
+                )}
                 {ROOT_LIFE[path.root.kind] !== undefined && <span className="small mute">, which {ROOT_LIFE[path.root.kind]}</span>}
                 <span className="small mute"> · {plural(path.length, 'object')} on the chain</span>
             </p>
@@ -729,9 +735,9 @@ function Measured({ address, elementOffset, textLength }: { address: string; ele
                             ) : (
                                 <p>
                                     No object holds it alone: a {rootKind(retained.root.kind)}
-                                    {retained.root.name !== null && (
+                                    {rootName(retained.root) !== null && (
                                         <>
-                                            , <span className="mono">{retained.root.name}</span>,
+                                            , <span className="mono">{rootName(retained.root)}</span>,
                                         </>
                                     )}{' '}
                                     keeps it alive.
