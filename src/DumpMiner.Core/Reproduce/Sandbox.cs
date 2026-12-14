@@ -118,7 +118,7 @@ internal sealed partial class Sandbox
     /// <summary>Describes the sandbox for a report.</summary>
     public SandboxInfo Describe(TimeSpan timeLimit) => new()
     {
-        Kind = Unavailable is null ? SandboxKind.LinuxNamespaces : null,
+        Kind = Unavailable is not null ? null : OperatingSystem.IsWindows() ? SandboxKind.WindowsAppContainer : SandboxKind.LinuxNamespaces,
         Unavailable = Unavailable,
         Network = false,
         FileReads = false,
@@ -131,22 +131,29 @@ internal sealed partial class Sandbox
 
     private static Sandbox Make()
     {
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
         {
-            return new Sandbox("This version makes a sandbox on Linux only, so code from the dump is not run on this operating system.");
+            return new Sandbox("This version makes a sandbox on Linux and Windows only, so code from the dump is not run on this operating system.");
         }
 
         string work = Directory.CreateTempSubdirectory("dumpminer-sandbox-").FullName;
         try
         {
-            (int exitCode, string output) = Start(new EngineLaunch("/bin/sh", ["-c", "exit 0"]), [], work, [], TimeSpan.FromSeconds(30), CancellationToken.None);
+            EngineLaunch probe = OperatingSystem.IsWindows()
+                ? new EngineLaunch(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/c", "exit 0"])
+                : new EngineLaunch("/bin/sh", ["-c", "exit 0"]);
+            (int exitCode, string output) = Start(probe, [], work, [], TimeSpan.FromSeconds(30), CancellationToken.None);
             return exitCode == 0
                 ? new Sandbox(null)
-                : new Sandbox($"A Linux user namespace could not be made ({output.Trim()}). Some systems, such as Ubuntu from 23.10, restrict unprivileged user namespaces; allow them for this program, or run it where they are allowed.");
+                : new Sandbox(OperatingSystem.IsWindows()
+                    ? $"A process could not run in an app container (exit code {exitCode}{(output.Trim() is { Length: > 0 } text ? $": {text}" : string.Empty)})."
+                    : $"A Linux user namespace could not be made ({output.Trim()}). Some systems, such as Ubuntu from 23.10, restrict unprivileged user namespaces; allow them for this program, or run it where they are allowed.");
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
-            return new Sandbox($"The unshare command, which makes the sandbox, could not be run: {ex.Message}");
+            return new Sandbox(OperatingSystem.IsWindows()
+                ? $"An app container could not be made: {ex.Message}"
+                : $"The unshare command, which makes the sandbox, could not be run: {ex.Message}");
         }
         finally
         {
@@ -203,9 +210,9 @@ internal sealed partial class Sandbox
             }
         }
 
-        string[] under = [.. SystemFolders, Path.TrimEndingDirectorySeparator(Path.GetFullPath(workFolder))];
+        string[] under = [.. OperatingSystem.IsLinux() ? SystemFolders : [], Path.TrimEndingDirectorySeparator(Path.GetFullPath(workFolder))];
         List<string> kept = [];
-        foreach (string path in found.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        foreach (string path in found.Distinct(PathComparer).Order(PathComparer))
         {
             if (!under.Concat(kept).Any(folder => Within(path, folder)))
             {
@@ -216,8 +223,12 @@ internal sealed partial class Sandbox
         return kept;
 
         static bool Within(string path, string folder) =>
-            path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal);
+            PathComparer.Equals(path, folder) || path.StartsWith(Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar, PathComparison);
     }
+
+    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>
     /// On Linux, gives this process a new, empty session keyring of the kernel in place of the one it inherited, which
@@ -263,10 +274,27 @@ internal sealed partial class Sandbox
     internal static bool IsShared(string folder) => SharedFolders().Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
 
     // Folders that hold more than one program's files: the root, the home folder and those above it, and temporary and
-    // run-time folders, where sockets of other services may be.
+    // run-time folders, where sockets of other services may be; on Windows, each drive's root, the Windows folder and
+    // the folders of programs and their data.
     private static HashSet<string> SharedFolders()
     {
-        HashSet<string> shared = new(StringComparer.Ordinal) { "/", "/tmp", "/var/tmp", "/run", "/var/run", "/dev/shm", "/opt", "/home", "/root" };
+        HashSet<string> shared = new(PathComparer);
+        if (OperatingSystem.IsWindows())
+        {
+            shared.UnionWith(DriveInfo.GetDrives().Select(d => d.Name));
+            foreach (Environment.SpecialFolder special in (Environment.SpecialFolder[])[Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ApplicationData])
+            {
+                if (Environment.GetFolderPath(special) is { Length: > 0 } folder)
+                {
+                    shared.Add(Path.TrimEndingDirectorySeparator(folder));
+                }
+            }
+        }
+        else
+        {
+            shared.UnionWith(["/", "/tmp", "/var/tmp", "/run", "/var/run", "/dev/shm", "/opt", "/home", "/root"]);
+        }
+
         shared.Add(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
         for (string? folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
         {
@@ -278,60 +306,93 @@ internal sealed partial class Sandbox
 
     private static (int ExitCode, string Output) Start(EngineLaunch launch, IReadOnlyList<string> arguments, string workFolder, IEnumerable<string> readPaths, TimeSpan timeLimit, CancellationToken cancellationToken)
     {
-        var start = new ProcessStartInfo("unshare")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            UseShellExecute = false,
-            WorkingDirectory = workFolder,
-        };
-        foreach (string option in Namespaces)
-        {
-            start.ArgumentList.Add(option);
-        }
-
         // The runtime this process runs on, where the launched program finds one, and the program's own files.
+        string work = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workFolder));
         string dotnetRoot = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
-        string[] roots = [.. ((string[])["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"]).Select(Environment.GetEnvironmentVariable).OfType<string>()];
-        List<string> read = ReadPaths([dotnetRoot, .. roots, launch.FileName, .. launch.Arguments, .. readPaths], workFolder, SharedFolders());
-        string work = Path.GetFullPath(workFolder);
-        foreach (string part in (string[])["/bin/sh", "-c", Script, "sandbox", work, read.Count.ToString(CultureInfo.InvariantCulture), .. read, launch.FileName, .. launch.Arguments, .. arguments])
+        string[] rootVariables = ["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_ROOT(x86)"];
+        string[] roots = [.. rootVariables.Select(Environment.GetEnvironmentVariable).OfType<string>()];
+        List<string> read = ReadPaths([dotnetRoot, .. roots, launch.FileName, .. launch.Arguments, .. readPaths], work, SharedFolders());
+
+        Dictionary<string, string> environment = new(PathComparer)
         {
-            start.ArgumentList.Add(part);
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            // No debugger, profiler or diagnostics port: nothing outside may attach to the code.
+            ["DOTNET_EnableDiagnostics"] = "0",
+            ["DOTNET_GCHeapHardLimit"] = HeapLimitBytes.ToString("x", CultureInfo.InvariantCulture),
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            environment["SystemRoot"] = windows;
+            environment["windir"] = windows;
+            environment["SystemDrive"] = Path.TrimEndingDirectorySeparator(Path.GetPathRoot(windows) ?? "C:");
+            environment["PATH"] = $"{Environment.SystemDirectory};{windows}";
+            foreach (string name in (string[])["USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA"])
+            {
+                environment[name] = work;
+            }
+        }
+        else
+        {
+            environment["PATH"] = SearchPath;
+            environment["HOME"] = work;
+            environment["TMPDIR"] = work;
         }
 
-        start.Environment.Clear();
-        start.Environment["PATH"] = SearchPath;
-        start.Environment["HOME"] = workFolder;
-        start.Environment["TMPDIR"] = workFolder;
-        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-        // No debugger, profiler or diagnostics port: nothing outside may attach to the code.
-        start.Environment["DOTNET_EnableDiagnostics"] = "0";
-        start.Environment["DOTNET_GCHeapHardLimit"] = HeapLimitBytes.ToString("x", CultureInfo.InvariantCulture);
-        foreach (string name in (string[])["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"])
+        foreach (string name in rootVariables)
         {
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
             {
-                start.Environment[name] = value;
+                environment[name] = value;
             }
         }
 
         if (roots.Length == 0)
         {
-            start.Environment["DOTNET_ROOT"] = dotnetRoot;
+            environment["DOTNET_ROOT"] = dotnetRoot;
         }
 
         foreach ((string name, string? value) in launch.Environment)
         {
             if (value is null)
             {
-                start.Environment.Remove(name);
+                environment.Remove(name);
             }
             else
             {
-                start.Environment[name] = value;
+                environment[name] = value;
             }
+        }
+
+        return OperatingSystem.IsWindows()
+            ? StartInAppContainer(launch, arguments, work, read, environment, timeLimit, cancellationToken)
+            : StartInNamespaces(launch, arguments, work, read, environment, timeLimit, cancellationToken);
+    }
+
+    private static (int ExitCode, string Output) StartInNamespaces(EngineLaunch launch, IReadOnlyList<string> arguments, string work, List<string> read, Dictionary<string, string> environment, TimeSpan timeLimit, CancellationToken cancellationToken)
+    {
+        var start = new ProcessStartInfo("unshare")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            WorkingDirectory = work,
+        };
+        foreach (string option in Namespaces)
+        {
+            start.ArgumentList.Add(option);
+        }
+
+        foreach (string part in (string[])["/bin/sh", "-c", Script, "sandbox", work, read.Count.ToString(CultureInfo.InvariantCulture), .. read, launch.FileName, .. launch.Arguments, .. arguments])
+        {
+            start.ArgumentList.Add(part);
+        }
+
+        start.Environment.Clear();
+        foreach ((string name, string value) in environment)
+        {
+            start.Environment[name] = value;
         }
 
         using var process = Process.Start(start) ?? throw new IOException("The sandbox process did not start.");

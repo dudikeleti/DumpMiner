@@ -585,6 +585,10 @@
               "description": "Linux namespaces: an unprivileged user namespace with its own network (none), processes, IPC and host name, a file system of only the system's files, the .NET runtime and the program's build, all read-only, and the temporary folder; no capabilities, and an environment of only what the runtime needs."
             },
             {
+              "const": "windows-app-container",
+              "description": "A Windows app container with no capabilities, so no network, in a job object that ends it, allows it no other process and limits its memory: it reads what every app container may, such as the Windows and program files folders, and the .NET runtime, DumpMiner's and the program's files, and writes only the temporary folder."
+            },
+            {
               "type": "null"
             }
           ],

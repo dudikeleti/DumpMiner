@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Net;
+using System.Net.Sockets;
 using DumpMiner.Engine;
 using DumpMiner.Reproduce;
 
@@ -42,13 +44,18 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal([library], read);
     }
 
+    [Theory]
+    [InlineData(new[] { "dumpminer.exe", "rerun" }, "dumpminer.exe rerun")]
+    [InlineData(new[] { @"C:\Program Files\dotnet\dotnet.exe", "a b", "" }, @"""C:\Program Files\dotnet\dotnet.exe"" ""a b"" """"")]
+    [InlineData(new[] { "say \"hi\"", @"C:\dir with space\", @"a\\b" }, @"""say \""hi\"""" ""C:\dir with space\\"" a\\b")]
+    public void A_windows_command_line_gives_the_program_its_arguments_back(string[] command, string expected) =>
+        Assert.Equal(expected, Sandbox.CommandLine(command));
+
     [Fact]
     public void A_sandboxed_process_reaches_only_its_files_and_cannot_undo_the_sandbox()
     {
-        Sandbox sandbox = Sandbox.Instance;
-        if (sandbox.Unavailable is not null)
+        if (!OperatingSystem.IsLinux() || Unavailable() is not { } sandbox)
         {
-            Assert.False(SandboxRequired, $"This machine must make the sandbox: {sandbox.Unavailable}");
             return;
         }
 
@@ -82,6 +89,70 @@ public sealed class SandboxTests : IDisposable
             ["build-read yes", "build-write no", "secret no", "work-write yes", "system-write no", "run no", "remount no", "capabilities no", "network no"],
             output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         Assert.True(File.Exists(Path.Combine(work, "written")));
+    }
+
+    [Fact]
+    public void A_process_in_the_app_container_reaches_only_its_files_and_no_network_nor_other_process()
+    {
+        if (!OperatingSystem.IsWindows() || Unavailable() is not { } sandbox)
+        {
+            return;
+        }
+
+        string work = Directory.CreateDirectory(Path.Combine(_root.FullName, "work")).FullName;
+        string build = Directory.CreateDirectory(Path.Combine(_root.FullName, "build")).FullName;
+        string library = Touch(Path.Combine(build, "Shop.dll"));
+        string secret = Touch(Path.Combine(_root.FullName, "secret.txt"));
+        string script = Path.Combine(work, "check.cmd");
+        File.WriteAllText(script, """
+            @echo off
+            type "%~1" >nul 2>&1 && (echo build-read yes) || (echo build-read no)
+            (echo x>"%~dp1written") 2>nul && (echo build-write yes) || (echo build-write no)
+            type "%~2" >nul 2>&1 && (echo secret yes) || (echo secret no)
+            (echo x>"%~3\written") 2>nul && (echo work-write yes) || (echo work-write no)
+            dir "%~4" >nul 2>&1 && (echo profile yes) || (echo profile no)
+            cmd /d /c exit 0 >nul 2>&1 && (echo child yes) || (echo child no)
+            """.Replace("\n", "\r\n", StringComparison.Ordinal));
+        string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+
+        (int exitCode, string output) = sandbox.Run(
+            new EngineLaunch(cmd, ["/d", "/c", script]),
+            [library, secret, work, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)],
+            work,
+            [library],
+            TimeSpan.FromSeconds(30),
+            CancellationToken.None);
+
+        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.True(exitCode == 0, output);
+        Assert.All(["build-read yes", "build-write no", "secret no", "work-write yes", "profile no", "child no"], expected => Assert.Contains(expected, lines));
+        Assert.True(File.Exists(Path.Combine(work, "written")));
+
+        // Not even this machine's own loopback: the listener never sees a connection.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        (int curlExit, string curlOutput) = sandbox.Run(
+            new EngineLaunch(Path.Combine(Environment.SystemDirectory, "curl.exe"), ["-s", "-S", "-m", "5", "-o", "NUL", $"http://127.0.0.1:{port}/"]),
+            [],
+            work,
+            [],
+            TimeSpan.FromSeconds(30),
+            CancellationToken.None);
+        Assert.True(curlExit != 0, curlOutput);
+        Assert.False(listener.Pending());
+    }
+
+    private static Sandbox? Unavailable()
+    {
+        Sandbox sandbox = Sandbox.Instance;
+        if (sandbox.Unavailable is null)
+        {
+            return sandbox;
+        }
+
+        Assert.False(SandboxRequired, $"This machine must make the sandbox: {sandbox.Unavailable}");
+        return null;
     }
 
     private static string Touch(string path)

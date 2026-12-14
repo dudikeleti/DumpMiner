@@ -396,4 +396,11 @@ public enum SandboxKind
     /// temporary folder; no capabilities, and an environment of only what the runtime needs.
     /// </summary>
     LinuxNamespaces,
+
+    /// <summary>
+    /// A Windows app container with no capabilities, so no network, in a job object that ends it, allows it no other
+    /// process and limits its memory: it reads what every app container may, such as the Windows and program files
+    /// folders, and the .NET runtime, DumpMiner's and the program's files, and writes only the temporary folder.
+    /// </summary>
+    WindowsAppContainer,
 }
