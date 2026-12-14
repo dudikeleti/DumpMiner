@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { contrast, inSrgb, type Oklch } from './color';
+import { contrast, DEFICIENCIES, distance, inSrgb, seenWith, type Oklch } from './color';
 
 const folder = fileURLToPath(new URL('.', import.meta.url));
 const themes = readdirSync(folder)
@@ -28,7 +28,7 @@ function palette(css: string) {
         const next = reads.get(token);
         return next === undefined ? token : tone(next);
     };
-    const color = (token: string): Oklch => {
+    const color = (token: string) => {
         const found = tones.get(tone(token));
         if (found === undefined) {
             throw new Error(`${token} is not one of the theme's tones.`);
@@ -78,6 +78,33 @@ describe.each(themes)("$file's palette", ({ css }) => {
         expect(tone('--ai-mark-edge')).not.toBe(tone('--warn'));
     });
 
+    describe("a chart's colors", () => {
+        /** The colors of a chart's parts, which the composition bar draws side by side. */
+        const PARTS = [1, 2, 3, 4, 5, 6].map((part) => `--viz-cat-${String(part)}`);
+        const pairs = PARTS.flatMap((one, index) => PARTS.slice(index + 1).map((other) => [one, other]));
+
+        it.each(PARTS)('draws %s 25 apart in OKLab from the page', (part) => {
+            expect(distance(color(part), color('--surface-page'))).toBeGreaterThanOrEqual(25);
+        });
+
+        it.each(PARTS.flatMap((part) => ['--claim', '--cause'].map((meaning) => [part, meaning])))('keeps %s 12 apart in OKLab from %s', (part, meaning) => {
+            expect(distance(color(part), color(meaning))).toBeGreaterThanOrEqual(12);
+        });
+
+        it.each(PARTS)('reads the label on %s at 4.5:1', (part) => {
+            expect(contrast(color(`${part}-label`), color(part))).toBeGreaterThanOrEqual(4.5);
+        });
+
+        it.each(pairs)('tells %s from %s, 8 apart in OKLab', (one, other) => {
+            expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(8);
+        });
+
+        it.each(Object.keys(DEFICIENCIES) as (keyof typeof DEFICIENCIES)[])('tells every two parts apart with %s, 5 apart in OKLab', (deficiency) => {
+            const closest = Math.min(...pairs.map(([one = '', other = '']) => distance(seenWith(color(one), deficiency), seenWith(color(other), deficiency))));
+            expect(closest).toBeGreaterThanOrEqual(5);
+        });
+    });
+
     describe("code's colors", () => {
         /** The colors of code, which are drawn on every surface and on the frame's line. */
         const CODE = ['--code-string', '--code-number', '--code-def', '--code-punct', '--code-comment'];
@@ -91,9 +118,12 @@ describe.each(themes)("$file's palette", ({ css }) => {
             expect(contrast(color(text), color('--code-here'))).toBeGreaterThanOrEqual(4.5);
         });
 
-        it.each(CODE.flatMap((code) => ['--claim', '--cause'].map((meaning) => [code, meaning])))('keeps %s 12 apart in OKLab from %s', (code, meaning) => {
-            expect(distance(color(code), color(meaning))).toBeGreaterThanOrEqual(12);
-        });
+        it.each(CODE.flatMap((code) => ['--claim', '--cause', '--ai-mark-edge'].map((meaning) => [code, meaning])))(
+            'keeps %s 12 apart in OKLab from %s',
+            (code, meaning) => {
+                expect(distance(color(code), color(meaning))).toBeGreaterThanOrEqual(12);
+            },
+        );
 
         it.each([
             ['--code-string', '--code-number'],
@@ -104,10 +134,3 @@ describe.each(themes)("$file's palette", ({ css }) => {
         });
     });
 });
-
-/** How far apart two colors are: their distance in OKLab, in hundredths. */
-function distance(one: Oklch, other: Oklch): number {
-    const lab = ([l, c, h]: Oklch) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)] as const;
-    const [[l1, a1, b1], [l2, a2, b2]] = [lab(one), lab(other)];
-    return 100 * Math.hypot(l1 - l2, a1 - a2, b1 - b2);
-}

@@ -29,6 +29,46 @@ export const srgbBytes = (color: Oklch): [number, number, number] => {
     return [r ?? 0, g ?? 0, b ?? 0];
 };
 
+/** How far apart two colors are: their distance in OKLab, in hundredths. */
+export function distance(one: Oklch, other: Oklch): number {
+    const lab = ([l, c, h]: Oklch) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)] as const;
+    const [[l1, a1, b1], [l2, a2, b2]] = [lab(one), lab(other)];
+    return 100 * Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
+
+/** The color-vision deficiencies a chart must still be read with, as Machado, Oliveira and Fernandes (2009) simulate them at full severity, in linear sRGB. */
+export const DEFICIENCIES = {
+    protanopia: [
+        [0.152286, 1.052583, -0.204868],
+        [0.114503, 0.786281, 0.099216],
+        [-0.003882, -0.048116, 1.051998],
+    ],
+    deuteranopia: [
+        [0.367322, 0.860646, -0.227968],
+        [0.280085, 0.672501, 0.047413],
+        [-0.01182, 0.04294, 0.968881],
+    ],
+    tritanopia: [
+        [1.255528, -0.076749, -0.178779],
+        [-0.078411, 0.930809, 0.147602],
+        [0.004733, 0.691367, 0.3039],
+    ],
+} as const;
+
+/** The color as someone with the deficiency sees it, back in OKLCH. */
+export function seenWith(color: Oklch, deficiency: keyof typeof DEFICIENCIES): Oklch {
+    const rgb = linear(color).map(clamp);
+    const [r = 0, g = 0, b = 0] = DEFICIENCIES[deficiency].map((row) => clamp(row[0] * (rgb[0] ?? 0) + row[1] * (rgb[1] ?? 0) + row[2] * (rgb[2] ?? 0)));
+    const root = (value: number) => Math.cbrt(value);
+    const long = root(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const medium = root(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const short = root(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const l = 0.2104542553 * long + 0.793617785 * medium - 0.0040720468 * short;
+    const a = 1.9779984951 * long - 2.428592205 * medium + 0.4505937099 * short;
+    const bb = 0.0259040371 * long + 0.7827717662 * medium - 0.808675766 * short;
+    return [l, Math.hypot(a, bb), ((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360];
+}
+
 /** The contrast ratio of two colors, as WCAG defines it. */
 export function contrast(one: Oklch, other: Oklch): number {
     const luminance = (color: Oklch) => {
