@@ -50,6 +50,7 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="System.CommandLine" />
     <Compile Remove="NetFramework/**" />
+    <ProjectReference Include="../DumpMiner.UnoptimizedCorpus/DumpMiner.UnoptimizedCorpus.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

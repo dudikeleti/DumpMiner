@@ -388,6 +388,32 @@ public sealed class CorpusLabelTests
                     var (client, _) = OpenDump.SplitMember(awaitingMethod);
                     Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(client, StringComparison.Ordinal)));
                     Assert.Equal(facts["pendingRequests"]!.GetValue<int>(), dump.AsyncStateMachines(awaitingMethod).Count());
+
+                    // The downstream call's completion source is held as pending I/O is, by a GC handle.
+                    Assert.True(facts["pendingIoHandle"]!.GetValue<bool>());
+                    Assert.Contains(dump.Runtime.EnumerateHandles(), h => h.IsStrong && h.Object.Type?.Name == "System.Threading.Tasks.TaskCompletionSource<System.Decimal>");
+                    break;
+                }
+
+            case "async-static-gate":
+                {
+                    // Every request is alive and waits, no thread runs one, and each gate's completion source, in its
+                    // static field, is pending.
+                    foreach (string group in new[] { "gate", "archive" })
+                    {
+                        string method = facts[$"{group}Method"]!.GetValue<string>();
+                        Assert.Equal(facts[$"{group}Calls"]!.GetValue<int>(), dump.AsyncStateMachines(method).Count());
+                        string gateway = method[..method.LastIndexOf('.')];
+                        Assert.DoesNotContain(dump.Runtime.Threads, t => OpenDump.Frames(t).Any(f => f.StartsWith(gateway, StringComparison.Ordinal)));
+                        ClrObject source = dump.StaticObject(facts[$"{group}Field"]!.GetValue<string>());
+                        Assert.Equal(0, source.ReadObjectField("_task").ReadField<int>("m_stateFlags") & TaskCompleted);
+                    }
+
+                    // The waiter blocks on the gate's task with no frame of the program.
+                    ClrThread waiter = Assert.Single(dump.Runtime.Threads, t => t.ManagedThreadId == facts["gateBlockedThread"]!.GetValue<int>());
+                    string[] frames = [.. OpenDump.Frames(waiter)];
+                    Assert.Contains("System.Threading.Tasks.Task.Wait", frames);
+                    Assert.All(frames, f => Assert.StartsWith("System.", f, StringComparison.Ordinal));
                     break;
                 }
 
@@ -978,6 +1004,7 @@ public sealed class CorpusLabelTests
                     Assert.Equal(facts["heartbeats"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["heartbeatsIn"]!.GetValue<string>())));
                     Assert.Equal(2 * waits, PendingTasks(dump.StaticObject(facts["quotesIn"]!.GetValue<string>())));
                     Assert.All(facts["waitsIn"]!.AsArray(), list => Assert.Equal(waits, PendingTasks(dump.StaticObject(list!.GetValue<string>()))));
+                    Assert.All(facts["gatesIn"]!.AsArray(), list => Assert.Equal(waits, PendingTasks(dump.StaticObject(list!.GetValue<string>()))));
                     Assert.Equal(facts["manifests"]!.GetValue<int>(), PendingTasks(dump.StaticObject(facts["manifestsIn"]!.GetValue<string>())));
 
                     // The dock's and the ledger's waiting completion sources come after the first 4,096 references of

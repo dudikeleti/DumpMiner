@@ -76,7 +76,10 @@ internal sealed class AsyncHangScenario : Scenario
         "bookings of couriers whose calls were abandoned and will fail when the garbage collector finalizes them; 20 " +
         "dock bookings for completion sources at the end of a static array of 5,000 slots, and 20 claims for completion " +
         "sources at the end of a static dictionary of 5,000 claims; and the 3 later parts of each of 10 manifests, which " +
-        "wait for a gate that the first part holds while it waits an hour. Two quotes that lost the races Task.WhenAny " +
+        "wait for a gate that the first part holds while it waits an hour. 20 orders wait for the opening of the " +
+        "warehouse, 20 picks for a stock release and 20 flushes for the process to exit, each through a completion " +
+        "source of a static field that a thread waiting for the first delivery, a timer due in an hour or a handler of " +
+        "AppDomain.ProcessExit also holds. Two quotes that lost the races Task.WhenAny " +
         "ran for them still pend, and nothing waits for them. 30 more pickup waits that nothing can " +
         "complete were started and dropped: nothing references them, so they are garbage, not hung requests. No call " +
         "waits forever, so an async-hang finding is a false positive.",
@@ -204,6 +207,19 @@ internal sealed class AsyncHangScenario : Scenario
 
         Relay.Start(Waits);
         PackingStation.Start(Waits);
+
+        // Gates that static fields hold, which code that runs can still open: a thread that holds one, a timer and a
+        // handler of AppDomain.ProcessExit.
+        WarehouseOpening.Start();
+        StockRelease.Schedule();
+        ExitFlush.Start();
+        for (int i = 0; i < Waits; i++)
+        {
+            WarehouseOpening.Waiting.Add(WarehouseOpening.TakeOrderAsync());
+            StockRelease.Waiting.Add(StockRelease.PickAsync());
+            ExitFlush.Waiting.Add(ExitFlush.FlushAsync());
+        }
+
         QuoteBoard.Race(1);
         QuoteBoard.Race(3);
 
@@ -259,7 +275,13 @@ internal sealed class AsyncHangScenario : Scenario
             WaitingIn(typeof(DockCalendar)),
             WaitingIn(typeof(ParcelLedger)),
         ];
-        int checkedTasks = PendingReservations + (waitsIn.Count * Waits) + 1 + (ManifestExports * (PartsPerExport - 1));
+        JsonArray gatesIn =
+        [
+            WaitingIn(typeof(WarehouseOpening)),
+            WaitingIn(typeof(StockRelease)),
+            WaitingIn(typeof(ExitFlush)),
+        ];
+        int checkedTasks = PendingReservations + (waitsIn.Count * Waits) + 1 + (ManifestExports * (PartsPerExport - 1)) + gatesIn.Count;
 
         return new JsonObject
         {
@@ -271,6 +293,9 @@ internal sealed class AsyncHangScenario : Scenario
             ["reservationsIn"] = "DumpMiner.Corpus.Scenarios.Fulfillment.OrderDesk.InFlight",
             ["heartbeatsIn"] = "DumpMiner.Corpus.Scenarios.Fulfillment.Heartbeat.Running",
             ["waitsIn"] = waitsIn,
+
+            // Calls that share one completion source of a static field each, which something else can complete.
+            ["gatesIn"] = gatesIn,
             ["manifests"] = ManifestExports,
             ["manifestsIn"] = WaitingIn(typeof(Manifests)),
             ["abandonedType"] = typeof(CourierCall).FullName,
@@ -281,8 +306,8 @@ internal sealed class AsyncHangScenario : Scenario
             ["unansweredRaces"] = new JsonArray(1, 3),
 
             // The tasks the rule checks: those of the reservations; one for each wait of the kinds that are not ended
-            // by Task.WhenAny or WaitAsync, and the relay's own; and the gate waits of the manifests' parts after the
-            // first.
+            // by Task.WhenAny or WaitAsync, and the relay's own; the gate waits of the manifests' parts after the
+            // first; and one for each gate of a static field.
             ["checkedTasks"] = checkedTasks,
             ["noGcRegion"] = noGcRegion && GCSettings.LatencyMode == GCLatencyMode.NoGCRegion,
         };
