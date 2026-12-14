@@ -230,6 +230,18 @@ describe('ownerTiles', () => {
         expect(line).toBe('Too small to name in the drawing: owners not listed 80.1 KiB, 5%; several roots together 2.0 KiB, 0%.');
     });
 
+    it('never colors an owner as the owner it sits in, however deep the chain', () => {
+        const chain = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((key, i, keys) => owner(key, keys[i - 1] ?? null, 1000 - i * 50));
+        const markup = renderToStaticMarkup(<OwnerTreemap report={report(chain, 1000, 0)} />);
+        const fills = new Map(
+            [...markup.matchAll(/class="tile depth-(\d)[^"]*" data-key="([^"]+)" data-parent="([^"]*)"/g)].map((m) => [m[2], { depth: m[1], parent: m[3] }]),
+        );
+        expect([...fills.keys()]).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+        for (const [key, { depth, parent }] of fills) {
+            expect(depth, key).not.toBe(fills.get(parent ?? '')?.depth);
+        }
+    });
+
     it('says in the tooltip of each tile that stands for no owner what it holds', () => {
         const { titles } = drawing(finalizable());
         expect(titles.slice(2)).toEqual([

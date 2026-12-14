@@ -91,11 +91,14 @@ function tileText(tile: Tile, report: RetainedReport) {
     return { size, title, last, typeName, label, name, showName, showSize };
 }
 
-/** The class that colors a tile: an owner by its depth; its own objects in its color; the rest dashed. */
+/**
+ * The class that colors a tile: an owner by its depth, past the fifth level the last two steps in turn, so that an owner
+ * never has the color of the owner it sits in; its own objects in its color; the rest dashed.
+ */
 function tileClass(tile: Tile): string {
     switch (tile.kind) {
         case 'owner':
-            return `depth-${String(Math.min(tile.depth, 4))}`;
+            return `depth-${String(tile.depth <= 4 ? tile.depth : 3 + (tile.depth % 2 === 0 ? 1 : 0))}`;
         case 'own':
             return 'tile-own';
         case 'unlisted':
