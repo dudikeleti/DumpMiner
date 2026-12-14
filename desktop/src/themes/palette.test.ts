@@ -50,10 +50,7 @@ const TEXT: [string[], string[]][] = [
         ['--claim-wash', '--ai-mark', '--selection-bg'],
     ],
     [['--text', '--text-quiet', '--cause'], ['--cause-wash']],
-    [
-        ['--text', '--text-quiet', '--warn'],
-        ['--warn-wash', '--code-here'],
-    ],
+    [['--text', '--text-quiet', '--warn'], ['--warn-wash']],
     [['--text'], ['--viz-other']],
 ];
 
@@ -80,4 +77,37 @@ describe.each(themes)("$file's palette", ({ css }) => {
         expect(tone('--ai-mark')).not.toBe(tone('--warn-wash'));
         expect(tone('--ai-mark-edge')).not.toBe(tone('--warn'));
     });
+
+    describe("code's colors", () => {
+        /** The colors of code, which are drawn on every surface and on the frame's line. */
+        const CODE = ['--code-string', '--code-number', '--code-def', '--code-punct', '--code-comment'];
+        const CODE_GROUNDS = [...SURFACES, '--code-here'];
+
+        it.each(CODE.flatMap((code) => CODE_GROUNDS.map((ground) => [code, ground])))('reads %s on %s at 4.5:1', (code, ground) => {
+            expect(contrast(color(code), color(ground))).toBeGreaterThanOrEqual(4.5);
+        });
+
+        it.each(['--text', '--text-quiet', '--claim', '--cause'])("reads %s on the frame's line at 4.5:1", (text) => {
+            expect(contrast(color(text), color('--code-here'))).toBeGreaterThanOrEqual(4.5);
+        });
+
+        it.each(CODE.flatMap((code) => ['--claim', '--cause'].map((meaning) => [code, meaning])))('keeps %s 12 apart in OKLab from %s', (code, meaning) => {
+            expect(distance(color(code), color(meaning))).toBeGreaterThanOrEqual(12);
+        });
+
+        it.each([
+            ['--code-string', '--code-number'],
+            ['--code-string', '--code-def'],
+            ['--code-number', '--code-def'],
+        ])('tells %s from %s, 10 apart in OKLab', (one, other) => {
+            expect(distance(color(one), color(other))).toBeGreaterThanOrEqual(10);
+        });
+    });
 });
+
+/** How far apart two colors are: their distance in OKLab, in hundredths. */
+function distance(one: Oklch, other: Oklch): number {
+    const lab = ([l, c, h]: Oklch) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)] as const;
+    const [[l1, a1, b1], [l2, a2, b2]] = [lab(one), lab(other)];
+    return 100 * Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}

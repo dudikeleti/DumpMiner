@@ -58,7 +58,7 @@ import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
-import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
+import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, ilOperandClass, mappingAt, withParts } from './CodeView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 
@@ -978,6 +978,32 @@ describe('CodeView', () => {
         );
         expect(shown).toContain('Made by ICSharpCode.Decompiler 11.3.0.10298');
         expect(shown).toContain('public static');
+    });
+
+    it('colors few things in the C#: the name it defines and its numbers, not its keywords', async () => {
+        const { render } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')]);
+        const markup = render(<CodeView target={frame} />);
+        expect(markup).toContain('<span class="code-def">Transfer</span>');
+        expect(markup.match(/<span class="code-number">1m<\/span>/g)).toHaveLength(2);
+        expect(markup).toContain('public static void ');
+        expect(textOf(/<pre[^>]*>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? '')).toBe(goldenDecompile.code);
+    });
+
+    it("colors the IL by what the engine says each part is, and marks the frame's line in the gutter", async () => {
+        const { session, render } = await explorer([ask.method(frame)]);
+        session.kept.set('code.show', 'il');
+        const markup = render(<CodeView target={frame} />);
+        expect(markup).toContain(
+            '<tr class="here"><th scope="row" class="mono"><span class="code-punct">IL_0019</span><span class="tag">The frame</span></th>',
+        );
+        const il = (opCode: string, operand: string | null, token: string | null = null) => ({ offset: 0, opCode, operand, token });
+        expect(ilOperandClass(il('ldstr', '"prices"', '0x70000001'))).toBe('code-string');
+        expect(ilOperandClass(il('ldc.i4.s', '-3'))).toBe('code-number');
+        expect(ilOperandClass(il('ldc.r8', '1.5'))).toBe('code-number');
+        expect(ilOperandClass(il('call', '0x0A000012', '0x0A000012'))).toBeNull();
+        expect(ilOperandClass(il('br.s', 'IL_001a'))).toBeNull();
+        expect(ilOperandClass(il('ldloc.s', 'V_2'))).toBeNull();
+        expect(ilOperandClass(il('ret', null))).toBeNull();
     });
 
     it('lists the IL with its exception handlers, local variables and the blocks each instruction is in', async () => {
