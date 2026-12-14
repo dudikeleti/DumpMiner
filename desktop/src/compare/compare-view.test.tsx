@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { setExpert } from '../app/expert';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
@@ -166,6 +167,19 @@ describe('the growth charts', () => {
         expect(charts(tables, 'Types that grew')).toEqual([]);
         expect(rowNames(tables, 'Types that grew')).toHaveLength(2);
         expect(tables).not.toContain('aria-label="Draw"');
+    });
+
+    it('give the SOS commands to compare by hand in the expert view only', () => {
+        expect(textOf(explored(<DiffResult report={report()} />))).not.toContain('dumpheap');
+        setExpert(true);
+        try {
+            const text = textOf(explored(<DiffResult report={report()} />));
+            expect(text).toContain(
+                'The same in SOS (dotnet-dump analyze, or WinDbg with !), on each dump, to compare by hand: dumpheap -stat -live dumpheap -stat -live -type System.Byte[] dumpheap -stat -live -type Shop.Auditing.AuditEntry',
+            );
+        } finally {
+            setExpert(false);
+        }
     });
 
     it('are only tables outside the views of a dump', () => {

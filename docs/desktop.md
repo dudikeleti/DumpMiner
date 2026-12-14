@@ -81,7 +81,8 @@ objects; a chart whose rise would look flat on the shared scale is drawn to its
 own, which it says in its caption and at the top of its plot; a type's
 name goes to its objects in the dump of the report. Another switch lists every
 type and owner instead, with their bytes and counts in each dump. Those that changed without growing are
-folded, since in a leak a few grow and many move a little. A dump that was not compared, and dumps
+folded, since in a leak a few grow and many move a little. The expert view gives the SOS commands that
+read the same on each dump, to compare by hand. A dump that was not compared, and dumps
 of different processes, are named as such. A change to the list after a
 comparison marks its result as no longer matching.
 

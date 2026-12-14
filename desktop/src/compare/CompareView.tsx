@@ -23,6 +23,7 @@ import { ViewSwitch } from '../explore/graphs/ViewSwitch';
 import { stepGloss } from '../explore/chains';
 import { PlaceLink } from '../explore/links';
 import { typePlace } from '../explore/places';
+import { Sos } from '../report/Evidence';
 import { ownerChains } from './owner-chains';
 
 /** The file name of a path from any operating system. */
@@ -291,6 +292,7 @@ function Failure({ title, failure }: { title: string; failure: CompareFailure })
 /** What grew between the dumps, and what keeps the growth alive. */
 export function DiffResult({ report }: { report: DiffReport }) {
     const { types, owners } = report;
+    const expert = useExpert();
     const explorer = useExplorer();
     const place = useCurrentPlace();
     const at = place?.tab === 'compare' ? place : { tab: 'compare' as const };
@@ -361,6 +363,19 @@ export function DiffResult({ report }: { report: DiffReport }) {
                 <p className="small mute">
                     Only the first {count(types.items.length)} of {count(types.total)} changed types are listed.
                 </p>
+            )}
+            {/* SOS reads one dump at a time, so the comparison is by hand: the live heap by type, then each type that grew. */}
+            {expert && (
+                <Sos
+                    where="on each dump, to compare by hand"
+                    commands={[
+                        'dumpheap -stat -live',
+                        ...types.items
+                            .filter((row) => row.growing)
+                            .slice(0, 4)
+                            .map((row) => `dumpheap -stat -live -type ${row.type}`),
+                    ]}
+                />
             )}
         </section>
     );
