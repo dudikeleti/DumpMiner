@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RetainedReport } from '../../host/protocol';
-import { bytes, count, plural, rootKind, share, shortName } from '../../report/format';
+import { bytes, count, plural, rootKind, rootName, share, shortName } from '../../report/format';
 import { PlaceLink } from '../links';
 import { typePlace } from '../places';
 import { HEADER, ownerTiles, type Tile } from './treemap';
@@ -35,8 +35,9 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
     return (
         <figure className="graph treemap-figure" data-graph="owners">
             <figcaption className="small">
-                Each rectangle is an owner, as large as the bytes it keeps alive, with how many objects of its type it holds, and holds the owners it keeps
-                alive. A name lists the objects of its type.
+                Each rectangle is an owner, as large as the bytes it keeps alive, with how many objects of its type it holds; inside it are the owners it keeps
+                alive and its own objects. A dashed rectangle is what owners not listed keep alive, or several roots together. A name lists the objects of its
+                type.
             </figcaption>
             <div ref={box} className="treemap" style={{ blockSize: `${String(height)}px` }}>
                 {tiles.map((tile) => (
@@ -48,18 +49,36 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
     );
 }
 
+/** A tile's name in its box: an owner's type, or what the tiles that stand for no single owner hold. */
+function boxName(tile: Tile): string {
+    switch (tile.kind) {
+        case 'owner':
+            return shortName(tile.owner?.steps.at(-1)?.type ?? '');
+        case 'own':
+            return tile.owner?.objectCount === 1 ? 'Its own object' : 'Its own objects';
+        case 'unlisted':
+            return 'Owners not listed';
+        case 'shared':
+            return 'Several roots together';
+    }
+}
+
+/** The type of the owner a tile stands for or sits in, as short as it reads unambiguously. */
+const holderType = (tile: Tile, report: RetainedReport): string =>
+    shortName((tile.owner ?? report.owners?.items.find((o) => o.signature === tile.parent))?.steps.at(-1)?.type ?? '');
+
 /** What a tile says inside it: its name, when there is room, and its size, when there is room for that too. */
 function tileText(tile: Tile, report: RetainedReport) {
     const live = report.heap?.liveBytes ?? 0;
-    const objects = tile.owner === null ? '' : ` · ${plural(tile.owner.objectCount, 'object')}`;
+    const objects = tile.kind === 'owner' && tile.owner !== null ? ` · ${plural(tile.owner.objectCount, 'object')}` : '';
     const measured = `${bytes(tile.bytes)}, ${share(tile.bytes, live)}`;
     const size = `${measured}${objects}`;
     const title = `${measured} of the live heap${objects}`;
-    const last = tile.owner?.steps.at(-1);
-    const typeName = last === undefined ? (tile.key === 'shared' ? 'Several roots together' : 'Smaller owners') : shortName(last.type);
+    const last = tile.kind === 'owner' ? tile.owner?.steps.at(-1) : undefined;
+    const typeName = boxName(tile);
     // An owner at the top names the root that keeps it, such as a static field: with its type when there is room, else
     // the type alone, else the root alone.
-    const root = tile.depth === 0 && tile.owner?.root.name != null ? shortName(tile.owner.root.name) : null;
+    const root = tile.kind === 'owner' && tile.depth === 0 && tile.owner?.root.name != null ? shortName(tile.owner.root.name) : null;
     const { w, h } = tile.rect;
     const label =
         (root === null ? [] : [{ root: `${root}: `, type: true }])
@@ -72,12 +91,29 @@ function tileText(tile: Tile, report: RetainedReport) {
     return { size, title, last, typeName, label, name, showName, showSize };
 }
 
+/**
+ * The class that colors a tile: an owner by its depth, past the fifth level the last two steps in turn, so that an owner
+ * never has the color of the owner it sits in; its own objects in its color; the rest dashed.
+ */
+function tileClass(tile: Tile): string {
+    switch (tile.kind) {
+        case 'owner':
+            return `depth-${String(tile.depth <= 4 ? tile.depth : 3 + (tile.depth % 2 === 0 ? 1 : 0))}`;
+        case 'own':
+            return 'tile-own';
+        case 'unlisted':
+            return tile.parent === null ? 'tile-rest' : 'tile-unlisted';
+        case 'shared':
+            return 'tile-shared';
+    }
+}
+
 function TileBox({ tile, report, width }: { tile: Tile; report: RetainedReport; width: number }) {
     const { size, title, last, typeName, label, showName, showSize } = tileText(tile, report);
     const { x, y, w, h } = tile.rect;
     return (
         <div
-            className={`tile ${tile.owner === null ? `tile-${tile.key}` : `depth-${String(Math.min(tile.depth, 4))}`}${tile.header ? ' has-tiles' : ''}`}
+            className={`tile ${tileClass(tile)}${tile.header ? ' has-tiles' : ''}`}
             data-key={tile.key}
             data-parent={tile.parent ?? ''}
             data-bytes={tile.bytes}
@@ -101,39 +137,82 @@ function TileBox({ tile, report, width }: { tile: Tile; report: RetainedReport; 
     );
 }
 
+/** Below this many pixels across or down a tile that stands for no owner shows as no more than its border. */
+const VISIBLE = 4;
+
 /**
- * The owners too small in the drawing for their names, largest first, each a link to its objects: the drawing shows
- * them as slivers, and a name only in a tooltip is out of reach of a keyboard and of a quick look.
+ * The parts of the drawing too small for their names, largest first, owners each a link to its objects: the drawing
+ * shows them as slivers, and a name only in a tooltip is out of reach of a keyboard and of a quick look. A part that
+ * stands for no owner is named only when it can be seen. The line names the largest few and counts the rest, but always
+ * names the dashed tiles at the top, which nothing else in the drawing explains.
  */
 function Unnamed({ tiles, report }: { tiles: readonly Tile[]; report: RetainedReport }) {
-    const unnamed = tiles.filter((tile) => tile.owner !== null && tile.bytes > 0 && !tileText(tile, report).showName).sort((a, b) => b.bytes - a.bytes);
-    const shown = unnamed.slice(0, UNNAMED_SHOWN);
+    const unnamed = tiles
+        .filter((tile) => tile.bytes > 0 && (tile.kind === 'owner' || Math.min(tile.rect.w, tile.rect.h) >= VISIBLE) && !tileText(tile, report).showName)
+        .sort((a, b) => b.bytes - a.bytes);
+    const always = unnamed.filter((tile) => tile.parent === null && tile.kind !== 'owner');
+    const largest = unnamed.filter((tile) => !always.includes(tile)).slice(0, Math.max(0, UNNAMED_SHOWN - always.length));
+    const shown = unnamed.filter((tile) => always.includes(tile) || largest.includes(tile));
+    const hidden = unnamed.filter((tile) => !shown.includes(tile));
+    const hiddenOwners = hidden.filter((tile) => tile.kind === 'owner').length;
     return unnamed.length === 0 ? null : (
-        <p className="small treemap-unnamed">
+        <p className="small treemap-unnamed" data-more={hidden.length}>
             Too small to name in the drawing:{' '}
-            {shown.map((tile, i) => {
-                const last = tile.owner?.steps.at(-1);
-                return (
-                    <span key={tile.key} data-key={tile.key}>
-                        {i > 0 && '; '}
-                        {last === undefined ? null : <PlaceLink to={typePlace(last.type)}>{shortName(last.type)}</PlaceLink>}{' '}
-                        <span className="mute">{tileText(tile, report).size}</span>
-                    </span>
-                );
-            })}
-            {unnamed.length > shown.length && `; and ${count(unnamed.length - shown.length)} more, in the list`}.
+            {shown.map((tile, i) => (
+                <span key={tile.key} data-key={tile.key}>
+                    {i > 0 && '; '}
+                    <LineName tile={tile} report={report} /> <span className="mute">{tileText(tile, report).size}</span>
+                </span>
+            ))}
+            {hidden.length > 0 &&
+                `; and ${count(hidden.length)} more${hiddenOwners === hidden.length ? ', in the list' : hiddenOwners > 0 ? `, ${count(hiddenOwners)} of them owners in the list` : ''}`}
+            .
         </p>
     );
 }
 
-/** A tile in words, as its tooltip says it: the chain from the root to the owner, or what the gray tiles hold. */
-function describe(tile: Tile, report: RetainedReport): string {
-    if (tile.owner === null) {
-        return tile.key === 'shared'
-            ? 'Kept alive only by several roots together'
-            : `Kept alive by owners that keep less than ${bytes(report.thresholds.minBytes)} alive each, which are not listed`;
+/** A tile's name in the line under the drawing, where it stands apart from the owner it sits in. */
+function LineName({ tile, report }: { tile: Tile; report: RetainedReport }) {
+    switch (tile.kind) {
+        case 'owner': {
+            const last = tile.owner?.steps.at(-1);
+            return last === undefined ? null : <PlaceLink to={typePlace(last.type)}>{shortName(last.type)}</PlaceLink>;
+        }
+        case 'own':
+            return ownObjects(tile, report);
+        case 'unlisted':
+            return tile.parent === null ? 'owners not listed' : `owners not listed under ${holderType(tile, report)}`;
+        case 'shared':
+            return 'several roots together';
     }
+}
 
-    const { root, steps } = tile.owner;
-    return [`${rootKind(root.kind)}${root.name === null ? '' : ` ${shortName(root.name)}`}`, ...steps.map((s) => shortName(s.type))].join(' → ');
+/** The objects of the owner a tile of its own objects sits in, as the line under the drawing and its tooltip name them. */
+const ownObjects = (tile: Tile, report: RetainedReport): string =>
+    tile.owner?.objectCount === 1
+        ? `the ${holderType(tile, report)} object itself`
+        : `the ${plural(tile.owner?.objectCount ?? 0, `${holderType(tile, report)} object`)} themselves`;
+
+/** A tile in words, as its tooltip says it: the chain from the root to the owner, or what the other tiles hold. */
+function describe(tile: Tile, report: RetainedReport): string {
+    const unlisted = `owners that are not listed, as each keeps less than ${bytes(report.thresholds.minBytes)} alive${
+        report.owners?.truncated === true ? ` or comes after the first ${count(report.thresholds.top)}` : ''
+    }`;
+    switch (tile.kind) {
+        case 'shared':
+            return 'Kept alive only by several roots together';
+        case 'unlisted':
+            return tile.parent === null ? `Kept alive by ${unlisted}` : `Kept alive through ${holderType(tile, report)} by ${unlisted}`;
+        case 'own':
+            return ownObjects(tile, report).replace(/^./, (c) => c.toUpperCase());
+        case 'owner': {
+            if (tile.owner === null) {
+                return '';
+            }
+
+            const { root, steps } = tile.owner;
+            const name = rootName(root);
+            return [`${rootKind(root.kind)}${name === null ? '' : ` ${shortName(name)}`}`, ...steps.map((s) => shortName(s.type))].join(' → ');
+        }
+    }
 }
