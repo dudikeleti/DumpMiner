@@ -221,7 +221,7 @@
           "DumpMiner.Desktop": "[2.0.0-dev, )",
           "DumpMiner.Evaluation": "[2.0.0-dev, )",
           "DumpMiner.Mcp": "[2.0.0-dev, )",
-          "System.CommandLine": "[3.0.0, )"
+          "System.CommandLine": "[3.0.1, )"
         }
       },
       "dumpminer.core": {
@@ -323,9 +323,9 @@
       },
       "System.CommandLine": {
         "type": "CentralTransitive",
-        "requested": "[3.0.0, )",
-        "resolved": "3.0.0",
-        "contentHash": "swNpSTl0iYJeBuvYYfaY+VxzZ5YC8wklwkqDCNOq2aTQqJzjauJfh/O3Zw93nwxspWrxvZTjT45f8VPR0ParEA=="
+        "requested": "[3.0.1, )",
+        "resolved": "3.0.1",
+        "contentHash": "lkqtQZGPFAeKvizrKh+j8VXebU3eKAPLx/Va1mgWuljZ5960DzoaqSoX6rSLxANFAboA0J2Le0Y0We1gXh1Lyw=="
       }
     }
   }
