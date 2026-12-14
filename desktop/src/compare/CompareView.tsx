@@ -5,7 +5,7 @@ import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-co
 import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/protocol';
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
-import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, shortName, when } from '../report/format';
 import {
     MAX_DUMPS,
     againstFileTimes,
@@ -471,14 +471,15 @@ function ChainChartName({ row }: { row: Change }) {
     const owner = row as OwnerChange & { end?: OwnerChange; grewOnIt?: readonly TypeChange[] };
     const steps = (owner.end ?? owner).steps;
     const grew = owner.grewOnIt ?? [];
+    const name = rootName(owner.root);
     return (
         <div className="chain-name">
             <span className="small">{rootKind(owner.root.kind)}</span>
-            {owner.root.name !== null && (
+            {name !== null && (
                 <>
                     {' '}
-                    <span className="mono" title={owner.root.name}>
-                        {shortName(owner.root.name)}
+                    <span className="mono" title={name}>
+                        {shortName(name)}
                     </span>
                 </>
             )}
@@ -521,14 +522,15 @@ function OwnerName({ row }: { row: Change }) {
     const owner = row as OwnerChange & { depth: number };
     const last = owner.steps.at(-1);
     const gloss = last === undefined ? null : stepGloss(owner.steps.at(-2)?.type ?? null, last);
+    const name = rootName(owner.root);
     return (
         <span style={{ paddingInlineStart: `${String(owner.depth * 1.25)}rem`, display: 'inline-block' }}>
             {owner.depth === 0 && (
                 <span className="mute">
                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
-                    {owner.root.name !== null && (
-                        <span className="mono" title={owner.root.name}>
-                            {shortName(owner.root.name)}
+                    {name !== null && (
+                        <span className="mono" title={name}>
+                            {shortName(name)}
                         </span>
                     )}{' '}
                     →{' '}

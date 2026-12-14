@@ -126,6 +126,10 @@ describe('the graphs of the memory view', () => {
             ['092af16a80b750c4', '', 10210660],
             ['48b922710edcdf2c', '092af16a80b750c4', 10140480],
             ['a347159348721205', '48b922710edcdf2c', 9720000],
+            // Beside the owner it holds, each holder's own objects and what owners not listed keep alive through it.
+            ['48b922710edcdf2c/own', '48b922710edcdf2c', 10140480 - 9720000],
+            ['092af16a80b750c4/unlisted', '092af16a80b750c4', 10210660 - 10140480 - 80],
+            ['092af16a80b750c4/own', '092af16a80b750c4', 80],
             ['rest', '', 10285954 - 18518 - 10210660],
             ['shared', '', 18518],
         ]);
@@ -150,6 +154,17 @@ describe('Owners', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'The static field AuditTrail.Entries keeps 9.7 MiB alive: 99.3% of the 9.8 MiB in 18,566 live objects.',
         );
+    });
+
+    it('names the finalization queue once, though its name only says its kind', () => {
+        const report = retained();
+        for (const owner of report.owners?.items ?? []) {
+            Object.assign(owner, { root: { kind: 'finalizer-queue', name: 'finalization queue' } });
+        }
+
+        const text = textOf(renderToStaticMarkup(<Owners report={report} />));
+        expect(text).toContain('The finalization queue keeps 9.7 MiB alive');
+        expect(text).not.toContain('finalization queue finalization queue');
     });
 
     it('says what each size of the heap counts, and why a check of the Report says at least', () => {

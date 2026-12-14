@@ -7,10 +7,18 @@ export interface Rect {
     readonly h: number;
 }
 
-/** A rectangle of the treemap: an owner, the bytes several roots keep alive together, or the owners too small to list. */
+/**
+ * What a tile stands for: an owner; the objects of the owner it sits in, themselves; the bytes that owners not listed
+ * keep alive, at the top or under the owner it sits in; or the bytes several roots keep alive together.
+ */
+export type TileKind = 'owner' | 'own' | 'unlisted' | 'shared';
+
+/** A rectangle of the treemap. Every byte of a tile with tiles inside it is in one of them, so no room is left unnamed. */
 export interface Tile {
-    /** The owner's signature, 'shared' or 'rest'. */
+    /** The owner's signature; 'shared' or 'rest' at the top; inside an owner, its signature and '/own' or '/unlisted'. */
     readonly key: string;
+    readonly kind: TileKind;
+    /** The owner, for an owner's tile and for the tile of its own objects. */
     readonly owner: Owner | null;
     /** The tile it sits in; null at the top. */
     readonly parent: string | null;
@@ -25,6 +33,7 @@ export interface Tile {
 
 interface Entry {
     readonly key: string;
+    readonly kind: TileKind;
     readonly owner: Owner | null;
     readonly bytes: number;
 }
@@ -96,8 +105,9 @@ export function squarify(values: readonly number[], rect: Rect): Rect[] {
 /**
  * The tiles of a retained report in a width by height area: at the top the owners a root holds directly (or whose
  * holder was left out of the list), the bytes only several roots together keep alive, and the rest of the live heap,
- * which owners too small to list keep alive; inside each owner the owners it keeps alive, beside the room of its own
- * objects, so that every tile's area is proportional to its bytes within its parent. Parents come before their tiles.
+ * which owners not listed keep alive; inside each owner the owners it keeps alive, beside its own objects and the bytes
+ * that owners not listed keep alive through it, so that every tile's area is proportional to its bytes within its
+ * parent and the tiles inside a tile fill it. Parents come before their tiles.
  */
 export function ownerTiles(report: RetainedReport, width: number, height: number): Tile[] {
     const heap = report.heap;
@@ -114,44 +124,50 @@ export function ownerTiles(report: RetainedReport, width: number, height: number
     }
 
     const tiles: Tile[] = [];
-    const place = (entries: readonly Entry[], own: number, rect: Rect, parent: string | null, depth: number): void => {
-        const sorted = [...entries, ...(own > 0 ? [{ key: '', owner: null, bytes: own }] : [])].sort((a, b) => b.bytes - a.bytes);
+    const place = (entries: readonly Entry[], rect: Rect, parent: string | null, depth: number): void => {
+        const sorted = entries.filter((e) => e.bytes > 0).sort((a, b) => b.bytes - a.bytes);
         squarify(
             sorted.map((e) => e.bytes),
             rect,
         ).forEach((r, i) => {
             const entry = sorted[i];
-            if (entry === undefined || entry.key === '') {
+            if (entry === undefined) {
                 return;
             }
 
-            const inside = entry.owner === null ? [] : (below.get(entry.owner.signature) ?? []);
+            const inside = entry.kind === 'owner' && entry.owner !== null ? (below.get(entry.owner.signature) ?? []) : [];
             const roomy = inside.length > 0 && r.w >= 2 * SMALLEST + 2 * INSET && r.h >= HEADER + SMALLEST + 2 * INSET;
             const header = roomy && r.h >= 2 * HEADER + SMALLEST;
-            tiles.push({ key: entry.key, owner: entry.owner, parent, bytes: entry.bytes, depth, rect: r, holds: roomy, header });
-            if (roomy) {
+            const { key, kind, owner, bytes } = entry;
+            tiles.push({ key, kind, owner, parent, bytes, depth, rect: r, holds: roomy, header });
+            if (roomy && owner !== null) {
                 const top = header ? HEADER : INSET;
-                const children = inside.map((o) => ({ key: o.signature, owner: o, bytes: o.retainedBytes }));
+                const children = inside.map((o): Entry => ({ key: o.signature, kind: 'owner', owner: o, bytes: o.retainedBytes }));
+                // What the owner keeps alive beyond the owners listed under it: its own objects, and what owners too
+                // small to list (or past the end of the list) keep alive through it.
+                const beyond = bytes - children.reduce((sum, c) => sum + c.bytes, 0);
+                const own = Math.max(0, Math.min(owner.shallowBytes, beyond));
                 place(
-                    children,
-                    entry.bytes - children.reduce((sum, c) => sum + c.bytes, 0),
+                    [
+                        ...children,
+                        { key: `${key}/own`, kind: 'own', owner, bytes: own },
+                        { key: `${key}/unlisted`, kind: 'unlisted', owner: null, bytes: beyond - own },
+                    ],
                     { x: r.x + INSET, y: r.y + top, w: r.w - 2 * INSET, h: r.h - top - INSET },
-                    entry.key,
+                    key,
                     depth + 1,
                 );
             }
         });
     };
 
-    const top = (below.get(null) ?? []).map((o) => ({ key: o.signature, owner: o, bytes: o.retainedBytes }));
-    const rest = heap.liveBytes - heap.sharedBytes - top.reduce((sum, e) => sum + e.bytes, 0);
+    const top = (below.get(null) ?? []).map((o): Entry => ({ key: o.signature, kind: 'owner', owner: o, bytes: o.retainedBytes }));
     place(
         [
             ...top,
-            ...(heap.sharedBytes > 0 ? [{ key: 'shared', owner: null, bytes: heap.sharedBytes }] : []),
-            ...(rest > 0 ? [{ key: 'rest', owner: null, bytes: rest }] : []),
+            { key: 'shared', kind: 'shared', owner: null, bytes: heap.sharedBytes },
+            { key: 'rest', kind: 'unlisted', owner: null, bytes: heap.liveBytes - heap.sharedBytes - top.reduce((sum, e) => sum + e.bytes, 0) },
         ],
-        0,
         { x: 0, y: 0, w: width, h: height },
         null,
         0,

@@ -89,7 +89,7 @@ interface CliMemory {
 interface CliRetained {
     status: string;
     heap: { liveBytes: number; sharedBytes: number } | null;
-    owners: { items: { signature: string; parent: string | null; retainedBytes: number; root: { name: string | null } }[] } | null;
+    owners: { items: { signature: string; parent: string | null; retainedBytes: number; shallowBytes: number; root: { name: string | null } }[] } | null;
 }
 
 /** The parts of the memory in the order the page's bar draws them. */
@@ -274,11 +274,34 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
                 ...(rest > 0 ? [`rest ${String(rest)}`] : []),
             ].sort(),
         );
-        // Each owner drawn inside another is inside the owner that holds it, with the bytes it keeps alive.
+        // Each owner drawn inside another is inside the owner that holds it, with the bytes it keeps alive, beside the
+        // holder's own objects and what owners not listed keep alive through it: together they fill the holder.
         const bySignature = new Map(items.map((o) => [o.signature, o]));
         for (const tile of drawn.filter((t) => t.parent !== '')) {
-            expect(bySignature.get(tile.key)?.parent).toBe(tile.parent);
-            expect(bySignature.get(tile.key)?.retainedBytes).toBe(tile.bytes);
+            const holder = bySignature.get(tile.parent);
+            const beside = drawn.filter((t) => t.parent === tile.parent && !t.key.includes('/')).reduce((total, t) => total + t.bytes, 0);
+            const own = Math.max(0, Math.min(holder?.shallowBytes ?? 0, (holder?.retainedBytes ?? 0) - beside));
+            if (tile.key === `${tile.parent}/own`) {
+                expect(tile.bytes).toBe(own);
+            } else if (tile.key === `${tile.parent}/unlisted`) {
+                expect(tile.bytes).toBe((holder?.retainedBytes ?? 0) - beside - own);
+            } else {
+                expect(bySignature.get(tile.key)?.parent).toBe(tile.parent);
+                expect(bySignature.get(tile.key)?.retainedBytes).toBe(tile.bytes);
+            }
+        }
+
+        for (const holder of new Set(drawn.map((t) => t.parent).filter((parent) => parent !== ''))) {
+            expect(
+                drawn.filter((t) => t.parent === holder).reduce((total, t) => total + t.bytes, 0),
+                `the tiles inside ${holder}`,
+            ).toBe(drawn.find((t) => t.key === holder)?.bytes);
+        }
+
+        await expectTreemapNamesItsParts(page);
+        for (const colorScheme of schemes) {
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await expectTreemapFills(page, colorScheme);
         }
 
         await expectGraphTextFits(page.locator('[data-graph="owners"]'));
@@ -303,6 +326,77 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
     } else if (top.root.name !== null) {
         await expect(page.locator('.owner-root')).toHaveAttribute('title', top.root.name);
     }
+}
+
+/**
+ * Every part of the treemap a reader can see is named, in its box or in the line under the drawing, which names the
+ * largest and counts the others, but never leaves out the dashed tiles at the top: a box that names nothing reads as
+ * empty. Only a box under 3 px across or down, no more than its border, goes without.
+ */
+async function expectTreemapNamesItsParts(page: Page): Promise<void> {
+    const line = page.locator('[data-graph="owners"] .treemap-unnamed');
+    const named = new Set(await line.locator('[data-key]').evaluateAll((all) => all.map((e) => e.getAttribute('data-key'))));
+    const more = (await line.count()) === 0 ? 0 : Number(await line.getAttribute('data-more'));
+    const nameless = await page.locator('[data-graph="owners"] .tile').evaluateAll((tiles) =>
+        tiles.flatMap((tile) => {
+            const box = tile.getBoundingClientRect();
+            return Math.min(box.width, box.height) >= 3 && tile.querySelector('.tile-label') === null
+                ? [{ key: tile.getAttribute('data-key') ?? '', top: tile.getAttribute('data-parent') === '' }]
+                : [];
+        }),
+    );
+    const counted = nameless.filter((tile) => !named.has(tile.key));
+    expect(counted.filter((tile) => tile.top && !/^[0-9a-f]{16}$/.test(tile.key))).toEqual([]);
+    expect(counted.length).toBeLessThanOrEqual(more);
+}
+
+/**
+ * The owners at the top of the treemap read as fills on the page, not as empty frames: each color at least 10 from the
+ * page's in OKLab (in hundredths), some five times the least difference an eye tells; and each owner inside another at
+ * least 4 from its holder's.
+ */
+async function expectTreemapFills(page: Page, scheme: string): Promise<void> {
+    const distances = await page.locator('[data-graph="owners"]').evaluate((figure) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        // The color a computed style names, as sRGB channels from 0 to 1, whatever syntax the browser serializes it in.
+        const rgb = (color: string): number[] => {
+            context?.clearRect(0, 0, 1, 1);
+            if (context !== null) {
+                context.fillStyle = color;
+                context.fillRect(0, 0, 1, 1);
+            }
+
+            return [...(context?.getImageData(0, 0, 1, 1).data.slice(0, 3) ?? [])].map((v) => v / 255);
+        };
+        const oklab = (color: string): number[] => {
+            const [r = 0, g = 0, b = 0] = rgb(color).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+            const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+            const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+            const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+            return [
+                0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+            ];
+        };
+        const distance = (a: string, b: string): number => {
+            const [x, y] = [oklab(a), oklab(b)];
+            return Math.hypot(...x.map((v, i) => v - (y[i] ?? 0))) * 100;
+        };
+        const page = getComputedStyle(document.documentElement).backgroundColor;
+        const fill = (key: string | null) => getComputedStyle(figure.querySelector(`.tile[data-key="${key ?? ''}"]`) ?? figure).backgroundColor;
+        return [...figure.querySelectorAll<HTMLElement>('.tile[class*="depth-"]')].map((tile) => {
+            const parent = tile.getAttribute('data-parent') ?? '';
+            const own = getComputedStyle(tile).backgroundColor;
+            return { key: tile.getAttribute('data-key'), top: parent === '', distance: distance(own, parent === '' ? page : fill(parent)) };
+        });
+    });
+    expect(
+        distances.filter((d) => d.distance < (d.top ? 10 : 4)),
+        `fills too close to what they sit on, ${scheme}`,
+    ).toEqual([]);
 }
 
 /** Opens every part that has parts of its own, then checks the memory view in both color schemes at every width. */

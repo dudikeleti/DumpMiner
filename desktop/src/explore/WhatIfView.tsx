@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, FieldError, Form, Input, Label, Text, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { WhatIfReport } from '../host/protocol';
-import { bytes, count, plural, rootKind, shortName } from '../report/format';
+import { bytes, count, plural, rootKind, rootName, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
@@ -112,7 +112,8 @@ function AddCut({ cuts }: { cuts: readonly string[] }) {
 
 const ownerWords = (owner: WhatIfOwner): string => {
     const last = owner.steps.at(-1);
-    const root = owner.root.name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${shortName(owner.root.name)}`;
+    const name = rootName(owner.root);
+    const root = name === null ? rootKind(owner.root.kind) : `${rootKind(owner.root.kind)} ${shortName(name)}`;
     return last === undefined ? root : `${root} → ${shortName(last.type)}`;
 };
 
