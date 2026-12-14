@@ -124,7 +124,7 @@ public sealed class SandboxTests : IDisposable
             CancellationToken.None);
 
         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Assert.True(exitCode == 0, output);
+        Assert.True(exitCode == 0, $"{output}{Inside(sandbox, work, "icacls.exe", work, script)}{Inside(sandbox, work, "whoami.exe", "/all")}");
         Assert.All(["build-read yes", "build-write no", "secret no", "work-write yes", "profile no", "child no"], expected => Assert.Contains(expected, lines));
         Assert.True(File.Exists(Path.Combine(work, "written")));
 
@@ -141,6 +141,13 @@ public sealed class SandboxTests : IDisposable
             CancellationToken.None);
         Assert.True(curlExit != 0, curlOutput);
         Assert.False(listener.Pending());
+    }
+
+    // What a program run in the sandbox wrote, to say why a check failed.
+    private static string Inside(Sandbox sandbox, string work, string program, params string[] arguments)
+    {
+        (int exitCode, string output) = sandbox.Run(new EngineLaunch(Path.Combine(Environment.SystemDirectory, program), arguments), [], work, [], TimeSpan.FromSeconds(30), CancellationToken.None);
+        return $"\n{program} (exit code {exitCode}):\n{output}";
     }
 
     private static Sandbox? Unavailable()

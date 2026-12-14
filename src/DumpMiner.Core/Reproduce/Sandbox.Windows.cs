@@ -39,6 +39,7 @@ internal sealed partial class Sandbox
         {
             var container = new SecurityIdentifier(sid);
             Grant(new DirectoryInfo(work), container, FileSystemRights.Modify | FileSystemRights.Synchronize, revoke);
+            AllowLowIntegrityWrites(work);
             foreach (string path in read)
             {
                 FileSystemInfo target = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
@@ -125,6 +126,35 @@ internal sealed partial class Sandbox
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
             }
+        }
+    }
+
+    // An app container runs at low integrity, which may write nothing of a higher integrity level, as every file of the
+    // user is: the work folder and what is made in it get the low level.
+    [SupportedOSPlatform("windows")]
+    private static void AllowLowIntegrityWrites(string folder)
+    {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;OICI;NW;;;LW)", 1, out nint descriptor, 0))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError(), "The low integrity label could not be made.");
+        }
+
+        try
+        {
+            if (!GetSecurityDescriptorSacl(descriptor, out bool present, out nint sacl, out _) || !present)
+            {
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), "The low integrity label could not be read.");
+            }
+
+            uint error = SetNamedSecurityInfoW(folder, FileObject, LabelSecurityInformation, 0, 0, 0, sacl);
+            if (error != 0)
+            {
+                throw new Win32Exception((int)error, $"{folder} could not get the low integrity label.");
+            }
+        }
+        finally
+        {
+            _ = LocalFree(descriptor);
         }
     }
 
@@ -374,6 +404,27 @@ internal sealed partial class Sandbox
     private const nint ProcThreadAttributeSecurityCapabilities = 0x20009;
     private const nint ProcThreadAttributeChildProcessPolicy = 0x2000E;
     private const uint ProcessCreationChildProcessRestricted = 0x1;
+
+    private const int FileObject = 1;
+    private const uint LabelSecurityInformation = 0x10;
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string descriptor, uint revision, out nint securityDescriptor, nint size);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetSecurityDescriptorSacl(nint descriptor, [MarshalAs(UnmanagedType.Bool)] out bool present, out nint sacl, [MarshalAs(UnmanagedType.Bool)] out bool defaulted);
+
+    [LibraryImport("advapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial uint SetNamedSecurityInfoW(string name, int objectType, uint securityInformation, nint owner, nint group, nint dacl, nint sacl);
+
+    [LibraryImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint LocalFree(nint memory);
 
     [LibraryImport("userenv.dll", StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
