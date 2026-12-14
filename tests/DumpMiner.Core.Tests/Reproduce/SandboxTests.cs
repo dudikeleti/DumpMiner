@@ -134,10 +134,11 @@ public sealed class SandboxTests : IDisposable
         Assert.False(listener.Pending());
     }
 
-    // Runs one command of cmd.exe in the sandbox, which may read the folder of the library: whether it succeeded.
+    // Runs one command of cmd.exe in the sandbox, which may read the folder of the library: whether it succeeded. The
+    // command goes in the arguments of the run, not of the launch, whose files the sandbox lets the process read.
     private static string Check(Sandbox sandbox, string work, string library, string name, params string[] command)
     {
-        (int exitCode, _) = sandbox.Run(new EngineLaunch(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/c", .. command]), [], work, [library], TimeSpan.FromSeconds(30), CancellationToken.None);
+        (int exitCode, _) = sandbox.Run(new EngineLaunch(Path.Combine(Environment.SystemDirectory, "cmd.exe"), []), ["/d", "/c", .. command], work, [library], TimeSpan.FromSeconds(30), CancellationToken.None);
         return $"{name} {(exitCode == 0 ? "yes" : "no")}";
     }
 
