@@ -101,6 +101,19 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
 
 export const SCHEMES = ['light', 'dark'] as const;
 
+/** The theme setting's choice that follows the system, which the page names after it: the tests' browser says it runs on Windows. */
+export const FOLLOW_SYSTEM = 'Follow Windows';
+
+/**
+ * Turns the system light or dark and waits until the page has followed it: until a theme is chosen, the page shows Folio
+ * or Graphite, which it sets as the browser reports the change, before the next frame. Without motion by default, so
+ * that no color is measured halfway through its transition to the other scheme.
+ */
+export async function emulateScheme(page: Page, colorScheme: (typeof SCHEMES)[number], reducedMotion: 'reduce' | 'no-preference' = 'reduce'): Promise<void> {
+    await page.emulateMedia({ colorScheme, reducedMotion });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 /**
  * A folder where every state that the tests check with axe is saved as a picture, in each color scheme, so that the
  * pictures of two builds can be compared pixel by pixel. Pictures of a dump hold what the dump holds.
@@ -134,18 +147,17 @@ async function saveInEachScheme(page: Page): Promise<void> {
         matchMedia('(prefers-reduced-motion: reduce)').matches,
     ]);
     for (const colorScheme of SCHEMES) {
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await emulateScheme(page, colorScheme);
         await saveScreenshot(page, `${colorScheme}, ${String(page.viewportSize()?.width ?? 0)} px`);
     }
 
-    await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light', reducedMotion: reduce ? 'reduce' : 'no-preference' });
+    await emulateScheme(page, dark ? 'dark' : 'light', reduce ? 'reduce' : 'no-preference');
 }
 
 /** Checks a state of the page with axe in each color scheme, and at every width for sideways scrolling. */
 export async function expectReadsWell(page: Page, state: string, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
     for (const colorScheme of schemes) {
-        // Without motion, so that no color is measured halfway through its transition to the other scheme.
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await emulateScheme(page, colorScheme);
         await checkWithAxe(page);
         for (const width of WIDTHS) {
             await page.setViewportSize({ width, height: 900 });

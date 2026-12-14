@@ -1,0 +1,106 @@
+/*
+ * Graphite, the dark theme for most nights: a nearly neutral charcoal, so that no tint of the ground shifts the hues of
+ * a chart, printed in two spot inks and a highlighter. In the dark a surface rises by its lightness and a thin line,
+ * not by a shadow, and what the AI cited is a dim fill with a line under it, since a bright highlighter would glare.
+ */
+:root[data-theme='graphite'] {
+    color-scheme: dark;
+
+    --font-display: 'IBM Plex Sans Variable', system-ui, sans-serif;
+    --font-text: 'IBM Plex Sans Variable', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --weight-text: 400;
+    --weight-display: 550;
+
+    --tone-page: oklch(0.185 0.004 255);
+    --tone-raised: oklch(0.215 0.005 255);
+    --tone-sunken: oklch(0.245 0.006 255);
+    --tone-rule: oklch(0.29 0.006 255);
+    --tone-edge: oklch(0.53 0.008 255);
+    --tone-other: oklch(0.42 0.008 255);
+    --tone-ink: oklch(0.93 0.004 255);
+    --tone-quiet: oklch(0.72 0.008 255);
+    --tone-faint: oklch(0.5 0.006 255);
+    --tone-claim: oklch(0.74 0.13 263);
+    --tone-claim-hover: oklch(0.8 0.095 263);
+    --tone-claim-pressed: oklch(0.68 0.14 263);
+    --tone-claim-wash: oklch(0.27 0.045 263);
+    --tone-selection: oklch(0.37 0.08 263);
+    --tone-cause: oklch(0.7 0.17 33);
+    --tone-cause-wash: oklch(0.255 0.045 33);
+    --tone-mark: oklch(0.31 0.055 100);
+    --tone-mark-line: oklch(0.82 0.15 100);
+    --tone-ok: oklch(0.78 0.13 155);
+    --tone-warn: oklch(0.8 0.12 78);
+    --tone-warn-wash: oklch(0.26 0.035 78);
+    --tone-code-string: oklch(0.78 0.12 145);
+    --tone-code-number: oklch(0.76 0.13 330);
+    --tone-code-def: oklch(0.83 0.11 90);
+    --tone-code-punct: oklch(0.635 0.008 255);
+    --tone-code-comment: oklch(0.67 0.035 85);
+    --tone-scrim: oklch(0 0 0 / 0.5);
+    --tone-shade: oklch(0 0 0 / 0.4);
+    --tone-shade-deep: oklch(0 0 0 / 0.5);
+
+    --surface-page: var(--tone-page);
+    --surface-raised: var(--tone-raised);
+    --surface-sunken: var(--tone-sunken);
+    --surface-overlay: var(--tone-page);
+    --scrim: var(--tone-scrim);
+    --shadow-1: 0 2px 8px var(--tone-shade);
+    --shadow-2: 0 12px 32px var(--tone-shade-deep);
+
+    --text: var(--tone-ink);
+    --text-quiet: var(--tone-quiet);
+    --text-on-claim: var(--tone-page);
+    --text-disabled: var(--tone-faint);
+
+    --rule: var(--tone-rule);
+    --edge: var(--tone-edge);
+
+    --claim: var(--tone-claim);
+    --claim-hover: var(--tone-claim-hover);
+    --claim-pressed: var(--tone-claim-pressed);
+    --claim-wash: var(--tone-claim-wash);
+    --cause: var(--tone-cause);
+    --cause-wash: var(--tone-cause-wash);
+    --ai-mark: var(--tone-mark);
+    --ai-mark-edge: var(--tone-mark-line);
+    --ok: var(--tone-ok);
+    --warn: var(--tone-warn);
+    --warn-wash: var(--tone-warn-wash);
+
+    --focus-ring: var(--tone-claim);
+    --selection-bg: var(--tone-selection);
+    --placeholder: var(--tone-quiet);
+    --caret: var(--tone-claim);
+    --scrollbar: var(--tone-edge);
+    --code-string: var(--tone-code-string);
+    --code-number: var(--tone-code-number);
+    --code-def: var(--tone-code-def);
+    --code-punct: var(--tone-code-punct);
+    --code-comment: var(--tone-code-comment);
+    --code-here: var(--tone-cause-wash);
+
+    --viz-cat-1: #338ced;
+    --viz-cat-1-label: #0b0b0b;
+    --viz-cat-2: #e76624;
+    --viz-cat-2-label: #0b0b0b;
+    --viz-cat-3: #00a888;
+    --viz-cat-3-label: #0b0b0b;
+    --viz-cat-4: #d28e05;
+    --viz-cat-4-label: #0b0b0b;
+    --viz-cat-5: #e24d8b;
+    --viz-cat-5-label: #0b0b0b;
+    --viz-cat-6: #0aac23;
+    --viz-cat-6-label: #0b0b0b;
+    --viz-other: var(--tone-other);
+    --viz-ramp-1: color-mix(in oklab, var(--tone-claim) 24%, var(--tone-page));
+    --viz-ramp-2: color-mix(in oklab, var(--tone-claim) 33%, var(--tone-page));
+    --viz-ramp-3: color-mix(in oklab, var(--tone-claim) 42%, var(--tone-page));
+    --viz-ramp-4: color-mix(in oklab, var(--tone-claim) 51%, var(--tone-page));
+    --viz-ramp-5: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-ramp-edge: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-grid: var(--tone-rule);
+    --viz-axis: var(--tone-quiet);
+}

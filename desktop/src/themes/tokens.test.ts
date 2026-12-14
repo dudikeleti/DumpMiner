@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { THEMES } from './theme';
 
 const src = fileURLToPath(new URL('..', import.meta.url));
 const sheets = readdirSync(src, { recursive: true, encoding: 'utf8' })
@@ -22,7 +23,7 @@ describe('Themes', () => {
     const tokensRead = [...union(rules.map((sheet) => read(sheet.css)))].filter((name) => !local.has(name) && !SET_BY_SCRIPT.includes(name));
 
     it('finds the themes and the rules that read them', () => {
-        expect(themes.map((sheet) => sheet.path).sort()).toEqual(['themes/dark.css', 'themes/light.css']);
+        expect(themes.map((sheet) => sheet.path).sort()).toEqual(['themes/darkroom.css', 'themes/folio.css', 'themes/graphite.css', 'themes/petrol.css']);
         expect(rules.map((sheet) => sheet.path)).toContain('styles.css');
         expect(tokensRead).toContain('--surface-page');
     });
@@ -32,6 +33,14 @@ describe('Themes', () => {
         expect(tokensRead.filter((name) => !tokens.has(name))).toEqual([]);
         const readAnywhere = union(sheets.map((sheet) => read(sheet.css)));
         expect([...tokens].filter((name) => !readAnywhere.has(name))).toEqual([]);
+    });
+
+    it("gives every theme of the setting its colors: Folio's on :root, which the others' data-theme selectors take the place of", () => {
+        expect(themes.find((sheet) => sheet.path === 'themes/folio.css')?.css).toMatch(/^:root \{/m);
+        const selectors = themes.map((sheet) => sheet.css).join('\n');
+        for (const theme of THEMES.filter((name) => name !== 'folio')) {
+            expect(selectors).toContain(`:root[data-theme='${theme}']`);
+        }
     });
 
     it('gives every theme the same tokens', () => {

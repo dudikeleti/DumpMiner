@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ExceptionClause, ILInstruction, ILToNative, MethodRef, MethodReport, NativeInstruction } from '../host/protocol';
@@ -7,6 +7,7 @@ import { count, plural, shortName } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { JitView } from './JitView';
 import { useAnswer, useExplorer, useKept } from './context';
+import { lexCSharp, type CSharpKind } from './csharp';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
@@ -515,16 +516,30 @@ function locksAt(il: MethodIL, here: number): string | null {
     return parts.length === 0 ? null : `At the frame, the method ${parts.join(' and ')}`.replace(/,$/, '') + '.';
 }
 
+/**
+ * The class that colors an IL instruction's operand by what the engine says it is: a quoted string or a number; a branch
+ * target, a local and what a token names keep the color of text.
+ */
+export function ilOperandClass(instruction: ILInstruction): string | null {
+    const operand = instruction.operand ?? '';
+    return operand.startsWith('"') ? 'code-string' : instruction.token === null && /^-?\d/.test(operand) ? 'code-number' : null;
+}
+
 function ILRow({ instruction, clauses, here }: { instruction: ILInstruction; clauses: readonly ExceptionClause[]; here: boolean }) {
     return (
         <tr className={here ? 'here' : undefined}>
             <th scope="row" className="mono">
-                {ilLabel(instruction.offset)}
+                <span className="code-punct">{ilLabel(instruction.offset)}</span>
                 {here && <span className="tag">The frame</span>}
             </th>
             <td className="mono">
                 {instruction.opCode}
-                {instruction.operand !== null && ` ${instruction.operand}`}
+                {instruction.operand !== null && (
+                    <>
+                        {' '}
+                        <span className={ilOperandClass(instruction) ?? undefined}>{instruction.operand}</span>
+                    </>
+                )}
             </td>
             <td className="small">{blocksAt(clauses, instruction.offset)}</td>
         </tr>
@@ -598,10 +613,10 @@ function NativeRow({ instruction, expert, here }: { instruction: NativeInstructi
     return (
         <tr className={at ? 'here' : undefined}>
             <th scope="row" className="mono">
-                {instruction.address}
+                <span className="code-punct">{instruction.address}</span>
                 {at && <span className="tag">The frame</span>}
             </th>
-            {expert && <td className="mono small">{instruction.bytes}</td>}
+            {expert && <td className="mono small code-punct">{instruction.bytes}</td>}
             <td className="mono">{instruction.text}</td>
             <td>{instruction.target !== null && <CallTarget target={instruction.target} />}</td>
         </tr>
@@ -659,7 +674,7 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                         variables and the shape of loops can differ. The IL is what ran.
                     </p>
                     <pre className="code csharp" tabIndex={0}>
-                        {report.code}
+                        <CSharpText code={report.code} />
                     </pre>
                 </>
             )}
@@ -671,6 +686,57 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                 </ul>
             )}
         </>
+    );
+}
+
+/** The class that colors a piece of C#; null for a piece that keeps the color of text. */
+export function codeClass(kind: CSharpKind): string | null {
+    switch (kind) {
+        case 'string':
+            return 'code-string';
+        case 'number':
+            return 'code-number';
+        case 'definition':
+            return 'code-def';
+        case 'punctuation':
+            return 'code-punct';
+        case 'comment':
+        case 'preprocessor':
+            return 'code-comment';
+        case 'keyword':
+        case 'identifier':
+        case 'operator':
+        case 'space':
+            return null;
+        default:
+            return kind satisfies never;
+    }
+}
+
+/** C#, colored by what each piece is, with the pieces of one color joined. */
+function CSharpText({ code }: { code: string }) {
+    const runs = useMemo(() => {
+        const joined: { className: string | null; text: string }[] = [];
+        for (const token of lexCSharp(code)) {
+            const className = codeClass(token.kind);
+            const last = joined.at(-1);
+            if (last?.className === className) {
+                last.text += token.text;
+            } else {
+                joined.push({ className, text: token.text });
+            }
+        }
+
+        return joined;
+    }, [code]);
+    return runs.map((run, i) =>
+        run.className === null ? (
+            <Fragment key={i}>{run.text}</Fragment>
+        ) : (
+            <span key={i} className={run.className}>
+                {run.text}
+            </span>
+        ),
     );
 }
 

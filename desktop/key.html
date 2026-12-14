@@ -4,6 +4,18 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta name="color-scheme" content="light dark" />
+        <script>
+            // The theme, before the first paint, as src/themes/theme.ts chooses it; the page keeps it up to date.
+            (function () {
+                var choice = null;
+                try {
+                    choice = localStorage.getItem('dumpminer.theme');
+                } catch (e) {}
+                var themes = ['folio', 'graphite', 'darkroom', 'petrol'];
+                var dark = matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.dataset.theme = themes.indexOf(choice) >= 0 ? choice : dark ? 'graphite' : 'folio';
+            })();
+        </script>
         <link rel="icon" type="image/svg+xml" href="/src-tauri/icons-source/icon.svg" />
         <title>OpenAI API key</title>
     </head>

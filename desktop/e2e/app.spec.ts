@@ -12,12 +12,14 @@ import {
     cliJson,
     corpus,
     corpusCases,
+    emulateScheme,
     everyDump,
     expectAccessible,
     expectHost,
     expectKeyboardReachesEverything,
     expectNoOverflow,
     expectReadsWell,
+    FOLLOW_SYSTEM,
     host,
     openPage,
     test,
@@ -300,7 +302,7 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
 
         await expectTreemapNamesItsParts(page);
         for (const colorScheme of schemes) {
-            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+            await emulateScheme(page, colorScheme);
             await expectTreemapFills(page, colorScheme);
         }
 
@@ -520,6 +522,133 @@ test('the key window says when the store is out of reach, and what to do then', 
     await expectAccessible(page);
 });
 
+/** The theme the page shows, as `<html data-theme>` names it, and the color scheme that theme sets. */
+const shownTheme = (page: Page): Promise<[string | undefined, string]> =>
+    page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.documentElement).colorScheme]);
+
+test('the theme follows the system until one is chosen in Settings, which marks it, and the next start keeps it', async ({ page }) => {
+    await openPage(page);
+    await emulateScheme(page, 'dark');
+    expect(await shownTheme(page)).toEqual(['graphite', 'dark']);
+    await emulateScheme(page, 'light');
+    expect(await shownTheme(page)).toEqual(['folio', 'light']);
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const themes = settings.getByRole('radiogroup', { name: 'Theme' });
+    await expect(themes.getByRole('radio')).toHaveCount(5);
+    for (const [name, checked] of [
+        [FOLLOW_SYSTEM, true],
+        ['Folio', false],
+        ['Graphite', false],
+        ['Darkroom', false],
+        ['Petrol', false],
+    ] as const) {
+        await expect(themes.getByRole('radio', { name, exact: true })).toBeChecked({ checked });
+    }
+
+    await expect(themes.getByRole('radio', { name: FOLLOW_SYSTEM })).toHaveAccessibleDescription(/^Folio while .+ is light, Graphite while it is dark\.$/);
+    await expectReadsWell(page, 'settings');
+
+    await themes.getByText('Darkroom', { exact: true }).click();
+    await expect(themes.getByRole('radio', { name: 'Darkroom' })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'darkroom');
+    expect((await shownTheme(page))[1]).toBe('dark');
+    await expectAccessible(page);
+    // A theme chosen stays when the system changes.
+    await emulateScheme(page, 'dark');
+    await emulateScheme(page, 'light');
+    expect(await shownTheme(page)).toEqual(['darkroom', 'dark']);
+
+    await openPage(page);
+    expect(await shownTheme(page)).toEqual(['darkroom', 'dark']);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(themes.getByRole('radio', { name: 'Darkroom' })).toBeChecked();
+    await themes.getByText(FOLLOW_SYSTEM, { exact: true }).click();
+    expect(await shownTheme(page)).toEqual(['folio', 'light']);
+    await emulateScheme(page, 'dark');
+    expect(await shownTheme(page)).toEqual(['graphite', 'dark']);
+});
+
+test("each window shows the theme kept before its first paint, without the page's scripts", async ({ page }) => {
+    // Every script but the one in the page itself does nothing, so the window shows only what that one set.
+    await page.route('**/assets/*.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    for (const path of ['/', '/key.html']) {
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await page.goto(path);
+        expect(await shownTheme(page), `${path}, following a dark system`).toEqual(['graphite', 'dark']);
+        await page.emulateMedia({ colorScheme: 'light' });
+        await page.goto(path);
+        expect(await shownTheme(page), `${path}, following a light system`).toEqual(['folio', 'light']);
+
+        await page.evaluate(() => localStorage.setItem('dumpminer.theme', 'petrol'));
+        await page.goto(path);
+        expect(await shownTheme(page), `${path}, with Petrol chosen`).toEqual(['petrol', 'dark']);
+        await expect(page.locator('#root')).toBeEmpty();
+        await page.evaluate(() => localStorage.removeItem('dumpminer.theme'));
+    }
+});
+
+test('a theme chosen in the main window reaches the key window at once', async ({ page }) => {
+    const key = await page.context().newPage();
+    await openKeyWindow(key, null, false);
+    await expect(key.getByRole('status')).toHaveText('No key is saved yet.');
+    await openPage(page);
+    expect((await shownTheme(key))[0]).toBe('folio');
+
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const themes = page.getByRole('dialog', { name: 'Settings' }).getByRole('radiogroup', { name: 'Theme' });
+    await themes.getByText('Petrol', { exact: true }).click();
+    await expect(key.locator('html')).toHaveAttribute('data-theme', 'petrol');
+    await themes.getByText('Folio', { exact: true }).click();
+    await expect(key.locator('html')).toHaveAttribute('data-theme', 'folio');
+    await key.emulateMedia({ colorScheme: 'dark' });
+    await themes.getByText(FOLLOW_SYSTEM, { exact: true }).click();
+    await expect(key.locator('html')).toHaveAttribute('data-theme', 'graphite');
+    expect(await asked(key)).toEqual(['openai_key_state']);
+});
+
+test("each theme loads its own faces and no other's, and sets code in IBM Plex Mono at 0.6em a character, as the reference graph lays out its labels", async ({
+    page,
+}) => {
+    const faces = {
+        folio: ['IBM Plex Mono', 'IBM Plex Sans Variable', 'Schibsted Grotesk Variable'],
+        graphite: ['IBM Plex Mono', 'IBM Plex Sans Variable'],
+        darkroom: ['IBM Plex Mono', 'IBM Plex Sans Variable', 'Newsreader Variable'],
+        petrol: ['Atkinson Hyperlegible Next Variable', 'IBM Plex Mono'],
+    };
+    for (const [theme, families] of Object.entries(faces)) {
+        await page.goto('/');
+        await page.evaluate((chosen) => localStorage.setItem('dumpminer.theme', chosen), theme);
+        await openPage(page);
+        const shown = await page.evaluate(async () => {
+            // The reference graph takes a label's character as 0.6em at the smallest size of the scale (references.ts,
+            // LABEL_CHAR); it is measured at 100px, as at 11.25px Chromium on Linux rounds each character to whole pixels.
+            const text = '0x00007ff8a1b2c3d4 System.Collections.Generic.List<Il1|O0>';
+            const label = document.createElement('span');
+            label.className = 'mono';
+            label.style.fontSize = 'var(--fs-1)';
+            label.style.whiteSpace = 'nowrap';
+            label.textContent = text;
+            document.body.append(label);
+            const smallest = getComputedStyle(label).fontSize;
+            const heading = document.querySelector('h1') ?? document.body;
+            await Promise.all([heading, document.body, label].map((element) => document.fonts.load(`16px ${getComputedStyle(element).fontFamily}`)));
+            await document.fonts.ready;
+            label.style.fontSize = '100px';
+            const character = label.getBoundingClientRect().width / text.length;
+            label.remove();
+            const loaded = [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family.replaceAll('"', ''));
+            return { smallest, character, loaded: [...new Set(loaded)].sort() };
+        });
+        expect(shown.loaded, theme).toEqual(families);
+        expect(shown.smallest, theme).toBe('11.25px');
+        expect(shown.character, theme).toBeCloseTo(60, 1);
+    }
+
+    await page.evaluate(() => localStorage.removeItem('dumpminer.theme'));
+});
+
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
     await openPage(page);
@@ -700,6 +829,21 @@ test.describe('on the corpus', () => {
         await page.keyboard.press('Escape');
         await expect(drawer).toBeHidden();
         await expect(page.getByRole('heading', { name: 'dump.dmp', level: 1 })).toBeFocused();
+
+        // The themes, the one in use marked.
+        await page.keyboard.press('Control+k');
+        await search.fill('theme');
+        await expect(palette.getByRole('menuitem')).toHaveCount(5);
+        await expect(palette.getByRole('menuitem', { name: /\(current\)/ })).toHaveText(`Theme: ${FOLLOW_SYSTEM} (current) Setting`);
+        await palette.getByRole('menuitem', { name: /^Theme: Petrol/ }).click();
+        await expect(palette).toBeHidden();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'petrol');
+        await page.keyboard.press('Control+k');
+        await search.fill('theme');
+        await expect(palette.getByRole('menuitem', { name: /\(current\)/ })).toHaveText('Theme: Petrol (current) Setting');
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
 
         await page.keyboard.press('Control+k');
         await search.fill('nothing like this');

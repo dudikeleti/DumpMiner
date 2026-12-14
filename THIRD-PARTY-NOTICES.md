@@ -54,6 +54,9 @@ npm packages and fonts bundled into the page, each with its license text.
 | React, React DOM | 19.3.1 | MIT | Meta Platforms, Inc. and affiliates | https://github.com/facebook/react |
 | React Aria Components | 1.23.0 | Apache-2.0 | Adobe | https://github.com/adobe/react-spectrum |
 | IBM Plex Sans, IBM Plex Mono (fonts, packaged by Fontsource) | 5.3.1, 5.3.2 | OFL-1.1 | IBM Corp. | https://github.com/IBM/plex |
+| Schibsted Grotesk (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Schibsted-Grotesk Project Authors | https://github.com/schibsted/schibsted-grotesk |
+| Newsreader (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Newsreader Project Authors | https://github.com/productiontype/Newsreader |
+| Atkinson Hyperlegible Next (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Atkinson Hyperlegible Next Project Authors | https://github.com/googlefonts/atkinson-hyperlegible-next |
 | Tauri, @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/tauri |
 | tauri-plugin-dialog, @tauri-apps/plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/plugins-workspace |
 | serde | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar and David Tolnay | https://github.com/serde-rs/serde |

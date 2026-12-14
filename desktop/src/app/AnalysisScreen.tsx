@@ -20,6 +20,7 @@ import '../explore/explore.css';
 import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
+import { choiceName, setThemeChoice, THEME_CHOICES, useThemeChoice } from '../themes/theme';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
 import { setExpert, useExpert, useShowCheckIds } from './expert';
@@ -91,6 +92,7 @@ export function AnalysisScreen({
     }, []);
 
     const expert = useExpert();
+    const theme = useThemeChoice();
     const [evidence, setEvidence] = useState<OpenEvidence | null>(null);
     const [palette, setPalette] = useState(false);
     // Evidence opened from the palette has no claim to give focus back to: the dump's heading takes it.
@@ -226,6 +228,12 @@ export function AnalysisScreen({
         ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
         { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
+        ...THEME_CHOICES.map((choice) => ({
+            id: `theme-${choice}`,
+            label: `Theme: ${choiceName(choice)}${choice === theme ? ' (current)' : ''}`,
+            group: 'Setting',
+            run: () => setThemeChoice(choice),
+        })),
         { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
