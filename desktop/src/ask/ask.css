@@ -86,6 +86,26 @@
     cursor: default;
 }
 
+/* After the latest answer: the places it names, side by side, each a choice of what the next question is about. */
+.ask .keep {
+    margin: 0.5rem 0 0;
+}
+
+.ask .keep .places {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+}
+
+.ask .keep .react-aria-Button.suggestion {
+    width: auto;
+    overflow-wrap: anywhere;
+}
+
+.ask .react-aria-Button.link.why {
+    font-size: 0.85rem;
+}
+
 .ask-actions {
     display: flex;
     flex-wrap: wrap;
