@@ -912,6 +912,14 @@ The C# is what the decompiler makes of the IL: names of local variables, and
 constructs the compiler lowered (such as `async` methods, iterators, and pattern
 matching), can differ from the source.
 
+`links` lists the names in the code that open code of the same dump, in the
+order of the code, each by where it starts, its length and the target
+`decompile` takes for it: a type the code uses as its module's file name, `!`
+and its full name, and a method it calls as its method descriptor when the
+runtime made the method, or as its module's file name, `!` and its metadata
+token otherwise. Fields, properties, local functions and names from modules the
+dump lacks are not linked.
+
 | Option | Meaning |
 |---|---|
 | `--project <folder>` | Write the module the target names as a project into this new or empty folder. A folder that holds anything is the error `output-not-writable`, before the dump is read. |

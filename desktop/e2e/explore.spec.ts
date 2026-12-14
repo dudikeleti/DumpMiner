@@ -95,6 +95,7 @@ interface CliMethod {
 interface CliDecompile {
     status: string;
     code: string | null;
+    links: { start: number; length: number; kind: string; target: string }[];
 }
 
 interface CliMetadata {
@@ -264,6 +265,21 @@ test.describe('the explorer', () => {
         }
         await expectReadsWell(page, 'the C# of a method');
         await expectReadsWellInChosenThemes(page, 'the C# of a method');
+
+        if (csharp.code !== null) {
+            // The names in the C# open their own code: the names the command-line tool gives, and a type opens its C#.
+            const named = panel.locator('pre.code').getByRole('link');
+            await expect(named).toHaveText(csharp.links.map((link) => csharp.code?.slice(link.start, link.start + link.length) ?? ''));
+            await named
+                .filter({ hasText: /^Account$/ })
+                .first()
+                .click();
+            await answered(page, 'Code', 'code');
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText('DumpMiner.Corpus.Scenarios.Banking.Account');
+            await expect(panel.locator('pre.code')).toContainText('class Account');
+            await page.keyboard.press(backKey);
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        }
 
         await panel.getByRole('tab', { name: 'IL' }).click();
         await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);

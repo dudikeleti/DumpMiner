@@ -56,6 +56,42 @@ public sealed class DecompileReportTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void The_names_the_transfer_uses_open_their_code(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "deadlock", "Only the deadlock scenario runs Ledger.Transfer.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrMethod transfer = Transfer(session);
+
+        DecompileReport report = DecompileReport.Read(session, Hex.Address(transfer.MethodDesc), cancellationToken: TestContext.Current.CancellationToken);
+
+        string code = Assert.IsType<string>(report.Code);
+        Assert.NotEmpty(report.Links);
+        // Each link is a whole name of the code, in the order of the code.
+        Assert.All(report.Links, link =>
+        {
+            string name = code.Substring(link.Start, link.Length);
+            Assert.Matches(@"^[\p{L}_][\p{L}\p{Nd}_]*$", name);
+            Assert.False(link.Start > 0 && (char.IsLetterOrDigit(code[link.Start - 1]) || code[link.Start - 1] == '_'), name);
+        });
+        Assert.Equal(report.Links.OrderBy(static l => l.Start), report.Links);
+
+        // The barrier's wait is a method the runtime made, so it opens by its descriptor; the account is a type of the app.
+        CodeLink wait = Assert.Single(report.Links, l => code.Substring(l.Start, l.Length) == "SignalAndWait" && l.Start < code.IndexOf("lock (to)", StringComparison.Ordinal));
+        Assert.Equal(CodeLinkKind.Method, wait.Kind);
+        ClrMethod called = Assert.IsType<ClrMethod>(session.Runtime!.GetMethodByHandle(Convert.ToUInt64(wait.Target, 16)));
+        Assert.Equal("SignalAndWait", called.Name);
+        CodeLink account = report.Links.First(l => code.Substring(l.Start, l.Length) == "Account");
+        Assert.Equal(CodeLinkKind.Type, account.Kind);
+        Assert.Equal($"{CodeTarget.FileName(AppModuleOf(session))}!DumpMiner.Corpus.Scenarios.Banking.Account", account.Target);
+
+        // Every target is one that decompile takes.
+        Assert.All(report.Links.DistinctBy(static l => l.Target), link =>
+            Assert.Equal(link.Kind == CodeLinkKind.Type ? CodeItemKind.Type : CodeItemKind.Method, DecompileReport.Read(session, link.Target, cancellationToken: TestContext.Current.CancellationToken).Item?.Kind));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void A_type_reads_as_the_decompiler_reads_it_from_the_module_file(string id)
     {
         var corpusCase = CorpusCase.Load(id);

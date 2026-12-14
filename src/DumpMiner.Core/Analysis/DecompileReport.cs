@@ -64,6 +64,12 @@ public sealed record DecompileReport
     /// <summary>What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
 
+    /// <summary>
+    /// The names in <see cref="Code"/> that open a type's or a method's code in the same dump, in the order of the code:
+    /// the types it uses and the methods it calls, from modules the dump holds. Empty when there is no code.
+    /// </summary>
+    public IReadOnlyList<CodeLink> Links { get; init; } = [];
+
     /// <summary>What <see cref="Code"/> says in place of a withheld string literal.</summary>
     public const string WithheldString = "<withheld>";
 
@@ -141,16 +147,18 @@ public sealed record DecompileReport
                 decompiler.AstTransforms.Add(withheld);
             }
 
-            string code = item.Kind == CodeItemKind.Method
-                ? decompiler.DecompileAsString(handle!.Value)
-                : decompiler.DecompileTypeAsString(new FullTypeName(item.Name));
+            SyntaxTree tree = item.Kind == CodeItemKind.Method
+                ? decompiler.Decompile(handle!.Value)
+                : decompiler.DecompileType(new FullTypeName(item.Name));
+            (string code, IReadOnlyList<CodeLink> links) = new CodeLinks(runtime).Write(tree, settings, cancellationToken);
             return report with
             {
                 Status = RetainedAnalysis.StatusOf(dump, measured: true),
                 ReasonCode = null,
                 Item = item,
                 Source = source,
-                Code = code.Replace("\r\n", "\n", StringComparison.Ordinal),
+                Code = code,
+                Links = links,
                 WithheldStrings = withheld.Count,
                 Notes = references.Notes(),
             };
@@ -245,6 +253,32 @@ public enum CodeItemKind
 
     /// <summary>A whole module, as a project.</summary>
     Module,
+}
+
+/// <summary>A name in decompiled C# that opens a type's or a method's code.</summary>
+/// <param name="Start">Where the name starts in the code, in UTF-16 code units from its start.</param>
+/// <param name="Length">The name's length, in UTF-16 code units.</param>
+/// <param name="Kind">Whether the name is a type's or a method's.</param>
+/// <param name="Target">
+/// What <c>decompile</c> takes for its code: a method the runtime made as its descriptor, <c>0x</c> and hexadecimal digits,
+/// which <c>method</c> takes too; another method as its module's file name, <c>!</c> and its metadata token; a type as its
+/// module's file name, <c>!</c> and its full name. Where two modules have the same file name, the assembly's name takes
+/// its place.
+/// </param>
+public sealed record CodeLink(int Start, int Length, CodeLinkKind Kind, string Target);
+
+/// <summary>What a name in decompiled code names. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<CodeLinkKind>))]
+public enum CodeLinkKind
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>A type: a class, struct, interface, enum or delegate.</summary>
+    Type,
+
+    /// <summary>A method, a constructor or an operator.</summary>
+    Method,
 }
 
 /// <summary>The decompiler DumpMiner uses.</summary>

@@ -58,7 +58,7 @@ import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
-import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, ilOperandClass, mappingAt, withParts } from './CodeView';
+import { blocksAt, callBefore, CodeView, csharpPieces, ilCallIn, ilLabel, ilOperandClass, mappingAt, withParts } from './CodeView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 
@@ -987,6 +987,58 @@ describe('CodeView', () => {
         expect(markup.match(/<span class="code-number">1m<\/span>/g)).toHaveLength(2);
         expect(markup).toContain('public static void ');
         expect(textOf(/<pre[^>]*>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? '')).toBe(goldenDecompile.code);
+    });
+
+    it('opens the types the C# uses and the methods it calls, keeping the code as it is', async () => {
+        const { render } = await explorer([ask.method(frame), ask.decompile('0x7f49ac7f6e90')]);
+        const markup = render(<CodeView target={frame} />);
+        const code = /<pre[^>]*>([\s\S]*?)<\/pre>/.exec(markup)?.[1] ?? '';
+        const named = [...code.matchAll(/<span class="go"[^>]*role="link">([^<]*)<\/span>/g)].map((match) => match[1]);
+        expect(named).toEqual(['MethodImpl', 'MethodImplOptions', 'Account', 'Account', 'Barrier', 'SignalAndWait']);
+        expect(textOf(code)).toBe(goldenDecompile.code);
+        expect(code).toContain('<span class="code-def">Transfer</span>');
+    });
+
+    it('cuts the C# at its links, and leaves out a link that does not fit the code', () => {
+        const link = (start: number, length: number, target = 'A!T') => ({ start, length, kind: 'type' as const, target });
+        const code = 'new Account(1);';
+        const account = link(4, 7);
+        expect(csharpPieces(code, [account]).map((piece) => [piece.text, piece.link === account])).toEqual([
+            ['new ', false],
+            ['Account', true],
+            ['(', false],
+            ['1', false],
+            [');', false],
+        ]);
+        // Overlapping, empty and out of range links are dropped; the text stays whole.
+        const pieces = csharpPieces(code, [link(4, 7), link(6, 3), link(0, 0), link(12, 9)]);
+        expect(pieces.map((piece) => piece.text).join('')).toBe(code);
+        expect(pieces.filter((piece) => piece.link !== null).map((piece) => piece.text)).toEqual(['Account']);
+        // A link that starts inside a word still cuts there.
+        expect(csharpPieces('Account', [link(3, 4)]).map((piece) => piece.text)).toEqual(['Acc', 'ount']);
+    });
+
+    it('names a method that a link gives by its token, and says why it has C# only', async () => {
+        const target = 'System.Private.CoreLib.dll!0x06003b60';
+        const item = {
+            kind: 'method',
+            name: 'System.Threading.Lock.EnterScope',
+            module: 'System.Private.CoreLib.dll',
+            metadataToken: '0x06003b60',
+            method: null,
+        };
+        const report = { ...structuredClone(goldenDecompile), target, item, links: [] };
+        const { text } = await explorer([ask.decompile(target)], { ...GOLDEN, decompile: report });
+        const shown = text(<CodeView target={target} />);
+        expect(shown).toContain('System.Threading.Lock.EnterScope');
+        expect(shown).toContain(
+            'In System.Private.CoreLib.dll, by its metadata token 0x06003b60. The runtime in the dump lists no method for it, so there is its C# only, without IL or native code.',
+        );
+        expect(describePlace(codePlace(target))).toBe('the method 0x06003b60 of System.Private.CoreLib.dll');
+
+        const loaded = { ...report, item: { ...item, method: { ...goldenDecompile.item.method, methodDesc: '0x7f49ac7f7960' } } };
+        const { text: again } = await explorer([ask.decompile(target)], { ...GOLDEN, decompile: loaded });
+        expect(again(<CodeView target={target} />)).toContain('Its IL and native code: the method at 0x7f49ac7f7960.');
     });
 
     it("colors the IL by what the engine says each part is, and marks the frame's line in the gutter", async () => {
