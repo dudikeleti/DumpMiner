@@ -1,24 +1,13 @@
 /* A case file, not a dashboard: plain type, one accent for what can be pressed, one for causes. */
+@import './themes/light.css';
+@import './themes/dark.css';
+
 :root {
-    color-scheme: light dark;
-    --bg: light-dark(#ffffff, #0e1116);
-    --ink: light-dark(#15181d, #e8ebf0);
-    --mute: light-dark(#566070, #9ea6b4);
-    --line: light-dark(#e2e5ea, #262c36);
-    --panel: light-dark(#f4f5f7, #151a21);
-    --panel2: light-dark(#eceef2, #1b212a);
-    --claim: light-dark(#1d43d1, #8ea8ff);
-    --cause: light-dark(#c03018, #ff7d61);
-    --causebg: light-dark(#fdeeea, #3a1d17);
-    --ok: light-dark(#1f7a4a, #6fd39d);
-    --warn: light-dark(#8a5a00, #f3c065);
-    --warnbg: light-dark(#fff6e0, #2f2614);
-    --idle: light-dark(#c9cdd4, #3a414d);
-    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    font-family: var(--font-text);
     font-size: 15px;
     line-height: 1.5;
-    background: var(--bg);
-    color: var(--ink);
+    background: var(--surface-page);
+    color: var(--text);
 }
 
 * {
@@ -33,7 +22,7 @@ body {
 
 code,
 .mono {
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.92em;
 }
 
@@ -60,7 +49,7 @@ h1:focus {
 }
 
 .mute {
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .small {
@@ -73,7 +62,7 @@ h1:focus {
     gap: 0.4rem 0.75rem;
     align-items: baseline;
     padding: 0.6rem 1.5rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--rule);
 }
 
 .brand {
@@ -109,7 +98,7 @@ h1:focus {
 
 .react-aria-Button {
     font: inherit;
-    color: var(--bg);
+    color: var(--text-on-claim);
     background: var(--claim);
     border: 1px solid var(--claim);
     border-radius: 4px;
@@ -124,7 +113,7 @@ h1:focus {
 
 .react-aria-Button[data-focus-visible],
 .react-aria-Input[data-focused] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -134,7 +123,7 @@ h1:focus {
 }
 
 .drop {
-    border: 2px dashed var(--idle);
+    border: 2px dashed var(--edge);
     border-radius: 8px;
     padding: 1.5rem;
     margin: 1rem 0;
@@ -142,7 +131,7 @@ h1:focus {
 
 .drop.dragging {
     border-color: var(--claim);
-    background: var(--panel);
+    background: var(--surface-raised);
 }
 
 .drop .big {
@@ -169,10 +158,10 @@ h1:focus {
 .react-aria-Input {
     flex: 1;
     font: inherit;
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
-    color: var(--ink);
-    background: var(--bg);
-    border: 1px solid var(--idle);
+    font-family: var(--font-mono);
+    color: var(--text);
+    background: var(--surface-page);
+    border: 1px solid var(--edge);
     border-radius: 4px;
     padding: 0.35rem 0.5rem;
 }
@@ -193,13 +182,13 @@ h1:focus {
 }
 
 .box {
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 6px;
     padding: 0.25rem 1rem 0.75rem;
 }
 
 .box.alt {
-    background: var(--panel2);
+    background: var(--surface-sunken);
 }
 
 ul.plain,
@@ -227,18 +216,18 @@ ol.plain li {
 }
 
 .status {
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .banner {
-    background: var(--warnbg);
+    background: var(--warn-wash);
     border-left: 3px solid var(--warn);
     padding: 0.5rem 0.75rem;
     margin: 0.75rem 0;
 }
 
 .banner.error {
-    background: var(--causebg);
+    background: var(--cause-wash);
     border-color: var(--cause);
 }
 
@@ -262,12 +251,12 @@ ol.plain li {
 }
 
 .verdict .detail {
-    color: var(--mute);
+    color: var(--text-quiet);
     margin: 0 0 0.5rem;
 }
 
 .verdict.provisional {
-    border-left: 3px solid var(--idle);
+    border-left: 3px solid var(--edge);
     padding-left: 0.75rem;
 }
 
@@ -280,7 +269,7 @@ ol.plain li {
 }
 
 .findings .role {
-    color: var(--mute);
+    color: var(--text-quiet);
     font-size: 0.87rem;
 }
 
@@ -291,7 +280,7 @@ ol.plain li {
 
 .checks .out {
     font-size: 0.87rem;
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .checks .found .out {
@@ -310,7 +299,7 @@ ol.plain li {
 }
 
 .checks .pending {
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -338,12 +327,12 @@ ol.plain li {
 }
 
 .claim:focus-visible {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
 .verdict .tail {
-    color: var(--mute);
+    color: var(--text-quiet);
     font-size: 1rem;
 }
 
@@ -364,20 +353,20 @@ ol.plain li {
 }
 
 .chain > .station {
-    border: 1px solid var(--line);
-    border-left: 4px solid var(--idle);
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--edge);
     border-radius: 6px;
     padding: 0.5rem 1rem 0.75rem;
 }
 
 .station.cause {
     border-left-color: var(--cause);
-    background: var(--causebg);
+    background: var(--cause-wash);
 }
 
 .station.lead {
     border-left-color: var(--warn);
-    background: var(--warnbg);
+    background: var(--warn-wash);
 }
 
 .station h3,
@@ -403,7 +392,7 @@ ol.plain li {
 }
 
 .role {
-    color: var(--mute);
+    color: var(--text-quiet);
     font-size: 0.87rem;
 }
 
@@ -420,7 +409,7 @@ ol.plain li {
 .drawer-overlay {
     position: fixed;
     inset: 0;
-    background: rgb(0 0 0 / 0.25);
+    background: var(--scrim);
     display: flex;
     justify-content: flex-end;
     z-index: 10;
@@ -430,8 +419,8 @@ ol.plain li {
     width: min(680px, 100%);
     height: 100%;
     overflow-y: auto;
-    background: var(--bg);
-    border-left: 1px solid var(--line);
+    background: var(--surface-overlay);
+    border-left: 1px solid var(--rule);
     padding: 1rem 1.5rem 2rem;
 }
 
@@ -458,7 +447,7 @@ ol.plain li {
     list-style: none;
     padding: 0;
     margin: 0.5rem 0;
-    border-left: 2px solid var(--line);
+    border-left: 2px solid var(--rule);
 }
 
 .frames li {
@@ -467,7 +456,7 @@ ol.plain li {
 }
 
 .frames li.user {
-    background: var(--panel);
+    background: var(--surface-raised);
     border-left: 3px solid var(--claim);
     margin-left: -2px;
     font-weight: 600;
@@ -533,26 +522,26 @@ ul.chips {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--rule);
     margin: 0.5rem 0 1rem;
 }
 
 .react-aria-Tab {
     padding: 0.4rem 0.9rem;
     border-bottom: 3px solid transparent;
-    color: var(--mute);
+    color: var(--text-quiet);
     cursor: pointer;
 }
 
 .react-aria-Tab[data-selected] {
-    color: var(--ink);
+    color: var(--text);
     border-bottom-color: var(--claim);
     font-weight: 600;
 }
 
 .react-aria-Tab[data-focus-visible],
 .react-aria-TabPanel[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -584,7 +573,7 @@ ul.chips {
 .meter {
     display: block;
     block-size: 6px;
-    background: var(--panel2);
+    background: var(--surface-sunken);
     border-radius: 3px;
     margin: 0.2rem 0 0.4rem;
 }
@@ -615,7 +604,7 @@ ul.parts ul.parts {
 }
 
 .part .twisty {
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .part details[open] > summary .twisty {
@@ -635,7 +624,7 @@ ul.parts ul.parts {
 /* Compare: the dumps in order, and what changed between them. */
 .dump-list {
     margin: 0.75rem 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--rule);
 }
 
 .dump-item {
@@ -644,7 +633,7 @@ ul.parts ul.parts {
     align-items: center;
     column-gap: 0.75rem;
     padding: 0.4rem 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--rule);
 }
 
 .dump-item .letter {
@@ -680,7 +669,7 @@ details.others > summary {
 }
 
 .table-wrap:focus-visible {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -693,13 +682,13 @@ table.changes {
 table.changes th,
 table.changes td {
     padding: 0.35rem 0.6rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--rule);
     text-align: start;
     vertical-align: top;
 }
 
 table.changes thead th {
-    color: var(--mute);
+    color: var(--text-quiet);
     font-weight: 600;
 }
 
@@ -725,7 +714,7 @@ table.changes tr.growing > th {
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--cause);
-    background: var(--causebg);
+    background: var(--cause-wash);
 }
 
 /* The expert view: the switch in the header, and what only it shows. */
@@ -741,12 +730,12 @@ table.changes tr.growing > th {
 }
 
 .expert-toggle[data-selected] {
-    color: var(--bg);
+    color: var(--text-on-claim);
     background: var(--claim);
 }
 
 .expert-toggle[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -755,17 +744,17 @@ table.changes tr.growing > th {
     padding: 0.5rem 0.75rem;
     font-size: 0.85rem;
     line-height: 1.4;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    color: var(--text);
+    background: var(--surface-raised);
+    border: 1px solid var(--rule);
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+    box-shadow: var(--shadow-1);
 }
 
 .sos {
     margin: 0.75rem 0;
     padding: 0.5rem 0.75rem;
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 4px;
 }
 
@@ -781,7 +770,7 @@ table.changes tr.growing > th {
 }
 
 kbd {
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
     padding: 0 0.3rem;
     border: 1px solid currentColor;
@@ -792,7 +781,7 @@ kbd {
 .palette-overlay {
     position: fixed;
     inset: 0;
-    background: rgb(0 0 0 / 0.25);
+    background: var(--scrim);
     display: flex;
     justify-content: center;
     align-items: flex-start;
@@ -802,20 +791,20 @@ kbd {
 
 .palette {
     width: min(640px, calc(100% - 2rem));
-    background: var(--bg);
-    border: 1px solid var(--line);
+    background: var(--surface-overlay);
+    border: 1px solid var(--rule);
     border-radius: 8px;
     padding: 0.75rem;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.2);
+    box-shadow: var(--shadow-2);
 }
 
 .palette .react-aria-Input {
     inline-size: 100%;
     font: inherit;
     padding: 0.5rem 0.6rem;
-    color: var(--ink);
-    background: var(--bg);
-    border: 1px solid var(--line);
+    color: var(--text);
+    background: var(--surface-page);
+    border: 1px solid var(--rule);
     border-radius: 4px;
 }
 
@@ -834,7 +823,7 @@ kbd {
 }
 
 .palette-items .react-aria-MenuItem[data-focused] {
-    background: var(--panel2);
+    background: var(--surface-sunken);
 }
 
 /* AI help: the header's settings button, and the report's Explain buttons, which ask in the Ask AI panel. */
@@ -867,15 +856,15 @@ pre.sent {
     overflow: auto;
     margin: 0.25rem 0 0.75rem;
     padding: 0.5rem 0.75rem;
-    background: var(--panel2);
+    background: var(--surface-sunken);
     border-radius: 4px;
     white-space: pre-wrap;
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.8rem;
 }
 
 pre.sent:focus-visible {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -903,16 +892,16 @@ pre.sent:focus-visible {
 
 .react-aria-TextArea {
     font: inherit;
-    color: var(--ink);
-    background: var(--bg);
-    border: 1px solid var(--idle);
+    color: var(--text);
+    background: var(--surface-page);
+    border: 1px solid var(--edge);
     border-radius: 4px;
     padding: 0.35rem 0.5rem;
     resize: vertical;
 }
 
 .react-aria-TextArea[data-focused] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -964,9 +953,9 @@ pre.sent:focus-visible {
     flex: none;
     display: inline-grid;
     place-items: center;
-    border: 1.5px solid var(--mute);
+    border: 1.5px solid var(--text-quiet);
     border-radius: 3px;
-    background: var(--bg);
+    background: var(--surface-page);
 }
 
 .place .mark {
@@ -982,7 +971,7 @@ pre.sent:focus-visible {
     content: '';
     inline-size: 0.3rem;
     block-size: 0.55rem;
-    border: solid var(--bg);
+    border: solid var(--text-on-claim);
     border-width: 0 2px 2px 0;
     transform: translateY(-1px) rotate(45deg);
 }
@@ -1002,7 +991,7 @@ pre.sent:focus-visible {
 .react-aria-CheckboxButton[data-focus-visible] .mark,
 .react-aria-RadioButton[data-focus-visible] .mark,
 .react-aria-SwitchButton[data-focus-visible] .track {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -1016,7 +1005,7 @@ pre.sent:focus-visible {
     block-size: 1.2rem;
     flex: none;
     border-radius: 1rem;
-    background: var(--idle);
+    background: var(--edge);
 }
 
 .switch .track::after {
@@ -1027,7 +1016,7 @@ pre.sent:focus-visible {
     inline-size: 0.9rem;
     block-size: 0.9rem;
     border-radius: 50%;
-    background: var(--bg);
+    background: var(--surface-page);
     transition: transform 0.15s;
 }
 
@@ -1097,20 +1086,20 @@ pre.sent:focus-visible {
     justify-content: space-between;
     gap: 1rem;
     min-inline-size: 18rem;
-    color: var(--ink);
-    background: var(--bg);
-    border-color: var(--idle);
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    color: var(--text);
+    background: var(--surface-page);
+    border-color: var(--edge);
+    font-family: var(--font-mono);
 }
 
 .select-popover {
     min-inline-size: var(--trigger-width);
     max-block-size: 18rem;
     overflow: auto;
-    background: var(--bg);
-    border: 1px solid var(--line);
+    background: var(--surface-overlay);
+    border: 1px solid var(--rule);
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+    box-shadow: var(--shadow-1);
 }
 
 .select-popover .react-aria-ListBox {
@@ -1119,14 +1108,14 @@ pre.sent:focus-visible {
 
 .model-item {
     padding: 0.35rem 0.75rem;
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     cursor: pointer;
     outline: none;
 }
 
 .model-item[data-focused],
 .model-item[data-hovered] {
-    background: var(--panel);
+    background: var(--surface-raised);
 }
 
 .model-item[data-selected] {
@@ -1134,7 +1123,7 @@ pre.sent:focus-visible {
 }
 
 .model-item[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
 }
 
@@ -1151,7 +1140,7 @@ pre.sent:focus-visible {
 .download-bar .track {
     display: block;
     block-size: 6px;
-    background: var(--panel2);
+    background: var(--surface-sunken);
     border-radius: 3px;
     overflow: hidden;
 }
