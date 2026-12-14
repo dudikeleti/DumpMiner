@@ -240,10 +240,11 @@ public sealed partial class SosAgreementTests
         }
 
         // gcinfo reads the GC information of the code it is given, the code the report describes; ehinfo that of the
-        // method's current code whatever address it is given.
-        string[] gcInfos = Sos(sos, dump, runtimeDirectory, [.. reports.Select(static r => $"gcinfo {r.CodeHeader?.Start ?? r.Address}")]);
+        // method's current code whatever address it is given. A report without that code has no header by design.
+        MethodReport[] described = [.. reports.Where(static r => r.Code.Count > 0)];
+        string[] gcInfos = described.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. described.Select(static r => $"gcinfo {r.Code[0].Start}")]);
         string[] outputs = withClauses.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. withClauses.Select(static r => $"ehinfo {r.Address}")]);
-        foreach ((MethodReport report, string gcInfo) in reports.Zip(gcInfos))
+        foreach ((MethodReport report, string gcInfo) in described.Zip(gcInfos))
         {
             // gcinfo: "GC info 00007F3DDFC78160", then "Code size: 9c" among the header's fields.
             Assert.Equal(
