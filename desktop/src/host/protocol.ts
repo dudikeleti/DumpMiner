@@ -21,6 +21,7 @@ import type { ObjectReport } from '../generated/object-report';
 import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
+import type { RuntimeReport } from '../generated/runtime-report';
 import type { SegmentReport } from '../generated/segment-report';
 import type { ReproduceReport } from '../generated/reproduce-report';
 import type { StackReport } from '../generated/stack-report';
@@ -29,13 +30,23 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '12';
+export const PROTOCOL_VERSION = '13';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
 export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, ReferrerReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
-export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport, StackReport };
+export type {
+    DecompileReport,
+    ExceptionListReport,
+    FinalizerQueueReport,
+    HandleReport,
+    MethodReport,
+    ObjectComparison,
+    RuntimeReport,
+    SegmentReport,
+    StackReport,
+};
 export type { MetadataReport, ReproduceReport };
 export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
@@ -199,6 +210,13 @@ export interface MetadataParams {
     skip?: number;
     /** Most types of a module listed; 0 for all. */
     top?: number;
+}
+
+/** Parameters of the engine's `runtime` method on an open dump. */
+export interface RuntimeParams {
+    handle: string;
+    /** A type's method table (`0x…`), or a loaded type's full name; left out for the domains and their loader heaps. */
+    type?: string;
 }
 
 /** Parameters of the engine's `handles` method on an open dump. */
@@ -488,6 +506,7 @@ export const Methods = {
     method: 'method',
     decompile: 'decompile',
     metadata: 'metadata',
+    runtime: 'runtime',
     roots: 'roots',
     referrers: 'referrers',
     whatif: 'whatif',

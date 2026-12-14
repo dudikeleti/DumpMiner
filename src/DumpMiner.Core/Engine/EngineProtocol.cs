@@ -162,6 +162,14 @@ public static class EngineProtocol
     public const string Reproduce = "reproduce";
 
     /// <summary>
+    /// Reads what the open dump's runtime keeps of the code it loaded: its domains with their loader heaps and the JIT
+    /// compiler's code heaps, or one type's method table, slots, interface map and static fields with their values:
+    /// <see cref="RuntimeRequest"/> in, <see cref="RuntimeReport"/> out. A type that is not loaded fails with
+    /// <see cref="ErrorCode.UnknownType"/>.
+    /// </summary>
+    public const string Runtime = "runtime";
+
+    /// <summary>
     /// Counts the open dump's live objects by type, and by owner, for a host to compare with other dumps:
     /// <see cref="CensusRequest"/> in, <see cref="HeapCensus"/> out. Its JSON passes only between processes of one build.
     /// The first request walks the heap, and so does the first one with owners after one without; every other request
@@ -379,6 +387,13 @@ public sealed record DecompileRequest
     public bool WithholdStrings { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Runtime"/>.</summary>
+public sealed record RuntimeRequest
+{
+    /// <summary>A type's method table as <c>0x…</c>, or its full name; null for the domains and their loader heaps.</summary>
+    public string? Type { get; init; }
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Metadata"/>.</summary>
 public sealed record MetadataRequest
 {
@@ -515,6 +530,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(MethodRequest))]
 [JsonSerializable(typeof(DecompileRequest))]
 [JsonSerializable(typeof(MetadataRequest))]
+[JsonSerializable(typeof(RuntimeRequest))]
 [JsonSerializable(typeof(RootsRequest))]
 [JsonSerializable(typeof(ReferrersRequest))]
 [JsonSerializable(typeof(RetainedOptions))]

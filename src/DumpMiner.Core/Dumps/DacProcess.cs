@@ -34,6 +34,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private static readonly Guid IXCLRDataProcess = new("5c552ab6-fc09-4cb3-8e36-22fa03c798b7");
     private static readonly Guid ISOSDacInterface = new("436f00f2-b42a-4b9f-870c-e73db66ae930");
     private static readonly Guid ISOSDacInterface5 = new("127d6abe-6c86-4e48-8e7b-220781c58101");
+    private static readonly Guid ISOSDacInterface13 = new("3176a8ed-597b-4f54-a71f-83695c6a8c5e");
+    private static readonly Guid ISOSDacInterface15 = new("7ed81261-52a9-4a23-a358-c3313dea30a8");
 
     // Slots in the interfaces' tables of methods, IUnknown's three first.
     private const int QueryInterfaceSlot = 0;
@@ -57,8 +59,16 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int ValueGetBytes = 6;
     private const int ValueGetNumLocations = 28;
     private const int ValueGetLocationByIndex = 29;
+    private const int GetMethodDescPtrFromIP = 21;
     private const int GetCodeHeaderData = 26;
+    private const int GetMethodTableData = 37;
+    private const int GetMethodTableSlot = 38;
+    private const int GetMethodTableFieldData = 39;
+    private const int GetMethodTableSlotEnumerator = 3;
+    private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
+    private const int GetCodeHeapList = 68;
+    private const int TraverseLoaderHeapOfKind = 3;
     private const int GetTieredVersions = 3;
 
     // CLRDATA_SIMPFRAME_UNRECOGNIZED | MANAGED_METHOD | RUNTIME_MANAGED_CODE | RUNTIME_UNMANAGED_CODE.
@@ -75,6 +85,13 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int MaxNameLength = 512;
     private const int MaxTieredVersions = 16;
     private const int MaxExceptionClauses = 4096;
+    private const int MaxSlots = 1 << 16;
+    private const int MaxCodeHeaps = 1024;
+    private const int MaxHeapBlocks = 1 << 16;
+    private const uint LoaderCodeHeap = 0;
+    private const uint HostCodeHeap = 1;
+    private const int LoaderHeapKindExplicitControl = 1;
+    private const uint NoSlot = 0xFFFFFFFF;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -544,6 +561,94 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    // TraverseLoaderHeap's callback takes no state: the blocks of the heap being walked, on the thread that walks it.
+    [ThreadStatic]
+    private static List<(ulong Start, ulong Size)>? t_blocks;
+
+    /// <summary>
+    /// The JIT compiler's heaps of code that the code manager at <paramref name="jitManager"/> keeps, as SOS's
+    /// <c>eeheap -loader</c> lists them: each block of a loader code heap, and each host code heap from its start to
+    /// where it is filled. Null when they could not be read, or the runtime is older than .NET 8, whose data access
+    /// library cannot walk a loader code heap by its kind.
+    /// </summary>
+    public IReadOnlyList<DacCodeHeap>? CodeHeaps(ulong jitManager)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            nint sos13 = 0;
+            try
+            {
+                uint needed;
+                var list = (delegate* unmanaged<nint, ulong, uint, JitCodeHeapInfo*, uint*, int>)(*(nint**)sos)[GetCodeHeapList];
+                if (list(sos, jitManager, 0, null, &needed) != S_OK || needed > MaxCodeHeaps || (sos13 = Interface(ISOSDacInterface13)) == 0)
+                {
+                    return null;
+                }
+
+                var infos = new JitCodeHeapInfo[needed];
+                fixed (JitCodeHeapInfo* at = infos)
+                {
+                    if (needed > 0 && list(sos, jitManager, needed, at, &needed) != S_OK)
+                    {
+                        return null;
+                    }
+                }
+
+                var heaps = new List<DacCodeHeap>();
+                foreach (JitCodeHeapInfo info in infos)
+                {
+                    if (info.Type == HostCodeHeap)
+                    {
+                        heaps.Add(new DacCodeHeap(Host: true, info.Address, info.Current - info.Address));
+                    }
+                    else if (info.Type == LoaderCodeHeap && info.Address != 0)
+                    {
+                        t_blocks = [];
+                        try
+                        {
+                            if (((delegate* unmanaged<nint, ulong, int, delegate* unmanaged<ulong, nuint, int, void>, int>)(*(nint**)sos13)[TraverseLoaderHeapOfKind])(
+                                    sos13, info.Address, LoaderHeapKindExplicitControl, &AddBlock) != S_OK)
+                            {
+                                return null;
+                            }
+
+                            heaps.AddRange(t_blocks.Select(static b => new DacCodeHeap(Host: false, b.Start, b.Size)));
+                        }
+                        finally
+                        {
+                            t_blocks = null;
+                        }
+                    }
+                }
+
+                return heaps;
+            }
+            finally
+            {
+                if (sos13 != 0)
+                {
+                    ReleaseInstance(sos13);
+                }
+
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void AddBlock(ulong start, nuint size, int current)
+    {
+        if (t_blocks is { Count: < MaxHeapBlocks } blocks)
+        {
+            blocks.Add((start, size));
+        }
+    }
+
     /// <summary>
     /// The exception handling clauses of the native code that holds the instruction at <paramref name="address"/>, as
     /// the JIT compiler laid them out, in the order the runtime keeps them: offsets from the start of the code, as
@@ -593,6 +698,145 @@ internal sealed unsafe class DacProcess : IDisposable
             clause->CatchMethodTable,
             clause->CatchToken));
         return clauses.Count < MaxExceptionClauses ? 1 : 0;
+    }
+
+    /// <summary>
+    /// What the runtime keeps of the type whose method table is at <paramref name="methodTable"/>
+    /// (<c>DacpMethodTableData</c> and <c>DacpMethodTableFieldData</c>); null when the library finds no method table there.
+    /// </summary>
+    public DacMethodTable? MethodTableAt(ulong methodTable)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                MethodTableData data;
+                if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &data) != S_OK || data.IsFree != 0)
+                {
+                    return null;
+                }
+
+                MethodTableFieldData fields;
+                bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
+                return new DacMethodTable(
+                    data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
+                    data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
+                    hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null);
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The slots of the method table at <paramref name="methodTable"/>, as SOS's <c>dumpmt -md</c> lists them: those of
+    /// its virtual table, then the methods it introduces, each with the method descriptor and the address the runtime
+    /// calls; null when the library cannot list them.
+    /// </summary>
+    /// <param name="methodTable">The method table.</param>
+    /// <param name="methods">How many methods the method table has, which libraries before .NET 9 list by slot number.</param>
+    public IReadOnlyList<DacSlot>? SlotsOf(ulong methodTable, int methods)
+    {
+        lock (_lock)
+        {
+            if (_process == 0)
+            {
+                return null;
+            }
+
+            if (Interface(ISOSDacInterface15) is not 0 and var sos15)
+            {
+                try
+                {
+                    return EnumeratedSlots(sos15, methodTable);
+                }
+                finally
+                {
+                    ReleaseInstance(sos15);
+                }
+            }
+
+            if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                // Libraries before .NET 9 have no enumerator: the slots are numbered from 0 up to the number of methods.
+                List<DacSlot> slots = [];
+                for (uint slot = 0; slot < (uint)methods; slot++)
+                {
+                    ulong entry;
+                    int result = ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodTableSlot])(sos, methodTable, slot, &entry);
+                    if (result < 0)
+                    {
+                        continue;
+                    }
+
+                    ulong methodDesc = 0;
+                    if (entry != 0 && ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, entry, &methodDesc) != S_OK)
+                    {
+                        methodDesc = 0;
+                    }
+
+                    slots.Add(new DacSlot(slot, entry, methodDesc));
+                }
+
+                return slots;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    private static List<DacSlot>? EnumeratedSlots(nint sos15, ulong methodTable)
+    {
+        nint enumerator;
+        if (((delegate* unmanaged<nint, ulong, nint*, int>)(*(nint**)sos15)[GetMethodTableSlotEnumerator])(sos15, methodTable, &enumerator) != S_OK || enumerator == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            List<DacSlot> slots = [];
+            MethodData* page = stackalloc MethodData[64];
+            while (slots.Count < MaxSlots)
+            {
+                uint read;
+                int result = ((delegate* unmanaged<nint, uint, MethodData*, uint*, int>)(*(nint**)enumerator)[MethodEnumNext])(enumerator, 64, page, &read);
+                if (result < 0)
+                {
+                    return null;
+                }
+
+                for (int i = 0; i < (int)Math.Min(read, 64u); i++)
+                {
+                    slots.Add(new DacSlot(page[i].Slot == NoSlot ? null : page[i].Slot, page[i].Entrypoint, page[i].MethodDesc));
+                }
+
+                if (result != S_OK || read < 64)
+                {
+                    break;
+                }
+            }
+
+            return slots;
+        }
+        finally
+        {
+            ReleaseInstance(enumerator);
+        }
     }
 
     private static CodeHeader? Header(nint sos, ulong address)
@@ -669,6 +913,60 @@ internal sealed unsafe class DacProcess : IDisposable
         public ulong ModuleAddress;
         public ulong CatchMethodTable;
         public int CatchToken;
+    }
+
+    // DacpJitCodeHeapInfo: the kind, then a loader code heap's address, or a host code heap's start and fill.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JitCodeHeapInfo
+    {
+        public uint Type;
+        public ulong Address;
+        public ulong Current;
+    }
+
+    // DacpMethodTableData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MethodTableData
+    {
+        public int IsFree;
+        public ulong Module;
+        public ulong Class;
+        public ulong ParentMethodTable;
+        public ushort NumInterfaces;
+        public ushort NumMethods;
+        public ushort NumVtableSlots;
+        public ushort NumVirtuals;
+        public uint BaseSize;
+        public uint ComponentSize;
+        public uint Token;
+        public uint AttrClass;
+        public int IsShared;
+        public int IsDynamic;
+        public int ContainsPointers;
+    }
+
+    // DacpMethodTableFieldData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MethodTableFieldData
+    {
+        public ushort NumInstanceFields;
+        public ushort NumStaticFields;
+        public ushort NumThreadStaticFields;
+        public ulong FirstField;
+        public ushort ContextStaticOffset;
+        public ushort ContextStaticsSize;
+    }
+
+    // SOSMethodData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MethodData
+    {
+        public ulong MethodDesc;
+        public ulong Entrypoint;
+        public ulong DefiningMethodTable;
+        public ulong DefiningModule;
+        public uint Token;
+        public uint Slot;
     }
 
     // DacpTieredVersionData.
@@ -960,6 +1258,37 @@ internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Byt
 /// <param name="GCInfo">Where the information the garbage collector reads about the code's live references is.</param>
 /// <param name="Kind">Which part of the runtime made the code.</param>
 internal sealed record DacCodeHeader(ulong Start, uint Size, uint HotSize, ulong ColdStart, uint ColdSize, ulong GCInfo, DacJitKind Kind);
+
+/// <summary>One of the JIT compiler's heaps of code: a block of a loader code heap, or a host code heap, which holds dynamic methods' code.</summary>
+internal sealed record DacCodeHeap(bool Host, ulong Start, ulong Size);
+
+/// <summary>What the runtime keeps of a type in its method table (<c>DacpMethodTableData</c>, <c>DacpMethodTableFieldData</c>).</summary>
+/// <param name="Module">The runtime's module that defines the type.</param>
+/// <param name="Class">
+/// The type's EEClass for runtimes before .NET 9; from .NET 9 the library gives the canonical method table in its place.
+/// </param>
+/// <param name="Parent">The method table of the base type; 0 for none.</param>
+/// <param name="Interfaces">How many interfaces the runtime's interface map holds.</param>
+/// <param name="Methods">How many methods the method table has, as SOS's <c>dumpmt</c> counts them.</param>
+/// <param name="VtableSlots">How many slots its virtual table has; 0 from .NET 9, whose library no longer says.</param>
+/// <param name="Virtuals">How many of those are virtual methods; 0 from .NET 9, whose library no longer says.</param>
+/// <param name="BaseSize">The size of an instance without its elements.</param>
+/// <param name="ComponentSize">The size of an element of an array or a character of a string; 0 for other types.</param>
+/// <param name="Token">The type's metadata token.</param>
+/// <param name="Attributes">The type's attributes as its metadata gives them.</param>
+/// <param name="ContainsPointers">Whether instances hold references the garbage collector follows.</param>
+/// <param name="InstanceFields">How many instance fields, those of base types included; null when the library does not say.</param>
+/// <param name="StaticFields">How many static fields it declares; null when the library does not say.</param>
+/// <param name="ThreadStaticFields">How many thread-static fields it declares; null when the library does not say.</param>
+internal sealed record DacMethodTable(
+    ulong Module, ulong Class, ulong Parent, int Interfaces, int Methods, int VtableSlots, int Virtuals, uint BaseSize, uint ComponentSize, uint Token,
+    uint Attributes, bool ContainsPointers, int? InstanceFields, int? StaticFields, int? ThreadStaticFields);
+
+/// <summary>A slot of a method table (<c>SOSMethodData</c>).</summary>
+/// <param name="Slot">Its number; null for a method added by edit and continue, which has none.</param>
+/// <param name="Entry">The address the runtime calls through the slot; 0 when the method has none yet.</param>
+/// <param name="MethodDesc">The descriptor of the method in the slot; 0 when the library does not say.</param>
+internal sealed record DacSlot(uint? Slot, ulong Entry, ulong MethodDesc);
 
 /// <summary>A version of a method's native code (<c>DacpTieredVersionData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>

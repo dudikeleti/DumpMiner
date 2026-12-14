@@ -484,6 +484,46 @@ public sealed record SegmentListView
     public required IReadOnlyList<NextCall> Next { get; init; }
 }
 
+/// <summary>
+/// Result of <c>get_runtime</c>: the runtime's application domains with their loader heaps and the JIT compiler's code
+/// heaps, or what the runtime keeps of one type, with one page of its method table's slots.
+/// </summary>
+public sealed record RuntimeView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when no runtime could be.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why nothing was read, <c>no-runtime</c>; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The application domains with their loader heaps; null when a type was asked for.</summary>
+    public required IReadOnlyList<RuntimeDomain>? Domains { get; init; }
+
+    /// <summary>The JIT compiler's code managers with their heaps of code; null when a type was asked for.</summary>
+    public required IReadOnlyList<CodeManager>? CodeManagers { get; init; }
+
+    /// <summary>The type asked for, with this page of its slots; null when the domains were asked for.</summary>
+    public required RuntimeType? Type { get; init; }
+
+    /// <summary>Where this page is in the type's slots; null when the domains were asked for or the slots were not read.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>What the result lacks and why.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
 /// <summary>Result of <c>list_exceptions</c>: the exception objects on the heap counted by type, and one page of them.</summary>
 public sealed record ExceptionListView
 {

@@ -38,8 +38,11 @@ export type Place =
     /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
     | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
-    /** A module, or with `metadata`, what a module defines or one type's members, by the module's file name or `Module.dll!Type`. */
-    | { readonly tab: 'modules'; readonly module: string | null; readonly metadata?: string }
+    /**
+     * A module, or with `metadata`, what a module defines or one type's members, by the module's file name or
+     * `Module.dll!Type`; or with `runtime`, what the runtime keeps of a type, by its method table.
+     */
+    | { readonly tab: 'modules'; readonly module: string | null; readonly metadata?: string; readonly runtime?: string }
     /** A method, by its descriptor or an address in its native code, or a type by its full name; null before one is opened. */
     | { readonly tab: 'code'; readonly target: string | null };
 
@@ -78,6 +81,9 @@ export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', h
  * `Module.dll!0x02…`.
  */
 export const metadataPlace = (target: string): Place => ({ tab: 'modules', module: moduleOf(target), metadata: target });
+
+/** What the runtime keeps of a type: its method table's slots, interface map and static fields, by its method table. */
+export const runtimeTypePlace = (methodTable: string): Place => ({ tab: 'modules', module: null, runtime: methodTable.toLowerCase() });
 
 /** The module a metadata target names: the part before `!`, or the whole of a module's file name. */
 export const moduleOf = (target: string): string => (target.includes('!') ? target.slice(0, target.indexOf('!')) : target);
@@ -146,13 +152,15 @@ export function describePlace(place: Place): string {
         case 'threads':
             return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
         case 'modules':
-            return place.metadata !== undefined
-                ? place.metadata.includes('!')
-                    ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
-                    : `the types of ${place.metadata}`
-                : place.module === null
-                  ? 'the modules'
-                  : `module ${place.module}`;
+            return place.runtime !== undefined
+                ? `the method table ${place.runtime}`
+                : place.metadata !== undefined
+                  ? place.metadata.includes('!')
+                      ? `the members of ${shortName(place.metadata.slice(place.metadata.indexOf('!') + 1))}`
+                      : `the types of ${place.metadata}`
+                  : place.module === null
+                    ? 'the modules'
+                    : `module ${place.module}`;
         case 'code':
             return place.target === null
                 ? 'the code view'

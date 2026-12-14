@@ -223,6 +223,22 @@ internal sealed record ListSegmentsArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>get_runtime</c>.</summary>
+internal sealed record GetRuntimeArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A type's method table (0x...), as list_types, list_objects, get_object and get_metadata give it, or a loaded type's full name; leave it out for the application domains and their loader heaps.")]
+    public string? Type { get; init; }
+
+    [Description("Most slots of the type's method table to return (1-200, default 20).")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
 /// <summary>Arguments of <c>list_exceptions</c>.</summary>
 internal sealed record ListExceptionsArguments
 {

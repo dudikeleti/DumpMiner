@@ -261,6 +261,9 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return size > 0 && _memory.Read(address, bytes[..size]) == size ? Named(Format(read, bytes[..size]), type) : (null, null);
     }
 
+    /// <summary>The value of declared type <paramref name="type"/>, or of kind <paramref name="kind"/>, at <paramref name="address"/>, as fields' values read.</summary>
+    public (string? Value, string? EnumMember) ValueAt(ClrElementType kind, ClrType? type, ulong address) => Value(kind, type, address);
+
     /// <summary>
     /// A value of declared type <paramref name="type"/>, or of kind <paramref name="kind"/> when the dump does not
     /// describe the type, held in <paramref name="bytes"/>, as fields' values read; nulls when the bytes are too few.

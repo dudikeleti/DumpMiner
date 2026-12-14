@@ -28,6 +28,8 @@ import {
     type MemoryReport,
     type MetadataParams,
     type MetadataReport,
+    type RuntimeParams,
+    type RuntimeReport,
     type MethodParams,
     type MethodReport,
     type ModelList,
@@ -305,6 +307,11 @@ export class HostClient {
     /** What a module defines and references, or one type's members, from the module's metadata. */
     metadata(params: MetadataParams, signal?: AbortSignal): Promise<MetadataReport> {
         return this.#request<MetadataReport>(Methods.metadata, params, signal).result;
+    }
+
+    /** What the runtime keeps of the code it loaded: its domains and loader heaps, or one type's method table. */
+    runtime(params: RuntimeParams, signal?: AbortSignal): Promise<RuntimeReport> {
+        return this.#request<RuntimeReport>(Methods.runtime, params, signal).result;
     }
 
     /** The open dump's GC handles, every one counted by kind. */

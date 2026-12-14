@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
     Button,
     Dialog,
@@ -18,7 +19,7 @@ import {
 } from 'react-aria-components';
 import type { HostClient } from '../host/client';
 import { ModelSetup } from './ModelSetup';
-import { isLocalUrl, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
+import { LOCAL_SERVERS, isLocalUrl, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
 
 /**
  * The AI help settings: off or on, and which model, chosen from what the place really has. No API key is typed here:
@@ -107,22 +108,7 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                             </DisclosurePanel>
                         </Disclosure>
                     </RadioGroup>
-                    {settings.place === 'local' && (
-                        <TextField
-                            className="field"
-                            value={settings.endpoint}
-                            isDisabled={!settings.on}
-                            onChange={(endpoint) => {
-                                setAiSettings({ endpoint, model: '' });
-                            }}
-                        >
-                            <Label>Server address</Label>
-                            <Input spellCheck={false} autoComplete="off" placeholder="http://127.0.0.1:1234/v1" />
-                            <Text slot="description" className="small mute">
-                                As the server shows it, such as http://127.0.0.1:1234/v1 for LM Studio.
-                            </Text>
-                        </TextField>
-                    )}
+                    {settings.place === 'local' && <LocalServer endpoint={settings.endpoint} isDisabled={!settings.on} />}
                     {problem !== null && settings.place === 'local' && !isLocalUrl(settings.endpoint.trim()) ? (
                         <p className="field-error" role="alert">
                             {problem}
@@ -137,5 +123,61 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                 </Dialog>
             </Modal>
         </ModalOverlay>
+    );
+}
+
+/** The server on this machine: one of the usual ones at the address it listens on, or another address. */
+function LocalServer({ endpoint, isDisabled }: { endpoint: string; isDisabled: boolean }) {
+    const known = LOCAL_SERVERS.find((server) => server.endpoint === endpoint.trim());
+    const [other, setOther] = useState(known === undefined);
+    return (
+        <>
+            <RadioGroup
+                className="places"
+                value={other || known === undefined ? 'other' : known.endpoint}
+                isDisabled={isDisabled}
+                onChange={(value) => {
+                    setOther(value === 'other');
+                    if (value !== 'other') {
+                        setAiSettings({ endpoint: value, model: '' });
+                    }
+                }}
+            >
+                <Label>Which server</Label>
+                {LOCAL_SERVERS.map((server) => (
+                    <RadioField key={server.endpoint} value={server.endpoint} className="place">
+                        <RadioButton>
+                            <span className="mark" aria-hidden="true" />
+                            {server.name}
+                        </RadioButton>
+                        <Text slot="description" className="small mute">
+                            At {server.endpoint}, where it listens unless its port was changed.
+                        </Text>
+                    </RadioField>
+                ))}
+                <RadioField value="other" className="place">
+                    <RadioButton>
+                        <span className="mark" aria-hidden="true" />
+                        Another address
+                    </RadioButton>
+                </RadioField>
+            </RadioGroup>
+            {other && (
+                <TextField
+                    className="field"
+                    value={endpoint}
+                    isDisabled={isDisabled}
+                    onChange={(value) => {
+                        setAiSettings({ endpoint: value, model: '' });
+                    }}
+                >
+                    <Label>Server address</Label>
+                    <Input spellCheck={false} autoComplete="off" />
+                    <Text slot="description" className="small mute">
+                        As the server shows it, with its port and the path of its OpenAI-compatible API, such as /v1.
+                    </Text>
+                </TextField>
+            )}
+        </>
     );
 }

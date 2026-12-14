@@ -35,6 +35,7 @@ const documents = {
     'metadata-report': 'MetadataReport',
     'handle-report': 'HandleReport',
     'finalizer-queue-report': 'FinalizerQueueReport',
+    'runtime-report': 'RuntimeReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
     'object-comparison': 'ObjectComparison',

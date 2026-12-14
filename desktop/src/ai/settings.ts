@@ -22,7 +22,14 @@ export const OPENAI_ENDPOINT = 'https://api.openai.com/v1';
 export const DEFAULT_OLLAMA_MODEL = 'qwen3.5:9b';
 /** What the default model takes on disk, as ollama.com lists its default tag (December 2026). */
 export const DEFAULT_OLLAMA_MODEL_SIZE = '6.6 GB';
-export const DEFAULT_SETTINGS: AiSettings = { on: false, place: 'ollama', model: '', endpoint: 'http://127.0.0.1:1234/v1' };
+/** The OpenAI-compatible servers people run on their own machine, each at the address it listens on by default. */
+export const LOCAL_SERVERS = [
+    { name: 'LM Studio', endpoint: 'http://127.0.0.1:1234/v1' },
+    { name: 'llama.cpp', endpoint: 'http://127.0.0.1:8080/v1' },
+    { name: 'vLLM', endpoint: 'http://127.0.0.1:8000/v1' },
+] as const;
+
+export const DEFAULT_SETTINGS: AiSettings = { on: false, place: 'ollama', model: '', endpoint: LOCAL_SERVERS[0].endpoint };
 
 const KEY = 'dumpminer.ai';
 const listeners = new Set<() => void>();
