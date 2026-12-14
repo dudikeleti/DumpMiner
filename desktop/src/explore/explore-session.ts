@@ -303,9 +303,9 @@ export class ExploreSession {
         return this.#client.reproduce({ handle: this.#handle, thread }, signal);
     }
 
-    /** Writes the dump's modules, or those whose names contain one of `names`, into a new folder inside `folder`. */
-    saveModules(folder: string, names: readonly string[]): Promise<ModuleReport> {
-        return this.#client.saveModules({ handle: this.#handle, folder, ...(names.length > 0 ? { names: [...names] } : {}) });
+    /** Writes the modules loaded at `imageBases`, or all of the dump's modules when it is empty, into a new folder inside `folder`. */
+    saveModules(folder: string, imageBases: readonly string[]): Promise<ModuleReport> {
+        return this.#client.saveModules({ handle: this.#handle, folder, ...(imageBases.length > 0 ? { imageBases: [...imageBases] } : {}) });
     }
 
     #set(id: string, answer: Answer<unknown>): void {

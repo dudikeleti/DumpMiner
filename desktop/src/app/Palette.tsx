@@ -45,21 +45,23 @@ export function Palette({
                         <SearchField aria-label="Go to a view, evidence, a thread, a type or an address" autoFocus>
                             <Input placeholder="Go to a view, evidence, a thread, a type or an address…" />
                         </SearchField>
-                        <Menu
-                            className="palette-items"
-                            items={shown}
-                            renderEmptyState={() => <p className="small mute">Nothing here matches.</p>}
-                            onAction={(id) => {
-                                openChange(false);
-                                shown.find((item) => item.id === id)?.run();
-                            }}
-                        >
-                            {(item) => (
-                                <MenuItem id={item.id} textValue={`${item.label} ${item.group}`}>
-                                    {item.label} <span className="small mute">{item.group}</span>
-                                </MenuItem>
-                            )}
-                        </Menu>
+                        {/* The list scrolls when it is long: Tab reaches it, so the keyboard can scroll it as well as move through it from the field. */}
+                        <div className="palette-items" tabIndex={0} role="group" aria-label="Places and actions">
+                            <Menu
+                                items={shown}
+                                renderEmptyState={() => <p className="small mute">Nothing here matches.</p>}
+                                onAction={(id) => {
+                                    openChange(false);
+                                    shown.find((item) => item.id === id)?.run();
+                                }}
+                            >
+                                {(item) => (
+                                    <MenuItem id={item.id} textValue={`${item.label} ${item.group}`}>
+                                        {item.label} <span className="small mute">{item.group}</span>
+                                    </MenuItem>
+                                )}
+                            </Menu>
+                        </div>
                     </Autocomplete>
                 </Dialog>
             </Modal>

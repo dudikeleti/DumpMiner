@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { bytes, count, plural, shortName } from '../src/report/format';
 import {
     answered,
@@ -447,6 +447,38 @@ test.describe('the explorer', () => {
             await expectAccessible(page);
         } finally {
             await rm(folder, { recursive: true, force: true });
+        }
+    });
+
+    test('deadlock.net11.0: saves the file of one module by itself, which is the file the command-line tool writes', async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await tempFolder();
+        const cliFolder = join(await tempFolder(), 'cli');
+        try {
+            await analyze(page, dump);
+            await page.getByRole('tab', { name: 'Modules' }).click();
+            const panel = await answered(page, 'Modules', 'modules');
+            // System.Runtime.dll is part of the names of other modules, such as System.Runtime.InteropServices.dll.
+            const row = panel.locator('table.modules tbody tr').filter({ has: page.locator('th > span.mono', { hasText: /^System\.Runtime\.dll$/ }) });
+            await expect(row).toHaveCount(1);
+            await row.getByRole('button', { name: 'Save its file' }).click();
+            const heading = panel.getByRole('heading', { name: 'Save the file of System.Runtime.dll' });
+            await expect(heading).toBeFocused();
+            await panel.getByLabel('Full path of a folder on this machine').fill(folder);
+            await panel.getByRole('button', { name: 'Save System.Runtime.dll' }).click();
+            const saved = panel.locator('section[aria-labelledby="save-modules"] [role="status"]');
+            await expect(saved).toContainText(`Wrote 1 of 1 module into ${folder}`);
+            const [made] = await readdir(folder);
+            expect(await readdir(join(folder, made ?? ''))).toEqual(['System.Runtime.dll']);
+            await cliJson<unknown>('modules', dump, '--extract', cliFolder, '--name', 'System.Runtime.dll');
+            expect(await readFile(join(folder, made ?? '', 'System.Runtime.dll'))).toEqual(await readFile(join(cliFolder, 'System.Runtime.dll')));
+            await expectAccessible(page);
+
+            await panel.getByRole('button', { name: 'Choose all' }).click();
+            await expect(panel.getByRole('heading', { name: "Save the modules' files" })).toBeVisible();
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+            await rm(dirname(cliFolder), { recursive: true, force: true });
         }
     });
 
