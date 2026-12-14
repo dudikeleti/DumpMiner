@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "8";
+    public const string Version = "9";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -129,6 +129,15 @@ public static class HostProtocol
     public const string DumpsBeside = "dumpsBeside";
 
     /// <summary>
+    /// Runs the program's own frames of an exception in an open dump again, in a sandbox, and tells whether one throws
+    /// the dump's exception again: <see cref="ReproduceParams"/> in, the <see cref="ReproduceReport"/> of
+    /// <c>dumpminer reproduce --json</c> out. Runs code from the dump, so the page asks for it only when the user does.
+    /// Where no sandbox can be made, the frames are read but not run and the report says why. Each frame's reruns can take
+    /// up to the time limit; a cancelled request ends the rerun that runs.
+    /// </summary>
+    public const string Reproduce = "reproduce";
+
+    /// <summary>
     /// Engine methods the host serves for an open dump: the parameters are the engine method's with a <c>handle</c>
     /// added, and the result is the engine's document (docs/engine.md). They only read the dump: the engine's
     /// <c>extract</c> and <c>object</c>'s <c>save</c>, which write files, come through <see cref="SaveModules"/> and
@@ -142,7 +151,7 @@ public static class HostProtocol
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, DumpsBeside, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, DumpsBeside, Reproduce, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -240,6 +249,31 @@ public sealed record SaveModulesParams
 
     /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.Reproduce"/>, with the command-line tool's defaults.</summary>
+public sealed record ReproduceParams
+{
+    /// <summary>The most seconds a rerun may take.</summary>
+    public const int MaxTimeLimitSeconds = 300;
+
+    /// <summary>The open dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The managed ID of the thread whose exception to run again; null for the crash's thread, else the first with an exception.</summary>
+    public int? Thread { get; init; }
+
+    /// <summary>The only frame to run, by position in the exception's stack trace; null for every frame of the program.</summary>
+    public int? Frame { get; init; }
+
+    /// <summary>Full path of a folder the user chose with the program's build to run; null for the dump's own build.</summary>
+    public string? Program { get; init; }
+
+    /// <summary>Full path of a folder the user chose with a fixed build, to run each frame that reproduces again with; null for none.</summary>
+    public string? Fixed { get; init; }
+
+    /// <summary>Seconds each rerun may take, from 1 to <see cref="MaxTimeLimitSeconds"/>.</summary>
+    public int TimeLimitSeconds { get; init; } = (int)ReproduceOptions.DefaultTimeLimit.TotalSeconds;
 }
 
 /// <summary>Parameters of <see cref="HostProtocol.SaveObject"/>.</summary>
@@ -455,6 +489,7 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(ExplainParams))]
 [JsonSerializable(typeof(SaveModulesParams))]
 [JsonSerializable(typeof(SaveObjectParams))]
+[JsonSerializable(typeof(ReproduceParams))]
 [JsonSerializable(typeof(DumpFolder))]
 [JsonSerializable(typeof(AnalysisProgress))]
 [JsonSerializable(typeof(AskParams))]

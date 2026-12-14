@@ -347,9 +347,12 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - *allow-sandbox
+
       - name: Test the desktop host on the corpus
         run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
         env:
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   corpus-tool-tests:

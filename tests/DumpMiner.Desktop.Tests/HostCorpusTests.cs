@@ -193,6 +193,35 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task A_reproduce_runs_the_crash_frames_again_where_a_sandbox_can_be_made_and_says_why_not_elsewhere()
+    {
+        string dump = Dump("unhandled-exception.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+
+        JsonElement report = await host.ResultAsync("reproduce", new { handle, timeLimitSeconds = 60 });
+
+        JsonElement sandbox = report.GetProperty("sandbox");
+        JsonElement failing = report.GetProperty("frames")[0];
+        Assert.Equal("Apply", failing.GetProperty("method").GetProperty("name").GetString()!.Split('.')[^1]);
+        if (sandbox.GetProperty("kind").ValueKind == JsonValueKind.Null)
+        {
+            Assert.False(Environment.GetEnvironmentVariable("DUMPMINER_REQUIRE_SANDBOX") == "1", sandbox.GetProperty("unavailable").GetString());
+            Assert.Equal(("failed", "sandbox-unavailable", false), (report.GetProperty("status").GetString(), report.GetProperty("reasonCode").GetString(), report.GetProperty("reproduced").GetBoolean()));
+            Assert.False(string.IsNullOrWhiteSpace(sandbox.GetProperty("unavailable").GetString()));
+            Assert.Equal("not-run", failing.GetProperty("outcome").GetString());
+        }
+        else
+        {
+            Assert.True(report.GetProperty("reproduced").GetBoolean(), report.GetRawText());
+            Assert.Equal("reproduced", failing.GetProperty("outcome").GetString());
+        }
+
+        Assert.Equal("invalid-arguments", (await host.ErrorAsync("reproduce", new { handle, timeLimitSeconds = 0 })).GetProperty("data").GetProperty("code").GetString());
+        await host.ResultAsync("close", new { handle });
+    }
+
+    [Fact]
     public async Task A_diff_of_open_dumps_is_the_command_line_tools()
     {
         string[] dumps = [.. Enumerable.Range(1, 3).Select(step => SeriesDump("event-subscriber-growth.net11.0", $"step{step}.dmp"))];
