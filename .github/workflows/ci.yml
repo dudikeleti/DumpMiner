@@ -105,7 +105,7 @@ jobs:
         env:
           # Tests write sample reports, SARIF and explanations that use every part of the contract, validated below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
 
       - name: Validate the output against its schemas
         shell: pwsh
@@ -352,7 +352,7 @@ jobs:
       - name: Test the desktop host on the corpus
         run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
         env:
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   corpus-tool-tests:
@@ -386,14 +386,14 @@ jobs:
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Serve the corpus to an agent over MCP
         run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           # Every tool's results on every corpus dump, validated against the published schemas below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 

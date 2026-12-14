@@ -103,30 +103,21 @@ public sealed class SandboxTests : IDisposable
         string build = Directory.CreateDirectory(Path.Combine(_root.FullName, "build")).FullName;
         string library = Touch(Path.Combine(build, "Shop.dll"));
         string secret = Touch(Path.Combine(_root.FullName, "secret.txt"));
-        string script = Path.Combine(work, "check.cmd");
-        File.WriteAllText(script, """
-            @echo off
-            type "%~1" >nul 2>&1 && (echo build-read yes) || (echo build-read no)
-            (echo x>"%~dp1written") 2>nul && (echo build-write yes) || (echo build-write no)
-            type "%~2" >nul 2>&1 && (echo secret yes) || (echo secret no)
-            (echo x>"%~3\written") 2>nul && (echo work-write yes) || (echo work-write no)
-            dir "%~4" >nul 2>&1 && (echo profile yes) || (echo profile no)
-            cmd /d /c exit 0 >nul 2>&1 && (echo child yes) || (echo child no)
-            """.Replace("\n", "\r\n", StringComparison.Ordinal));
-        string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        (int exitCode, string output) = sandbox.Run(
-            new EngineLaunch(cmd, ["/d", "/c", script]),
-            [library, secret, work, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)],
-            work,
-            [library],
-            TimeSpan.FromSeconds(30),
-            CancellationToken.None);
-
-        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Assert.True(exitCode == 0, $"{output}{Inside(sandbox, work, "icacls.exe", work, script)}{Inside(sandbox, work, "whoami.exe", "/all")}");
-        Assert.All(["build-read yes", "build-write no", "secret no", "work-write yes", "profile no", "child no"], expected => Assert.Contains(expected, lines));
+        // cmd.exe runs no batch file in an app container, so each check is one command of its own.
+        Assert.Equal(
+            ["build-read yes", "build-write no", "secret no", "work-write yes", "profile no", "child no"],
+            [
+                Check(sandbox, work, library, "build-read", "type", library),
+                Check(sandbox, work, library, "build-write", "echo", $"x>{Path.Combine(build, "written")}"),
+                Check(sandbox, work, library, "secret", "type", secret),
+                Check(sandbox, work, library, "work-write", "echo", $"x>{Path.Combine(work, "written")}"),
+                Check(sandbox, work, library, "profile", "dir", profile),
+                Check(sandbox, work, library, "child", "cmd", "/d", "/c", "exit", "0"),
+            ]);
         Assert.True(File.Exists(Path.Combine(work, "written")));
+        Assert.False(File.Exists(Path.Combine(build, "written")));
 
         // Not even this machine's own loopback: the listener never sees a connection.
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -143,11 +134,11 @@ public sealed class SandboxTests : IDisposable
         Assert.False(listener.Pending());
     }
 
-    // What a program run in the sandbox wrote, to say why a check failed.
-    private static string Inside(Sandbox sandbox, string work, string program, params string[] arguments)
+    // Runs one command of cmd.exe in the sandbox, which may read the folder of the library: whether it succeeded.
+    private static string Check(Sandbox sandbox, string work, string library, string name, params string[] command)
     {
-        (int exitCode, string output) = sandbox.Run(new EngineLaunch(Path.Combine(Environment.SystemDirectory, program), arguments), [], work, [], TimeSpan.FromSeconds(30), CancellationToken.None);
-        return $"\n{program} (exit code {exitCode}):\n{output}";
+        (int exitCode, _) = sandbox.Run(new EngineLaunch(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/c", .. command]), [], work, [library], TimeSpan.FromSeconds(30), CancellationToken.None);
+        return $"{name} {(exitCode == 0 ? "yes" : "no")}";
     }
 
     private static Sandbox? Unavailable()

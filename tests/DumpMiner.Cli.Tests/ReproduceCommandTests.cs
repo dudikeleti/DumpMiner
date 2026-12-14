@@ -48,7 +48,7 @@ public sealed class ReproduceCommandTests
         }
 
         Assert.Equal((AnalysisStatus.Complete, null, true), (report.Status, report.ReasonCode, report.Reproduced));
-        Assert.Equal(SandboxKind.LinuxNamespaces, report.Sandbox.Kind);
+        Assert.Equal(OperatingSystem.IsWindows() ? SandboxKind.WindowsAppContainer : SandboxKind.LinuxNamespaces, report.Sandbox.Kind);
         Assert.Equal(RerunOutcome.Reproduced, failing.Outcome);
         Assert.Equal((report.Exception!.Type, report.Exception.Message), (failing.Thrown!.Type, failing.Thrown.Message));
         Assert.Equal(Apply, failing.Thrown.Frames[^1]);
