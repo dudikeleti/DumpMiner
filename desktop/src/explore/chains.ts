@@ -37,6 +37,35 @@ export function delegateRole(path: RootPath, i: number, pressable = true): strin
     return previous !== undefined && isInvocationList(previous) ? "one subscriber's own delegate, an entry of that list" : null;
 }
 
+/**
+ * What each delegate drawn in a reference graph is to its event, by its box's key, read from the arrows around it: the
+ * delegate that points to a list of subscribers is the event's, and a delegate that such a list points to is one
+ * subscriber's. Two boxes of one delegate type then no longer read alike.
+ */
+export function delegateRoles(
+    nodes: readonly ({ readonly kind: 'object'; readonly key: string; readonly type: string } | { readonly kind: string; readonly key: string })[],
+    edges: readonly { readonly from: string; readonly to: string; readonly label: string | null }[],
+): Map<string, string> {
+    const types = new Map(nodes.flatMap((node) => ('type' in node ? [[node.key, node.type] as const] : [])));
+    const delegate = (key: string) => DELEGATE.test(types.get(key) ?? '');
+    const lists = new Set([
+        ...nodes.flatMap((node) => ('type' in node && node.type.endsWith('Delegate+Wrapper[]') ? [node.key] : [])),
+        ...edges.filter((edge) => edge.label === '._invocationList').map((edge) => edge.to),
+    ]);
+    const roles = new Map<string, string>();
+    for (const { from, to } of edges) {
+        if (lists.has(to) && delegate(from)) {
+            roles.set(from, 'the event');
+        }
+
+        if (lists.has(from) && delegate(to)) {
+            roles.set(to, 'one subscriber');
+        }
+    }
+
+    return roles;
+}
+
 /** What the fields of .NET's own delegates that a reference graph labels arrows with hold, by label. */
 export const RUNTIME_LABELS: Readonly<Record<string, string>> = {
     '._invocationList': "the list of an event's subscribers, one entry for each +=",

@@ -4,7 +4,7 @@ import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../
 import { plural, rootKind, shortName } from '../../report/format';
 import { useExpert } from '../../app/expert';
 import { Sos } from '../../report/Evidence';
-import { delegateRole, holderOf, RUNTIME_LABELS, stepGloss } from '../chains';
+import { delegateRole, delegateRoles, holderOf, RUNTIME_LABELS, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
@@ -107,6 +107,10 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
     const figure = useRef<HTMLElement>(null);
     const room = useRoom(figure);
     const graph = referenceGraph({ address, type: target.target.type }, roots?.status === 'done' ? (roots.result as RootPathReport) : null, opened, room);
+    const roles = delegateRoles(
+        graph.nodes,
+        graph.edges.map(({ edge }) => edge),
+    );
     const selected = graph.nodes.find((node) => node.key === state.selected) ?? graph.nodes.find((node) => node.key === objectKey(address));
     const waiting = state.opened.flatMap((opening, i) => {
         const answer = answers[i];
@@ -262,7 +266,7 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                                 onChange={() => setState({ ...state, selected: node.key })}
                                 style={{ insetInlineStart: node.x, insetBlockStart: node.y, inlineSize: graph.nodeWidth, blockSize: NODE_HEIGHT }}
                             >
-                                <NodeText node={node} />
+                                <NodeText node={node} role={expert ? undefined : roles.get(node.key)} />
                             </ToggleButton>
                         ))}
                     </div>
@@ -404,7 +408,8 @@ function moreText(node: Extract<RefNode, { kind: 'more' }>): string {
     return node.total === null ? `More objects ${what}` : `${plural(node.total, 'more object')} ${what}`;
 }
 
-function NodeText({ node }: { node: RefNode }) {
+/** A box's words. A delegate's role, when the arrows tell it, takes the place of its address outside the expert view. */
+function NodeText({ node, role }: { node: RefNode; role?: string | undefined }) {
     switch (node.kind) {
         case 'object':
             return (
@@ -412,7 +417,7 @@ function NodeText({ node }: { node: RefNode }) {
                     <span className="node-title two-lines">
                         <Breakable text={shortName(node.type)} />
                     </span>{' '}
-                    <span className="small mono clip">{node.address}</span>
+                    {role === undefined ? <span className="small mono clip">{node.address}</span> : <span className="small clip role">{role}</span>}
                 </>
             );
         case 'root':

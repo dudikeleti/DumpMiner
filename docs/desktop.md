@@ -111,7 +111,8 @@ cut too.
 A switch draws an object as a graph of references instead: the object, what it
 references, and on request what references it and the chains from the roots that
 keep it alive, which it also says in words: each root and the objects on its way,
-with what each delegate on it is to its event. Until the roots are searched, the
+with what each delegate on it is to its event; a delegate's box says so too, the
+event or one subscriber, in place of its address outside the expert view. Until the roots are searched, the
 words above the graph say what it does not show yet: what keeps the object alive,
 or, once a box shows what references it, the chain above its top box. A line under the graph says what
 the fields of .NET's own delegates that label its arrows hold, and the expert view
