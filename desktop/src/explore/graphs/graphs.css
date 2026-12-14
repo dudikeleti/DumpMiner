@@ -365,8 +365,11 @@
     vertical-align: -0.05rem;
 }
 
-/* What keeps the objects alive as a treemap: one hue, darker the deeper an owner sits; the gray tiles are bytes no
-   listed owner keeps alive. */
+/* What keeps the objects alive as a treemap: one hue, stronger the deeper an owner sits, each step far enough from the
+   page and from the step before it to read as a fill, not as an empty frame, and every step under ink that reads at
+   4.5:1. On a dark page a step reads weaker than the same step on a light one, so the dark steps start stronger. An
+   owner's own objects show its color; dashed tiles are bytes that owners not listed or several roots together keep
+   alive, gray at the top, where no listed owner holds them. */
 .treemap-figure {
     margin: 0.75rem 0;
 }
@@ -385,33 +388,46 @@
     box-sizing: border-box;
     border-radius: 3px;
     overflow: hidden;
-    border: 1px solid color-mix(in oklab, var(--claim) 45%, var(--bg));
+    border: 1px solid color-mix(in oklab, var(--claim) 60%, var(--bg));
 }
 
 .treemap .depth-0 {
-    background: color-mix(in oklab, var(--claim) 10%, var(--bg));
+    background: light-dark(color-mix(in oklab, var(--claim) 18%, var(--bg)), color-mix(in oklab, var(--claim) 24%, var(--bg)));
 }
 
 .treemap .depth-1 {
-    background: color-mix(in oklab, var(--claim) 19%, var(--bg));
+    background: light-dark(color-mix(in oklab, var(--claim) 32%, var(--bg)), color-mix(in oklab, var(--claim) 33%, var(--bg)));
 }
 
 .treemap .depth-2 {
-    background: color-mix(in oklab, var(--claim) 28%, var(--bg));
+    background: light-dark(color-mix(in oklab, var(--claim) 46%, var(--bg)), color-mix(in oklab, var(--claim) 42%, var(--bg)));
 }
 
 .treemap .depth-3 {
-    background: color-mix(in oklab, var(--claim) 37%, var(--bg));
+    background: light-dark(color-mix(in oklab, var(--claim) 60%, var(--bg)), color-mix(in oklab, var(--claim) 51%, var(--bg)));
 }
 
 .treemap .depth-4 {
-    background: color-mix(in oklab, var(--claim) 46%, var(--bg));
+    background: light-dark(color-mix(in oklab, var(--claim) 72%, var(--bg)), color-mix(in oklab, var(--claim) 60%, var(--bg)));
+}
+
+.treemap .tile-own {
+    background: transparent;
+}
+
+.treemap .tile-shared,
+.treemap .tile-rest,
+.treemap .tile-unlisted {
+    border: 1px dashed var(--mute);
 }
 
 .treemap .tile-shared,
 .treemap .tile-rest {
     background: var(--panel);
-    border: 1px dashed var(--mute);
+}
+
+.treemap .tile-unlisted {
+    background: transparent;
 }
 
 .treemap .tile-label {

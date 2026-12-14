@@ -126,6 +126,10 @@ describe('the graphs of the memory view', () => {
             ['092af16a80b750c4', '', 10210660],
             ['48b922710edcdf2c', '092af16a80b750c4', 10140480],
             ['a347159348721205', '48b922710edcdf2c', 9720000],
+            // Beside the owner it holds, each holder's own objects and what owners not listed keep alive through it.
+            ['48b922710edcdf2c/own', '48b922710edcdf2c', 10140480 - 9720000],
+            ['092af16a80b750c4/unlisted', '092af16a80b750c4', 10210660 - 10140480 - 80],
+            ['092af16a80b750c4/own', '092af16a80b750c4', 80],
             ['rest', '', 10285954 - 18518 - 10210660],
             ['shared', '', 18518],
         ]);

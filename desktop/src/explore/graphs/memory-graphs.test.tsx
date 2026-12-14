@@ -1,8 +1,10 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MemoryReport, Owner, RetainedReport } from '../../host/protocol';
 import goldenMemory from '../../../../tests/golden/0.2/memory-report.json';
 import goldenRetained from '../../../../tests/golden/0.2/retained-report.json';
 import { compositionBlocks } from './composition';
+import { OwnerTreemap } from './OwnerTreemap';
 import { HEADER, ownerTiles, squarify, type Rect } from './treemap';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
@@ -115,10 +117,21 @@ describe('ownerTiles', () => {
         }
     });
 
-    it('draws an owner inside the owner that keeps it alive, beside the room of the holder’s own objects', () => {
-        const tiles = ownerTiles(report([owner('a', null, 600), owner('c', 'a', 400), owner('d', 'c', 100)], 600, 0), 600, 400);
-        expect(tiles.map((t) => t.key)).toEqual(['a', 'c', 'd']);
-        const [a, c, d] = tiles;
+    it('draws an owner inside the owner that keeps it alive, beside the holder’s own objects and what owners not listed keep alive through it', () => {
+        const tiles = ownerTiles(
+            report([{ ...owner('a', null, 600), shallowBytes: 150 }, { ...owner('c', 'a', 400), shallowBytes: 300 }, owner('d', 'c', 100)], 600, 0),
+            600,
+            400,
+        );
+        expect(tiles.map((t) => [t.key, t.kind, t.parent, t.bytes])).toEqual([
+            ['a', 'owner', null, 600],
+            ['c', 'owner', 'a', 400],
+            ['c/own', 'own', 'c', 300],
+            ['d', 'owner', 'c', 100],
+            ['a/own', 'own', 'a', 150],
+            ['a/unlisted', 'unlisted', 'a', 50],
+        ]);
+        const [a, c, , d] = tiles;
         if (a === undefined || c === undefined || d === undefined) {
             return;
         }
@@ -129,6 +142,101 @@ describe('ownerTiles', () => {
         expect([c.depth, d.depth]).toEqual([1, 2]);
         // Inside its holder an owner takes its share of the room left under the holder's name.
         expect(area(c.rect) / (a.rect.w - 6) / (a.rect.h - HEADER - 3)).toBeCloseTo(400 / 600, 3);
+    });
+
+    // A heap one owner keeps nearly all of, as a program whose finalizers never run leaves it: the finalization queue
+    // holds 10,000 objects of 32 bytes, each holding an array of 128. Drawn with the room of the owner's own objects
+    // left empty, the drawing read as boxes with nothing in them.
+    const finalizable = (): RetainedReport =>
+        report(
+            [
+                {
+                    ...owner('pending', null, 1_600_000),
+                    root: { kind: 'finalizer-queue', name: 'finalization queue' },
+                    steps: [{ type: 'DumpLab.PendingFinalizable', field: null }],
+                    shallowBytes: 320_000,
+                    objectCount: 10_000,
+                },
+                {
+                    ...owner('buffers', 'pending', 1_280_000),
+                    root: { kind: 'finalizer-queue', name: 'finalization queue' },
+                    steps: [
+                        { type: 'DumpLab.PendingFinalizable', field: null },
+                        { type: 'System.Byte[]', field: '_buffer' },
+                    ],
+                    shallowBytes: 1_280_000,
+                    objectCount: 10_000,
+                },
+            ],
+            1_684_000,
+            2_000,
+        );
+
+    it('fills every tile that holds tiles: no room of the drawing is left that no tile stands for', () => {
+        for (const [r, width] of [
+            [finalizable(), 960],
+            [finalizable(), 400],
+            [retained(), 1440],
+            [retained(), 720],
+        ] as const) {
+            const tiles = ownerTiles(r, width, 300);
+            const top = tiles.filter((t) => t.parent === null);
+            expect(top.reduce((sum, t) => sum + t.bytes, 0)).toBe(r.heap?.liveBytes);
+            for (const holder of tiles.filter((t) => t.holds)) {
+                const parts = tiles.filter((t) => t.parent === holder.key);
+                expect(
+                    parts.reduce((sum, t) => sum + t.bytes, 0),
+                    holder.key,
+                ).toBe(holder.bytes);
+            }
+        }
+
+        const tiles = ownerTiles(finalizable(), 960, 432);
+        expect(tiles.map((t) => [t.key, t.kind, t.parent, t.bytes])).toEqual([
+            ['pending', 'owner', null, 1_600_000],
+            ['buffers', 'owner', 'pending', 1_280_000],
+            ['pending/own', 'own', 'pending', 320_000],
+            ['rest', 'unlisted', null, 82_000],
+            ['shared', 'shared', null, 2_000],
+        ]);
+    });
+
+    /** The tiles a drawing shows, each with whether its box names it, and the tiles the line under the drawing names. */
+    const drawing = (r: RetainedReport) => {
+        const markup = renderToStaticMarkup(<OwnerTreemap report={r} />);
+        const [drawn = '', under = ''] = markup.split('<p class="small treemap-unnamed">');
+        const boxes = drawn
+            .split('<div class="tile ')
+            .slice(1)
+            .map((box) => ({ key: /data-key="([^"]+)"/.exec(box)?.[1] ?? '', named: box.includes('class="tile-label') }));
+        const text = (html: string) =>
+            html
+                .replace(/<[^>]*>/g, '')
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>');
+        return {
+            boxes,
+            under: [...under.matchAll(/<span data-key="([^"]+)">/g)].map((m) => m[1]),
+            line: text(under),
+            titles: [...drawn.matchAll(/title="([^"]+)"/g)].map((m) => text(m[1] ?? '')),
+        };
+    };
+
+    it('names every part of the drawing, in its box or in the line under it', () => {
+        const { boxes, under, line } = drawing(finalizable());
+        expect(boxes.filter((b) => !b.named && !under.includes(b.key))).toEqual([]);
+        expect(boxes.map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own', 'rest', 'shared']);
+        expect(boxes.filter((b) => b.named).map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own']);
+        expect(line).toBe('Too small to name in the drawing: owners not listed 80.1 KiB, 5%; several roots together 2.0 KiB, 0%.');
+    });
+
+    it('says in the tooltip of each tile that stands for no owner what it holds', () => {
+        const { titles } = drawing(finalizable());
+        expect(titles.slice(2)).toEqual([
+            'The 10,000 DumpLab.PendingFinalizable objects themselves: 312.5 KiB, 19% of the live heap',
+            'Kept alive by owners that are not listed, as each keeps less than 1.0 MiB alive: 80.1 KiB, 5% of the live heap',
+            'Kept alive only by several roots together: 2.0 KiB, 0% of the live heap',
+        ]);
     });
 
     it('starts an owner whose holder was left out of the list at the top, and draws nothing inside a tile too small to tell tiles apart', () => {
