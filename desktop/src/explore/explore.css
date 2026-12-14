@@ -333,3 +333,19 @@ table.explore-table tr.differs > th,
 table.explore-table tr.differs > td {
     background: var(--warnbg);
 }
+
+/* Running a thread's frames again: the action under its exception, and each frame's rerun. */
+.rerun {
+    margin-block: 0.75rem;
+    padding-block-start: 0.5rem;
+    border-block-start: 1px solid var(--line);
+}
+
+.rerun h4 {
+    margin-block: 0 0.25rem;
+}
+
+ol.frames-run > li {
+    margin-block: 0.5rem;
+    overflow-wrap: anywhere;
+}

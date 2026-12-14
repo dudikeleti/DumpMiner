@@ -22,6 +22,7 @@ import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
 import type { SegmentReport } from '../generated/segment-report';
+import type { ReproduceReport } from '../generated/reproduce-report';
 import type { StackReport } from '../generated/stack-report';
 import type { ThreadReport } from '../generated/thread-report';
 import type { TypeReport } from '../generated/type-report';
@@ -35,7 +36,8 @@ export type InvestigationStep = Investigation['steps'][number];
 export type InvestigationPlace = NonNullable<Investigation['request']['place']>;
 export type { LockReport, ModuleReport, ObjectListReport, ObjectReport, ReferrerReport, RootPathReport, ThreadReport, TypeReport, WhatIfReport };
 export type { DecompileReport, ExceptionListReport, FinalizerQueueReport, HandleReport, MethodReport, ObjectComparison, SegmentReport, StackReport };
-export type { MetadataReport };
+export type { MetadataReport, ReproduceReport };
+export type ReproducedFrame = ReproduceReport['frames'][number];
 export type MetadataTypeEntry = NonNullable<MetadataReport['types']>['items'][number];
 export type MetadataType = NonNullable<MetadataReport['type']>;
 export type AttributeUse = MetadataType['attributes'][number];
@@ -252,6 +254,15 @@ export interface SaveObjectParams {
     raw?: boolean;
 }
 
+/** Parameters of the host's `reproduce` method. */
+export interface ReproduceParams {
+    handle: string;
+    /** The managed ID of the thread whose exception to run again; left out for the crash's thread, else the first with an exception. */
+    thread?: number;
+    /** Seconds each rerun may take, 1 to 300; 20 when left out. */
+    timeLimitSeconds?: number;
+}
+
 /** A dump file beside another, as the host's `dumpsBeside` lists it. */
 export interface DumpFile {
     path: string;
@@ -453,6 +464,7 @@ export const Methods = {
     saveModules: 'saveModules',
     saveObject: 'saveObject',
     dumpsBeside: 'dumpsBeside',
+    reproduce: 'reproduce',
     models: 'models',
     pullModel: 'pullModel',
     close: 'close',
