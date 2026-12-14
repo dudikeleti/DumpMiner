@@ -137,7 +137,7 @@ public static class MarkdownRuntimeWriter
             writer.WriteLine("| --- | --- | --- | --- | --- |");
             foreach (RuntimeSlot slot in slots)
             {
-                writer.WriteLine(string.Create(Invariant, $"| {(slot.Slot is { } number ? number.ToString(Invariant) : "none")} | {slot.Entry ?? "none"} | {slot.MethodDesc ?? "unknown"} | {(slot.Code is { } code ? Words(code) : "unknown")} | {Escape(slot.Method ?? "unknown")} |"));
+                writer.WriteLine(string.Create(Invariant, $"| {(slot.Slot is { } number ? number.ToString(Invariant) : "none")} | {slot.Entry ?? "none"} | {slot.MethodDesc ?? "unknown"} | {Words(slot.Code)} | {Escape(slot.Method ?? "unknown")} |"));
             }
         }
     }

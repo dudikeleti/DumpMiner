@@ -241,6 +241,7 @@ public sealed record RuntimeReport
             return null;
         }
 
+        ModuleInfo self = runtime.ClrInfo.ModuleInfo;
         List<RuntimeSlot> listed = new(slots.Count);
         foreach (DacSlot slot in slots)
         {
@@ -249,11 +250,13 @@ public sealed record RuntimeReport
                 slot.Slot is { } number ? (int)number : null,
                 slot.Entry == 0 ? null : Hex.Address(slot.Entry),
                 slot.MethodDesc == 0 ? null : Hex.Address(slot.MethodDesc),
-                method?.Signature ?? method?.Name,
-                method is null ? null : method.CompilationType switch
+                method?.Signature ?? method?.Name ?? slot.Name,
+                slot.Code switch
                 {
-                    MethodCompilationType.Jit => SlotCode.Jit,
-                    MethodCompilationType.Ngen => SlotCode.ReadyToRun,
+                    DacJitKind.Jit => SlotCode.Jit,
+                    DacJitKind.Precompiled => SlotCode.ReadyToRun,
+                    DacJitKind.Interpreter => SlotCode.Interpreter,
+                    _ when slot.NativeCode >= self.ImageBase && slot.NativeCode - self.ImageBase < (ulong)self.ImageSize => SlotCode.Runtime,
                     _ => SlotCode.None,
                 }));
         }
@@ -768,8 +771,8 @@ public sealed record TypeModule(string Address, string? File);
 /// <param name="Entry">The address the runtime calls through it; null when the method has none yet.</param>
 /// <param name="MethodDesc">The method descriptor; null when the library does not say.</param>
 /// <param name="Method">The method's name and signature; null when the dump does not describe it.</param>
-/// <param name="Code">Whether the method has native code and what made it; null when the dump does not describe it.</param>
-public sealed record RuntimeSlot(int? Slot, string? Entry, string? MethodDesc, string? Method, SlotCode? Code);
+/// <param name="Code">Whether the method has native code and what made it.</param>
+public sealed record RuntimeSlot(int? Slot, string? Entry, string? MethodDesc, string? Method, SlotCode Code);
 
 /// <summary>What made a method's native code, as SOS's <c>dumpmt -md</c> names it in its JIT column.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<SlotCode>))]
@@ -786,6 +789,12 @@ public enum SlotCode
 
     /// <summary>Precompiled into its module (ReadyToRun): SOS's PreJIT.</summary>
     ReadyToRun,
+
+    /// <summary>Implemented in the runtime itself, such as an internal call: SOS's FCALL.</summary>
+    Runtime,
+
+    /// <summary>Run by the interpreter, which SOS lists as NONE.</summary>
+    Interpreter,
 }
 
 /// <summary>A static or thread-static field of a type, with its values.</summary>

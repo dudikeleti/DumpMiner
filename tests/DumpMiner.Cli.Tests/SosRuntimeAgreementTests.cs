@@ -42,6 +42,8 @@ public sealed partial class SosAgreementTests
         [SlotCode.None] = "NONE",
         [SlotCode.Jit] = "JIT",
         [SlotCode.ReadyToRun] = "PreJIT",
+        [SlotCode.Runtime] = "FCALL",
+        [SlotCode.Interpreter] = "NONE",
     };
 
     [Theory]
@@ -103,7 +105,7 @@ public sealed partial class SosAgreementTests
         Assert.Equal(type.InterfaceCount, int.Parse(SosField(output, "Number of IFaces in IFaceMap"), CultureInfo.InvariantCulture));
         Assert.Equal(
             SosSlotRow().Matches(output).Select(r => (Address(r.Groups["entry"].Value), Address(r.Groups["md"].Value), r.Groups["jit"].Value, Address(r.Groups["slot"].Value))),
-            type.Slots!.Select(s => (Address(s.Entry ?? "0"), Address(s.MethodDesc!), SosSlotCode[s.Code!.Value], (ulong)s.Slot!.Value)));
+            type.Slots!.Select(s => (Address(s.Entry ?? "0"), Address(s.MethodDesc ?? "0"), SosSlotCode[s.Code], (ulong)(uint)(s.Slot ?? -1))));
     }
 
     // dumpclass: the field counts, then one row per field: MT Field Offset Type VT Attr Value Name, a thread-static

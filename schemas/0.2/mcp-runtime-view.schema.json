@@ -477,7 +477,7 @@
                 ]
               },
               "code": {
-                "description": "Whether the method has native code and what made it; null when the dump does not describe it.",
+                "description": "Whether the method has native code and what made it.",
                 "oneOf": [
                   {
                     "const": "none",
@@ -492,7 +492,12 @@
                     "description": "Precompiled into its module (ReadyToRun): SOS's PreJIT."
                   },
                   {
-                    "type": "null"
+                    "const": "runtime",
+                    "description": "Implemented in the runtime itself, such as an internal call: SOS's FCALL."
+                  },
+                  {
+                    "const": "interpreter",
+                    "description": "Run by the interpreter, which SOS lists as NONE."
                   }
                 ],
                 "x-dumpminer-open": true

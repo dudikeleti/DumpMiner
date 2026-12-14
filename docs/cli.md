@@ -557,7 +557,9 @@ values on each thread that has one, and the slots of its method table: those of
 its virtual table, then the methods it introduces, each with the address the
 runtime calls (null before the method has one), its method descriptor, its
 signature and whether the JIT compiled it (`jit`), it was precompiled
-(`ready-to-run`) or it has no native code yet (`none`). The interface map is
+(`ready-to-run`), it is implemented in the runtime itself (`runtime`, SOS's
+FCALL), the interpreter runs it (`interpreter`) or it has no native code yet
+(`none`), read as SOS's `dumpmt -md` reads it. The interface map is
 read from the method table where every runtime since .NET Framework 4 keeps it,
 once the fields before it match what the runtime's data access library gives;
 otherwise the report lists the interfaces the metadata names and says so.

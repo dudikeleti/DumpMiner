@@ -35,10 +35,12 @@ export const HEAP_KINDS: Record<LoaderHeap['kind'], string> = {
     other: 'A heap the runtime names no kind for',
 };
 
-const SLOT_CODE: Record<NonNullable<Slot['code']>, string> = {
+const SLOT_CODE: Record<Slot['code'], string> = {
     none: 'not compiled yet',
     jit: 'compiled by the JIT compiler',
     'ready-to-run': 'precompiled (ReadyToRun)',
+    runtime: 'implemented in the runtime itself',
+    interpreter: 'run by the interpreter',
 };
 
 /** The runtime's application domains with the loader heaps each keeps, and the JIT compiler's heaps of code. */
@@ -440,7 +442,7 @@ function Slots({ slots }: { slots: RuntimeType['slots'] }) {
                                         </PlaceLink>
                                     )}
                                 </th>
-                                <td>{slot.code === null ? <span className="mute">unknown</span> : SLOT_CODE[slot.code]}</td>
+                                <td>{SLOT_CODE[slot.code]}</td>
                                 {expert && <td className="mono">{slot.entry ?? <span className="mute">none yet</span>}</td>}
                                 {expert && <td className="mono">{slot.methodDesc ?? <span className="mute">unknown</span>}</td>}
                             </tr>
