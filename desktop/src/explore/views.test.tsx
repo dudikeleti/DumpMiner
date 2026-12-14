@@ -26,6 +26,7 @@ import { HostError, type HostClient } from '../host/client';
 import type {
     AnalysisReport,
     DelegateInvocation,
+    FrameVariable,
     MetadataReport,
     LockReport,
     MethodReport,
@@ -52,6 +53,7 @@ import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
+import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
@@ -169,6 +171,108 @@ describe('ThreadsView', () => {
         expect(render(<ThreadsView thread={null} />)).toMatch(/Threads <span>(<a|<span)[^>]*role="link"[^>]*>4</);
     });
 
+    it("shows each frame's arguments and locals with their values where it stands, open under the user's code", async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('Under a frame are its arguments and locals, with their values where it stands, and the objects it keeps alive');
+        expect(shown).toContain('Hide its 3 arguments and 5 locals');
+        expect(shown).toContain(
+            'NameDeclared typeValueArgumentsthisBanking.Account0x7f3a29c0b088 Banking.AccounttoBanking.Account0x7f3a29c0b0e0 Banking.AccountamountSystem.Int3225',
+        );
+        expect(shown).toContain('25LocalsV_0Banking.Account0x7f3a29c0b088 Banking.AccountV_1System.Booleantrue');
+        expect(shown).toContain('stateBanking.TransferState1 Debited');
+        expect(shown).toContain('startedAtSystem.DateTime_dateData = 5249301628419072000');
+        expect(shown).toContain('feeSystem.Decimalnot kept hereNot kept here: optimized code keeps a variable only while it still needs it.');
+        expect(shown).toContain('V_0 and V_1 have no name: the compiler made them for itself, and the PDB names only the source’s variables.');
+        expect(shown).not.toContain('Where it lives');
+        // The frame outside the user's code: its button would say what it holds; this one holds no arguments and its locals were not read.
+        setExpert(true);
+        const expert = text(<ThreadsView thread={5} />);
+        expect(expert).toContain('ValueWhere it lives');
+        expect(expert).toContain('amountSystem.Int3225a register');
+        expect(expert).toContain('thisBanking.Account0x7f3a29c0b088 Banking.Account0x7f3a24ffdc08');
+        expect(expert).toContain('No arguments. Its locals are not read: the dump lacks the method’s IL header, which lists them.');
+    });
+
+    it("folds the arguments and locals of frames outside the user's code behind a button that counts them", async () => {
+        const items = goldenStack.frames.items.map((f, i) =>
+            i === 1 ? { ...f, module: 'System.Private.CoreLib.dll', name: 'System.Threading.Monitor.Enter' } : f,
+        );
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
+        setExpert(true);
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        expect(textOf(markup)).toContain('Show its 3 arguments and 5 locals');
+        expect(markup).toContain('aria-expanded="false"');
+        expect(textOf(markup)).not.toContain('Arguments');
+    });
+
+    it("says once why no frame's arguments and locals were read, and why a frame's were not", async () => {
+        const note = 'DumpMiner reads arguments and local variables from dumps of x64 processes only.';
+        const items = goldenStack.frames.items.map((f) => ({ ...f, arguments: null, locals: null, variablesNote: null }));
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            variablesNote: note,
+            frames: { ...goldenStack.frames, items },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown.split(note)).toHaveLength(2);
+        expect(shown).toContain('Under a frame are the objects it keeps alive');
+        expect(shown).not.toMatch(/(Show|Hide) its/);
+
+        const unwalked = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, arguments: null, locals: null, variablesNote: 'not-walked' } : f));
+        const other = { ...stack, variablesNote: null, frames: { ...goldenStack.frames, items: unwalked } } as StackReport;
+        const again = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: other });
+        expect(again.text(<ThreadsView thread={5} />)).toContain(
+            'Its arguments and locals are not read: the runtime’s data access library, which reads them, walked no frame here.',
+        );
+        expect(frameVariablesNoteWords('from-a-newer-engine')).toBe('Its arguments and locals are not read.');
+    });
+
+    it("says why a local has no name, where a variable lives, and why a struct's fields are not shown", async () => {
+        const frame = goldenStack.frames.items[1] as StackFrame;
+        const locals = (frame.locals ?? []) as FrameVariable[];
+        // The stack says once for each module that its PDB was not read, and so names no local.
+        expect(unnamedWords({ ...frame, sourceNote: 'pdb-not-found', source: null }, locals)).toBeNull();
+        expect(sourceNotes([{ ...frame, sourceNote: 'pdb-not-found', source: null }])[0]).toBe(
+            'The PDB of Shop.dll, the symbol file that maps code to source lines, was not found where it was built, next to the module or in the symbol cache, so its frames have no source line and their locals no name but their slot in the IL, V_0 on.',
+        );
+        expect(unnamedWords({ ...frame, ilOffset: null, ilOffsetNote: 'prolog' }, locals.slice(1))).toBe(
+            'V_1 has no name here: the PDB names a slot for the IL a variable is in scope for, and where this frame is in its IL is not known; a slot the compiler uses for itself has no name at all.',
+        );
+        expect(unnamedWords(frame, locals.slice(2))).toBeNull();
+        const [self, to, amount] = (frame.arguments ?? []) as [FrameVariable, FrameVariable, FrameVariable];
+        const args = [self, to, amount];
+        expect(unnamedArgumentWords(args)).toBeNull();
+        expect(unnamedArgumentWords(args.map((v) => (v.index === 0 ? v : { ...v, name: null })))).toBe(
+            'argument 1 and argument 2 have no name: the runtime’s data access library names arguments from their method’s metadata, and has no name for them in this dump.',
+        );
+        expect(unnamedArgumentWords([{ ...to, name: null }])).toBe(
+            'argument 1 has no name: the runtime’s data access library names arguments from their method’s metadata, and has no name for it in this dump.',
+        );
+
+        const [, , , startedAt, fee] = locals as [FrameVariable, FrameVariable, FrameVariable, FrameVariable, FrameVariable];
+        expect(whereItLives(fee)).toBe('nowhere here');
+        expect(whereItLives({ ...startedAt, home: null })).toBe('more than one place');
+        const inRegisters = { ...startedAt, home: null, inRegister: true, fields: null };
+        const generic = { ...startedAt, type: 'System.Collections.Generic.KeyValuePair<System.String, System.Int32>', fields: null };
+        const structThis = { ...startedAt, name: 'this', value: '0x7f3a24ffdc40', home: '0x7f3a24ffdc08' };
+        const variables = [inRegisters, generic, structThis, { ...startedAt, index: 5, fields: [] }].map((v, i) => ({ ...v, index: i }));
+        const items = goldenStack.frames.items.map((f, i) => (i === 1 ? { ...f, locals: variables } : f));
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 }, frames: { ...goldenStack.frames, items } } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('a struct the code keeps in registers; its fields are not read from them');
+        expect(shown).toContain(
+            'Generic.KeyValuePair<System.String, System.Int32>its fields are not read: the dump does not describe its type, as for a generic struct',
+        );
+        expect(shown).toContain('thisSystem.DateTimethe struct at 0x7f3a24ffdc40_dateData = 5249301628419072000');
+        expect(shown).toContain('a struct with no fields');
+    });
+
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
         const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
         const roots = (goldenStack.frames.items[1] as StackFrame).roots ?? [];
@@ -207,7 +311,7 @@ describe('ThreadsView', () => {
         expect(whereWords({ ...frame, source: null, sourceNote: 'no-sequence-point' })).toBe(
             'At IL_002a; no source line for this instruction, as for code the compiler generated.',
         );
-        const without = (module: string, sourceNote: StackFrame['sourceNote']): StackFrame => ({ ...frame, module, source: null, sourceNote });
+        const without = (module: string, sourceNote: StackFrame['sourceNote']): StackFrame => ({ ...frame, module, source: null, sourceNote, locals: [] });
         expect(
             sourceNotes([
                 without('Shop.dll', 'pdb-not-found'),
@@ -217,7 +321,7 @@ describe('ThreadsView', () => {
             ]),
         ).toEqual([
             'The PDBs of Shop.dll and System.Private.CoreLib.dll, the symbol files that map code to source lines, were not found where they were built, next to the module or in the symbol cache, so their frames have no source line.',
-            'The PDB of Legacy.dll is a Windows PDB, which DumpMiner does not read; portable PDBs are read.',
+            'The PDB of Legacy.dll is a Windows PDB, which DumpMiner does not read, so its frames have no source line; portable PDBs are read.',
             'Nothing is wrong with the dump: each frame still names its method and where it is in its IL.',
         ]);
         expect(sourceNotes([without('Gen.dll', 'no-pdb')])).toEqual([

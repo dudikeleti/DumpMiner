@@ -42,6 +42,39 @@ public sealed class MarkdownStackWriterTests
     }
 
     [Fact]
+    public void Each_frame_lists_its_arguments_and_locals_with_their_values_or_why_not()
+    {
+        string markdown = Write(Golden()).ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "- Frame 2, Shop.Banking.Account.Transfer:\n"
+            + "  - Argument this (Shop.Banking.Account) = 0x7f3a29c0b088 (Shop.Banking.Account), at 0x7f3a24ffdc08\n"
+            + "  - Argument to (Shop.Banking.Account) = 0x7f3a29c0b0e0 (Shop.Banking.Account), at 0x7f3a24ffdc00\n"
+            + "  - Argument amount (System.Int32) = 25, in a register\n"
+            + "  - Local 0 (Shop.Banking.Account) = 0x7f3a29c0b088 (Shop.Banking.Account), at 0x7f3a24ffdbf8\n"
+            + "  - Local 1 (System.Boolean) = true, at 0x7f3a24ffdbf0\n"
+            + "  - Local state (Shop.Banking.TransferState) = 1 (Debited), at 0x7f3a24ffdbec\n"
+            + "  - Local startedAt (System.DateTime) = struct { \\_dateData = 5249301628419072000 }, at 0x7f3a24ffdbe0\n"
+            + "  - Local fee (System.Decimal): not kept here by the code\n"
+            + "\n"
+            + "- Frame 3, System.Threading.Thread.StartCallback:\n"
+            + "  - Locals not read: the dump lacks the method's IL header, which lists them.\n",
+            markdown,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Variables_that_were_not_read_for_the_whole_stack_say_why_once()
+    {
+        StackReport report = Golden();
+
+        string markdown = Write(report with { VariablesNote = "DumpMiner reads arguments and local variables from dumps of x64 processes only." });
+
+        Assert.Contains("The frames' arguments and local variables were not read: DumpMiner reads arguments and local variables from dumps of x64 processes only.", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Argument", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Roots_that_were_not_read_are_said_to_be_not_read_rather_than_none()
     {
         StackReport report = Golden();

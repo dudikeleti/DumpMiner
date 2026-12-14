@@ -128,7 +128,10 @@ function TypeCode({ type, module }: { type: string; module: string | null }) {
 
 /** What a field or an element holds: a link to the object it references, or its value. */
 /** A value; with `quote`, a reference to a string also shows the string's start, read when the value shows. */
-export function Value({ item, quote = false }: { item: ObjectField | ArrayElement; quote?: boolean }) {
+/** What a field, an element or a frame's variable holds. */
+type Held = Pick<ObjectField | ArrayElement, 'kind' | 'value' | 'enumMember' | 'address' | 'objectType'>;
+
+export function Value({ item, quote = false }: { item: Held; quote?: boolean }) {
     switch (item.kind) {
         case 'reference':
             return item.address === null ? (

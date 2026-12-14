@@ -88,8 +88,25 @@ interface CliThreadFrames {
     groups: { frames: { name: string; instructionPointer: string }[] }[];
 }
 
+interface CliVariable {
+    index: number;
+    name: string | null;
+    kind: 'reference' | 'value' | 'struct';
+    available: boolean;
+    value: string | null;
+    address: string | null;
+}
+
 interface CliStack {
-    frames: { items: { name: string; ilOffset: number | null; roots: { target: { address: string } | null }[] | null }[] };
+    frames: {
+        items: {
+            name: string;
+            ilOffset: number | null;
+            roots: { target: { address: string } | null }[] | null;
+            arguments: CliVariable[] | null;
+            locals: CliVariable[] | null;
+        }[];
+    };
 }
 
 interface CliDelegate {
@@ -601,6 +618,40 @@ test.describe('the explorer', () => {
             }
         }
 
+        // Each frame's arguments and locals, with the tool's values where it stands.
+        let read = 0;
+        for (const [i, frame] of stack.frames.items.entries()) {
+            const variables = [
+                ...(frame.arguments ?? []).map((v) => ({ ...v, slot: `argument ${String(v.index)}` })),
+                ...(frame.locals ?? []).map((v) => ({ ...v, slot: `V_${String(v.index)}` })),
+            ];
+            if (variables.length === 0) {
+                continue;
+            }
+
+            const show = frames.nth(i).getByRole('button', { name: /^Show its / });
+            if (await show.isVisible()) {
+                await show.click();
+            }
+
+            const rows = frames.nth(i).locator('table.frame-variable-table tr.variable');
+            await expect(rows).toHaveCount(variables.length);
+            for (const [k, variable] of variables.entries()) {
+                await expect(rows.nth(k).locator('th')).toHaveText(variable.name ?? variable.slot);
+                const value = !variable.available
+                    ? 'not kept here'
+                    : variable.kind === 'reference'
+                      ? (variable.address ?? 'null')
+                      : variable.kind === 'value'
+                        ? (variable.value ?? 'not in the dump')
+                        : '';
+                await expect(rows.nth(k).locator('td').nth(1)).toContainText(value);
+            }
+
+            read += variables.length;
+        }
+
+        expect(read).toBeGreaterThan(0);
         const kept = [...new Set(stack.frames.items.flatMap((f) => (f.roots ?? []).flatMap((r) => (r.target === null ? [] : [r.target.address]))))];
         const shown = (await own.locator('.frame-roots [role="link"]').allTextContents()).filter((text) => text.startsWith('0x'));
         expect([...new Set(shown)].sort()).toEqual(kept.sort());

@@ -195,6 +195,17 @@ Frame.instructionPointer                 dump-name
 Frame.kind                               generated
 Frame.module                             dump-name
 Frame.name                               dump-name
+FrameVariable.address                    dump-name
+FrameVariable.available                  generated
+FrameVariable.enumMember                 dump-name
+FrameVariable.home                       dump-name
+FrameVariable.inRegister                 generated
+FrameVariable.index                      generated
+FrameVariable.kind                       generated
+FrameVariable.name                       dump-name
+FrameVariable.objectType                 dump-name
+FrameVariable.type                       dump-name
+FrameVariable.value                      dump-name
 FreedObjects.bytes                       generated
 FreedObjects.objects                     generated
 FreedType.bytes                          generated
@@ -629,6 +640,7 @@ StackView.reasonCode                     generated
 StackView.rootsNote                      generated
 StackView.schemaVersion                  generated
 StackView.status                         generated
+StackView.variablesNote                  generated-text
 StringText.length                        dump-name
 StringText.truncated                     generated
 StringText.value                         dump-contents
@@ -646,6 +658,7 @@ ThreadFrame.module                       dump-name
 ThreadFrame.name                         dump-name
 ThreadFrame.sourceNote                   generated
 ThreadFrame.stackPointer                 dump-name
+ThreadFrame.variablesNote                generated
 ThreadGroupEvidence.frameCount           generated
 ThreadGroupEvidence.frameCountIsLowerBound generated
 ThreadGroupEvidence.stackSignature       generated

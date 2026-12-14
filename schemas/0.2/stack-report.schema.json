@@ -713,6 +713,248 @@
                     "pinned"
                   ]
                 }
+              },
+              "arguments": {
+                "description": "The frame's arguments, this first, with their values where the frame stands; null for a runtime frame, and when they were not read: the report's variablesNote, or this frame's, says why.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "An argument or a local variable of a frame, and its value where the frame stands, as the runtime reads it for debuggers: from where the JIT recorded the variable lives at the frame's instruction.",
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "description": "Its position: an argument's, counting this, or a local variable's slot in the method's IL.",
+                      "type": "integer"
+                    },
+                    "name": {
+                      "description": "The parameter's name, or this; for a local, the name the module's PDB gives its slot where the frame stands. Null when not known: for a variable the compiler made for itself, which the PDB does not name, and for the locals of a module whose PDB is not read, as the frame's sourceNote says.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "type": {
+                      "description": "Its declared type, as the runtime names types: System.Int32, Shop.Order, System.Int32& for a ref, or a type parameter's name; null when the module's metadata could not be read.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "description": "What it holds: a reference, a value, or a struct, whose fields are in fields.",
+                      "oneOf": [
+                        {
+                          "const": "reference",
+                          "description": "A reference to an object, or null."
+                        },
+                        {
+                          "const": "value",
+                          "description": "A number, Boolean, character, enum, pointer or native integer."
+                        },
+                        {
+                          "const": "struct",
+                          "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    },
+                    "available": {
+                      "description": "Whether the frame's code keeps the variable where the frame stands, so that its value was read: unoptimized code keeps every variable on the stack, optimized code keeps a variable only while it still needs it.",
+                      "type": "boolean"
+                    },
+                    "home": {
+                      "description": "The stack address the variable lives at; null when it lives in a register, in more than one place, or is not available.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inRegister": {
+                      "description": "Whether it lives in a register, wholly or in part. A caller's frame holds the registers the methods it called saved for it.",
+                      "type": "boolean"
+                    },
+                    "value": {
+                      "description": "A value's value as invariant text, as an object field's: true or false, a decimal integer, a floating-point number, the character, or 0x hexadecimal for a pointer, a ref, a native integer, and a value of a type parameter or of a type the runtime has not loaded. For the this of a struct's method, the address of the struct it refers to. Null for other kinds and when the variable is not available.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "enumMember": {
+                      "description": "The name of the enum member whose value value is; null when the variable is not an enum or no member has the value.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "address": {
+                      "description": "The address a reference holds; null for other kinds, for a null reference, and when the variable is not available.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "objectType": {
+                      "description": "The type of the object at address; null when no object starts there.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fields": {
+                      "description": "A struct's fields, those of structs it holds flattened, with offsets from where it starts; null for other kinds, and for a struct that is not available, lives in registers, or whose type the runtime does not describe, as a generic struct.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "description": "A field of an object, or of a struct an object or array holds inline.",
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+                            "type": "string"
+                          },
+                          "declaringType": {
+                            "description": "Full name of the type that declares the field, when the object has another field of the same name, declared by a base type; null otherwise.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "type": {
+                            "description": "The field's declared type for a value or a struct; null for a reference, whose ObjectType names the type of the object it references, and when the dump does not describe the type.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "offset": {
+                            "description": "Where the field is, in bytes from where the object starts (its method table pointer), or, for a field of a struct array element, from where the element starts.",
+                            "type": "integer"
+                          },
+                          "token": {
+                            "description": "The field's metadata token (a FieldDef, 0x04...) in the module of the type that declares it; null when the runtime does not say.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "kind": {
+                            "description": "What the field holds.",
+                            "oneOf": [
+                              {
+                                "const": "reference",
+                                "description": "A reference to an object, or null."
+                              },
+                              {
+                                "const": "value",
+                                "description": "A number, Boolean, character, enum, pointer or native integer."
+                              },
+                              {
+                                "const": "struct",
+                                "description": "A struct. An array element of this kind has the struct's fields in Fields. A field of this kind is a struct whose fields are not listed, because it is nested too deep or the dump does not describe its type; the fields of other structs a field holds are listed in its place, as field.inner."
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          },
+                          "value": {
+                            "description": "A value field's value as invariant text: true or false, a decimal integer, a floating-point number that reads back to the same value, the character itself (U+XXXX for a control character or half of a surrogate pair), or 0x hexadecimal for a pointer or native integer; null for a reference or a struct, and when the memory cannot be read.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "enumMember": {
+                            "description": "The name of the enum member whose value Value is; null when the field is not an enum or no member has the value.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "address": {
+                            "description": "The address of the object a reference field references; null for other fields and for a null reference. A reference the dump lacks the memory of reads as null.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "objectType": {
+                            "description": "The type of the object a reference field references; null when there is none.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "declaringType",
+                          "type",
+                          "offset",
+                          "token",
+                          "kind",
+                          "value",
+                          "enumMember",
+                          "address",
+                          "objectType"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "name",
+                    "type",
+                    "kind",
+                    "available",
+                    "home",
+                    "inRegister",
+                    "value",
+                    "enumMember",
+                    "address",
+                    "objectType",
+                    "fields"
+                  ]
+                }
+              },
+              "locals": {
+                "description": "The frame's local variables, by their slots in the method's IL, with their values where the frame stands; null for a runtime frame, and when they were not read: the report's variablesNote, or this frame's, says why.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "An argument or a local variable of a frame, and its value where the frame stands, as the runtime reads it for debuggers: from where the JIT recorded the variable lives at the frame's instruction.",
+                  "$ref": "#/properties/frames/properties/items/items/properties/arguments/items"
+                }
+              },
+              "variablesNote": {
+                "description": "Why this frame's arguments or local variables were not read when the report's were; null otherwise.",
+                "oneOf": [
+                  {
+                    "const": "not-walked",
+                    "description": "The runtime's data access library walked no frame at this frame's stack pointer and instruction, so neither was read."
+                  },
+                  {
+                    "const": "signature-not-read",
+                    "description": "The runtime's data access library could not read the method's signature, which says what its arguments are, from its module's metadata, so neither was read."
+                  },
+                  {
+                    "const": "locals-not-read",
+                    "description": "The arguments were read, the locals not: the runtime reads which locals a method has from its IL header, which the dump lacks, as a heap dump can, or which a method made while the program ran does not keep."
+                  },
+                  {
+                    "const": "variables-not-read",
+                    "description": "The runtime's data access library failed to read a variable of the frame from the dump, so neither was read."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
               }
             },
             "required": [
@@ -727,7 +969,10 @@
               "ilOffsetNote",
               "source",
               "sourceNote",
-              "roots"
+              "roots",
+              "arguments",
+              "locals",
+              "variablesNote"
             ]
           }
         }
@@ -755,6 +1000,13 @@
         }
       ],
       "x-dumpminer-open": true
+    },
+    "variablesNote": {
+      "description": "Why no frame's arguments and local variables were read, and each frame's arguments and locals are null; null when they were read, and when the stack was not read.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -765,6 +1017,7 @@
     "reasonCode",
     "thread",
     "frames",
-    "rootsNote"
+    "rootsNote",
+    "variablesNote"
   ]
 }

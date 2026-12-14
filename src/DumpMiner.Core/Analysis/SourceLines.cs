@@ -56,6 +56,71 @@ internal sealed class SourceLines(DumpSession session) : IDisposable
             : (null, SourceNote.NoSequencePoint);
     }
 
+    /// <summary>
+    /// The names the PDB gives the local variable slots of <paramref name="method"/> where the IL instruction at
+    /// <paramref name="ilOffset"/> runs: in the innermost scope that holds the instruction. When the offset is not known, a
+    /// slot is named only when every scope gives it the same name. A slot the compiler made for itself, which the PDB
+    /// names not or hides from debuggers, has no name. Null when the module's PDB is not read, and <see cref="Find"/>'s
+    /// note says why.
+    /// </summary>
+    public IReadOnlyDictionary<int, string>? LocalNames(ClrMethod method, int? ilOffset)
+    {
+        if (PdbOf(method.Type.Module).Reader is not { } reader)
+        {
+            return null;
+        }
+
+        Dictionary<int, string> names = [];
+        int row = method.MetadataToken & 0x00FFFFFF;
+        if (method.MetadataToken >> 24 != 0x06 || row == 0 || row > reader.MethodDebugInformation.Count)
+        {
+            return names;
+        }
+
+        Dictionary<int, (int Length, string Name)> innermost = [];
+        HashSet<int> ambiguous = [];
+        foreach (LocalScopeHandle handle in reader.GetLocalScopes(MetadataTokens.MethodDefinitionHandle(row)))
+        {
+            LocalScope scope = reader.GetLocalScope(handle);
+            bool holds = ilOffset is { } offset && scope.StartOffset <= offset && offset < scope.EndOffset;
+            foreach (LocalVariableHandle variableHandle in scope.GetLocalVariables())
+            {
+                System.Reflection.Metadata.LocalVariable variable = reader.GetLocalVariable(variableHandle);
+                if ((variable.Attributes & LocalVariableAttributes.DebuggerHidden) != 0)
+                {
+                    continue;
+                }
+
+                string name = reader.GetString(variable.Name);
+                if (ilOffset is null)
+                {
+                    if (names.TryGetValue(variable.Index, out string? other) && other != name)
+                    {
+                        ambiguous.Add(variable.Index);
+                    }
+
+                    names[variable.Index] = name;
+                }
+                else if (holds && (!innermost.TryGetValue(variable.Index, out var found) || scope.Length < found.Length))
+                {
+                    innermost[variable.Index] = (scope.Length, name);
+                }
+            }
+        }
+
+        if (ilOffset is not null)
+        {
+            return innermost.ToDictionary(e => e.Key, e => e.Value.Name);
+        }
+
+        foreach (int index in ambiguous)
+        {
+            names.Remove(index);
+        }
+
+        return names;
+    }
+
     public void Dispose()
     {
         foreach (ModulePdb pdb in _modules.Values)

@@ -29,7 +29,7 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '11';
+export const PROTOCOL_VERSION = '12';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -55,6 +55,7 @@ export type ThreadGroup = ThreadReport['groups'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
 export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
 export type StackRoot = NonNullable<StackFrame['roots']>[number];
+export type FrameVariable = NonNullable<StackFrame['arguments']>[number];
 export type DelegateInvocation = NonNullable<ObjectReport['delegate']>['invocations'][number];
 export type HeldLock = LockReport['locks'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];

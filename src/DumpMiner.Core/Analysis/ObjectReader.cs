@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using System.Globalization;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -254,9 +255,25 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
 
     private (string? Value, string? EnumMember) Value(ClrElementType kind, ClrType? type, ulong address)
     {
-        string? value = Format(ValueKind(kind, type), address);
-        return (value, value is not null && type is { IsEnum: true } && EnumOf(type) is { } values ? values.Members.GetValueOrDefault(value) : null);
+        ClrElementType read = ValueKind(kind, type);
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        int size = SizeOf(read);
+        return size > 0 && _memory.Read(address, bytes[..size]) == size ? Named(Format(read, bytes[..size]), type) : (null, null);
     }
+
+    /// <summary>
+    /// A value of declared type <paramref name="type"/>, or of kind <paramref name="kind"/> when the dump does not
+    /// describe the type, held in <paramref name="bytes"/>, as fields' values read; nulls when the bytes are too few.
+    /// </summary>
+    public (string? Value, string? EnumMember) Value(ClrElementType kind, ClrType? type, ReadOnlySpan<byte> bytes)
+    {
+        ClrElementType read = ValueKind(kind, type);
+        int size = SizeOf(read);
+        return size > 0 && bytes.Length >= size ? Named(Format(read, bytes[..size]), type) : (null, null);
+    }
+
+    private (string? Value, string? EnumMember) Named(string? value, ClrType? type) =>
+        (value, value is not null && type is { IsEnum: true } && EnumOf(type) is { } values ? values.Members.GetValueOrDefault(value) : null);
 
     // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
     private ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
@@ -268,7 +285,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         ClrElementType.Char or ClrElementType.Int16 or ClrElementType.UInt16 => 2,
         ClrElementType.Int32 or ClrElementType.UInt32 or ClrElementType.Float => 4,
         ClrElementType.Int64 or ClrElementType.UInt64 or ClrElementType.Double => 8,
-        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer => _memory.PointerSize,
+        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer or ClrElementType.ByRef => _memory.PointerSize,
         _ => 0,
     };
 
@@ -283,22 +300,22 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return values;
     }
 
-    private string? Format(ClrElementType kind, ulong address) => kind switch
+    private static string? Format(ClrElementType kind, ReadOnlySpan<byte> bytes) => kind switch
     {
-        ClrElementType.Boolean => _memory.Read(address, out byte b) ? (b != 0 ? "true" : "false") : null,
-        ClrElementType.Char => _memory.Read(address, out char c) ? Character(c) : null,
-        ClrElementType.Int8 => _memory.Read(address, out sbyte i8) ? i8.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.UInt8 => _memory.Read(address, out byte u8) ? u8.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.Int16 => _memory.Read(address, out short i16) ? i16.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.UInt16 => _memory.Read(address, out ushort u16) ? u16.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.Int32 => _memory.Read(address, out int i32) ? i32.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.UInt32 => _memory.Read(address, out uint u32) ? u32.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.Int64 => _memory.Read(address, out long i64) ? i64.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.UInt64 => _memory.Read(address, out ulong u64) ? u64.ToString(CultureInfo.InvariantCulture) : null,
-        ClrElementType.Float => _memory.Read(address, out float f) ? f.ToString("R", CultureInfo.InvariantCulture) : null,
-        ClrElementType.Double => _memory.Read(address, out double d) ? d.ToString("R", CultureInfo.InvariantCulture) : null,
-        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer =>
-            _memory.ReadPointer(address, out ulong pointer) ? Hex.Address(pointer) : null,
+        ClrElementType.Boolean => bytes[0] != 0 ? "true" : "false",
+        ClrElementType.Char => Character((char)BinaryPrimitives.ReadUInt16LittleEndian(bytes)),
+        ClrElementType.Int8 => ((sbyte)bytes[0]).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.UInt8 => bytes[0].ToString(CultureInfo.InvariantCulture),
+        ClrElementType.Int16 => BinaryPrimitives.ReadInt16LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.UInt16 => BinaryPrimitives.ReadUInt16LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.Int32 => BinaryPrimitives.ReadInt32LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.UInt32 => BinaryPrimitives.ReadUInt32LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.Int64 => BinaryPrimitives.ReadInt64LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.UInt64 => BinaryPrimitives.ReadUInt64LittleEndian(bytes).ToString(CultureInfo.InvariantCulture),
+        ClrElementType.Float => BinaryPrimitives.ReadSingleLittleEndian(bytes).ToString("R", CultureInfo.InvariantCulture),
+        ClrElementType.Double => BinaryPrimitives.ReadDoubleLittleEndian(bytes).ToString("R", CultureInfo.InvariantCulture),
+        ClrElementType.NativeInt or ClrElementType.NativeUInt or ClrElementType.Pointer or ClrElementType.FunctionPointer or ClrElementType.ByRef =>
+            Hex.Address(bytes.Length == sizeof(uint) ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt64LittleEndian(bytes)),
         _ => null,
     };
 

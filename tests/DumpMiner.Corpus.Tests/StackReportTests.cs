@@ -3,6 +3,7 @@
 
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Reproduce;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
@@ -142,6 +143,95 @@ public sealed class StackReportTests
                 }
             });
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Frames_hold_the_arguments_and_locals_their_stack_memory_holds(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        bool read = !corpusCase.IsNetFramework && memory.Architecture == System.Runtime.InteropServices.Architecture.X64;
+        int homes = 0;
+        int named = 0;
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
+        {
+            StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+            ThreadFrame[] items = [.. report.Frames!.Items];
+            Assert.True(read || items.Length == 0 ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
+            foreach (ThreadFrame frame in items)
+            {
+                if (!read || frame.Kind == FrameKind.Runtime)
+                {
+                    Assert.Equal((null, null, null), (frame.Arguments, frame.Locals, frame.VariablesNote));
+                    continue;
+                }
+
+                string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
+                {
+                    Assert.Equal((null, null), (frame.Arguments, frame.Locals));
+                    continue;
+                }
+
+                // The arguments are this, then the parameters the signature declares.
+                Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
+                ClrMethod method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer))!;
+                // A method without metadata, such as an IL stub, has no attributes; the library names its this.
+                bool isStatic = (method.MetadataToken & 0x00FFFFFF) != 0
+                    ? (method.Attributes & System.Reflection.MethodAttributes.Static) != 0
+                    : frame.Arguments is not [{ Name: "this" }, ..];
+                int declared = FrameStateReader.ParameterTypes(method.Signature ?? string.Empty).Length + (isStatic ? 0 : 1);
+                Assert.True(declared == frame.Arguments!.Count, $"{where}: {method.Signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
+                if (!isStatic)
+                {
+                    Assert.Equal(("this", method.Type.Name), (frame.Arguments[0].Name, frame.Arguments[0].Type));
+                }
+
+                foreach (FrameVariable variable in frame.Arguments.Concat(frame.Locals ?? []))
+                {
+                    if (!variable.Available)
+                    {
+                        Assert.Equal((null, false, null, null, null, null), (variable.Home, variable.InRegister, variable.Value, variable.Address, variable.ObjectType, variable.Fields));
+                        continue;
+                    }
+
+                    // A reference, or the ref a struct's method has to its struct, is the pointer its home holds; the type
+                    // is that of the object the heap has there.
+                    if (variable.Home is { } home && (variable.Kind == ObjectValueKind.Reference || variable is { Kind: ObjectValueKind.Struct, Value: not null }))
+                    {
+                        ulong held = memory.ReadPointer(Address(home));
+                        Assert.True(held == (variable.Kind == ObjectValueKind.Reference ? (variable.Address is { } a ? Address(a) : 0) : Address(variable.Value!)), $"{where}: {variable} holds 0x{held:x}.");
+                        Assert.Equal(variable.Address is { } at ? dump.Heap.GetObject(Address(at)).Type?.Name : null, variable.ObjectType);
+                        homes++;
+                    }
+                }
+
+                // The program waits in ScenarioHost.Run(string name), whose locals its PDB names.
+                if (frame is { Name: "DumpMiner.Corpus.ScenarioHost.Run", Source: not null, Locals: { } locals })
+                {
+                    // On Windows the dump can hold no object at the address the argument's home holds.
+                    FrameVariable name = Assert.Single(frame.Arguments, a => a.Name == "name");
+                    Assert.True(name.ObjectType is not null || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"{where}: no string at {name.Address}.");
+                    if (name.ObjectType is not null)
+                    {
+                        Assert.Equal(corpusCase.Scenario, dump.Heap.GetObject(Address(name.Address!)).AsString());
+                    }
+
+                    FrameVariable scenario = Assert.Single(locals, l => l.Name == "scenario");
+                    Assert.Equal(("DumpMiner.Corpus.Scenario", ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
+                    Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.Name);
+                    Assert.Equal("DumpMiner.Corpus.ScenarioContext", Assert.Single(locals, l => l.Name == "context").Type);
+                    named++;
+                }
+            }
+        }
+
+        Assert.True(!read || homes > 0, $"No reference of {id} has a home on the stack.");
+        // A heap dump of Windows can lack the IL headers that list a method's locals.
+        Assert.True(!read || named > 0 || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
     }
 
     [Theory]

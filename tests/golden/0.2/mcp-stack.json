@@ -53,10 +53,43 @@
           "interior": false,
           "pinned": false
         }
-      ]
+      ],
+      "arguments": [
+        {
+          "index": 0,
+          "name": "this",
+          "type": "Shop.Banking.Account",
+          "kind": "reference",
+          "available": true,
+          "home": "0x7f3a24ffdc08",
+          "inRegister": false,
+          "value": null,
+          "enumMember": null,
+          "address": "0x7f3a29c0b088",
+          "objectType": "Shop.Banking.Account",
+          "fields": null
+        },
+        {
+          "index": 2,
+          "name": "amount",
+          "type": "System.Int32",
+          "kind": "value",
+          "available": true,
+          "home": null,
+          "inRegister": true,
+          "value": "25",
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null
+        }
+      ],
+      "locals": [],
+      "variablesNote": null
     }
   ],
   "rootsNote": null,
+  "variablesNote": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

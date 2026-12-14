@@ -68,7 +68,10 @@
         "ilOffsetNote": null,
         "source": null,
         "sourceNote": null,
-        "roots": []
+        "roots": [],
+        "arguments": null,
+        "locals": null,
+        "variablesNote": null
       },
       {
         "index": 2,
@@ -113,7 +116,137 @@
             "interior": false,
             "pinned": false
           }
-        ]
+        ],
+        "arguments": [
+          {
+            "index": 0,
+            "name": "this",
+            "type": "Shop.Banking.Account",
+            "kind": "reference",
+            "available": true,
+            "home": "0x7f3a24ffdc08",
+            "inRegister": false,
+            "value": null,
+            "enumMember": null,
+            "address": "0x7f3a29c0b088",
+            "objectType": "Shop.Banking.Account",
+            "fields": null
+          },
+          {
+            "index": 1,
+            "name": "to",
+            "type": "Shop.Banking.Account",
+            "kind": "reference",
+            "available": true,
+            "home": "0x7f3a24ffdc00",
+            "inRegister": false,
+            "value": null,
+            "enumMember": null,
+            "address": "0x7f3a29c0b0e0",
+            "objectType": "Shop.Banking.Account",
+            "fields": null
+          },
+          {
+            "index": 2,
+            "name": "amount",
+            "type": "System.Int32",
+            "kind": "value",
+            "available": true,
+            "home": null,
+            "inRegister": true,
+            "value": "25",
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": null
+          }
+        ],
+        "locals": [
+          {
+            "index": 0,
+            "name": null,
+            "type": "Shop.Banking.Account",
+            "kind": "reference",
+            "available": true,
+            "home": "0x7f3a24ffdbf8",
+            "inRegister": false,
+            "value": null,
+            "enumMember": null,
+            "address": "0x7f3a29c0b088",
+            "objectType": "Shop.Banking.Account",
+            "fields": null
+          },
+          {
+            "index": 1,
+            "name": null,
+            "type": "System.Boolean",
+            "kind": "value",
+            "available": true,
+            "home": "0x7f3a24ffdbf0",
+            "inRegister": false,
+            "value": "true",
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": null
+          },
+          {
+            "index": 2,
+            "name": "state",
+            "type": "Shop.Banking.TransferState",
+            "kind": "value",
+            "available": true,
+            "home": "0x7f3a24ffdbec",
+            "inRegister": false,
+            "value": "1",
+            "enumMember": "Debited",
+            "address": null,
+            "objectType": null,
+            "fields": null
+          },
+          {
+            "index": 3,
+            "name": "startedAt",
+            "type": "System.DateTime",
+            "kind": "struct",
+            "available": true,
+            "home": "0x7f3a24ffdbe0",
+            "inRegister": false,
+            "value": null,
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": [
+              {
+                "name": "_dateData",
+                "declaringType": null,
+                "type": "System.UInt64",
+                "offset": 0,
+                "token": "0x04000a2b",
+                "kind": "value",
+                "value": "5249301628419072000",
+                "enumMember": null,
+                "address": null,
+                "objectType": null
+              }
+            ]
+          },
+          {
+            "index": 4,
+            "name": "fee",
+            "type": "System.Decimal",
+            "kind": "struct",
+            "available": false,
+            "home": null,
+            "inRegister": false,
+            "value": null,
+            "enumMember": null,
+            "address": null,
+            "objectType": null,
+            "fields": null
+          }
+        ],
+        "variablesNote": null
       },
       {
         "index": 3,
@@ -133,9 +266,13 @@
         "ilOffsetNote": "no-map",
         "source": null,
         "sourceNote": "no-il-offset",
-        "roots": []
+        "roots": [],
+        "arguments": [],
+        "locals": null,
+        "variablesNote": "locals-not-read"
       }
     ]
   },
-  "rootsNote": null
+  "rootsNote": null,
+  "variablesNote": null
 }

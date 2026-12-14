@@ -42,6 +42,12 @@ public sealed record StackReport
     /// <summary>Why the frames' roots were not read, and each frame's <see cref="ThreadFrame.Roots"/> is null; null when they were read.</summary>
     public required StackRootsNote? RootsNote { get; init; }
 
+    /// <summary>
+    /// Why no frame's arguments and local variables were read, and each frame's <c>arguments</c> and <c>locals</c> are
+    /// null; null when they were read, and when the stack was not read.
+    /// </summary>
+    public required string? VariablesNote { get; init; }
+
     /// <summary>Reads the stack of the thread with managed ID <paramref name="managedThreadId"/> of an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="managedThreadId">The thread's managed ID, as thread reports and findings give it.</param>
@@ -67,6 +73,7 @@ public sealed record StackReport
                 Thread = null,
                 Frames = null,
                 RootsNote = null,
+                VariablesNote = null,
             };
         }
 
@@ -85,11 +92,25 @@ public sealed record StackReport
             ? thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !RefersToStack(r, runtime.Heap, memory)).ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
         using var sources = new SourceLines(session);
+        IReadOnlyList<DacFrame>? walk = null;
+        string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, out walk);
+        using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
         var items = new List<ThreadFrame>();
         for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources, session.Dac));
+            ClrStackFrame frame = frames[i];
+            ThreadFrame described = Describe(i, frame, roots?[(frame.StackPointer, frame.InstructionPointer)], sources, session.Dac);
+            if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method })
+            {
+                // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
+                // stack pointer and instruction; only the method's frame has arguments.
+                DacFrame[] walked = [.. walk!.Where(f => f.StackPointer == frame.StackPointer && f.InstructionPointer == frame.InstructionPointer)];
+                (IReadOnlyList<FrameVariable>? arguments, IReadOnlyList<FrameVariable>? locals, FrameVariablesNote? note) = variables.Read(method, described.IlOffset, walked);
+                described = described with { Arguments = arguments, Locals = locals, VariablesNote = note };
+            }
+
+            items.Add(described);
         }
 
         return new StackReport
@@ -114,6 +135,7 @@ public sealed record StackReport
             },
             Frames = new StackFrames(frames.Length, options.Skip, options.Skip + items.Count < frames.Length, items),
             RootsNote = rootsNote,
+            VariablesNote = variablesNote,
         };
     }
 
@@ -168,6 +190,9 @@ public sealed record StackReport
             Source = source,
             SourceNote = sourceNote,
             Roots = roots is null ? null : [.. roots.Select(Root)],
+            Arguments = null,
+            Locals = null,
+            VariablesNote = null,
         };
     }
 
@@ -313,6 +338,112 @@ public sealed record ThreadFrame
     /// them; null when the thread's roots were not read, and the report's <c>rootsNote</c> says why.
     /// </summary>
     public required IReadOnlyList<StackRoot>? Roots { get; init; }
+
+    /// <summary>
+    /// The frame's arguments, <c>this</c> first, with their values where the frame stands; null for a runtime frame, and
+    /// when they were not read: the report's <c>variablesNote</c>, or this frame's, says why.
+    /// </summary>
+    public required IReadOnlyList<FrameVariable>? Arguments { get; init; }
+
+    /// <summary>
+    /// The frame's local variables, by their slots in the method's IL, with their values where the frame stands; null for a
+    /// runtime frame, and when they were not read: the report's <c>variablesNote</c>, or this frame's, says why.
+    /// </summary>
+    public required IReadOnlyList<FrameVariable>? Locals { get; init; }
+
+    /// <summary>Why this frame's arguments or local variables were not read when the report's were; null otherwise.</summary>
+    public required FrameVariablesNote? VariablesNote { get; init; }
+}
+
+/// <summary>
+/// An argument or a local variable of a frame, and its value where the frame stands, as the runtime reads it for
+/// debuggers: from where the JIT recorded the variable lives at the frame's instruction.
+/// </summary>
+public sealed record FrameVariable
+{
+    /// <summary>Its position: an argument's, counting <c>this</c>, or a local variable's slot in the method's IL.</summary>
+    public required int Index { get; init; }
+
+    /// <summary>
+    /// The parameter's name, or <c>this</c>; for a local, the name the module's PDB gives its slot where the frame
+    /// stands. Null when not known: for a variable the compiler made for itself, which the PDB does not name, and for
+    /// the locals of a module whose PDB is not read, as the frame's <c>sourceNote</c> says.
+    /// </summary>
+    public required string? Name { get; init; }
+
+    /// <summary>
+    /// Its declared type, as the runtime names types: <c>System.Int32</c>, <c>Shop.Order</c>, <c>System.Int32&amp;</c>
+    /// for a <c>ref</c>, or a type parameter's name; null when the module's metadata could not be read.
+    /// </summary>
+    public required string? Type { get; init; }
+
+    /// <summary>What it holds: a reference, a value, or a struct, whose fields are in <c>fields</c>.</summary>
+    public required ObjectValueKind Kind { get; init; }
+
+    /// <summary>
+    /// Whether the frame's code keeps the variable where the frame stands, so that its value was read: unoptimized code
+    /// keeps every variable on the stack, optimized code keeps a variable only while it still needs it.
+    /// </summary>
+    public required bool Available { get; init; }
+
+    /// <summary>The stack address the variable lives at; null when it lives in a register, in more than one place, or is not available.</summary>
+    public required string? Home { get; init; }
+
+    /// <summary>
+    /// Whether it lives in a register, wholly or in part. A caller's frame holds the registers the methods it called
+    /// saved for it.
+    /// </summary>
+    public required bool InRegister { get; init; }
+
+    /// <summary>
+    /// A value's value as invariant text, as an object field's: <c>true</c> or <c>false</c>, a decimal integer, a
+    /// floating-point number, the character, or <c>0x</c> hexadecimal for a pointer, a <c>ref</c>, a native integer, and a
+    /// value of a type parameter or of a type the runtime has not loaded. For the <c>this</c> of a struct's method,
+    /// the address of the struct it refers to. Null for other kinds and when the variable is not available.
+    /// </summary>
+    public required string? Value { get; init; }
+
+    /// <summary>The name of the enum member whose value <c>value</c> is; null when the variable is not an enum or no member has the value.</summary>
+    public required string? EnumMember { get; init; }
+
+    /// <summary>The address a reference holds; null for other kinds, for a null reference, and when the variable is not available.</summary>
+    public required string? Address { get; init; }
+
+    /// <summary>The type of the object at <c>address</c>; null when no object starts there.</summary>
+    public required string? ObjectType { get; init; }
+
+    /// <summary>
+    /// A struct's fields, those of structs it holds flattened, with offsets from where it starts; null for other kinds,
+    /// and for a struct that is not available, lives in registers, or whose type the runtime does not describe, as a
+    /// generic struct.
+    /// </summary>
+    public required IReadOnlyList<ObjectField>? Fields { get; init; }
+}
+
+/// <summary>Why a frame's arguments or local variables were not read. New values may be added; treat an unknown one as "not read".</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<FrameVariablesNote>))]
+public enum FrameVariablesNote
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The runtime's data access library walked no frame at this frame's stack pointer and instruction, so neither was read.</summary>
+    NotWalked,
+
+    /// <summary>
+    /// The runtime's data access library could not read the method's signature, which says what its arguments are, from
+    /// its module's metadata, so neither was read.
+    /// </summary>
+    SignatureNotRead,
+
+    /// <summary>
+    /// The arguments were read, the locals not: the runtime reads which locals a method has from its IL header, which
+    /// the dump lacks, as a heap dump can, or which a method made while the program ran does not keep.
+    /// </summary>
+    LocalsNotRead,
+
+    /// <summary>The runtime's data access library failed to read a variable of the frame from the dump, so neither was read.</summary>
+    VariablesNotRead,
 }
 
 /// <summary>A line of source.</summary>

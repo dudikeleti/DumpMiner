@@ -276,7 +276,7 @@ internal sealed class FrameStateReader
         List<ulong>? stack = null;
         for (int i = 0; i < frame.Arguments!.Count; i++)
         {
-            DacArgument argument = frame.Arguments[i];
+            DacVariable argument = frame.Arguments[i];
             int parameter = isStatic ? i : i - 1;
             string? declared = parameter < 0 ? method.Type?.Name : parameter < parameterTypes.Length ? parameterTypes[parameter] : null;
             if (argument.Bytes is { } bytes)
@@ -387,7 +387,7 @@ internal sealed class FrameStateReader
         return type.EnumerateInterfaces().Any(i => i.Name == declared);
     }
 
-    private StateValue? Value(DacArgument argument, byte[] bytes, string? declared, bool isThisOfStruct)
+    private StateValue? Value(DacVariable argument, byte[] bytes, string? declared, bool isThisOfStruct)
     {
         if (isThisOfStruct)
         {

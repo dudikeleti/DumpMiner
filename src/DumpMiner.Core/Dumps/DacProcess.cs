@@ -47,8 +47,12 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int StackWalkGetContext = 3;
     private const int StackWalkNext = 5;
     private const int StackWalkGetFrame = 8;
+    private const int StackWalkRequest = 9;
+    private const uint RequestFrameData = 0xf0000000;
     private const int FrameGetNumArguments = 6;
     private const int FrameGetArgumentByIndex = 7;
+    private const int FrameGetNumLocalVariables = 8;
+    private const int FrameGetLocalVariableByIndex = 9;
     private const int ValueGetFlags = 3;
     private const int ValueGetBytes = 6;
     private const int ValueGetNumLocations = 28;
@@ -244,12 +248,12 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The managed frames of the thread with OS ID <paramref name="osThreadId"/>, innermost first, each with its
-    /// arguments as the library reads them, as SOS's <c>clrstack -a</c> shows them; null when the library does not know
-    /// the thread, or the dump is not of an x64 process.
+    /// arguments and local variables as the library reads them, as SOS's <c>clrstack -a</c> shows them; null when the
+    /// library does not know the thread, or the dump is not of an x64 process.
     /// </summary>
     /// <remarks>
-    /// The library reads an argument where the JIT recorded it lives at the frame's instruction: unoptimized code keeps
-    /// every argument in its home on the stack, optimized code records only those still live there, if any.
+    /// The library reads a variable where the JIT recorded it lives at the frame's instruction: unoptimized code keeps
+    /// every variable in its home on the stack, optimized code records only those still live there, if any.
     /// </remarks>
     public IReadOnlyList<DacFrame>? Frames(uint osThreadId)
     {
@@ -308,6 +312,14 @@ internal sealed unsafe class DacProcess : IDisposable
                 continue;
             }
 
+            // A frame of the runtime (an explicit Frame, such as the one a platform call pushes) can stand at a method's
+            // stack pointer and instruction, with the arguments of another method: SOS prints no variables for it.
+            ulong explicitFrame = 0;
+            if (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0)
+            {
+                continue;
+            }
+
             nint frame;
             if (((delegate* unmanaged<nint, nint*, int>)methods[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
             {
@@ -316,7 +328,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), Arguments(frame)));
+                List<DacVariable>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex, out bool failed);
+                List<DacVariable>? locals = failed ? null : Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex, out failed);
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed));
             }
             finally
             {
@@ -328,35 +342,39 @@ internal sealed unsafe class DacProcess : IDisposable
         return frames;
     }
 
-    // Null for a frame that runs no managed method, such as a runtime transition.
-    private static List<DacArgument>? Arguments(nint frame)
+    // The arguments, or the local variables, of a frame; null when the library cannot read the method's signature, or
+    // for locals its IL header, which lists them, or fails to read one of them. The library knows no names of locals.
+    private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot, out bool failed)
     {
+        failed = false;
         nint* methods = *(nint**)frame;
         uint count;
-        if (((delegate* unmanaged<nint, uint*, int>)methods[FrameGetNumArguments])(frame, &count) != S_OK)
+        // S_FALSE with a count of 0 when the method has no arguments, or its signature no locals.
+        if (((delegate* unmanaged<nint, uint*, int>)methods[countSlot])(frame, &count) < 0)
         {
             return null;
         }
 
-        List<DacArgument> arguments = new((int)Math.Min(count, 64));
+        List<DacVariable> variables = new((int)Math.Min(count, 64));
         char* name = stackalloc char[MaxNameLength];
         for (uint i = 0; i < count; i++)
         {
             name[0] = '\0';
             uint nameLength;
             nint value;
-            int result = ((delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[FrameGetArgumentByIndex])(frame, i, &value, MaxNameLength, &nameLength, name);
+            int result = ((delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[itemSlot])(frame, i, &value, MaxNameLength, &nameLength, name);
             name[MaxNameLength - 1] = '\0';
-            string argumentName = new(name);
+            string variableName = new(name);
             if (result != S_OK || value == 0)
             {
-                arguments.Add(new DacArgument(argumentName, 0, null, null));
-                continue;
+                // SOS prints no further variable of the frame either.
+                failed = true;
+                return null;
             }
 
             try
             {
-                arguments.Add(Read(argumentName, value));
+                variables.Add(Read(variableName, value));
             }
             finally
             {
@@ -364,25 +382,37 @@ internal sealed unsafe class DacProcess : IDisposable
             }
         }
 
-        return arguments;
+        return variables;
     }
 
-    private static DacArgument Read(string name, nint value)
+    private static DacVariable Read(string name, nint value)
     {
         nint* methods = *(nint**)value;
         uint flags = 0;
         ((delegate* unmanaged<nint, uint*, int>)methods[ValueGetFlags])(value, &flags);
 
         ulong? home = null;
+        bool inRegister = false;
         uint locations;
-        if (((delegate* unmanaged<nint, uint*, int>)methods[ValueGetNumLocations])(value, &locations) == S_OK && locations == 1)
+        if (((delegate* unmanaged<nint, uint*, int>)methods[ValueGetNumLocations])(value, &locations) == S_OK)
         {
-            uint locationFlags;
-            ulong address;
-            if (((delegate* unmanaged<nint, uint, uint*, ulong*, int>)methods[ValueGetLocationByIndex])(value, 0, &locationFlags, &address) == S_OK
-                && locationFlags != LocationInRegister)
+            for (uint i = 0; i < locations; i++)
             {
-                home = address;
+                uint locationFlags;
+                ulong address;
+                if (((delegate* unmanaged<nint, uint, uint*, ulong*, int>)methods[ValueGetLocationByIndex])(value, i, &locationFlags, &address) != S_OK)
+                {
+                    continue;
+                }
+
+                if (locationFlags == LocationInRegister)
+                {
+                    inRegister = true;
+                }
+                else if (locations == 1)
+                {
+                    home = address;
+                }
             }
         }
 
@@ -402,7 +432,7 @@ internal sealed unsafe class DacProcess : IDisposable
             }
         }
 
-        return new DacArgument(name, (DacValueFlags)flags, bytes, home);
+        return new DacVariable(name, (DacValueFlags)flags, bytes, home, inRegister);
     }
 
     /// <summary>
@@ -905,15 +935,21 @@ internal sealed unsafe class DacProcess : IDisposable
 /// <summary>A managed frame as the runtime's data access library walks it.</summary>
 /// <param name="StackPointer">The frame's stack pointer.</param>
 /// <param name="InstructionPointer">The frame's instruction pointer.</param>
-/// <param name="Arguments">The arguments, <c>this</c> first; null for a frame that runs no managed method.</param>
-internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacArgument>? Arguments);
+/// <param name="Arguments">The arguments, <c>this</c> first; null when the library cannot read the method's signature.</param>
+/// <param name="Locals">
+/// The local variables, by slot; null when the library cannot read the method's IL header, as for a method without
+/// locals or a dump that lacks the header.
+/// </param>
+/// <param name="Failed">Whether the library failed to read one of the variables, when neither list is given.</param>
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed);
 
-/// <summary>An argument of a frame as the runtime's data access library reads it.</summary>
-/// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it.</param>
+/// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
+/// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>
 /// <param name="Flags">What kind of value it is.</param>
 /// <param name="Bytes">The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.</param>
-/// <param name="Home">The stack address the value lives at; null when it lives in a register, or nowhere.</param>
-internal sealed record DacArgument(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home);
+/// <param name="Home">The stack address the value lives at; null when it lives in a register, in more than one place, or nowhere.</param>
+/// <param name="InRegister">Whether it lives in a register, wholly or in part.</param>
+internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister);
 
 /// <summary>The header the runtime keeps of a range of native code (<c>DacpCodeHeaderData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>

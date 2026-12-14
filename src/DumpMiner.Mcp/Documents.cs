@@ -790,6 +790,12 @@ public sealed record StackView
     /// <summary>Why the frames' roots were not read, and each frame's <c>roots</c> is null; null when they were read.</summary>
     public required StackRootsNote? RootsNote { get; init; }
 
+    /// <summary>
+    /// Why no frame's arguments and local variables were read, and each frame's <c>arguments</c> and <c>locals</c> are
+    /// null; null when they were read, and when the stack was not read.
+    /// </summary>
+    public required string? VariablesNote { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

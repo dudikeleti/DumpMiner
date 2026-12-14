@@ -916,6 +916,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Page = position,
             Frames = report.Frames is { } read ? [.. read.Items.Select(redactor.Frame)] : null,
             RootsNote = report.RootsNote,
+            VariablesNote = report.VariablesNote,
             Redactions = redactor.Redactions,
             Next =
             [

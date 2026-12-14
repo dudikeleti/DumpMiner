@@ -216,6 +216,167 @@ public sealed partial class SosAgreementTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Thread_stacks_have_the_arguments_and_locals_sos_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, TestContext.Current.CancellationToken);
+        string output = Sos(sos, dump, runtimeDirectory, ["setsymbolserver -disable", "clrstack -a -all"])[1];
+        string[] blocks = output.Replace("SOS Warning: Loading symbols for dynamic assemblies is not yet supported\n", string.Empty, StringComparison.Ordinal).Split("OS Thread Id: 0x")[1..];
+        Assert.NotEmpty(blocks);
+        bool windows = session.Runtime!.DataTarget.DataReader.TargetPlatform == System.Runtime.InteropServices.OSPlatform.Windows;
+        int compared = 0;
+        foreach (string block in blocks)
+        {
+            uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            ClrThread thread = Assert.Single(session.Runtime!.Threads, t => t.IsAlive && t.OSThreadId == osThreadId);
+            StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+            if (report.VariablesNote is not null)
+            {
+                // DumpMiner reads the variables of x64 dumps of .NET 5 and later only.
+                Assert.True(report.Dump.Architecture != "X64" || report.VariablesNote.Contains("which it does not use for this dump", StringComparison.Ordinal), report.VariablesNote);
+                Assert.All(report.Frames!.Items, f => Assert.Null(f.Arguments));
+                continue;
+            }
+
+            Dictionary<(ulong, ulong), ThreadFrame> frames = report.Frames!.Items.Where(f => f.Kind == FrameKind.Managed)
+                .ToDictionary(f => (Address(f.StackPointer), Address(f.InstructionPointer)));
+            foreach ((ulong sp, ulong ip, string site, string[] parameters, string[] locals) in SosVariables(block))
+            {
+                // SOS prints no variables for a frame of the runtime, "[InlinedCallFrame: ...]", which can stand at a
+                // method's instruction.
+                if (site.StartsWith('[') || !frames.TryGetValue((sp, ip), out ThreadFrame? frame))
+                {
+                    continue;
+                }
+
+                string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
+                if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
+                {
+                    // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's.
+                    Assert.Equal((null, null), (frame.Arguments, frame.Locals));
+                    continue;
+                }
+
+                Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
+                Assert.True(parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments.Count}:\n{string.Join('\n', parameters)}");
+                Assert.True(locals.Length == (frame.Locals?.Count ?? 0), $"{where}: SOS printed {locals.Length} locals, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
+                foreach ((string line, FrameVariable variable) in parameters.Zip(frame.Arguments))
+                {
+                    Match parameter = SosParameter().Match(line);
+                    // On a Windows heap dump SOS can name a parameter that the library reads no name for in DumpMiner.
+                    Assert.True(
+                        parameter.Groups["name"].Value == (variable.Name ?? string.Empty) || variable.Name is null && windows,
+                        $"{where}: SOS printed {line}, DumpMiner read {variable}");
+                    AssertSame(where, line, parameter, variable);
+                }
+
+                foreach ((string line, FrameVariable variable) in locals.Zip(frame.Locals ?? []))
+                {
+                    AssertSame(where, line, SosLocal().Match(line), variable);
+                }
+
+                compared += parameters.Length + locals.Length;
+            }
+        }
+
+        Assert.True(compared > 0, $"SOS printed no variables for {id}.");
+
+        // SOS prints a variable's home when it has one place, then its first 1, 2, 4 or 8 bytes as a number.
+        static void AssertSame(string where, string line, Match sos, FrameVariable variable)
+        {
+            string value = sos.Groups["value"].Value;
+            bool available = value.StartsWith("0x", StringComparison.Ordinal);
+            Assert.True(available == variable.Available, $"{where}: SOS printed {line}, DumpMiner read {variable}");
+            if (!available)
+            {
+                return;
+            }
+
+            string location = sos.Groups["location"].Value;
+            Assert.True(
+                location switch
+                {
+                    "" => variable.Home is null,
+                    "<CLR reg>" => variable is { Home: null, InRegister: true },
+                    _ => variable.Home is { } home && Address(home) == Address(location),
+                },
+                $"{where}: SOS printed {line}, DumpMiner read {variable}");
+            ulong printed = Address(value);
+            if (variable.Type == "System.Boolean")
+            {
+                // SOS prints the slot or register the byte lives in; any byte but 0 is true.
+                Assert.True(((byte)printed != 0) == (variable.Value == "true"), $"{where}: SOS printed {line}, DumpMiner read {variable}");
+            }
+            else if (Bits(variable) is { } bits)
+            {
+                // One side can hold more bytes than the other: a negative number sign-extended, or SOS's whole slot.
+                Assert.True(
+                    printed == bits || printed == (uint)bits || printed == (ushort)bits || printed == (byte)bits || (uint)printed == bits || (ushort)printed == bits || (byte)printed == bits,
+                    $"{where}: SOS printed {line}, DumpMiner read {variable}");
+            }
+        }
+    }
+
+    // The frames of a thread block of clrstack -a, with the lines under PARAMETERS and LOCALS.
+    private static IEnumerable<(ulong Sp, ulong Ip, string Site, string[] Parameters, string[] Locals)> SosVariables(string block)
+    {
+        (ulong Sp, ulong Ip, string Site, List<string> Parameters, List<string> Locals)? frame = null;
+        List<string>? section = null;
+        foreach (string line in block.Split('\n'))
+        {
+            if (StackRow().Match(line) is { Success: true } row)
+            {
+                if (frame is { } done)
+                {
+                    yield return (done.Sp, done.Ip, done.Site, [.. done.Parameters], [.. done.Locals]);
+                }
+
+                frame = (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value), row.Groups["site"].Value, [], []);
+                section = null;
+            }
+            else if (frame is { } current)
+            {
+                string trimmed = line.Trim();
+                section = trimmed == "PARAMETERS:" ? current.Parameters
+                    : trimmed == "LOCALS:" ? current.Locals
+                    : trimmed.Length == 0 ? null
+                    : section;
+                if (trimmed is not ("PARAMETERS:" or "LOCALS:" or ""))
+                {
+                    section?.Add(trimmed);
+                }
+            }
+        }
+
+        if (frame is { } last)
+        {
+            yield return (last.Sp, last.Ip, last.Site, [.. last.Parameters], [.. last.Locals]);
+        }
+    }
+
+    // A variable's value as SOS prints it: a reference's address, a value's bits; null for a struct, whose first bytes
+    // SOS prints only when its size is 1, 2, 4 or 8.
+    private static ulong? Bits(FrameVariable variable) => variable switch
+    {
+        { Kind: ObjectValueKind.Reference } => variable.Address is { } address ? Address(address) : 0,
+        { Kind: ObjectValueKind.Struct, Value: { } pointer } => Address(pointer),
+        { Kind: ObjectValueKind.Value, Value: { } value } => value switch
+        {
+            "true" => 1,
+            "false" => 0,
+            _ when value.StartsWith("0x", StringComparison.Ordinal) => Address(value),
+            _ when value.StartsWith("U+", StringComparison.Ordinal) => ulong.Parse(value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+            [var c] when !char.IsAsciiDigit(c) => c,
+            _ when variable.Type == "System.Single" => BitConverter.SingleToUInt32Bits(float.Parse(value, CultureInfo.InvariantCulture)),
+            _ when variable.Type == "System.Double" => BitConverter.DoubleToUInt64Bits(double.Parse(value, CultureInfo.InvariantCulture)),
+            _ when value.StartsWith('-') => (ulong)long.Parse(value, CultureInfo.InvariantCulture),
+            _ => ulong.Parse(value, CultureInfo.InvariantCulture),
+        },
+        _ => null,
+    };
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Methods_have_the_versions_of_code_and_the_exception_clauses_sos_prints(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
@@ -603,6 +764,14 @@ public sealed partial class SosAgreementTests
     // clrstack: Child SP, IP, then the call site: a method with its signature, or [RuntimeFrame: address].
     [GeneratedRegex(@"^(?<sp>[0-9A-Fa-f]{16}) (?<ip>[0-9A-Fa-f]{16}) (?<site>.+)$", RegexOptions.Multiline)]
     private static partial Regex StackRow();
+
+    // clrstack -a, a parameter: "name (0x00007FFE1A2B3C40) = 0x00007f1d0dc0c3b8", "name (<CLR reg>) = 0x4", "name = <no data>".
+    [GeneratedRegex(@"^(?:(?<name>[^\s(=<][^\s(=]*) )?(?:\((?<location>0x[0-9A-Fa-f]+|<CLR reg>)\) )?(?:= )?(?<value>.+)$")]
+    private static partial Regex SosParameter();
+
+    // clrstack -a, a local: "0x00007FFE1A2B3C40 = 0x0000000000000001", "<CLR reg> = 0x16", "<no data>".
+    [GeneratedRegex(@"^(?:(?<location>0x[0-9A-Fa-f]+|<CLR reg>) = )?(?<value>.+)$")]
+    private static partial Regex SosLocal();
 
     [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
     private static partial Regex SourceLine();
