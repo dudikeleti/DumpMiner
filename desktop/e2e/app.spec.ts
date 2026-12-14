@@ -798,6 +798,9 @@ test.describe('on the corpus', () => {
         );
         const timesTell = new Set(times).size === times.length;
         await expect(beside.getByText('file written', { exact: false })).toHaveCount(timesTell ? times.length - 1 : 0);
+        // With one dump listed there is no order to tell yet, only what to add.
+        await expect(panel).toContainText('Add dumps of this process taken before or after this one');
+        await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(0);
         const path = panel.getByLabel('Or another dump, by its full path');
 
         // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others

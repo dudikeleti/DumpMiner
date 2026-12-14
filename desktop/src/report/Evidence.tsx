@@ -155,10 +155,11 @@ function ThreadList({ threads, expert }: { threads: readonly ThreadRef[]; expert
 }
 
 /** The same view in SOS, for those who know dotnet-dump or WinDbg. */
-export function Sos({ commands }: { commands: readonly string[] }) {
+/** The SOS commands that show the same, where: such as "on each dump", when the view puts several dumps side by side. */
+export function Sos({ commands, where }: { commands: readonly string[]; where?: string }) {
     return (
         <div className="sos small">
-            <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !):</p>
+            <p className="mute">The same in SOS (dotnet-dump analyze, or WinDbg with !){where === undefined ? '' : `, ${where}`}:</p>
             {commands.map((command) => (
                 <code key={command}>{command}</code>
             ))}

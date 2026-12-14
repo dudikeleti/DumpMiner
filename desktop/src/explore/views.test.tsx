@@ -343,6 +343,12 @@ describe('HeapView', () => {
         expect(text).not.toContain('One root reaches it');
     });
 
+    it('says what the graph does not show before the roots are searched', async () => {
+        const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        expect(text).toContain('The graph below shows what this object references, not what keeps it alive. To see the whole chain at once');
+    });
+
     it('draws the object and what it references as a graph, with the chains from its roots once searched', async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
@@ -358,8 +364,13 @@ describe('HeapView', () => {
         expect(text).toContain("System.EventHandler<System.Decimal> (one subscriber's own delegate, an entry of that list)");
         expect(text).toContain('._target is the object whose method the delegate calls.');
         expect(text).not.toContain('dumpobj');
+        // Two boxes of one delegate type say which is the event and which one subscriber, in place of their addresses.
+        expect(markup.match(/<span class="small clip role">the event<\/span>/g)).toHaveLength(1);
+        expect(markup.match(/<span class="small clip role">one subscriber<\/span>/g)).toHaveLength(1);
         setExpert(true);
-        const expert = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        const expertMarkup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);
+        expect(expertMarkup).not.toContain('class="small clip role"');
+        const expert = textOf(expertMarkup);
         expect(expert).toContain('The same in SOS (dotnet-dump analyze, or WinDbg with !):dumpobj 0x7f3a29c0b088gcroot 0x7f3a29c0b088');
     });
 

@@ -75,21 +75,27 @@ top, and the growing owners below it, down to where the objects accumulate. The
 verdict counts chains, not owners, and leads with the chain that gained the
 most, before the type that grew the most: the owner is what a fix changes, while
 that type is often only what the owner holds, such as byte arrays. It names the
-chain's root and what it gained, then the types that grew on the chain in the
-chain's order, each with its gain, then the chain whole, from its root down to
-its end, following from each owner the growing owner below it that gained the
-most. A leak of subscribers that each own a buffer reads:
+chain's root, what it gained and what share of the live heap's growth that is,
+then the types that grew on the chain in the chain's order, each with its gain,
+then the chain whole, from its root down to its end, following from each owner
+the growing owner below it that gained the most. When the objects the chain
+gained are exactly those of the types that grew, each of which gained objects,
+the verdict says so, so that its count is not read as a figure of its own. A
+leak of subscribers that each own a buffer reads:
 
 > The static field Feed.Changed kept more and more objects alive over the 3
-> dumps compared: 16.1 MiB and 12,000 objects more. 3 types grew, all of them on
-> its chain of references: System.EventHandler (+4,000 objects, +218.8 KiB),
-> Widget (+4,000 objects, +125.0 KiB) and System.Byte[] (+4,000 objects,
-> +15.7 MiB). The chain, each holding the next: System.EventHandler >
+> dumps compared: 16.1 MiB and 12,000 objects more, all of the live heap's
+> growth. The 12,000 objects it gained are of the 3 types that grew, all on its
+> chain of references: System.EventHandler (+4,000 objects, +218.8 KiB), Widget
+> (+4,000 objects, +125.0 KiB) and System.Byte[] (+4,000 objects, +15.7 MiB).
+> The chain, each holding the next: System.EventHandler >
 > System.Delegate+Wrapper[] > System.EventHandler > Widget > System.Byte[].
 
 When some of the types that grew are not on the chain, or more than four are,
 the verdict says how many are on it and names the type that grew the most. A
-chain of more than six steps shows its first step and its last four.
+chain of more than six steps shows its first step and its last four. When other
+objects were freed while the chain grew, its gain can be more than the live heap
+grew, and the verdict says that instead of a share.
 
 Owners are sorted like types, and when two gained the same, the one with
 fewer steps comes first, so an owner usually comes after those above it;

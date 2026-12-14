@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { setExpert } from '../app/expert';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiffReport } from '../host/protocol';
@@ -168,6 +169,19 @@ describe('the growth charts', () => {
         expect(tables).not.toContain('aria-label="Draw"');
     });
 
+    it('give the SOS commands to compare by hand in the expert view only', () => {
+        expect(textOf(explored(<DiffResult report={report()} />))).not.toContain('dumpheap');
+        setExpert(true);
+        try {
+            const text = textOf(explored(<DiffResult report={report()} />));
+            expect(text).toContain(
+                'The same in SOS (dotnet-dump analyze, or WinDbg with !), on each dump, to compare by hand: dumpheap -stat -live dumpheap -stat -live -type System.Byte[] dumpheap -stat -live -type Shop.Auditing.AuditEntry',
+            );
+        } finally {
+            setExpert(false);
+        }
+    });
+
     it('are only tables outside the views of a dump', () => {
         const markup = renderToStaticMarkup(<DiffResult report={report()} />);
         expect(markup).not.toContain('growth-chart');
@@ -193,8 +207,11 @@ describe('the growth charts', () => {
         expect(counts).toContain('A 3,000 · B 6,000 · C 9,000 objects +6,000 objects , +187.5 KiB');
         const sizes = textOf(explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' }));
         expect(sizes).toContain('A 3.0 MiB · B 6.0 MiB · C 9.0 MiB +6.0 MiB , +6,000 objects');
-        // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart says the line hides it.
-        expect(sizes.match(/Too small to see beside the largest line, which sets the scale these charts share\./g)).toHaveLength(1);
+        // AuditEntry's 187.5 KiB rise is a few pixels under System.Byte[]'s 9 MiB, so its chart has a scale of its own and says so.
+        expect(sizes.match(/Drawn to its own scale, 0 to 281\.3 KiB: on the scale the other charts share, its rise would look flat\./g)).toHaveLength(1);
+        const markup = explored(<DiffResult report={report()} />, { tab: 'compare', measure: 'bytes' });
+        expect(markup.match(/class="growth-chart own-scale"/g)).toHaveLength(1);
+        expect(markup).toContain('own scale: 281.3 KiB at the top</text>');
         expect(sizes).toContain("A type's bytes are its objects' own size");
         expect(counts).not.toContain("A type's bytes are its objects' own size");
     });
