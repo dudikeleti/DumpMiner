@@ -76,11 +76,23 @@ public sealed class DecompileReportTests
         });
         Assert.Equal(report.Links.OrderBy(static l => l.Start), report.Links);
 
-        // The barrier's wait is a method the runtime made, so it opens by its descriptor; the account is a type of the app.
+        // The barrier's wait opens by its descriptor where the runtime lists the method, and by its token where it does
+        // not, as in the macOS .NET 10 dump. The account is a type of the app.
         CodeLink wait = Assert.Single(report.Links, l => code.Substring(l.Start, l.Length) == "SignalAndWait" && l.Start < code.IndexOf("lock (to)", StringComparison.Ordinal));
         Assert.Equal(CodeLinkKind.Method, wait.Kind);
-        ClrMethod called = Assert.IsType<ClrMethod>(session.Runtime!.GetMethodByHandle(Convert.ToUInt64(wait.Target, 16)));
-        Assert.Equal("SignalAndWait", called.Name);
+        if (wait.Target.StartsWith("0x", StringComparison.Ordinal))
+        {
+            ClrMethod called = Assert.IsType<ClrMethod>(session.Runtime!.GetMethodByHandle(Convert.ToUInt64(wait.Target, 16)));
+            Assert.Equal("SignalAndWait", called.Name);
+        }
+        else
+        {
+            Assert.StartsWith("System.Threading.dll!0x06", wait.Target, StringComparison.Ordinal);
+            CodeItem item = Assert.IsType<CodeItem>(DecompileReport.Read(session, wait.Target, cancellationToken: TestContext.Current.CancellationToken).Item);
+            Assert.Equal("System.Threading.Barrier.SignalAndWait", item.Name);
+            Assert.Null(item.Method);
+        }
+
         CodeLink account = report.Links.First(l => code.Substring(l.Start, l.Length) == "Account");
         Assert.Equal(CodeLinkKind.Type, account.Kind);
         Assert.Equal($"{CodeTarget.FileName(AppModuleOf(session))}!DumpMiner.Corpus.Scenarios.Banking.Account", account.Target);
