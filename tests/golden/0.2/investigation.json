@@ -226,7 +226,8 @@
       }
     ],
     "characters": 2700,
-    "requests": 3
+    "requests": 3,
+    "carried": null
   },
   "error": null,
   "usage": {

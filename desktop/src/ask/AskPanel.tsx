@@ -366,6 +366,7 @@ function ExchangeView({
                 )
             )}
             {exchange.phase === 'stopped' && <p className="small mute">Stopped. The answer, if any, was not kept.</p>}
+            {investigation?.sent.carried != null && <p className="small mute carried">{carriedWords(investigation.sent.carried)}</p>}
             {exchange.error !== null && (
                 <div className="banner error" role="alert">
                     <p>{exchange.error.message}</p>
@@ -616,6 +617,20 @@ function Rests({ statement, steps }: { statement: Statement | Answered['summary'
     return <span className="small mute rests">(rests on {words.join('; ')})</span>;
 }
 
+type Carried = NonNullable<Investigation['sent']['carried']>;
+
+/** What went on with a question when its conversation had run out of room. */
+export function carriedWords(carried: Carried): string {
+    const answers =
+        carried.questions === 0
+            ? 'none of the earlier answers, since none had a statement the evidence check accepted'
+            : `what the evidence check accepted of ${plural(carried.questions, 'earlier answer')}`;
+    const older = carried.questionsLeftOut === 0 ? '' : ` (${plural(carried.questionsLeftOut, 'older question')} left out)`;
+    const shown = carried.results.length === 0 ? '' : `, and ${carried.results.join(', ')} shown again`;
+    const dropped = carried.dropped.length === 0 ? '' : ` The model can no longer cite ${carried.dropped.join(', ')}.`;
+    return `The conversation had run out of room, so this question went on in a new one with ${answers}${older}${shown}.${dropped}`;
+}
+
 /** Exactly what went to the model in the conversation so far: every message, and where it went. */
 function SentText({ investigation }: { investigation: Investigation }) {
     const { sent, model, request } = investigation;
@@ -632,6 +647,7 @@ function SentText({ investigation }: { investigation: Investigation }) {
                     {!model.isLocal && <b> This text left this machine.</b>}
                 </p>
             )}
+            {sent.carried !== null && <p className="small">{carriedWords(sent.carried)} The messages below are those of the new window.</p>}
             <ul className="small">
                 <li>Exception messages: {request.includeExceptionMessages ? 'sent' : 'withheld'}.</li>
                 <li>File paths: {request.includePaths ? 'sent as they are' : 'each one replaced by <path>'}.</li>

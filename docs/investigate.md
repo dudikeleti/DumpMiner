@@ -120,8 +120,15 @@ question that fails or is stopped leaves its unread results to the next
 question. The conversation keeps the context window its first question opened,
 at least 32,768 tokens, because a model that runs out of room drops the oldest
 messages, which hold the results that answers cite, and Ollama loads the model
-again for a larger window. A question that does not fit fails with
-`resource-limit`: start a new conversation.
+again for a larger window. When less than a quarter of the window is left
+before a question, the conversation goes on in a new window of the same size,
+within half of it: the earlier questions with the statements of their answers
+that the evidence check accepted, the newest first, and, each as the call that
+made it, the analysis and the results those statements cite, under the `O`
+numbers they had, while they fit. The model can no longer cite any other
+result, and calls its tool again if it needs it; names stay hidden as before.
+`sent.carried` says what came along and what was dropped. A question that does
+not fit even then fails with `resource-limit`: start a new conversation.
 
 ### When a diagnosis is lowered
 
@@ -280,7 +287,7 @@ investigation document
 | `alternatives` | Other problems the model weighed, `ruled-out` or `possible`, each with a checked reason. |
 | `statements` | More checked statements: facts, inferences and suggestions; for a question, with their mentions. |
 | `nextCapture` | The recipes the model chose, with its reason and DumpMiner's commands. |
-| `sent` | Every message, the characters sent and the number of requests. |
+| `sent` | Every message, the characters sent and the number of requests; `carried` when the question went on in a new window (see [Questions](#questions)), else null. |
 | `error` | Why there is no conclusion or answer, with a hint; `null` otherwise. |
 | `usage` | Input and output tokens over all requests, as the provider reports them. |
 | `timing` | Time in tool calls, waiting for the model, and in total. |
