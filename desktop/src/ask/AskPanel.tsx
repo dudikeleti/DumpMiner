@@ -82,20 +82,19 @@ export function AskPanel({
     const [about, setAbout] = useState<About>({ choice: 'here', named: null });
     const input = useRef<HTMLTextAreaElement>(null);
     const busy = state.exchanges.at(-1)?.phase === 'asking';
+    // Going on from an answer only follows its conversation: a new one would not hide the names that its later results
+    // showed, and the answer's words can hold them. While a follow-up is answered, its choices stay, disabled.
+    const follows = busy || (session?.follows(modelChoice(settings)) ?? false);
     const last = state.exchanges.findLast((e) => e.phase === 'done' && e.investigation?.answer != null);
     const askAbout = (place: InvestigationPlace) => {
         setAbout({ choice: 'named', named: place });
         input.current?.focus();
     };
     const askWhy = (text: string) => {
-        if (session !== null) {
-            askWith(session, settings, whyQuestion(text), null);
-        }
+        session?.followUp(whyQuestion(text), null);
     };
     const askNext = (question: string, place: InvestigationPlace | null) => {
-        if (session !== null) {
-            askWith(session, settings, question, place);
-        }
+        session?.followUp(question, place);
     };
     return (
         <aside className="ask" aria-labelledby="ask-title">
@@ -119,7 +118,7 @@ export function AskPanel({
                             read={state.exchanges.flatMap((e) => e.steps)}
                             words={words}
                             onEvidence={onEvidence}
-                            follow={problem === null && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
+                            follow={problem === null && follows && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
                     {problem === null ? (

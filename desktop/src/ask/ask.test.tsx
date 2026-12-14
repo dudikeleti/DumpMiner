@@ -430,6 +430,13 @@ describe('The Ask AI panel', () => {
         expect(markup.match(/>Why\?</g)).toHaveLength(2);
         expect(text.match(/Ask next about a place this answer names/g)).toHaveLength(1);
         expect(text.lastIndexOf('Ask next about')).toBeGreaterThan(text.indexOf('“Is it part of the problem?”'.slice(1, -1)));
+
+        // With another model the next question starts a new conversation, so nothing goes on from the answer.
+        setAiSettings({ on: true, place: 'ollama', model: 'another-model' });
+        ({ text, markup } = render(session));
+        expect(markup).not.toContain('>Why?<');
+        expect(text).not.toContain('Ask next about');
+        expect(text).toContain('Starts a new conversation');
     });
 
     it('says when a question went on in a new window, with what came along and what the model can no longer cite', async () => {
