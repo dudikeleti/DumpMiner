@@ -1023,7 +1023,7 @@
       ]
     },
     "codeVersions": {
-      "description": "Every version of native code the runtime keeps of the method, as tiered compilation and on-stack replacement made them, in the order the runtime lists them, as SOS's dumpmd prints its version history; null, with CodeVersionsNote saying why, when they were not read.",
+      "description": "Every version of native code the runtime keeps of the method, as tiered compilation and on-stack replacement made them, oldest first: the code the method started with, precompiled or quickly compiled, then those made after it. SOS's dumpmd prints the same version history, with the code the method started with last; null, with CodeVersionsNote saying why, when they were not read.",
       "type": [
         "array",
         "null"

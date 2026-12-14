@@ -803,8 +803,9 @@ Shows one managed method of the dump:
 - what the runtime records of the native code, as SOS's `codeheader`, `dumpmd`
   and `ehinfo` print it: the code's header (`codeHeader`: what made the code and
   where its GC information is), every version of native code that tiered
-  compilation and on-stack replacement made (`codeVersions`: each one's tier,
-  which is the code the runtime calls now, and which holds the address given),
+  compilation and on-stack replacement made (`codeVersions`, oldest first, where
+  `dumpmd` prints the first one last: each one's tier, which is the code the
+  runtime calls now, and which holds the address given),
   and the exception handling clauses as the JIT compiler laid them out in native
   code (`nativeExceptionClauses`). These clauses include those of methods the
   compiler inlined, which the method's own IL lacks, and copies of clauses for

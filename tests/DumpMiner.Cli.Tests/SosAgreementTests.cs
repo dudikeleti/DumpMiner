@@ -229,24 +229,39 @@ public sealed partial class SosAgreementTests
             .OrderByDescending(static r => r.NativeExceptionClauses?.Count ?? 0)
             .Take(MaxMethods)];
         Assert.NotEmpty(reports);
-        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.SelectMany(static r => (string[])[$"ehinfo {r.Address}", $"gcinfo {r.Address}"])]);
-
-        int clauses = 0;
-        foreach ((MethodReport report, int i) in reports.Select(static (r, i) => (r, i)))
+        // A dump can lack the clauses, as heap dumps of Windows and macOS can: SOS's ehinfo then fails, and with it
+        // every command of its run, so it is asked for those of the first such method alone.
+        MethodReport[] withClauses = [.. reports.Where(static r => r.NativeExceptionClauses is not null)];
+        MethodReport? lacking = reports.FirstOrDefault(static r => r.NativeExceptionClauses is null && r.Code.Count > 0);
+        if (lacking is not null)
         {
-            string method = report.Method!.Name;
-            string output = outputs[2 * i];
+            Assert.Equal("The dump lacks the exception handling clauses the runtime keeps of the method's native code.", lacking.NativeExceptionClausesNote);
+            Assert.Contains("Failed to perform EHInfo traverse", SosFailure(sos, dump, runtimeDirectory, $"ehinfo {lacking.Address}"), StringComparison.Ordinal);
+        }
+
+        // gcinfo reads the GC information of the code it is given, the code the report describes; ehinfo that of the
+        // method's current code whatever address it is given.
+        string[] gcInfos = Sos(sos, dump, runtimeDirectory, [.. reports.Select(static r => $"gcinfo {r.CodeHeader?.Start ?? r.Address}")]);
+        string[] outputs = withClauses.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. withClauses.Select(static r => $"ehinfo {r.Address}")]);
+        foreach ((MethodReport report, string gcInfo) in reports.Zip(gcInfos))
+        {
             // gcinfo: "GC info 00007F3DDFC78160", then "Code size: 9c" among the header's fields.
-            string gcInfo = outputs[(2 * i) + 1];
             Assert.Equal(
                 GCInfoLine().Match(gcInfo) is { Success: true } line ? Parse(line.Groups[1].Value) : null,
                 report.CodeHeader is { } header ? Address(header.GCInfo) : (ulong?)null);
+        }
+
+        int clauses = 0;
+        foreach ((MethodReport report, string output) in withClauses.Zip(outputs))
+        {
+            string method = report.Method!.Name;
+            // dumpmd's version history lists the code the method started with last, the report first.
+            (ulong, string)[] printed = [.. CodeVersionRow().Matches(output).Select(static m => (Parse(m.Groups["start"].Value), m.Groups["tier"].Value)).Where(static v => v.Item1 != 0)];
             Assert.Equal(
-                CodeVersionRow().Matches(output).Select(static m => (Parse(m.Groups["start"].Value), m.Groups["tier"].Value)),
+                printed.Length == 0 ? printed : [printed[^1], .. printed[..^1]],
                 report.CodeVersions!.Select(static v => (Address(v.Start), SosTier(v.Tier))));
             Match[] handlers = HandlerRows().Matches(output).ToArray();
-            // A heap dump of Windows can lack the method's code, and with it the clauses: SOS then prints none either.
-            IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses ?? [];
+            IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses!;
             Assert.True(handlers.Length == native.Count, $"{method}: SOS printed {handlers.Length} clauses, DumpMiner read {native.Count}:\n{output}");
             foreach ((Match row, NativeExceptionClause clause) in handlers.Zip(native))
             {
@@ -273,7 +288,7 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        Assert.True(clauses > 0 || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
+        Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
 
         static ulong Pointer(Match row, string group) => Parse(row.Groups[group].Value.Replace("`", string.Empty, StringComparison.Ordinal));
     }
@@ -490,6 +505,23 @@ public sealed partial class SosAgreementTests
         module is not null && (module.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || module.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) ? module[..^4] : module ?? string.Empty;
 
     // Runs the commands in one session, each after a setclrpath, whose line splits the output.
+    // What dotnet-dump prints when its one command fails.
+    private static string SosFailure(string sos, string dump, string runtimeDirectory, string command)
+    {
+        var start = new ProcessStartInfo(sos) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (string argument in (string[])["analyze", dump, "--command", $"setclrpath \"{runtimeDirectory}\"", "--command", command, "--command", "exit"])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        string output = process.StandardOutput.ReadToEnd();
+        Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), "dotnet-dump did not finish in 5 minutes.");
+        Assert.True(process.ExitCode != 0, $"dotnet-dump did not fail: {output}");
+        return $"{error.Result}\n{output}";
+    }
+
     private static string[] Sos(string sos, string dump, string runtimeDirectory, string[] commands)
     {
         // Quoted: on Windows the runtime is under C:\Program Files, and dotnet-dump splits a command at spaces.
