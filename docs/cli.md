@@ -279,8 +279,9 @@ read but another runtime in the dump could not be opened.
 
 Shows one thread's stack, innermost frame first: for each frame its method, the
 module, the stack pointer and instruction pointer, where the frame stands in its
-method's IL and source, and the objects the frame keeps alive. Take the thread's
-managed ID from `threads`, `locks` or a finding.
+method's IL and source, its arguments and local variables with their values
+there, and the objects the frame keeps alive. Take the thread's managed ID from
+`threads`, `locks` or a finding.
 
 - The IL offset is the runtime's own map from native code to IL, asked of the
   runtime's data access library for the frame's instruction, as SOS and debuggers
@@ -318,6 +319,24 @@ managed ID from `threads`, `locks` or a finding.
   root: the frame that owns the location lists what it references. Dumps of Linux
   and macOS do not record a thread's stack bounds; `stackBase` and `stackLimit`
   are then null.
+- A frame's arguments (`this` first) and local variables are read through the
+  runtime's data access library, from where the JIT recorded that each one lives
+  at the frame's instruction, as SOS's `clrstack -a` reads them: a stack address
+  (`home`), a register, which a caller's frame reads from where the methods it
+  called saved it, or nowhere. Unoptimized code keeps every variable on the stack;
+  optimized code keeps one only while it still needs it, and a variable it does
+  not keep is `available: false`, with no value. Each variable has its declared
+  type from the method's signature: a value's value reads as an object field's
+  does, a reference has the address and the type of the object it references, and
+  a struct on the stack has its fields. A local is named as the module's PDB names
+  its slot where the frame stands; a variable the compiler made for itself, and
+  every local of a module whose PDB is not read, has no name, and the page calls
+  it by its slot, `V_0` on, as the IL does. Fields of a struct in registers, or of
+  a generic struct, whose type the dump does not describe by name, are not read.
+  `variablesNote` says why a frame's variables, or the stack's, were not read:
+  DumpMiner reads them from dumps of x64 processes, with the runtime's data
+  access library, and a frame's locals need the method's IL header, which lists
+  them.
 
 On .NET 10 and earlier, the runtime's data access library crashes the reading
 process while it reports the references of a thread that throws an exception
@@ -340,7 +359,9 @@ stubs, which SOS calls `ILStubClass`, is `(dynamicClass)` here, as ClrMD names
 it. They also check
 that each root is one the runtime reports for the thread, that its slot holds
 the object's address, and that each ref to the stack the report leaves out is
-listed by the frame that owns the location.
+listed by the frame that owns the location. They check the arguments and locals of every frame
+against SOS `clrstack -a -all`: the same count, names, availability, place and
+value.
 
 | Option | Meaning |
 |---|---|

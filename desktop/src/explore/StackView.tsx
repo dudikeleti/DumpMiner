@@ -9,6 +9,7 @@ import { useAnswer, useExplorer } from './context';
 import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Quoted } from './ObjectView';
+import { FrameVariables } from './FrameVariables';
 import { codePlace } from './places';
 import { RunAgain } from './ReproduceView';
 
@@ -71,13 +72,15 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                 {frames.total > 0 && (
                     <>
                         {' '}
-                        Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are the objects it
-                        keeps alive: the references in its stack slots and registers, which the garbage collector counts as roots.
+                        Each frame says where it is in its method’s IL and, when the module’s PDB is found, in the source. Under a frame are{' '}
+                        {report.variablesNote === null && 'its arguments and locals, with their values where it stands, and '}the objects it keeps alive: the
+                        references in its stack slots and registers, which the garbage collector counts as roots.
                     </>
                 )}
             </p>
             {thread.currentException !== null && <RunAgain thread={thread.managedThreadId} />}
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
+            {report.variablesNote !== null && frames.total > 0 && <p className="small">{report.variablesNote}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
                 <p key={note} className="small">
                     {note}
@@ -161,6 +164,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
                 </span>
             )}
             {where !== '' && <div className="small">{where}</div>}
+            <FrameVariables frame={frame} open={user} />
             {frame.roots !== null && frame.roots.length > 0 && <Roots roots={frame.roots} locks={locks} />}
         </li>
     );
@@ -231,25 +235,30 @@ export function sourceNotes(frames: readonly StackFrame[]): string[] {
     const modules = (note: StackFrame['sourceNote']): string[] => [
         ...new Set(frames.flatMap((f) => (f.kind === 'managed' && f.sourceNote === note && f.module !== null ? [f.module] : []))),
     ];
+    // The PDB also names a frame's locals: without it they go by their IL slots.
+    const unnamed = (names: readonly string[]): string =>
+        frames.some((f) => f.module !== null && names.includes(f.module) && (f.locals ?? []).some((v) => v.name === null))
+            ? ' and their locals no name but their slot in the IL, V_0 on'
+            : '';
     const notes: string[] = [];
     const none = modules('no-pdb');
     if (none.length > 0) {
         notes.push(
-            `${listed(none)} ${none.length === 1 ? 'has' : 'have'} no PDB, the symbol file that maps code to source lines, so ${none.length === 1 ? 'its' : 'their'} frames have no source line.`,
+            `${listed(none)} ${none.length === 1 ? 'has' : 'have'} no PDB, the symbol file that maps code to source lines, so ${none.length === 1 ? 'its' : 'their'} frames have no source line${unnamed(none)}.`,
         );
     }
 
     const missing = modules('pdb-not-found');
     if (missing.length > 0) {
         notes.push(
-            `The ${missing.length === 1 ? 'PDB' : 'PDBs'} of ${listed(missing)}, the symbol ${missing.length === 1 ? 'file' : 'files'} that ${missing.length === 1 ? 'maps' : 'map'} code to source lines, ${missing.length === 1 ? 'was' : 'were'} not found where ${missing.length === 1 ? 'it was' : 'they were'} built, next to the module or in the symbol cache, so ${missing.length === 1 ? 'its' : 'their'} frames have no source line.`,
+            `The ${missing.length === 1 ? 'PDB' : 'PDBs'} of ${listed(missing)}, the symbol ${missing.length === 1 ? 'file' : 'files'} that ${missing.length === 1 ? 'maps' : 'map'} code to source lines, ${missing.length === 1 ? 'was' : 'were'} not found where ${missing.length === 1 ? 'it was' : 'they were'} built, next to the module or in the symbol cache, so ${missing.length === 1 ? 'its' : 'their'} frames have no source line${unnamed(missing)}.`,
         );
     }
 
     const windows = modules('windows-pdb');
     if (windows.length > 0) {
         notes.push(
-            `The ${windows.length === 1 ? 'PDB' : 'PDBs'} of ${listed(windows)} ${windows.length === 1 ? 'is a Windows PDB' : 'are Windows PDBs'}, which DumpMiner does not read; portable PDBs are read.`,
+            `The ${windows.length === 1 ? 'PDB' : 'PDBs'} of ${listed(windows)} ${windows.length === 1 ? 'is a Windows PDB' : 'are Windows PDBs'}, which DumpMiner does not read, so ${windows.length === 1 ? 'its' : 'their'} frames have no source line${unnamed(windows)}; portable PDBs are read.`,
         );
     }
 

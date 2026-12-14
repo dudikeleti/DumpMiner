@@ -99,8 +99,101 @@ public static class MarkdownStackWriter
             }
         }
 
+        WriteVariables(report, frames, writer);
         WriteFooter(report, writer);
     }
+
+    private static void WriteVariables(StackReport report, StackFrames frames, TextWriter writer)
+    {
+        if (report.VariablesNote is { } note)
+        {
+            writer.WriteLine();
+            writer.WriteLine($"The frames' arguments and local variables were not read: {Escape(note)}");
+            return;
+        }
+
+        ThreadFrame[] managed = [.. frames.Items.Where(f => f.Kind == FrameKind.Managed)];
+        if (managed.Length == 0)
+        {
+            return;
+        }
+
+        writer.WriteLine();
+        writer.WriteLine("Arguments and local variables, where each frame stands:");
+        foreach (ThreadFrame frame in managed)
+        {
+            writer.WriteLine();
+            writer.WriteLine(string.Create(Invariant, $"- Frame {frame.Index:N0}, {Escape(frame.Name)}:"));
+            if (frame.VariablesNote is FrameVariablesNote.NotWalked or FrameVariablesNote.SignatureNotRead or FrameVariablesNote.Unknown)
+            {
+                writer.WriteLine($"  - Not read: {NoteText(frame.VariablesNote.Value)}");
+                continue;
+            }
+
+            foreach (FrameVariable argument in frame.Arguments ?? [])
+            {
+                writer.WriteLine($"  - Argument {VariableText(argument)}");
+            }
+
+            foreach (FrameVariable local in frame.Locals ?? [])
+            {
+                writer.WriteLine($"  - Local {VariableText(local)}");
+            }
+
+            if (frame.VariablesNote is FrameVariablesNote.LocalsNotRead)
+            {
+                writer.WriteLine($"  - Locals not read: {NoteText(FrameVariablesNote.LocalsNotRead)}");
+            }
+            else if (frame is { Arguments.Count: 0, Locals: [] or null })
+            {
+                writer.WriteLine("  - No arguments and no locals.");
+            }
+        }
+    }
+
+    private static string NoteText(FrameVariablesNote note) => note switch
+    {
+        FrameVariablesNote.NotWalked => "the runtime's data access library walked no frame here.",
+        FrameVariablesNote.SignatureNotRead => "the runtime's data access library could not read the method's signature from its module's metadata.",
+        FrameVariablesNote.LocalsNotRead => "the dump lacks the method's IL header, which lists them.",
+        _ => $"{Words(note)}.",
+    };
+
+    // "amount (System.Int32) = 25, in a register", "1 (System.Boolean): not kept here by the code".
+    private static string VariableText(FrameVariable variable)
+    {
+        string name = variable.Name is { } known ? Escape(known) : variable.Index.ToString(Invariant);
+        string type = variable.Type is { } declared ? $" ({Escape(declared)})" : string.Empty;
+        if (!variable.Available)
+        {
+            return $"{name}{type}: not kept here by the code";
+        }
+
+        string value = variable switch
+        {
+            { Kind: ObjectValueKind.Reference, Address: null } => "null",
+            { Kind: ObjectValueKind.Reference, Address: { } address } => $"{address} ({(variable.ObjectType is { } objectType ? Escape(objectType) : "no object starts there")})",
+            { Kind: ObjectValueKind.Struct, Fields: { } fields } => $"{(variable.Value is { } at ? $"the struct at {at}" : "struct")} {{ {string.Join(", ", fields.Select(f => $"{Escape(f.Name)} = {FieldText(f)}"))} }}",
+            { Kind: ObjectValueKind.Struct } => variable.InRegister ? "a struct in registers, fields not read" : "a struct, fields not read",
+            { Value: { } text, EnumMember: { } member } => $"{Escape(text)} ({Escape(member)})",
+            { Value: { } text } => Escape(text),
+            _ => "not read",
+        };
+        string where = variable switch
+        {
+            { Home: { } home } => $", at {home}",
+            { InRegister: true } => ", in a register",
+            _ => string.Empty,
+        };
+        return $"{name}{type} = {value}{where}";
+    }
+
+    private static string FieldText(ObjectField field) => field.Kind switch
+    {
+        ObjectValueKind.Reference => field.Address ?? "null",
+        ObjectValueKind.Value => field.Value is { } value ? Escape(field.EnumMember is { } member ? $"{value} ({member})" : value) : "not read",
+        _ => "struct",
+    };
 
     private static void WriteFooter(StackReport report, TextWriter writer)
     {
