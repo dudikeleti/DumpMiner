@@ -1,6 +1,6 @@
 /* A case file, not a dashboard: plain type, one accent for what can be pressed, one for causes. */
-@import './themes/light.css';
-@import './themes/dark.css';
+@import './themes/folio.css';
+@import './themes/graphite.css';
 
 :root {
     font-family: var(--font-text);
