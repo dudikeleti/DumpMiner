@@ -9,6 +9,7 @@ fn main() {
         "opened_paths",
         "update_check",
         "update_install",
+        "window_look",
         "key_window_open",
         "openai_key_load",
         "openai_key_state",

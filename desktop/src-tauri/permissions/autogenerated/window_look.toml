@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-window-look"
+description = "Enables the window_look command without any pre-configured scope."
+commands.allow = ["window_look"]
+
+[[permission]]
+identifier = "deny-window-look"
+description = "Denies the window_look command without any pre-configured scope."
+commands.deny = ["window_look"]
