@@ -78,7 +78,7 @@ public sealed partial class DumpSession : IDisposable
                     }
                     else if (MapsToStatementBefore(Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName)))
                     {
-                        DacFailure = "The runtime is older than .NET 5, whose library can map an instruction to the statement before it.";
+                        DacFailure = "The runtime is older than .NET 5, and DumpMiner does not use the library of such a runtime, which can map an instruction to the statement before it.";
                     }
                     else
                     {

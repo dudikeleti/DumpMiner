@@ -24,7 +24,10 @@ public sealed class MethodCommandTests
 
         Assert.Equal((MethodFoundBy.InstructionPointer, MethodFoundBy.MethodDesc), (byCode.FoundBy, byHandle.FoundBy));
         Assert.Equal(frame.Name, byCode.Method.Name);
-        Assert.Equal(Json(byCode with { Address = byHandle.Address, FoundBy = byHandle.FoundBy }), Json(byHandle));
+        // Only a report found by an address in native code says which version of the code holds the address.
+        Assert.Equal(
+            Json(byCode with { Address = byHandle.Address, FoundBy = byHandle.FoundBy, CodeVersions = byCode.CodeVersions?.Select(static v => v with { HoldsAddress = false }).ToList() }),
+            Json(byHandle));
         MethodIL il = byCode.IL!;
         Assert.Equal(2, il.Instructions.Count(i => i.OpCode == "call" && i.Operand!.Contains("System.Threading.Monitor::Enter(object, bool&)", StringComparison.Ordinal)));
         Assert.Equal([ExceptionClauseKind.Finally, ExceptionClauseKind.Finally], il.ExceptionClauses.Select(c => c.Kind));
@@ -41,11 +44,24 @@ public sealed class MethodCommandTests
             Assert.Contains(byCode.ILToNative, e => e.Kind == ILToNativeKind.Epilog);
         }
 
+        if (byCode.NativeExceptionClauses is { } clauses)
+        {
+            // The JIT compiler lays out both finally clauses, each protecting native code of the method and handled by its own.
+            Assert.Equal([ExceptionClauseKind.Finally, ExceptionClauseKind.Finally], clauses.Where(static c => !c.Duplicate).Select(static c => c.Kind));
+            Assert.Single(byCode.CodeVersions!, static v => v.Current);
+            Assert.Equal(byCode.Code[0].Start, byCode.CodeHeader!.Start);
+        }
+        else
+        {
+            Assert.NotNull(byCode.NativeExceptionClausesNote);
+        }
+
         var (exitCode, markdown, error) = Run("method", dump, frame.InstructionPointer);
         Assert.True(exitCode == CliApp.Success, error);
         markdown = markdown.ReplaceLineEndings("\n");
         Assert.Contains("IL_0000: ldarg.0", markdown, StringComparison.Ordinal);
         Assert.Contains("| finally |", markdown, StringComparison.Ordinal);
+        Assert.Equal(byCode.NativeExceptionClauses is { Count: > 0 }, markdown.Contains("## Native exception clauses", StringComparison.Ordinal));
         if (byCode.Disassembly is null)
         {
             // Code of an ARM64 dump is not disassembled yet, and a heap dump can lack the code.

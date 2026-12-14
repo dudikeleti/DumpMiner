@@ -47,6 +47,11 @@ CodeItem.name                      dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
+CodeVersion.current                      generated
+CodeVersion.holdsAddress                 generated
+CodeVersion.sizeBytes                    dump-name
+CodeVersion.start                        dump-name
+CodeVersion.tier                         generated
 ComparedObject.address                   dump-name
 ComparedObject.generation                generated
 ComparedObject.methodTable               dump-name
@@ -341,13 +346,16 @@ MethodRef.module                         dump-name
 MethodRef.name                           dump-name
 MethodRef.signature                      dump-name
 MethodView.address                       generated        # the address the caller gave
+MethodView.codeHeaderNote                generated-text
 MethodView.codeNote                      generated-text
+MethodView.codeVersionsNote              generated-text
 MethodView.compilation                   generated
 MethodView.disassemblyNote               generated-text
 MethodView.foundBy                       generated
 MethodView.handle                        generated
 MethodView.ilNote                        generated-text
 MethodView.ilToNativeNote                generated-text
+MethodView.nativeExceptionClausesNote    generated-text
 MethodView.reasonCode                    generated
 MethodView.schemaVersion                 generated
 MethodView.status                        generated
@@ -367,6 +375,19 @@ ModuleMetadata.imageBase                 dump-name
 ModuleMetadata.mvid                      dump-name
 ModuleMetadata.name                      dump-name
 ModuleMetadata.version                   dump-name
+NativeCodeHeader.gcInfo                  dump-name
+NativeCodeHeader.madeBy                  generated
+NativeCodeHeader.sizeBytes               dump-name
+NativeCodeHeader.start                   dump-name
+NativeExceptionClause.catchType          dump-name
+NativeExceptionClause.catchesAll         dump-name
+NativeExceptionClause.duplicate          dump-name
+NativeExceptionClause.filterStart        dump-name
+NativeExceptionClause.handlerEnd         dump-name
+NativeExceptionClause.handlerStart       dump-name
+NativeExceptionClause.kind               generated
+NativeExceptionClause.tryEnd             dump-name
+NativeExceptionClause.tryStart           dump-name
 NativeInstruction.address                dump-name
 NativeInstruction.bytes                  dump-name
 NativeInstruction.text                   dump-name        # the instruction as decoded from the code bytes, with the addresses and constants the code holds

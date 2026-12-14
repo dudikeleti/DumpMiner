@@ -80,6 +80,37 @@ public sealed record MethodReport
     /// <summary>Why <see cref="Disassembly"/> is null; null when it is not.</summary>
     public required string? DisassemblyNote { get; init; }
 
+    /// <summary>
+    /// The header the runtime keeps of the native code <see cref="Code"/> describes: what made it and where its GC
+    /// information is, as SOS's <c>codeheader</c> prints it; null, with <see cref="CodeHeaderNote"/> saying why, when it
+    /// was not read. The code's tier is that of its version in <see cref="CodeVersions"/>.
+    /// </summary>
+    public required NativeCodeHeader? CodeHeader { get; init; }
+
+    /// <summary>Why <see cref="CodeHeader"/> is null; null when it is not.</summary>
+    public required string? CodeHeaderNote { get; init; }
+
+    /// <summary>
+    /// Every version of native code the runtime keeps of the method, as tiered compilation and on-stack replacement made
+    /// them, in the order the runtime lists them, as SOS's <c>dumpmd</c> prints its version history; null, with
+    /// <see cref="CodeVersionsNote"/> saying why, when they were not read.
+    /// </summary>
+    public required IReadOnlyList<CodeVersion>? CodeVersions { get; init; }
+
+    /// <summary>Why <see cref="CodeVersions"/> is null; null when it is not.</summary>
+    public required string? CodeVersionsNote { get; init; }
+
+    /// <summary>
+    /// The exception handling clauses of the native code <see cref="Code"/> describes, as the JIT compiler laid them
+    /// out, in the order the runtime keeps them, as SOS's <c>ehinfo</c> prints them: those of the IL it kept, and those of
+    /// methods it inlined, which the method's own IL lacks; empty when the code has none; null, with
+    /// <see cref="NativeExceptionClausesNote"/> saying why, when they were not read.
+    /// </summary>
+    public required IReadOnlyList<NativeExceptionClause>? NativeExceptionClauses { get; init; }
+
+    /// <summary>Why <see cref="NativeExceptionClauses"/> is null; null when it is not.</summary>
+    public required string? NativeExceptionClausesNote { get; init; }
+
     /// <summary>Reads the method that <paramref name="address"/> names in an open dump.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="address">
@@ -112,6 +143,12 @@ public sealed record MethodReport
                 ILToNativeNote = null,
                 Disassembly = null,
                 DisassemblyNote = null,
+                CodeHeader = null,
+                CodeHeaderNote = null,
+                CodeVersions = null,
+                CodeVersionsNote = null,
+                NativeExceptionClauses = null,
+                NativeExceptionClausesNote = null,
             };
         }
 
@@ -132,6 +169,7 @@ public sealed record MethodReport
             : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
+        JitRecords jit = JitRecords.Read(session, runtime, method, regions, foundBy == MethodFoundBy.InstructionPointer ? address : null);
         return new MethodReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -166,6 +204,12 @@ public sealed record MethodReport
             ILToNativeNote = mapNote,
             Disassembly = disassembly,
             DisassemblyNote = disassemblyNote,
+            CodeHeader = jit.Header,
+            CodeHeaderNote = jit.HeaderNote,
+            CodeVersions = jit.Versions,
+            CodeVersionsNote = jit.VersionsNote,
+            NativeExceptionClauses = jit.Clauses,
+            NativeExceptionClausesNote = jit.ClausesNote,
         };
     }
 
@@ -328,6 +372,59 @@ public enum ExceptionClauseKind
 /// <param name="Pinned">Whether it pins what it references.</param>
 /// <param name="ByRef">Whether it is a managed reference (<c>ref</c>).</param>
 public sealed record LocalVariable(int Index, string Type, bool Pinned, bool ByRef);
+
+/// <summary>The header the runtime keeps of a method's native code.</summary>
+/// <param name="Start">Where the code starts.</param>
+/// <param name="SizeBytes">Its size in bytes, the rarely run part included.</param>
+/// <param name="MadeBy">What made the code.</param>
+/// <param name="GCInfo">Where the information is that tells the garbage collector which slots and registers hold references at each instruction.</param>
+public sealed record NativeCodeHeader(string Start, ulong SizeBytes, NativeCodeMaker MadeBy, string GCInfo);
+
+/// <summary>What made a method's native code. New kinds may be added; treat an unknown one as opaque.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<NativeCodeMaker>))]
+public enum NativeCodeMaker
+{
+    /// <summary>A value this version does not know, or one the runtime did not say. Never written for a known maker.</summary>
+    Unknown = -1,
+
+    /// <summary>The JIT compiler, while the process ran.</summary>
+    Jit,
+
+    /// <summary>A compiler before the process ran: ReadyToRun code on .NET, an NGen image on .NET Framework.</summary>
+    Precompiled,
+
+    /// <summary>The runtime's interpreter.</summary>
+    Interpreter,
+}
+
+/// <summary>A version of a method's native code that the runtime keeps.</summary>
+/// <param name="Start">Where the code starts.</param>
+/// <param name="SizeBytes">Its size in bytes; null when the dump lacks the code's header.</param>
+/// <param name="Tier">The tier it was compiled at.</param>
+/// <param name="Current">Whether it is the code the runtime calls now, the code the report's <c>code</c> describes.</param>
+/// <param name="HoldsAddress">Whether the address the method was found by is in it.</param>
+public sealed record CodeVersion(string Start, ulong? SizeBytes, CodeTier Tier, bool Current, bool HoldsAddress);
+
+/// <summary>
+/// An exception handling clause of a method's native code, as the JIT compiler laid it out: the native code that the
+/// clause protects and its handler. Each end is exclusive. A handler is often compiled apart from the method's body, as
+/// a funclet after it.
+/// </summary>
+/// <param name="Kind">What the handler is.</param>
+/// <param name="TryStart">Where the protected code starts.</param>
+/// <param name="TryEnd">Where it ends.</param>
+/// <param name="HandlerStart">Where the handler starts.</param>
+/// <param name="HandlerEnd">Where it ends.</param>
+/// <param name="FilterStart">Where a filter starts; null for other kinds.</param>
+/// <param name="CatchType">The type a catch handler catches, or its metadata token when the runtime cannot name it; null for other kinds.</param>
+/// <param name="CatchesAll">Whether a catch handler catches every exception, as <c>catch (object)</c> does.</param>
+/// <param name="Duplicate">
+/// Whether the runtime lists the clause again for code compiled apart: for a handler that is a funclet, as runtimes
+/// before .NET 9 do, or for a <c>finally</c> the JIT compiler also copied into the protected code, whose own protected
+/// code is then empty and starts where its handler does.
+/// </param>
+public sealed record NativeExceptionClause(
+    ExceptionClauseKind Kind, string TryStart, string TryEnd, string HandlerStart, string HandlerEnd, string? FilterStart, string? CatchType, bool CatchesAll, bool Duplicate);
 
 /// <summary>The native code one IL offset, or a part of the method without one, became.</summary>
 /// <param name="ILOffset">The IL offset; null for the other kinds.</param>

@@ -104,6 +104,92 @@ public sealed class MethodReportTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Every_stack_method_has_the_runtimes_records_of_the_code_it_gives(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+        List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
+            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
+            .Select(static f => (f.Method!, f.InstructionPointer))
+            .DistinctBy(static f => f.Item1.MethodDesc)];
+        Assert.NotEmpty(frames);
+
+        int clauses = 0, expected = 0, typed = 0;
+        foreach ((ClrMethod method, ulong ip) in frames)
+        {
+            MethodReport report = MethodReport.Read(session, ip);
+            if (session.Dac is null)
+            {
+                // Dumps of .NET Framework: each record says why it is missing.
+                Assert.Null(report.CodeHeader);
+                Assert.Null(report.CodeVersions);
+                Assert.Null(report.NativeExceptionClauses);
+                Assert.All((string?[])[report.CodeHeaderNote, report.CodeVersionsNote, report.NativeExceptionClausesNote], static n => Assert.StartsWith("DumpMiner reads these records through", n, StringComparison.Ordinal));
+                continue;
+            }
+
+            IReadOnlyList<CodeVersion> versions = Assert.IsAssignableFrom<IReadOnlyList<CodeVersion>>(report.CodeVersions);
+            Assert.Null(report.CodeVersionsNote);
+            Assert.True(versions.Count(static v => v.HoldsAddress) <= 1, $"{method.Name}: more than one version holds {Hex.Address(ip)}.");
+            if (report.Code.Count == 0)
+            {
+                Assert.Null(report.CodeHeader);
+                Assert.Null(report.NativeExceptionClauses);
+                Assert.NotNull(report.CodeHeaderNote);
+                Assert.NotNull(report.NativeExceptionClausesNote);
+                continue;
+            }
+
+            // The header is that of the code the report gives, and the version the runtime calls now is that code.
+            NativeCodeHeader header = Assert.IsType<NativeCodeHeader>(report.CodeHeader);
+            Assert.Null(report.CodeHeaderNote);
+            Assert.Equal(report.Code[0].Start, header.Start);
+            Assert.Equal(report.Code.Sum(static r => (long)r.SizeBytes), (long)header.SizeBytes);
+            if (versions.SingleOrDefault(static v => v.Current) is { } current)
+            {
+                Assert.Equal(header.Start, current.Start);
+                Assert.Equal(header.SizeBytes, current.SizeBytes);
+                // A frame runs the current code, or an earlier version the runtime still keeps.
+                Assert.Equal(report.Code.Any(r => InRegion(r, ip)), current.HoldsAddress);
+            }
+
+            IReadOnlyList<NativeExceptionClause> native = Assert.IsAssignableFrom<IReadOnlyList<NativeExceptionClause>>(report.NativeExceptionClauses);
+            Assert.Null(report.NativeExceptionClausesNote);
+            foreach (NativeExceptionClause clause in native)
+            {
+                Assert.All(
+                    (string?[])[clause.TryStart, clause.TryEnd, clause.HandlerStart, clause.HandlerEnd, clause.FilterStart],
+                    a => Assert.True(a is null || report.Code.Any(r => InRegion(r, Address(a)) || Address(a) == Address(r.Start) + (ulong)r.SizeBytes), $"{method.Name}: {a} is outside its code."));
+                Assert.Equal(clause.Kind == ExceptionClauseKind.Filter, clause.FilterStart is not null);
+                Assert.Equal(clause.Kind == ExceptionClauseKind.Catch, clause.CatchType is not null);
+            }
+
+            // Clauses can outnumber those of the IL: since .NET 10 the JIT compiler inlines methods with clauses. Where
+            // they are the IL's, in its order, they handle the same types; the IL names a type with its assembly, as
+            // [System.Runtime]System.FormatException.
+            NativeExceptionClause[] own = [.. native.Where(static c => !c.Duplicate)];
+            if (report.IL is { } il && own.Select(static c => c.Kind).SequenceEqual(il.ExceptionClauses.Select(static c => c.Kind)))
+            {
+                Assert.All(own.Zip(il.ExceptionClauses).Where(static p => p.First is { CatchType: not null, CatchesAll: false }), p => Assert.True(
+                    p.Second.CatchType == p.First.CatchType || p.Second.CatchType!.EndsWith($"]{p.First.CatchType}", StringComparison.Ordinal),
+                    $"{method.Name}: the native clause catches {p.First.CatchType}, the IL's {p.Second.CatchType}."));
+                typed += own.Count(static c => c is { CatchType: not null, CatchesAll: false });
+            }
+
+            expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
+            clauses += native.Count;
+        }
+
+        // The JIT compiler keeps the clauses of quickly compiled code.
+        Assert.True(expected == 0 || clauses > 0, $"No native clause on {id}, although {expected} compiled methods have clauses in their IL.");
+        // The handled exception was caught by type, by a method the program's module only refers to.
+        Assert.True(id != "handled-exception.net11.0" || typed > 0, "No catch clause of a named type was compared.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void A_method_the_runtime_gives_no_il_reads_it_from_its_module_file_at_the_address_the_runtime_would(string id)
     {
         var corpusCase = CorpusCase.Load(id);

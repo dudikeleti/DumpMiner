@@ -38,6 +38,9 @@ public sealed partial class SosAgreementTests
     // dumpdelegate for this many delegates of single methods per dump at most.
     private const int MaxDelegates = 40;
 
+    // ehinfo for this many methods of the stacks per dump at most.
+    private const int MaxMethods = 30;
+
     public static TheoryData<string> Cases()
     {
         var data = new TheoryData<string>();
@@ -210,6 +213,78 @@ public sealed partial class SosAgreementTests
             cache.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Methods_have_the_versions_of_code_and_the_exception_clauses_sos_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        // A frame of each method of the stacks, those whose code has the most clauses first.
+        MethodReport[] reports = [.. session.Runtime!.Threads
+            .SelectMany(static t => t.EnumerateStackTrace().Take(1000))
+            .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
+            .DistinctBy(static f => f.Method!.MethodDesc)
+            .Select(f => MethodReport.Read(session, f.InstructionPointer))
+            .OrderByDescending(static r => r.NativeExceptionClauses?.Count ?? 0)
+            .Take(MaxMethods)];
+        Assert.NotEmpty(reports);
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. reports.Select(static r => $"ehinfo {r.Address}")]);
+
+        int clauses = 0;
+        foreach ((MethodReport report, string output) in reports.Zip(outputs))
+        {
+            string method = report.Method!.Name;
+            Assert.Equal(
+                CodeVersionRow().Matches(output).Select(static m => (Parse(m.Groups["start"].Value), m.Groups["tier"].Value)),
+                report.CodeVersions!.Select(static v => (Address(v.Start), SosTier(v.Tier))));
+            Match[] handlers = HandlerRows().Matches(output).ToArray();
+            // A heap dump of Windows can lack the method's code, and with it the clauses: SOS then prints none either.
+            IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses ?? [];
+            Assert.True(handlers.Length == native.Count, $"{method}: SOS printed {handlers.Length} clauses, DumpMiner read {native.Count}:\n{output}");
+            foreach ((Match row, NativeExceptionClause clause) in handlers.Zip(native))
+            {
+                Assert.Equal(row.Groups["kind"].Value, clause.Kind switch
+                {
+                    ExceptionClauseKind.Catch => "TYPED",
+                    ExceptionClauseKind.Filter => "FILTER",
+                    ExceptionClauseKind.Finally => "FINALLY",
+                    ExceptionClauseKind.Fault => "FAULT",
+                    _ => "UNKNOWN",
+                });
+                Assert.Equal(
+                    (Pointer(row, "tryStart"), Pointer(row, "tryEnd"), Pointer(row, "handlerStart"), Pointer(row, "handlerEnd"), row.Groups["filter"].Success ? Pointer(row, "filter") : (ulong?)null),
+                    (Address(clause.TryStart), Address(clause.TryEnd), Address(clause.HandlerStart), Address(clause.HandlerEnd), clause.FilterStart is { } filter ? Address(filter) : null));
+                Assert.Equal(row.Groups["copy"].Success, clause.Duplicate);
+                // SOS writes "..." for a handler of every exception. This SOS cannot name a type the module only refers to:
+                // it writes nothing, or letters that name no type.
+                if (row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
+                {
+                    Assert.Equal(WithoutGenericArguments(type), clause.CatchesAll ? "..." : WithoutGenericArguments(clause.CatchType!));
+                }
+
+                clauses++;
+            }
+        }
+
+        Assert.True(clauses > 0 || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
+
+        static ulong Pointer(Match row, string group) => Parse(row.Groups[group].Value.Replace("`", string.Empty, StringComparison.Ordinal));
+    }
+
+    // SOS's names of the tiers.
+    private static string SosTier(CodeTier tier) => tier switch
+    {
+        CodeTier.MinOpts => "MinOptJitted",
+        CodeTier.Optimized => "Optimized",
+        CodeTier.QuickJitted => "QuickJitted",
+        CodeTier.QuickJittedInstrumented => "QuickJitted + Instrumented",
+        CodeTier.Tier1 => "OptimizedTier1",
+        CodeTier.Tier1Instrumented => "OptimizedTier1 + Instrumented",
+        CodeTier.Tier1Osr => "OptimizedTier1OSR",
+        CodeTier.ReadyToRun => "ReadyToRun",
+        _ => "Unknown Tier",
+    };
 
     // dotnet-dump reads dumps of .NET only, and needs the DAC of the very build that wrote the dump: the corpus is
     // written on the machine that tests it, so the runtime's own directory holds it.
@@ -492,6 +567,22 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
     private static partial Regex SourceLine();
+
+    [GeneratedRegex(@"^[\w`]+(\.[\w`]+)+([+][\w`]+)*(\[.*\])?$")]
+    private static partial Regex TypeName();
+
+    // dumpmd's version history: "     CodeAddr:           00007f3ddf4bef20  (QuickJitted)".
+    [GeneratedRegex(@"^\s+CodeAddr:\s+(?<start>[0-9a-fA-F]+)\s+\((?<tier>[^)]+)\)", RegexOptions.Multiline)]
+    private static partial Regex CodeVersionRow();
+
+    // ehinfo: "EHHandler 0: TYPED catch(System.FormatException) ", then the protected code, the handler and a filter.
+    [GeneratedRegex(
+        @"^EHHandler \d+: (?<kind>[A-Z]+) (?:catch\((?<type>.*?)\) )?(?<copy>\((?:duplicate|cloned finally)\))?\s*\n" +
+        @"Clause:\s+\[(?<tryStart>[0-9a-fA-F`]+), (?<tryEnd>[0-9a-fA-F`]+)\].*\n" +
+        @"Handler:\s+\[(?<handlerStart>[0-9a-fA-F`]+), (?<handlerEnd>[0-9a-fA-F`]+)\].*\n" +
+        @"(?:Filter:\s+\[(?<filter>[0-9a-fA-F`]+)\])?",
+        RegexOptions.Multiline)]
+    private static partial Regex HandlerRows();
 
     [GeneratedRegex(@"^(?<target>[0-9a-fA-F]{16})\s+(?<method>[0-9a-fA-F]{16}(?=\s+\S)|\(unknown\))", RegexOptions.Multiline)]
     private static partial Regex DelegateRow();

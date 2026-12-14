@@ -1268,5 +1268,47 @@
       }
     ]
   },
-  "disassemblyNote": null
+  "disassemblyNote": null,
+  "codeHeader": {
+    "start": "0x7f49ac0c44f0",
+    "sizeBytes": 411,
+    "madeBy": "jit",
+    "gcInfo": "0x7f49ac4b2e18"
+  },
+  "codeHeaderNote": null,
+  "codeVersions": [
+    {
+      "start": "0x7f49ac0c44f0",
+      "sizeBytes": 411,
+      "tier": "quick-jitted",
+      "current": true,
+      "holdsAddress": true
+    }
+  ],
+  "codeVersionsNote": null,
+  "nativeExceptionClauses": [
+    {
+      "kind": "finally",
+      "tryStart": "0x7f49ac0c4554",
+      "tryEnd": "0x7f49ac0c45c0",
+      "handlerStart": "0x7f49ac0c4650",
+      "handlerEnd": "0x7f49ac0c4668",
+      "filterStart": null,
+      "catchType": null,
+      "catchesAll": false,
+      "duplicate": false
+    },
+    {
+      "kind": "finally",
+      "tryStart": "0x7f49ac0c452d",
+      "tryEnd": "0x7f49ac0c45d5",
+      "handlerStart": "0x7f49ac0c4668",
+      "handlerEnd": "0x7f49ac0c4680",
+      "filterStart": null,
+      "catchType": null,
+      "catchesAll": false,
+      "duplicate": false
+    }
+  ],
+  "nativeExceptionClausesNote": null
 }

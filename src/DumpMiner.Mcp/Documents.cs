@@ -582,6 +582,24 @@ public sealed record MethodView
     /// <summary>Why <see cref="Disassembly"/> is null; null when it is not.</summary>
     public required string? DisassemblyNote { get; init; }
 
+    /// <summary>The header the runtime keeps of the native code: what made it, its tier and where its GC information is.</summary>
+    public required NativeCodeHeader? CodeHeader { get; init; }
+
+    /// <summary>Why <see cref="CodeHeader"/> is null; null when it is not.</summary>
+    public required string? CodeHeaderNote { get; init; }
+
+    /// <summary>Every version of native code the runtime keeps of the method, as tiered compilation made them.</summary>
+    public required IReadOnlyList<CodeVersion>? CodeVersions { get; init; }
+
+    /// <summary>Why <see cref="CodeVersions"/> is null; null when it is not.</summary>
+    public required string? CodeVersionsNote { get; init; }
+
+    /// <summary>The exception handling clauses of the native code, as the JIT compiler laid them out.</summary>
+    public required IReadOnlyList<NativeExceptionClause>? NativeExceptionClauses { get; init; }
+
+    /// <summary>Why <see cref="NativeExceptionClauses"/> is null; null when it is not.</summary>
+    public required string? NativeExceptionClausesNote { get; init; }
+
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
 

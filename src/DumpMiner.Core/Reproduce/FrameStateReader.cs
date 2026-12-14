@@ -206,19 +206,7 @@ internal sealed class FrameStateReader
             return (null, null);
         }
 
-        CodeTier code = tier switch
-        {
-            DacCodeTier.Untiered => CodeTier.Untiered,
-            DacCodeTier.MinOptJitted => CodeTier.MinOpts,
-            DacCodeTier.Optimized => CodeTier.Optimized,
-            DacCodeTier.QuickJitted => CodeTier.QuickJitted,
-            DacCodeTier.QuickJittedInstrumented => CodeTier.QuickJittedInstrumented,
-            DacCodeTier.OptimizedTier1 => CodeTier.Tier1,
-            DacCodeTier.OptimizedTier1Instrumented => CodeTier.Tier1Instrumented,
-            DacCodeTier.OptimizedTier1Osr => CodeTier.Tier1Osr,
-            DacCodeTier.ReadyToRun => CodeTier.ReadyToRun,
-            _ => CodeTier.Unknown,
-        };
+        CodeTier code = tier.Reported();
         bool? optimized = code switch
         {
             CodeTier.QuickJitted or CodeTier.QuickJittedInstrumented or CodeTier.MinOpts => false,
