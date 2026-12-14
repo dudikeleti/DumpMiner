@@ -22,7 +22,8 @@ import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { setExpert, useExpert } from './expert';
+import { setExpert, useExpert, useShowCheckIds } from './expert';
+import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
 import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
 
@@ -224,6 +225,7 @@ export function AnalysisScreen({
             : []),
         ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
+        { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
         { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
@@ -421,7 +423,7 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
 
 function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog }) {
     const titleOf = (ruleId: string) => catalog.rules.find((rule) => rule.id === ruleId)?.title;
-    const expert = useExpert();
+    const checkIds = useShowCheckIds();
     const groups = [
         { cost: 'stacks', title: 'Thread checks', note: 'run first, so a first verdict comes early' },
         { cost: 'heap', title: 'Heap checks', note: 'walk every object' },
@@ -447,7 +449,7 @@ function Checks({ state, catalog }: { state: AnalysisState; catalog: RuleCatalog
                                         </span>
                                         <span>
                                             {rule.title}
-                                            {expert && <span className="mute small mono"> {rule.id}</span>}
+                                            {checkIds && <span className="mute small mono"> {rule.id}</span>}
                                             {run !== undefined &&
                                                 checkSentences(run, findings, titleOf).map((sentence) => (
                                                     <span key={sentence} className="small mute found-text">

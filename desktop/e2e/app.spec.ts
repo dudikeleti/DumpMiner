@@ -623,21 +623,17 @@ test.describe('on the corpus', () => {
         await expect(show).toBeFocused();
     });
 
-    test('deadlock.net11.0: the expert view adds rule IDs, addresses and SOS, and stays on after a restart', async ({ page }) => {
+    test('deadlock.net11.0: the expert view adds addresses and SOS, and stays on after a restart', async ({ page }) => {
         const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
-        const expected = analyzeWithCli(dump);
         await analyze(page, dump);
         const toggle = page.getByRole('button', { name: 'Expert view' });
         await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await expect(page.locator('.checks li .mono')).toHaveCount(0);
         await toggle.hover();
-        await expect(page.getByRole('tooltip')).toContainText("each check's rule ID, object addresses, OS thread IDs");
+        await expect(page.getByRole('tooltip')).toContainText('object addresses, OS thread IDs');
 
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.locator('.checks li .mono')).toHaveCount(expected.rules.length);
-        const ids = (await page.locator('.checks li .mono').allTextContents()).map((id) => id.trim());
-        expect(ids.sort()).toEqual(expected.rules.map((rule) => rule.ruleId).sort());
+        await expect(page.locator('.checks li .mono')).toHaveCount(0);
         await page
             .getByRole('button', { name: /^Show the evidence/ })
             .first()
@@ -651,6 +647,34 @@ test.describe('on the corpus', () => {
         await page.reload();
         await expect(page.getByRole('heading', { name: 'Open a memory dump', level: 1 })).toBeVisible();
         await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('deadlock.net11.0: the check IDs show only when Settings says so, which says what they are for, and stay after a restart', async ({ page }) => {
+        const dump = join(corpus ?? '', 'deadlock.net11.0', 'dump.dmp');
+        const expected = analyzeWithCli(dump);
+        await analyze(page, dump);
+        await expect(page.locator('.checks li .mono')).toHaveCount(0);
+
+        await page.getByRole('button', { name: 'Settings' }).click();
+        const settings = page.getByRole('dialog', { name: 'Settings' });
+        const show = settings.getByRole('switch', { name: 'Show check IDs' });
+        await expect(show).not.toBeChecked();
+        await expect(show).toHaveAccessibleDescription(/dumpminer analyze --rule DM0003 runs that check alone/);
+        await expectAccessible(page);
+        await settings.getByText('Show check IDs').click();
+        await expect(show).toBeChecked();
+        await settings.getByRole('button', { name: 'Done' }).click();
+        await expect(settings).toBeHidden();
+
+        await expect(page.locator('.checks li .mono')).toHaveCount(expected.rules.length);
+        const ids = (await page.locator('.checks li .mono').allTextContents()).map((id) => id.trim());
+        expect(ids.sort()).toEqual(expected.rules.map((rule) => rule.ruleId).sort());
+        await expect(page.getByRole('button', { name: 'Expert view' })).toHaveAttribute('aria-pressed', 'false');
+        await expectAccessible(page);
+
+        await page.reload();
+        await analyze(page, dump);
+        await expect(page.locator('.checks li .mono')).toHaveCount(expected.rules.length);
     });
 
     test('deadlock.net11.0: Ctrl K goes to a view or a piece of evidence, and focus comes back', async ({ page }) => {

@@ -77,6 +77,14 @@ table.explore-table tr.focused > th {
     display: block;
 }
 
+/* Stacked links need room for a pointer: 24px targets (axe). */
+.module-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    line-height: 24px;
+}
+
 .crumbs ol {
     display: flex;
     flex-wrap: wrap;

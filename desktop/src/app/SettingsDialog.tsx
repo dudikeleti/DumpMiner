@@ -1,0 +1,60 @@
+import { useSyncExternalStore } from 'react';
+import { Button, Dialog, Heading, Modal, ModalOverlay, SwitchButton, SwitchField, Text } from 'react-aria-components';
+import { setShowCheckIds, useShowCheckIds } from './expert';
+
+const listeners = new Set<() => void>();
+let open = false;
+
+/** Opens or closes the settings. */
+export function showSettings(value: boolean): void {
+    open = value;
+    for (const listener of listeners) {
+        listener();
+    }
+}
+
+const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+};
+
+const useSettingsOpen = (): boolean =>
+    useSyncExternalStore(
+        subscribe,
+        () => open,
+        () => open,
+    );
+
+/** How the screens look, beyond the expert view and AI help, which have settings of their own. */
+export function SettingsDialog() {
+    const isOpen = useSettingsOpen();
+    const checkIds = useShowCheckIds();
+    return (
+        <ModalOverlay className="drawer-overlay" isDismissable isOpen={isOpen} onOpenChange={showSettings}>
+            <Modal className="drawer">
+                <Dialog className="drawer-dialog">
+                    <div className="drawer-head">
+                        <Heading slot="title">Settings</Heading>
+                        <Button slot="close" className="react-aria-Button quiet">
+                            Done
+                        </Button>
+                    </div>
+                    <SwitchField className="switch" isSelected={checkIds} onChange={setShowCheckIds}>
+                        <SwitchButton>
+                            <span className="track" aria-hidden="true" />
+                            Show check IDs
+                        </SwitchButton>
+                        <Text slot="description" className="small">
+                            Each check has an ID that never changes, such as DM0003 for Deadlock. You need it only outside this app: on the command line,{' '}
+                            <span className="mono">dumpminer analyze --rule DM0003</span> runs that check alone; SARIF reports, which code scanning in CI reads,
+                            name each result by it; and DumpMiner&apos;s documentation has a page for each check under its ID. Turned on, each check&apos;s ID
+                            follows its name in the report and in the list of checks.
+                        </Text>
+                    </SwitchField>
+                </Dialog>
+            </Modal>
+        </ModalOverlay>
+    );
+}

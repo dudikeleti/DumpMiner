@@ -4,6 +4,7 @@ import { AiSettingsDialog } from '../ai/AiSettingsDialog';
 import { keyWindow } from '../ai/key-window';
 import { showAiSettings, useAiSettings } from '../ai/settings';
 import { setExpert, useExpert } from './expert';
+import { SettingsDialog, showSettings } from './SettingsDialog';
 import { HostClient } from '../host/client';
 import type { RuleCatalog } from '../host/protocol';
 import { watchOpenedPaths } from '../host/opened';
@@ -122,6 +123,9 @@ export function App() {
                 {host.kind === 'ready' && <span className="mute small">{host.client.info.hostVersion.split('+')[0]}</span>}
                 <span className="bar-actions">
                     {canUpdate() && <UpdateControl />}
+                    <Button className="react-aria-Button header-button" onPress={() => showSettings(true)}>
+                        Settings
+                    </Button>
                     <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
                         AI help: {ai.on ? 'on' : 'off'}
                     </Button>
@@ -130,13 +134,14 @@ export function App() {
                             Expert view
                         </ToggleButton>
                         <Tooltip className="tip" placement="bottom end" offset={6}>
-                            Adds what you need to check the evidence yourself in a debugger: each check's rule ID, object addresses, OS thread IDs, stack
-                            signatures, every frame, and the SOS command that shows each piece of evidence.
+                            Adds what you need to check the evidence yourself in a debugger: object addresses, OS thread IDs, stack signatures, every frame, and
+                            the SOS command that shows each piece of evidence.
                         </Tooltip>
                     </TooltipTrigger>
                 </span>
             </header>
             <AiSettingsDialog client={host.kind === 'ready' ? host.client : null} onSetKey={keyWindow()} />
+            <SettingsDialog />
             {host.kind === 'connecting' && (
                 <main className="screen">
                     <p role="status">Starting DumpMiner…</p>

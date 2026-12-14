@@ -515,6 +515,44 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task An_extract_request_by_image_base_writes_exactly_those_modules_even_where_a_name_is_part_of_another()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        DirectoryInfo root = Directory.CreateTempSubdirectory("dumpminer-engine-extract-at-");
+        try
+        {
+            await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+            await Open(engine, dump);
+            ModuleReport listed = await engine.RequestAsync(EngineProtocol.Modules, new ModulesRequest(), EngineJsonContext.Default.ModulesRequest, AnalysisJsonContext.Default.ModuleReport, null, Cancellation);
+            // A file name that is part of other modules' names, such as System.Runtime in System.Runtime.InteropServices.
+            DumpModule part = listed.Modules
+                .Select(m => (Module: m, Stem: Path.GetFileNameWithoutExtension(m.Name)))
+                .Where(m => listed.Modules.Count(o => o.Name.Contains(m.Stem, StringComparison.OrdinalIgnoreCase)) > 1)
+                .Select(m => m.Module)
+                .First();
+            string stem = Path.GetFileNameWithoutExtension(part.Name);
+            Assert.True(listed.Modules.Count(m => m.Name.Contains(stem, StringComparison.OrdinalIgnoreCase)) > 1);
+
+            string folder = Path.Combine(root.FullName, "one");
+            ModuleReport one = await Extract(engine, new ExtractRequest { ImageBases = [part.ImageBase.ToUpperInvariant().Replace("0X", "0x", StringComparison.Ordinal)], Folder = folder });
+            ModuleExtraction extraction = Assert.Single(one.Extractions);
+            Assert.Equal(part, extraction.Module);
+            Assert.Equal([extraction.OutputPath], Directory.EnumerateFiles(folder));
+
+            var both = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { Names = [stem], ImageBases = [part.ImageBase], Folder = Path.Combine(root.FullName, "both") }));
+            var unknown = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { ImageBases = ["0x10"], Folder = Path.Combine(root.FullName, "unknown") }));
+            var malformed = await Assert.ThrowsAsync<EngineException>(() => Extract(engine, new ExtractRequest { ImageBases = ["Shop.dll"], Folder = Path.Combine(root.FullName, "malformed") }));
+            Assert.All([both, unknown, malformed], error => Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code));
+            Assert.Contains("0x10", unknown.Error.Message, StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Combine(root.FullName, "unknown")) && Directory.EnumerateFileSystemEntries(Path.Combine(root.FullName, "unknown")).Any());
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task An_object_is_saved_only_to_a_new_file_named_by_its_full_path()
     {
         string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
