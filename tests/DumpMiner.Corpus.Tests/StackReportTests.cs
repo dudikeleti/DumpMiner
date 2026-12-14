@@ -204,13 +204,13 @@ public sealed class StackReportTests
 
         if (corpusCase.IsNetFramework)
         {
-            Assert.Null(session.IlOffsets);
-            Assert.StartsWith("The runtime is older than .NET 5", session.IlOffsetsFailure, StringComparison.Ordinal);
+            Assert.Null(session.Dac);
+            Assert.StartsWith("The runtime is older than .NET 5", session.DacFailure, StringComparison.Ordinal);
             return;
         }
 
-        Assert.True(session.IlOffsets is not null, session.IlOffsetsFailure);
-        Assert.Null(session.IlOffsets.Find(0));
+        Assert.True(session.Dac is not null, session.DacFailure);
+        Assert.Null(session.Dac.IlOffset(0));
     }
 
     private static DumpSession Open(CorpusCase corpusCase) =>

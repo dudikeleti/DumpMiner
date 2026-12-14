@@ -1,0 +1,955 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/reproduce-report.schema.json",
+  "title": "DumpMiner reproduce report",
+  "description": "The program's own frames of a dump's exception, each run again in a sandbox with the arguments, objects and static fields the dump holds, and whether the rerun throws the dump's exception again, as dumpminer reproduce --json writes it.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Version of the JSON format, shared by every JSON document DumpMiner writes.",
+      "type": "string",
+      "const": "0.2"
+    },
+    "tool": {
+      "description": "The tool that wrote the report.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Tool name, DumpMiner.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Tool version, including the source revision when known.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "dump": {
+      "description": "The dump.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Full path of the dump.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system the dump was taken on.",
+          "oneOf": [
+            {
+              "const": "windows",
+              "description": "Windows."
+            },
+            {
+              "const": "linux",
+              "description": "Linux."
+            },
+            {
+              "const": "macos",
+              "description": "macOS."
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "architecture": {
+          "description": "Processor architecture of the dumped process.",
+          "type": "string"
+        },
+        "runtimes": {
+          "description": "CLR instances found in the dump; empty for a process without .NET.",
+          "type": "array",
+          "items": {
+            "description": "Summary of one CLR instance in a dump.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "description": "Kind of runtime.",
+                "oneOf": [
+                  {
+                    "const": "core",
+                    "description": ".NET (Core), .NET 5 and later."
+                  },
+                  {
+                    "const": "framework",
+                    "description": ".NET Framework."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "version": {
+                "description": "The product version the release is known by, such as 10.0.15, or null when DumpMiner cannot tell it: for .NET it is read from the shared framework folder the runtime was loaded from, so it is unknown for a self-contained app; it is always unknown for .NET Framework, whose product version does not follow from its files.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileVersion": {
+                "description": "The runtime library's file version, such as 10.0.1526.53008 or 4.8.9363.0, or null when the dump does not reveal it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runtimeModulePath": {
+                "description": "Path of the runtime library as recorded in the dump.",
+                "type": "string"
+              },
+              "dac": {
+                "description": "The DAC used, or null when none could be loaded.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "path": {
+                    "description": "Full path of the DAC library.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Where it was found.",
+                    "oneOf": [
+                      {
+                        "const": "user-specified",
+                        "description": "Path given by the user."
+                      },
+                      {
+                        "const": "runtime-directory",
+                        "description": "The runtime directory recorded in the dump exists on this machine and holds the same runtime build."
+                      },
+                      {
+                        "const": "installed-runtime",
+                        "description": "A runtime installed on this machine is the same build as the dumped runtime."
+                      },
+                      {
+                        "const": "symbol-cache",
+                        "description": "The symbol cache, from an earlier download or copied there by the user."
+                      },
+                      {
+                        "const": "symbol-server",
+                        "description": "Downloaded from a symbol server during this lookup."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "verification": {
+                    "description": "How it was matched to the dumped runtime.",
+                    "oneOf": [
+                      {
+                        "const": "none",
+                        "description": "Not verified: the user chose the DAC."
+                      },
+                      {
+                        "const": "build-identity",
+                        "description": "The DAC, or the runtime library next to it, has the same build identity as recorded in the dump."
+                      },
+                      {
+                        "const": "same-version-and-commit",
+                        "description": "The DAC carries the same version and source commit stamp as the dumped runtime, read from the dump or from the runtime binary that has the dumped build identity."
+                      },
+                      {
+                        "const": "symbol-server-index",
+                        "description": "A symbol server indexes the DAC under the dumped runtime's build identity, and the file is a complete library for this machine, but nothing else ties it to the runtime: the runtime's version stamp was not available."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "path",
+                  "source",
+                  "verification"
+                ]
+              },
+              "dacNotes": {
+                "description": "How the DAC was searched for.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "threads": {
+                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapBytes": {
+                "description": "Total size of the managed heap segments, or null.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "managedHeapCoverage": {
+                "description": "Share of the heap's object bytes that the dump holds, from 0 to 1, or null when the runtime could not be opened. It is 1 only when the dump holds them all; below that, a heap walk misses objects or contents.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "managedHeapWalkable": {
+                "description": "Whether a heap walk sees every object and every reference, or null when the runtime could not be opened. It is true when the heap was not in the middle of a garbage collection and no reference is in the bytes the dump lacks: each missing range is inside the contents of an object that holds no references, such as the never-written part of a large byte array, or is memory the process never touched at the end of an object, such as the unused end of a collection's array. macOS dumps leave such memory out, and it reads as zeros. A dump written during a garbage collection is not walkable even at a coverage of 1.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "isServerGC": {
+                "description": "Whether the process used server GC, or null.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "error": {
+                "description": "Why the runtime could not be opened, or null on success.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "errorCode": {
+                "description": "The kind of error, for programs; null on success.",
+                "oneOf": [
+                  {
+                    "const": "cross-platform",
+                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                  },
+                  {
+                    "const": "cross-architecture",
+                    "description": "The dumped process has another architecture, and no DAC for it runs in this process."
+                  },
+                  {
+                    "const": "dac-not-found",
+                    "description": "No DAC for the runtime build exists on this machine or on the symbol servers."
+                  },
+                  {
+                    "const": "dac-unavailable-offline",
+                    "description": "The DAC is not on this machine or in the symbol cache, and symbol servers may not be used."
+                  },
+                  {
+                    "const": "dac-fetch-failed",
+                    "description": "A symbol server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced."
+                  },
+                  {
+                    "const": "dac-signature-rejected",
+                    "description": "The DAC failed the Windows signature check."
+                  },
+                  {
+                    "const": "dac-load-failed",
+                    "description": "A DAC was found but the runtime could not be opened with it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "fileVersion",
+              "runtimeModulePath",
+              "dac",
+              "dacNotes",
+              "threads",
+              "managedHeapBytes",
+              "managedHeapCoverage",
+              "managedHeapWalkable",
+              "isServerGC",
+              "error",
+              "errorCode"
+            ]
+          }
+        },
+        "symbolNotes": {
+          "description": "What was fetched or refused for module images the dump lacks, which the runtime reader looks up in the symbol cache and on symbol servers while the dump is opened.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capturedAt": {
+          "description": "When the dump was written, in UTC, as a Windows minidump's header records it; null for Linux and macOS dumps, whose formats record no time. The dump file's modified time is not used, because a copied dump has the copy's.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "entryAssembly": {
+          "description": "The app the process runs, by its file name without .dll or .exe, such as Shop.Api, also when the process is the dotnet host: the program the runtime was started with, as the managed heap records it, or, in a dump without the heap, the one .NET assembly in the process with a managed entry point. Null when the dump holds neither (a Windows dump written without the heap), when no assembly has a managed entry point (a native program that hosts .NET), or when assemblies of different names do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "os",
+        "architecture",
+        "runtimes",
+        "symbolNotes",
+        "capturedAt",
+        "entryAssembly"
+      ]
+    },
+    "status": {
+      "description": "Complete when the frames were run again and every runtime in the dump was opened; partial when they were run but another runtime could not be opened; failed when nothing was run, with ReasonCode saying why.",
+      "oneOf": [
+        {
+          "const": "complete",
+          "description": "Every selected rule found its problem, ruled it out, does not apply to this dump, or was skipped by the cost limit, and every runtime in the dump was opened."
+        },
+        {
+          "const": "partial",
+          "description": "A rule failed, was cancelled or was inconclusive, so its problem is neither confirmed nor ruled out; or a runtime in the dump could not be opened, so only another one was analysed."
+        },
+        {
+          "const": "failed",
+          "description": "No rule could run, for example because no .NET runtime in the dump could be opened."
+        }
+      ]
+    },
+    "reasonCode": {
+      "description": "Why nothing was run: no-runtime; heap-not-in-dump when the dump lacks the objects the arguments are; no-exception when no thread has a managed exception; sandbox-unavailable when no sandbox could be made on this machine (Sandbox says why); null when frames were run.",
+      "oneOf": [
+        {
+          "const": "cost-limit",
+          "description": "The rule's cost is above the limit the caller set."
+        },
+        {
+          "const": "no-runtime",
+          "description": "No .NET runtime in the dump could be opened."
+        },
+        {
+          "const": "heap-not-in-dump",
+          "description": "The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide."
+        },
+        {
+          "const": "heap-contents-partial",
+          "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "memory-map-not-in-dump",
+          "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
+        },
+        {
+          "const": "memory-not-in-dump",
+          "description": "The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide."
+        },
+        {
+          "const": "time-limit",
+          "description": "The analysis ran out of the time the caller or the server allowed, so the rule was stopped or never started. A larger limit can decide; a rule that the limit stops on a small dump may be stuck on a damaged one."
+        },
+        {
+          "const": "engine-crashed",
+          "description": "The engine process that analysed the dump ended unexpectedly, usually because the runtime's DAC crashed on a damaged dump. The rule that was running is failed; the rules after it never started."
+        },
+        {
+          "const": "image-not-found",
+          "description": "Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for a module generated at run time or a heap dump analysed away from the machine that wrote it."
+        },
+        {
+          "const": "no-exception",
+          "description": "No thread of the dump has a managed exception, or the thread asked for has none."
+        },
+        {
+          "const": "sandbox-unavailable",
+          "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-dumpminer-open": true
+    },
+    "reproduced": {
+      "description": "Whether the rerun of at least one frame threw the dump's exception again.",
+      "type": "boolean"
+    },
+    "fixConfirmed": {
+      "description": "Whether the fixed build no longer throws the dump's exception, judged by the outermost frame that threw it again, which holds the most of the state that led to it; null when no fixed build was given or nothing reproduced.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "thread": {
+      "description": "The thread whose exception was run again; null when none was chosen.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "managedThreadId": {
+          "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+          "type": "integer"
+        },
+        "osThreadId": {
+          "description": "The operating system thread ID; 0 when the thread has none.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "managedThreadId",
+        "osThreadId"
+      ]
+    },
+    "exception": {
+      "description": "The exception; null when none was chosen.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "type": {
+          "description": "The exception's class.",
+          "type": "string"
+        },
+        "message": {
+          "description": "The message the exception stores; null when it stores none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ]
+    },
+    "frames": {
+      "description": "The program's own frames of the exception's stack trace, innermost first: those run again, and those that could not be.",
+      "type": "array",
+      "items": {
+        "description": "A frame of the program's own code in the exception's stack trace, and its rerun.",
+        "type": "object",
+        "properties": {
+          "index": {
+            "description": "Position in the exception's stack trace, 0 for the innermost frame.",
+            "type": "integer"
+          },
+          "method": {
+            "description": "The method.",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "Namespace.Type.Method, the same name frames use.",
+                "type": "string"
+              },
+              "signature": {
+                "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "module": {
+                "description": "File name of the module that defines the method; null when it is not known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "metadataToken": {
+                "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "methodDesc": {
+                "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "signature",
+              "module",
+              "metadataToken",
+              "methodDesc"
+            ]
+          },
+          "ilOffset": {
+            "description": "The IL offset the frame stands at; null when the runtime does not map its instruction to one.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "description": "The tier of the native code the frame runs; null when the runtime could not say.",
+            "oneOf": [
+              {
+                "const": "untiered",
+                "description": "The method is not compiled in tiers: tiered compilation is off or the method asks to be optimized at once, and its code is optimized; or its module was built for debugging, and its code is not."
+              },
+              {
+                "const": "min-opts",
+                "description": "Compiled with minimal optimization."
+              },
+              {
+                "const": "optimized",
+                "description": "Compiled once, fully optimized."
+              },
+              {
+                "const": "quick-jitted",
+                "description": "Tier 0: compiled quickly, unoptimized, to be replaced if the method is called often."
+              },
+              {
+                "const": "quick-jitted-instrumented",
+                "description": "Tier 0 with instrumentation for the tier-1 compilation."
+              },
+              {
+                "const": "tier1",
+                "description": "Tier 1: recompiled optimized after many calls."
+              },
+              {
+                "const": "tier1-instrumented",
+                "description": "Tier 1 with instrumentation."
+              },
+              {
+                "const": "tier1-osr",
+                "description": "Optimized code that replaced a long-running loop's tier-0 code while it ran (on-stack replacement)."
+              },
+              {
+                "const": "ready-to-run",
+                "description": "Precompiled, optimized code from a ReadyToRun image."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "optimized": {
+            "description": "Whether that code is optimized. Optimized code keeps an argument only while the method still needs it, and the runtime may have inlined callees into it, so its arguments are often gone; null when it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "arguments": {
+            "description": "The arguments, this first; null when the frame is not on the thread's stack any more, or the stack could not be walked (Outcome says which).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "An argument of a frame.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "The parameter's name, or this; empty when the runtime does not know it.",
+                  "type": "string"
+                },
+                "available": {
+                  "description": "Whether the dump holds the argument's value. Unoptimized code keeps every argument on the stack; optimized code records an argument only where it is still live.",
+                  "type": "boolean"
+                },
+                "candidates": {
+                  "description": "Where the dump does not hold the value: how many objects of the parameter's class may be it, found on the thread's stack near the frame or, where the heap has few objects of the class, on the heap; null when the value is held or none was searched for.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "guessed": {
+                  "description": "The address of the candidate object the rerun that threw the dump's exception again passed; null when the value is held or no candidate did. A guess: another object may have thrown the same.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "available",
+                "candidates",
+                "guessed"
+              ]
+            }
+          },
+          "outcome": {
+            "description": "What the rerun did.",
+            "oneOf": [
+              {
+                "const": "reproduced",
+                "description": "It threw the dump's exception, with the same message, from the same frames and the same IL offset."
+              },
+              {
+                "const": "other-exception",
+                "description": "It threw another exception, or the same exception from elsewhere."
+              },
+              {
+                "const": "returned",
+                "description": "It returned without throwing."
+              },
+              {
+                "const": "timed-out",
+                "description": "It ran past the time limit and was stopped."
+              },
+              {
+                "const": "arguments-unavailable",
+                "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+              },
+              {
+                "const": "not-on-stack",
+                "description": "The frame is not on the thread's stack any more, as for an exception rethrown from an earlier stack; it was not run."
+              },
+              {
+                "const": "setup-failed",
+                "description": "The method or the state it needs could not be rebuilt in the rerun process; it was not run."
+              },
+              {
+                "const": "crashed",
+                "description": "The rerun process ended without a result, as a crash of the rerun code ends it."
+              },
+              {
+                "const": "not-run",
+                "description": "An inner frame already reproduced the exception, so this one was not run."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "reason": {
+            "description": "Why the rerun did not throw the dump's exception, or why the frame was not run; null when it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thrown": {
+            "description": "The exception the rerun threw; null when it threw none.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "type": {
+                "description": "The exception's class.",
+                "type": "string"
+              },
+              "message": {
+                "description": "The message the exception stores; null when it stores none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "frames": {
+                "description": "The frames from where it was thrown to the rerun frame, as Namespace.Type.Method.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ilOffset": {
+                "description": "The IL offset in the rerun frame; null when it is not known.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "message",
+              "frames",
+              "ilOffset"
+            ]
+          },
+          "fixed": {
+            "description": "The rerun with the fixed build; null when no fixed build was given or the frame did not reproduce.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "outcome": {
+                "description": "What the rerun did: reproduced means the fixed build still throws the dump's exception.",
+                "oneOf": [
+                  {
+                    "const": "reproduced",
+                    "description": "It threw the dump's exception, with the same message, from the same frames and the same IL offset."
+                  },
+                  {
+                    "const": "other-exception",
+                    "description": "It threw another exception, or the same exception from elsewhere."
+                  },
+                  {
+                    "const": "returned",
+                    "description": "It returned without throwing."
+                  },
+                  {
+                    "const": "timed-out",
+                    "description": "It ran past the time limit and was stopped."
+                  },
+                  {
+                    "const": "arguments-unavailable",
+                    "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+                  },
+                  {
+                    "const": "not-on-stack",
+                    "description": "The frame is not on the thread's stack any more, as for an exception rethrown from an earlier stack; it was not run."
+                  },
+                  {
+                    "const": "setup-failed",
+                    "description": "The method or the state it needs could not be rebuilt in the rerun process; it was not run."
+                  },
+                  {
+                    "const": "crashed",
+                    "description": "The rerun process ended without a result, as a crash of the rerun code ends it."
+                  },
+                  {
+                    "const": "not-run",
+                    "description": "An inner frame already reproduced the exception, so this one was not run."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "thrown": {
+                "description": "The exception it threw; null when it threw none.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "type": {
+                    "description": "The exception's class.",
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "The message the exception stores; null when it stores none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "frames": {
+                    "description": "The frames from where it was thrown to the rerun frame, as Namespace.Type.Method.",
+                    "$ref": "#/properties/frames/items/properties/thrown/properties/frames"
+                  },
+                  "ilOffset": {
+                    "description": "The IL offset in the rerun frame; null when it is not known.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "message",
+                  "frames",
+                  "ilOffset"
+                ]
+              },
+              "reason": {
+                "description": "Why it was not run, or failed to run; null otherwise.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "outcome",
+              "thrown",
+              "reason"
+            ]
+          },
+          "tried": {
+            "description": "How many choices of candidate objects for the arguments the dump does not hold were run, nearest to the frame first, until one threw the dump's exception again; null when every argument was held.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "method",
+          "ilOffset",
+          "tier",
+          "optimized",
+          "arguments",
+          "outcome",
+          "reason",
+          "thrown",
+          "fixed",
+          "tried"
+        ]
+      }
+    },
+    "program": {
+      "description": "Where the program's assemblies were loaded from.",
+      "type": "array",
+      "items": {
+        "description": "An assembly of the program, and where the reruns loaded it from.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The assembly's simple name.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where it came from.",
+            "oneOf": [
+              {
+                "const": "folder",
+                "description": "The folder the caller gave."
+              },
+              {
+                "const": "file",
+                "description": "The same build of the module's file, found on this machine."
+              },
+              {
+                "const": "dump",
+                "description": "The module's image, rebuilt from the dump."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "path": {
+            "description": "The file loaded; null for an image read from the dump.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "path"
+        ]
+      }
+    },
+    "runtimes": {
+      "description": "The runtimes: the one the dumped process ran, and the one the reruns ran on.",
+      "type": "object",
+      "properties": {
+        "dump": {
+          "description": "Version of the runtime the dumped process ran; null when it is not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rerun": {
+          "description": "Version of the runtime the reruns ran on. The reruns load the program's assemblies but this runtime's own libraries, which can throw differently where they differ from the dump's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dump",
+        "rerun"
+      ]
+    },
+    "sandbox": {
+      "description": "How the reruns were isolated, or why they could not be.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "The kind of sandbox; null when none could be made.",
+          "oneOf": [
+            {
+              "const": "linux-namespaces",
+              "description": "Linux namespaces: an unprivileged user namespace with its own network (none), processes, IPC and host name, a file system of only the system's files, the .NET runtime and the program's build, all read-only, and the temporary folder; no capabilities, and an environment of only what the runtime needs."
+            },
+            {
+              "const": "windows-app-container",
+              "description": "A Windows app container with no capabilities, so no network, in a job object that ends it, allows it no other process and limits its memory: it reads what every app container may, such as the Windows and program files folders, and the .NET runtime, DumpMiner's and the program's files, and writes only the temporary folder."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "unavailable": {
+          "description": "Why no sandbox could be made; null when one was.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "network": {
+          "description": "Whether the reruns could reach a network.",
+          "type": "boolean"
+        },
+        "fileReads": {
+          "description": "Whether the reruns could read files other than the system's programs, libraries and settings, the .NET runtime, DumpMiner's and the program's build.",
+          "type": "boolean"
+        },
+        "fileWrites": {
+          "description": "Whether the reruns could write files other than in an empty temporary folder, which is deleted after.",
+          "type": "boolean"
+        },
+        "otherProcesses": {
+          "description": "Whether the reruns could see or signal the machine's other processes.",
+          "type": "boolean"
+        },
+        "realClock": {
+          "description": "Whether the reruns saw the real clock, not the dump's time.",
+          "type": "boolean"
+        },
+        "timeLimitSeconds": {
+          "description": "The time each rerun may take, in seconds.",
+          "type": "integer"
+        },
+        "heapLimitBytes": {
+          "description": "The managed heap each rerun may use, in bytes.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "unavailable",
+        "network",
+        "fileReads",
+        "fileWrites",
+        "otherProcesses",
+        "realClock",
+        "timeLimitSeconds",
+        "heapLimitBytes"
+      ]
+    },
+    "notes": {
+      "description": "What the reruns could not rebuild as the dump holds it, such as static fields that could not be set.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tool",
+    "dump",
+    "status",
+    "reasonCode",
+    "reproduced",
+    "fixConfirmed",
+    "thread",
+    "exception",
+    "frames",
+    "program",
+    "runtimes",
+    "sandbox",
+    "notes"
+  ]
+}

@@ -254,6 +254,8 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, await SaveModulesAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveModulesParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ModuleReport);
                 case HostProtocol.SaveObject:
                     return Result(id, await SaveObjectAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.SaveObjectParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ObjectReport);
+                case HostProtocol.Reproduce:
+                    return Result(id, await ReproduceAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ReproduceParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.ReproduceReport);
                 case HostProtocol.DumpsBeside:
                     return Result(id, DumpsBeside(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle), HostJsonContext.Default.DumpFolder);
                 case HostProtocol.Close:
@@ -819,6 +821,30 @@ public sealed class HostServer : IAsyncDisposable
         return _dumps.UseAsync(
             handle,
             (_, engine, budget) => engine.RequestAsync(method, forwarded, HostJsonContext.Default.JsonElement, HostJsonContext.Default.JsonElement, notification: null, budget.Token),
+            cancellationToken);
+    }
+
+    // The page names folders the user chose; the engine checks that they are full paths of folders it may show a rerun.
+    private Task<ReproduceReport> ReproduceAsync(ReproduceParams parameters, CancellationToken cancellationToken)
+    {
+        EngineLaunch worker = _settings.Rerun ?? throw new EngineException(Detail(ErrorCode.InvalidArguments, "This host does not run frames again.", "Start the host with the command-line tool's host command."));
+        if (parameters.TimeLimitSeconds is < 1 or > ReproduceParams.MaxTimeLimitSeconds)
+        {
+            throw new JsonRpcParamsException($"timeLimitSeconds must be from 1 to {ReproduceParams.MaxTimeLimitSeconds}.");
+        }
+
+        var request = new ReproduceRequest
+        {
+            Worker = worker,
+            Thread = parameters.Thread,
+            Frame = parameters.Frame,
+            Program = parameters.Program,
+            Fixed = parameters.Fixed,
+            TimeLimitSeconds = parameters.TimeLimitSeconds,
+        };
+        return _dumps.UseAsync(
+            parameters.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Reproduce, request, EngineJsonContext.Default.ReproduceRequest, AnalysisJsonContext.Default.ReproduceReport, notification: null, budget.Token),
             cancellationToken);
     }
 

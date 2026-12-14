@@ -60,6 +60,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.ThreadReport"/>.</summary>
     public static PublishedSchema ThreadReport { get; } = new("thread-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner thread report", typeof(ThreadReport));
 
+    /// <summary>The schema of <see cref="Analysis.ReproduceReport"/>.</summary>
+    public static PublishedSchema ReproduceReport { get; } = new("reproduce-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner reproduce report", typeof(ReproduceReport));
+
     /// <summary>The schema of <see cref="Analysis.LockReport"/>.</summary>
     public static PublishedSchema LockReport { get; } = new("lock-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner lock report", typeof(LockReport));
 
@@ -109,7 +112,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, ExceptionListReport, ReproduceReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

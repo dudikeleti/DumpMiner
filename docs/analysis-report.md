@@ -328,6 +328,9 @@ Other documents share the report's `schemaVersion` and conventions:
 - the root path report, written by `dumpminer roots --json`
   ([`root-path-report.schema.json`](../schemas/0.2/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
+- the reproduce report, written by `dumpminer reproduce --json`
+  ([`reproduce-report.schema.json`](../schemas/0.2/reproduce-report.schema.json), described in
+  [the command-line tool](cli.md#reproduce-dump)): each of the program's own frames of an exception, its code tier, which arguments the dump holds, and what its rerun in the sandbox did;
 - the results of the MCP server's tools (`schemas/0.2/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 

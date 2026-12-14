@@ -31,6 +31,10 @@ internal sealed partial class CliApp
         {
             Description = "Let tools write files into this folder: extract_modules writes a dump's modules, each call into a new folder inside it, and save_object writes objects into a folder for each dump. Without it, no tool writes files.",
         };
+        var allowReproduce = new Option<bool>("--allow-reproduce")
+        {
+            Description = "Offer reproduce_exception, which runs the program's code from a dump again in a sandbox (Linux: no network, no file writes outside an empty temporary folder, no other processes). Without it, no tool runs code from a dump.",
+        };
         var maxOpenDumps = new Option<int>("--max-open-dumps")
         {
             Description = "Most dumps open at once, each in its own engine process; opening another closes the one used least recently.",
@@ -63,6 +67,7 @@ internal sealed partial class CliApp
             includeExceptionMessages,
             includeObjectContents,
             writeFilesTo,
+            allowReproduce,
             maxOpenDumps,
             callTimeLimit,
             noVerifyOption,
@@ -95,6 +100,7 @@ internal sealed partial class CliApp
                 IncludeExceptionMessages = parse.GetValue(includeExceptionMessages),
                 IncludeObjectContents = parse.GetValue(includeObjectContents),
                 WriteFilesTo = filesFolder?.FullName,
+                Rerun = parse.GetValue(allowReproduce) ? Self(RerunCommand) : null,
                 MaxOpenDumps = parse.GetValue(maxOpenDumps),
                 CallTimeLimit = TimeSpan.FromSeconds(parse.GetValue(callTimeLimit)),
                 VerifyDacSignature = !parse.GetValue(noVerifyOption),
@@ -128,24 +134,27 @@ internal sealed partial class CliApp
     /// the .NET host runs it. When another program hosts DumpMiner, as a test does, the <c>dumpminer</c> executable
     /// next to this assembly.
     /// </summary>
-    internal static EngineLaunch CurrentEngine()
+    internal static EngineLaunch CurrentEngine() => Self(EngineCommand);
+
+    /// <summary>How to start this tool again with <paramref name="command"/>, as the running process was started.</summary>
+    internal static EngineLaunch Self(string command)
     {
         string process = Environment.ProcessPath ?? throw new InvalidOperationException("The path of the running executable is unknown.");
         string assembly = typeof(CliApp).Assembly.Location;
         string name = Path.GetFileNameWithoutExtension(assembly);
         if (Path.GetFileNameWithoutExtension(process).Equals(name, StringComparison.OrdinalIgnoreCase))
         {
-            return new EngineLaunch(process, [EngineCommand]);
+            return new EngineLaunch(process, [command]);
         }
 
         if (Path.GetFileNameWithoutExtension(process).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            return new EngineLaunch(process, [assembly, EngineCommand]);
+            return new EngineLaunch(process, [assembly, command]);
         }
 
         string appHost = Path.Combine(Path.GetDirectoryName(assembly)!, OperatingSystem.IsWindows() ? $"{name}.exe" : name);
         return File.Exists(appHost)
-            ? new EngineLaunch(appHost, [EngineCommand])
-            : throw new InvalidOperationException($"The {name} executable is not next to {assembly}, so the analysis engine cannot be started.");
+            ? new EngineLaunch(appHost, [command])
+            : throw new InvalidOperationException($"The {name} executable is not next to {assembly}, so it cannot be started again.");
     }
 }

@@ -12,6 +12,7 @@ import type {
     ObjectListReport,
     ObjectReport,
     ReferrerReport,
+    ReproduceReport,
     RootPathReport,
     SegmentReport,
     StackReport,
@@ -295,6 +296,11 @@ export class ExploreSession {
     /** Writes one object into a new file in a folder for the dump inside `folder`. Not kept: each call writes a file. */
     saveObject(address: string, folder: string, raw: boolean): Promise<ObjectReport> {
         return this.#client.saveObject({ handle: this.#handle, address, folder, ...(raw ? { raw } : {}) });
+    }
+
+    /** Runs thread `thread`'s frames of its exception again in a sandbox. Not kept: each call runs the program's code again. */
+    reproduce(thread: number, signal: AbortSignal): Promise<ReproduceReport> {
+        return this.#client.reproduce({ handle: this.#handle, thread }, signal);
     }
 
     /** Writes the dump's modules, or those whose names contain one of `names`, into a new folder inside `folder`. */
