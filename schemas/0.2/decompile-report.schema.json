@@ -560,6 +560,48 @@
       "items": {
         "type": "string"
       }
+    },
+    "links": {
+      "description": "The names in Code that open a type's or a method's code in the same dump, in the order of the code: the types it uses and the methods it calls, from modules the dump holds. Empty when there is no code.",
+      "type": "array",
+      "items": {
+        "description": "A name in decompiled C# that opens a type's or a method's code.",
+        "type": "object",
+        "properties": {
+          "start": {
+            "description": "Where the name starts in the code, in UTF-16 code units from its start.",
+            "type": "integer"
+          },
+          "length": {
+            "description": "The name's length, in UTF-16 code units.",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "Whether the name is a type's or a method's.",
+            "oneOf": [
+              {
+                "const": "type",
+                "description": "A type: a class, struct, interface, enum or delegate."
+              },
+              {
+                "const": "method",
+                "description": "A method, a constructor or an operator."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "target": {
+            "description": "What decompile takes for its code: a method the runtime made as its descriptor, 0x and hexadecimal digits, which method takes too; another method as its module's file name, ! and its metadata token; a type as its module's file name, ! and its full name. Where two modules have the same file name, the assembly's name takes its place.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "length",
+          "kind",
+          "target"
+        ]
+      }
     }
   },
   "required": [
@@ -575,6 +617,7 @@
     "code",
     "project",
     "withheldStrings",
-    "notes"
+    "notes",
+    "links"
   ]
 }

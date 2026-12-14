@@ -99,6 +99,13 @@ export const codePlace = (target: string): Place => ({ tab: 'code', target: isAd
 
 export const isAddress = (text: string): boolean => /^0x[0-9a-f]+$/i.test(text);
 
+/** A type's code by its short name; a method's by its metadata token, which names it only with the dump open. */
+function codeName(target: string): string {
+    const bang = target.indexOf('!');
+    const name = target.slice(bang + 1);
+    return isAddress(name) ? `the method ${name} of ${target.slice(0, bang)}` : `the code of ${shortName(name)}`;
+}
+
 /**
  * A type's definition as the decompiler names it, from its name as the dump does: `Cache<System.String>+Entry<Item>`
  * is `Cache`1+Entry`1`. Null for an array, whose type has no source.
@@ -162,11 +169,7 @@ export function describePlace(place: Place): string {
                     ? 'the modules'
                     : `module ${place.module}`;
         case 'code':
-            return place.target === null
-                ? 'the code view'
-                : isAddress(place.target)
-                  ? `the method at ${place.target}`
-                  : `the code of ${shortName(place.target.slice(place.target.indexOf('!') + 1))}`;
+            return place.target === null ? 'the code view' : isAddress(place.target) ? `the method at ${place.target}` : codeName(place.target);
         case 'heap':
             switch (place.heap.kind) {
                 case 'types':

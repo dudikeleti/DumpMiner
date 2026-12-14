@@ -61,5 +61,43 @@
   "withheldStrings": 0,
   "notes": [
     "The process had not loaded 69 assemblies the module needs, directly or through the assemblies it references, so they were read on this machine, from the folder of the module\u0027s file or of the same build of the runtime."
+  ],
+  "links": [
+    {
+      "start": 65,
+      "length": 10,
+      "kind": "type",
+      "target": "System.Private.CoreLib.dll!System.Runtime.CompilerServices.MethodImplAttribute"
+    },
+    {
+      "start": 76,
+      "length": 17,
+      "kind": "type",
+      "target": "System.Private.CoreLib.dll!System.Runtime.CompilerServices.MethodImplOptions"
+    },
+    {
+      "start": 135,
+      "length": 7,
+      "kind": "type",
+      "target": "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account"
+    },
+    {
+      "start": 149,
+      "length": 7,
+      "kind": "type",
+      "target": "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account"
+    },
+    {
+      "start": 161,
+      "length": 7,
+      "kind": "type",
+      "target": "System.Threading.dll!System.Threading.Barrier"
+    },
+    {
+      "start": 224,
+      "length": 13,
+      "kind": "method",
+      "target": "0x7f49ac7f7960"
+    }
   ]
 }

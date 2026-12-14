@@ -674,7 +674,7 @@ function Decompiled({ report, method }: { report: DecompileReport; method: boole
                         variables and the shape of loops can differ. The IL is what ran.
                     </p>
                     <pre className="code csharp" tabIndex={0}>
-                        <CSharpText code={report.code} />
+                        <CSharpText code={report.code} links={report.links} />
                     </pre>
                 </>
             )}
@@ -713,31 +713,93 @@ export function codeClass(kind: CSharpKind): string | null {
     }
 }
 
-/** C#, colored by what each piece is, with the pieces of one color joined. */
-function CSharpText({ code }: { code: string }) {
-    const runs = useMemo(() => {
-        const joined: { className: string | null; text: string }[] = [];
-        for (const token of lexCSharp(code)) {
-            const className = codeClass(token.kind);
-            const last = joined.at(-1);
-            if (last?.className === className) {
-                last.text += token.text;
+type CodeLink = DecompileReport['links'][number];
+
+/** A piece of C# in one color, inside one link or none. */
+interface Piece {
+    className: string | null;
+    text: string;
+    link: CodeLink | null;
+}
+
+/**
+ * C# cut into pieces by color and by the names that open their own code, with the pieces of one color in one link joined.
+ * A link that does not fit the code is left out, so the code shows as it is whatever the links say.
+ */
+export function csharpPieces(code: string, links: readonly CodeLink[]): Piece[] {
+    const fitting: CodeLink[] = [];
+    let free = 0;
+    for (const link of [...links].sort((a, b) => a.start - b.start)) {
+        if (link.length > 0 && link.start >= free && link.start + link.length <= code.length) {
+            fitting.push(link);
+            free = link.start + link.length;
+        }
+    }
+
+    const pieces: Piece[] = [];
+    let at = 0;
+    let next = 0;
+    for (const token of lexCSharp(code)) {
+        const className = codeClass(token.kind);
+        let text = token.text;
+        while (text !== '') {
+            let upcoming = fitting[next];
+            while (upcoming !== undefined && upcoming.start + upcoming.length <= at) {
+                next += 1;
+                upcoming = fitting[next];
+            }
+
+            const link = upcoming !== undefined && upcoming.start <= at ? upcoming : null;
+            const end = link === null ? (upcoming?.start ?? code.length) : link.start + link.length;
+            const size = Math.min(text.length, end - at);
+            const last = pieces.at(-1);
+            if (last?.className === className && last.link === link) {
+                last.text += text.slice(0, size);
             } else {
-                joined.push({ className, text: token.text });
+                pieces.push({ className, text: text.slice(0, size), link });
+            }
+
+            text = text.slice(size);
+            at += size;
+        }
+    }
+
+    return pieces;
+}
+
+/** C#, colored by what each piece is, where the types it uses and the methods it calls open their own code. */
+function CSharpText({ code, links }: { code: string; links: readonly CodeLink[] }) {
+    const groups = useMemo(() => {
+        const joined: { link: CodeLink | null; pieces: Piece[] }[] = [];
+        for (const piece of csharpPieces(code, links)) {
+            const last = joined.at(-1);
+            if (last !== undefined && piece.link !== null && last.link === piece.link) {
+                last.pieces.push(piece);
+            } else {
+                joined.push({ link: piece.link, pieces: [piece] });
             }
         }
 
         return joined;
-    }, [code]);
-    return runs.map((run, i) =>
-        run.className === null ? (
-            <Fragment key={i}>{run.text}</Fragment>
+    }, [code, links]);
+    return groups.map((group, i) => {
+        const colored = group.pieces.map((piece, j) =>
+            piece.className === null ? (
+                piece.text
+            ) : (
+                <span key={j} className={piece.className}>
+                    {piece.text}
+                </span>
+            ),
+        );
+        return group.link === null ? (
+            <Fragment key={i}>{colored}</Fragment>
         ) : (
-            <span key={i} className={run.className}>
-                {run.text}
-            </span>
-        ),
-    );
+            <PlaceLink key={i} to={codePlace(group.link.target)}>
+                {colored}
+            </PlaceLink>
+        );
+    });
 }
 
 /** Where to put a module's file for its C#: the path the dump says it was loaded from, once the modules are read. */
@@ -760,14 +822,43 @@ function FileAdvice({ module }: { module: string }) {
     );
 }
 
-/** A type's C#, by its full name, after the file name of the module that defines it and a ! when the target gives one. */
+/** A type's C#, by its full name, after the file or assembly name of the module that defines it and a ! when the target gives one. */
 function TypeCode({ type }: { type: string }) {
     const bang = type.indexOf('!');
+    const name = type.slice(bang + 1);
+    if (bang > 0 && isAddress(name)) {
+        return <TokenCode target={type} module={type.slice(0, bang)} token={name} />;
+    }
+
     return (
         <>
-            <h3 className="mono code-title">{type.slice(bang + 1)}</h3>
+            <h3 className="mono code-title">{name}</h3>
             {bang > 0 && <p className="small mute">In {type.slice(0, bang)}</p>}
             <CSharp target={type} />
+        </>
+    );
+}
+
+/** A method's C#, by its metadata token in a module, named once the decompiler has found it. */
+function TokenCode({ target, module, token }: { target: string; module: string; token: string }) {
+    const answer = useAnswer(useExplorer()?.session ?? null, ask.decompile(target));
+    const item = answer.status === 'done' ? answer.result.item : null;
+    const methodDesc = item?.method?.methodDesc ?? null;
+    return (
+        <>
+            <h3 className="mono code-title">{item?.name ?? token}</h3>
+            <p className="small mute">
+                In {module}, by its metadata token <span className="mono">{token}</span>.
+                {methodDesc !== null ? (
+                    <>
+                        {' '}
+                        Its IL and native code: <PlaceLink to={codePlace(methodDesc)}>the method at {methodDesc}</PlaceLink>.
+                    </>
+                ) : (
+                    item?.kind === 'method' && ' The runtime in the dump lists no method for it, so there is its C# only, without IL or native code.'
+                )}
+            </p>
+            <CSharp target={target} />
         </>
     );
 }

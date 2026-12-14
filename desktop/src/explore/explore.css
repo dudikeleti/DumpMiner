@@ -279,6 +279,22 @@ pre.code {
     color: var(--code-comment);
 }
 
+/*
+ * A name in code that opens its own code keeps the code's color, so that the few colors still say what they say; the
+ * underline in the color of punctuation marks it, and the color of what can be pressed comes on hover.
+ */
+pre.code .go {
+    color: inherit;
+    text-decoration-color: var(--code-punct);
+    text-decoration-thickness: 1px;
+}
+
+pre.code .go[data-hovered],
+pre.code .go[data-hovered] * {
+    color: var(--claim);
+    text-decoration-color: currentColor;
+}
+
 /* The frame's own line: the cause's wash, and a mark in the gutter that stays without the fill. */
 table.explore-table tr.here > th,
 table.explore-table tr.here > td {
