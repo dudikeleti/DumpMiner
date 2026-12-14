@@ -146,6 +146,9 @@ public sealed class Investigator
     // Longer than any type name .NET writes, generic arguments included, in the corpus and the runtime's own assemblies.
     private const int MostNameLength = 4096;
 
+    // A question to ask next is short; a longer one is a statement in disguise.
+    private const int MostNextQuestionLength = 300;
+
     /// <summary>
     /// The context window for a conversation that opens with <paramref name="openingCharacters"/> characters and may
     /// make <paramref name="toolCalls"/> calls. It stays the same for the whole conversation, so it is planned up front.
@@ -1015,10 +1018,74 @@ public sealed class Investigator
                 {
                     Summary = StatementCheck.Check(StatementKind.Inference, Text(given["text"])!, Citations(given["citations"]), _grounding),
                     CannotTell = given["cannotTell"] is JsonValue cannotTell && cannotTell.TryGetValue(out bool value) && value,
+                    NextQuestions = NextQuestions(root),
                 },
                 Statements = Statements(root),
                 NextCapture = Recipes(root),
             };
+        }
+
+        // The questions to ask next that name only what the results showed, each about a place they showed; null for none.
+        // Unlike a statement they cite nothing, so they are checked against everything the model was given.
+        private List<NextQuestion>? NextQuestions(JsonObject root)
+        {
+            List<NextQuestion> questions = [];
+            foreach (JsonObject item in (root["nextQuestions"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (questions.Count == InvestigationPrompt.MaxNextQuestions)
+                {
+                    break;
+                }
+
+                if (Text(item["question"])?.Trim() is not { Length: > 0 and <= MostNextQuestionLength } question
+                    || StatementCheck.QuestionProblem(question, _grounding) is not null
+                    || questions.Exists(q => q.Question == question))
+                {
+                    continue;
+                }
+
+                InvestigationPlace? about = item["about"] is JsonObject place ? Shown(place) : null;
+                if (item["about"] is JsonObject && about is null)
+                {
+                    continue;
+                }
+
+                questions.Add(new NextQuestion { Question = question, About = about });
+            }
+
+            return questions.Count == 0 ? null : questions;
+        }
+
+        // A place a result showed, in the model's words: an object, lock or method at an address, a thread, a name or an ID.
+        private InvestigationPlace? Shown(JsonObject place)
+        {
+            PlaceKind? kind = Text(place["kind"]) switch
+            {
+                "object" => PlaceKind.HeapObject,
+                "thread" => PlaceKind.Thread,
+                "type" => PlaceKind.Type,
+                "lock" => PlaceKind.Lock,
+                "method" => PlaceKind.Method,
+                "module" => PlaceKind.Module,
+                "finding" => PlaceKind.Finding,
+                "evidence" => PlaceKind.Evidence,
+                _ => null,
+            };
+            if (kind is not { } known || Text(place["value"])?.Trim() is not { Length: > 0 } value)
+            {
+                return null;
+            }
+
+            GroundingFacts given = _grounding.Given;
+            bool shown = known switch
+            {
+                PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method => Mentions.Addresses(value).FirstOrDefault() is { } address && given.HasAddress(address),
+                PlaceKind.Thread => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long id) && given.HasThread(id),
+                PlaceKind.Type or PlaceKind.Module => given.HasName(value),
+                _ => _grounding.Contains(value),
+            };
+            var about = new InvestigationPlace { Kind = known, Value = value };
+            return shown && PlaceProblem(about) is null && PlaceProblem(about with { Value = _hidden.ShowText(value) }) is null ? about : null;
         }
 
         // The places each accepted statement of an answer names, found in what it cites with the names put back, so that

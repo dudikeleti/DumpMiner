@@ -169,6 +169,31 @@ public sealed class InvestigateCommandTests : IDisposable
         Assert.Single(server.Requests);
     }
 
+    [Fact]
+    public async Task An_answer_and_the_questions_to_ask_next_are_written_as_markdown()
+    {
+        string dump = CliRunner.CorpusDump("deadlock.net11.0");
+        await using var server = await FakeModelServer.StartAsync("""
+            {"answer":{"text":"Threads 4 and 5 wait for each other.","citations":["F1"],"cannotTell":false},"statements":[],"nextCapture":[],
+             "nextQuestions":[{"question":"Which lock does thread 4 wait for?","about":{"kind":"thread","value":"4"}},
+                              {"question":"What else is wrong?","about":null},
+                              {"question":"What does thread 999 hold?","about":null}]}
+            """);
+
+        var (exitCode, output, _) = Run(
+            "investigate", dump, "--question", "Why does the app hang?", "--max-tool-calls", "0", "--endpoint", server.Address.ToString(), "--model", "m",
+            "--offline", "--symbol-cache", _directory);
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains("## The model's answer", output, StringComparison.Ordinal);
+        Assert.Contains(
+            "## Questions to ask next\n\n- Which lock does thread 4 wait for? About: thread 4.\n- What else is wrong? About: the whole dump.\n",
+            output.ReplaceLineEndings("\n"),
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("thread 999", output, StringComparison.Ordinal);
+    }
+
+
     // The tests never read the machine's environment, where a real API key or model could be set.
     private static (int ExitCode, string Output, string Error) Run(params string[] args)
     {

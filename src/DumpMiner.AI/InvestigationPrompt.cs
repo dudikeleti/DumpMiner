@@ -16,6 +16,9 @@ internal sealed class InvestigationPrompt
     /// <summary>Most statements and alternatives a conclusion keeps.</summary>
     public const int MaxStatements = 8;
 
+    /// <summary>The most questions an answer suggests asking next.</summary>
+    public const int MaxNextQuestions = 3;
+
     /// <summary>The problem for one that no rule names.</summary>
     public const string OtherProblem = "other";
 
@@ -255,6 +258,7 @@ internal sealed class InvestigationPrompt
         - {CheckDefinition("your answer names")}
         - statements: at most {MaxStatements} more facts, inferences or suggestions that support or qualify the answer, most important first, each citing what it rests on.
         - nextCapture: the recipes that would decide what these results cannot, with why; none when the results decide.
+        - nextQuestions: at most {MaxNextQuestions} short questions the developer could ask next to go on with this investigation, most useful first, none when nothing is left to ask. Each is about a place a result shows: kind and value as the results write them (an object, lock or method by its address, a thread by its managed thread ID, a type or module by its name, a finding or evidence by its ID), or null about for the whole dump. Name only what the results show.
         """;
 
     // The conclusion of a diagnosis and the answer to a question both name problems.
@@ -368,6 +372,26 @@ internal sealed class InvestigationPrompt
             }),
             ["statements"] = Statements(),
             ["nextCapture"] = NextCapture(),
+            ["nextQuestions"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = StrictObject(new JsonObject
+                {
+                    ["question"] = new JsonObject { ["type"] = "string" },
+                    ["about"] = new JsonObject
+                    {
+                        ["anyOf"] = new JsonArray
+                        {
+                            new JsonObject { ["type"] = "null" },
+                            StrictObject(new JsonObject
+                            {
+                                ["kind"] = Enum(["object", "thread", "type", "lock", "method", "module", "finding", "evidence"]),
+                                ["value"] = new JsonObject { ["type"] = "string" },
+                            }),
+                        },
+                    },
+                }),
+            },
         });
         return JsonElement.Parse(schema.ToJsonString());
     }
