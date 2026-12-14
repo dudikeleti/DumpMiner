@@ -950,13 +950,15 @@ test.describe('on the corpus', () => {
             await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
         } else {
             const written = (file: string) => statSync(join(series, file)).mtimeMs;
+            // The order goes by the times of the dumps listed, which can tell apart when another file of the folder cannot.
+            const stepsTell = new Set(steps.map((file) => Math.floor(written(file) / 1000))).size === steps.length;
             await expect(panel).toContainText(
-                timesTell
+                stepsTell
                     ? 'so DumpMiner lists them oldest first by when their files were written'
                     : 'so DumpMiner lists them in the order of their names, numbers counted as numbers',
             );
-            await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(timesTell ? 0 : 1);
-            await expect(names).toHaveText(timesTell ? steps.toSorted((a, b) => written(a) - written(b)) : steps);
+            await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(stepsTell ? 0 : 1);
+            await expect(names).toHaveText(stepsTell ? steps.toSorted((a, b) => written(a) - written(b)) : steps);
             await expect(hint).toHaveCount(0);
 
             // Once the user moves a dump, the list keeps their order and says so; file times then only hint against it.
