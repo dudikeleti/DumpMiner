@@ -13,7 +13,7 @@
 }
 
 .go[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     border-radius: 2px;
 }
@@ -95,7 +95,7 @@ table.explore-table tr.focused > th {
 .crumbs li + li::before {
     content: '›';
     margin-inline-end: 0.4rem;
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .thread-groups {
@@ -106,13 +106,13 @@ table.explore-table tr.focused > th {
 .thread-group > details > summary {
     cursor: pointer;
     padding: 0.3rem 0.5rem;
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 3px;
 }
 
 .thread-group .group-where {
     display: block;
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .thread-locks li + li {
@@ -129,14 +129,14 @@ table.explore-table tr.focused > th {
 
 .thread-group .here {
     font-weight: 600;
-    color: var(--ink);
-    background: var(--warnbg);
+    color: var(--text);
+    background: var(--code-here);
     padding: 0 0.25rem;
     border-radius: 2px;
 }
 
 .thread-group .here:focus-visible {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
 }
 
 .root-paths {
@@ -146,7 +146,7 @@ table.explore-table tr.focused > th {
 
 .root-path {
     padding: 0.5rem 0.75rem;
-    border-inline-start: 3px solid var(--line);
+    border-inline-start: 3px solid var(--rule);
 }
 
 .root-path > p {
@@ -164,9 +164,9 @@ pre.text {
     max-block-size: 24rem;
     overflow-y: auto;
     padding: 0.5rem 0.75rem;
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 4px;
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.87rem;
 }
 
@@ -248,21 +248,21 @@ pre.code {
     overflow: auto;
     max-block-size: 40rem;
     padding: 0.5rem 0.75rem;
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 4px;
-    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.87rem;
     tab-size: 4;
 }
 
 table.explore-table tr.here > th,
 table.explore-table tr.here > td {
-    background: var(--warnbg);
+    background: var(--code-here);
 }
 
 table.explore-table tr.part > th {
     padding-block-start: 0.75rem;
-    color: var(--mute);
+    color: var(--text-quiet);
     font-weight: 600;
 }
 
@@ -339,14 +339,14 @@ table.explore-table caption {
 
 table.explore-table tr.differs > th,
 table.explore-table tr.differs > td {
-    background: var(--warnbg);
+    background: var(--warn-wash);
 }
 
 /* Running a thread's frames again: the action under its exception, and each frame's rerun. */
 .rerun {
     margin-block: 0.75rem;
     padding-block-start: 0.5rem;
-    border-block-start: 1px solid var(--line);
+    border-block-start: 1px solid var(--rule);
 }
 
 .rerun h4 {

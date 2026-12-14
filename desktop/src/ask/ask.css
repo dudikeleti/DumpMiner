@@ -16,7 +16,7 @@
     max-height: calc(100vh - 1rem);
     overflow: auto;
     border-left: 3px solid var(--claim);
-    background: var(--panel);
+    background: var(--surface-raised);
     border-radius: 0 6px 6px 0;
     padding: 0.5rem 1rem 1rem;
     font-size: 0.95rem;
@@ -45,7 +45,7 @@
 }
 
 .ask .exchange {
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--rule);
     padding: 0.5rem 0 0.75rem;
 }
 
@@ -70,9 +70,9 @@
 }
 
 .ask .react-aria-Button.suggestion {
-    color: var(--ink);
-    background: var(--bg);
-    border-color: var(--line);
+    color: var(--text);
+    background: var(--surface-page);
+    border-color: var(--rule);
     text-align: left;
     width: 100%;
 }
@@ -82,7 +82,7 @@
 }
 
 .ask .react-aria-Button.suggestion[data-disabled] {
-    color: var(--mute);
+    color: var(--text-quiet);
     cursor: default;
 }
 
@@ -176,12 +176,12 @@
 }
 
 .ask-toggle[data-selected] {
-    color: var(--bg);
+    color: var(--text-on-claim);
     background: var(--claim);
 }
 
 .ask-toggle[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 

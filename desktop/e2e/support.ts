@@ -42,9 +42,14 @@ export function expectHost(): void {
     expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
 }
 
-export async function expectAccessible(page: Page): Promise<void> {
+async function checkWithAxe(page: Page): Promise<void> {
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+}
+
+export async function expectAccessible(page: Page): Promise<void> {
+    await checkWithAxe(page);
+    await saveInEachScheme(page);
 }
 
 /** Another report of the command-line tool on the same dump, without holding up the page while the tool runs. */
@@ -96,15 +101,56 @@ export async function expectNoOverflow(page: Page, state: string): Promise<void>
 
 export const SCHEMES = ['light', 'dark'] as const;
 
+/**
+ * A folder where every state that the tests check with axe is saved as a picture, in each color scheme, so that the
+ * pictures of two builds can be compared pixel by pixel. Pictures of a dump hold what the dump holds.
+ */
+const screenshots = process.env.DUMPMINER_E2E_SCREENSHOTS;
+
+async function saveScreenshot(page: Page, name: string): Promise<void> {
+    if (screenshots === undefined) {
+        return;
+    }
+
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+    const title = `${test.info().titlePath.join(' - ').slice(0, 120)} - ${name}`.replace(/[^\w.,() -]+/g, '_');
+    const file = (n: number) => join(screenshots, `${title}${n === 0 ? '' : ` (${String(n)})`}.png`);
+    let n = 0;
+    while (existsSync(file(n))) {
+        n++;
+    }
+
+    await page.screenshot({ path: file(n), fullPage: true, animations: 'disabled' });
+}
+
+/** Saves the page in each color scheme, then gives it back the scheme and motion it had. */
+async function saveInEachScheme(page: Page): Promise<void> {
+    if (screenshots === undefined) {
+        return;
+    }
+
+    const [dark, reduce] = await page.evaluate(() => [
+        matchMedia('(prefers-color-scheme: dark)').matches,
+        matchMedia('(prefers-reduced-motion: reduce)').matches,
+    ]);
+    for (const colorScheme of SCHEMES) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await saveScreenshot(page, `${colorScheme}, ${String(page.viewportSize()?.width ?? 0)} px`);
+    }
+
+    await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light', reducedMotion: reduce ? 'reduce' : 'no-preference' });
+}
+
 /** Checks a state of the page with axe in each color scheme, and at every width for sideways scrolling. */
 export async function expectReadsWell(page: Page, state: string, schemes: readonly (typeof SCHEMES)[number][] = SCHEMES): Promise<void> {
     for (const colorScheme of schemes) {
         // Without motion, so that no color is measured halfway through its transition to the other scheme.
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-        await expectAccessible(page);
+        await checkWithAxe(page);
         for (const width of WIDTHS) {
             await page.setViewportSize({ width, height: 900 });
             await expectNoOverflow(page, `${state}, ${colorScheme}, ${String(width)} px`);
+            await saveScreenshot(page, `${state}, ${colorScheme}, ${String(width)} px`);
         }
     }
 }

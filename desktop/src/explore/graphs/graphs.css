@@ -54,12 +54,12 @@
 
 .graph .edge path {
     fill: none;
-    stroke: var(--mute);
+    stroke: var(--text-quiet);
     stroke-width: 1.5;
 }
 
 .graph .edge polygon {
-    fill: var(--mute);
+    fill: var(--text-quiet);
 }
 
 .graph .edge.cycle path {
@@ -85,8 +85,8 @@
 
 .graph .node {
     padding: 0.25rem 0.6rem;
-    background: var(--panel);
-    border: 1px solid var(--mute);
+    background: var(--surface-raised);
+    border: 1px solid var(--text-quiet);
 }
 
 /* A thread's box links its thread and the lock it holds, one above the other: each a target 24 pixels high. */
@@ -106,7 +106,7 @@
 }
 
 .graph .node.cycle {
-    background: var(--causebg);
+    background: var(--cause-wash);
     border: 2px solid var(--cause);
 }
 
@@ -121,7 +121,7 @@
 }
 
 .graph .node-sub {
-    color: var(--ink);
+    color: var(--text);
 }
 
 .graph .edge-label {
@@ -130,13 +130,13 @@
     font-size: 0.8rem;
     /* Each of its two links a target 24 pixels high, under the words "waits for". */
     line-height: 24px;
-    background: var(--bg);
-    border: 1px solid var(--line);
+    background: var(--surface-page);
+    border: 1px solid var(--rule);
 }
 
 .graph .edge-label .waits {
     line-height: 1.2;
-    color: var(--ink);
+    color: var(--text);
 }
 
 .graph .edge-label.cycle {
@@ -176,12 +176,12 @@
 }
 
 .view-switch .react-aria-RadioButton[data-selected] {
-    color: var(--bg);
+    color: var(--text-on-claim);
     background: var(--claim);
 }
 
 .view-switch .react-aria-RadioButton[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -192,24 +192,24 @@
 
 .graph .ref-node {
     font: inherit;
-    color: var(--ink);
+    color: var(--text);
     text-align: start;
     align-items: stretch;
     cursor: pointer;
 }
 
 .graph .ref-node.root {
-    background: var(--panel2);
+    background: var(--surface-sunken);
 }
 
 .graph .ref-node.more,
 .graph .ref-node.left-out {
-    background: var(--bg);
+    background: var(--surface-page);
     border-style: dashed;
 }
 
 .graph .ref-node.target {
-    border: 2px solid var(--ink);
+    border: 2px solid var(--text);
 }
 
 .graph .ref-node[data-selected] {
@@ -218,7 +218,7 @@
 }
 
 .graph .ref-node[data-focus-visible] {
-    outline: 2px solid var(--claim);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -251,7 +251,7 @@
     block-size: 18px;
     line-height: 18px;
     font-size: 0.75rem;
-    color: var(--mute);
+    color: var(--text-quiet);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -268,13 +268,13 @@
     align-items: baseline;
     margin: 0.5rem 0;
     padding: 0.5rem 0.75rem;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--surface-raised);
+    border: 1px solid var(--rule);
     border-radius: 4px;
 }
 
 /* The memory's parts as one bar. The colors are the validated categorical slots, in a fixed order of the parts, so
-   that neighbours stay apart for color-blind eyes; a share is printed in near-black, or white on the light green. */
+   that neighbours stay apart for color-blind eyes; a share is printed in its slot's label color. */
 .composition {
     margin: 0.75rem 0 1rem;
 }
@@ -292,7 +292,6 @@
     container-type: inline-size;
     display: flex;
     align-items: center;
-    color: #0b0b0b;
     font-size: 0.8rem;
     font-weight: 600;
 }
@@ -309,42 +308,43 @@
 }
 
 .composition .slot-1 {
-    background: light-dark(#257de0, #338ced);
+    background: var(--viz-cat-1);
+    color: var(--viz-cat-1-label);
 }
 
 .composition .slot-2 {
-    background: light-dark(#f47230, #e76624);
+    background: var(--viz-cat-2);
+    color: var(--viz-cat-2-label);
 }
 
 .composition .slot-3 {
-    background: light-dark(#00b894, #00a888);
+    background: var(--viz-cat-3);
+    color: var(--viz-cat-3-label);
 }
 
 .composition .slot-4 {
-    background: light-dark(#f2a600, #d28e05);
+    background: var(--viz-cat-4);
+    color: var(--viz-cat-4-label);
 }
 
 .composition .slot-5 {
-    background: light-dark(#ee7fac, #e24d8b);
+    background: var(--viz-cat-5);
+    color: var(--viz-cat-5-label);
 }
 
-.composition .segment.slot-6 {
-    background: light-dark(#008a17, #0aac23);
-    color: light-dark(#ffffff, #0b0b0b);
-}
-
-.composition .swatch.slot-6 {
-    background: light-dark(#008a17, #0aac23);
+.composition .slot-6 {
+    background: var(--viz-cat-6);
+    color: var(--viz-cat-6-label);
 }
 
 .composition .part-other,
 .composition .part-unmeasured {
-    background: var(--idle);
-    color: var(--ink);
+    background: var(--viz-other);
+    color: var(--text);
 }
 
 .composition .part-unmeasured {
-    background: repeating-linear-gradient(45deg, var(--idle) 0 4px, var(--panel2) 4px 8px);
+    background: repeating-linear-gradient(45deg, var(--viz-other) 0 4px, var(--surface-sunken) 4px 8px);
 }
 
 .composition .keys {
@@ -353,7 +353,7 @@
     gap: 0.25rem 1rem;
     margin: 0.5rem 0 0;
     font-size: 0.87rem;
-    color: var(--mute);
+    color: var(--text-quiet);
 }
 
 .composition .swatch {
@@ -389,27 +389,27 @@
     box-sizing: border-box;
     border-radius: 3px;
     overflow: hidden;
-    border: 1px solid color-mix(in oklab, var(--claim) 60%, var(--bg));
+    border: 1px solid var(--viz-ramp-edge);
 }
 
 .treemap .depth-0 {
-    background: light-dark(color-mix(in oklab, var(--claim) 18%, var(--bg)), color-mix(in oklab, var(--claim) 24%, var(--bg)));
+    background: var(--viz-ramp-1);
 }
 
 .treemap .depth-1 {
-    background: light-dark(color-mix(in oklab, var(--claim) 32%, var(--bg)), color-mix(in oklab, var(--claim) 33%, var(--bg)));
+    background: var(--viz-ramp-2);
 }
 
 .treemap .depth-2 {
-    background: light-dark(color-mix(in oklab, var(--claim) 46%, var(--bg)), color-mix(in oklab, var(--claim) 42%, var(--bg)));
+    background: var(--viz-ramp-3);
 }
 
 .treemap .depth-3 {
-    background: light-dark(color-mix(in oklab, var(--claim) 60%, var(--bg)), color-mix(in oklab, var(--claim) 51%, var(--bg)));
+    background: var(--viz-ramp-4);
 }
 
 .treemap .depth-4 {
-    background: light-dark(color-mix(in oklab, var(--claim) 72%, var(--bg)), color-mix(in oklab, var(--claim) 60%, var(--bg)));
+    background: var(--viz-ramp-5);
 }
 
 .treemap .tile-own {
@@ -419,12 +419,12 @@
 .treemap .tile-shared,
 .treemap .tile-rest,
 .treemap .tile-unlisted {
-    border: 1px dashed var(--mute);
+    border: 1px dashed var(--text-quiet);
 }
 
 .treemap .tile-shared,
 .treemap .tile-rest {
-    background: var(--panel);
+    background: var(--surface-raised);
 }
 
 .treemap .tile-unlisted {
@@ -435,7 +435,7 @@
     padding-inline: 5px;
     line-height: 24px;
     font-size: 0.8rem;
-    color: var(--ink);
+    color: var(--text);
 }
 
 .treemap .tile-label.one-line,
@@ -451,7 +451,7 @@
 /* On the tinted tiles the muted gray is too faint to read, so sizes keep the ink too. */
 .treemap .go,
 .treemap .mute {
-    color: var(--ink);
+    color: var(--text);
 }
 
 /* Growth across dumps: one small chart per row that grew, each from zero to its own largest value. */
@@ -506,7 +506,7 @@
 .growth-chart .numbers {
     display: flex;
     flex-direction: column;
-    color: var(--ink);
+    color: var(--text);
     font-variant-numeric: tabular-nums;
 }
 
@@ -517,12 +517,12 @@
 }
 
 .growth-chart .grid {
-    stroke: var(--line);
+    stroke: var(--viz-grid);
     stroke-dasharray: 2 3;
 }
 
 .growth-chart .baseline {
-    stroke: var(--mute);
+    stroke: var(--viz-axis);
 }
 
 .growth-chart .growth-line {
@@ -534,23 +534,23 @@
 
 .growth-chart .growth-dot {
     fill: var(--claim);
-    stroke: var(--bg);
+    stroke: var(--surface-page);
     stroke-width: 2;
 }
 
 .growth-chart .axis {
-    fill: var(--mute);
+    fill: var(--viz-axis);
     font-size: 11px;
 }
 
 /* A chart drawn to its own scale says so where a reader looks for the scale, in the ink of text, not the muted axis. */
 .growth-chart .axis.own {
-    fill: var(--ink);
+    fill: var(--text);
     font-style: italic;
 }
 
 .growth-chart .end {
-    fill: var(--ink);
+    fill: var(--text);
     font-size: 12px;
     font-weight: 600;
 }
