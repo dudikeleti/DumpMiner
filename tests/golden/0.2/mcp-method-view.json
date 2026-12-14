@@ -104,6 +104,37 @@
   "ilToNativeNote": null,
   "disassembly": null,
   "disassemblyNote": "Ask with list native for the native instructions.",
+  "codeHeader": {
+    "start": "0x7f3a80586820",
+    "sizeBytes": 112,
+    "madeBy": "jit",
+    "gcInfo": "0x7f3a80a91c40"
+  },
+  "codeHeaderNote": null,
+  "codeVersions": [
+    {
+      "start": "0x7f3a80586820",
+      "sizeBytes": 112,
+      "tier": "quick-jitted",
+      "current": true,
+      "holdsAddress": true
+    }
+  ],
+  "codeVersionsNote": null,
+  "nativeExceptionClauses": [
+    {
+      "kind": "catch",
+      "tryStart": "0x7f3a80586830",
+      "tryEnd": "0x7f3a80586868",
+      "handlerStart": "0x7f3a80586878",
+      "handlerEnd": "0x7f3a80586890",
+      "filterStart": null,
+      "catchType": "System.IO.IOException",
+      "catchesAll": false,
+      "duplicate": false
+    }
+  ],
+  "nativeExceptionClausesNote": null,
   "redactions": {
     "paths": true,
     "exceptionMessages": 0,

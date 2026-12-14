@@ -61,6 +61,10 @@ interface CliMethod {
     method: { name: string; signature: string; methodDesc: string | null } | null;
     il: { instructions: unknown[]; exceptionClauses: unknown[]; locals: unknown[] } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
+    ilToNative: { kind: string }[];
+    codeHeader: { gcInfo: string } | null;
+    codeVersions: { holdsAddress: boolean }[] | null;
+    nativeExceptionClauses: unknown[] | null;
 }
 
 interface CliDecompile {
@@ -238,6 +242,19 @@ test.describe('the explorer', () => {
             await page.keyboard.press(backKey);
             await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
         }
+
+        // The runtime's records: each version of the code, and the handlers as compiled, the frame in both locks' protected code.
+        await panel.getByRole('tab', { name: 'JIT' }).click();
+        const clauses = method.nativeExceptionClauses ?? [];
+        await expect(panel.locator('table.versions tbody tr')).toHaveCount(method.codeVersions?.length ?? 0);
+        await expect(panel.locator('table.versions tbody tr.here')).toHaveCount(method.codeVersions?.filter((v) => v.holdsAddress).length ?? 0);
+        await expect(panel.locator('table.parts tbody tr')).toHaveCount(method.ilToNative.filter((m) => m.kind === 'prolog' || m.kind === 'epilog').length);
+        await expect(panel.locator('ol.clauses > li')).toHaveCount(clauses.length);
+        await expect(panel.locator('ol.clauses').getByText('The frame is in its protected code')).toHaveCount(clauses.length === 0 ? 0 : 2);
+        if (method.codeHeader !== null) {
+            await expect(panel).toContainText(`The GC information is at ${method.codeHeader.gcInfo}`);
+        }
+        await expectReadsWell(page, 'the JIT records of a method');
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');

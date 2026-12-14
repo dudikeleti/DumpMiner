@@ -982,6 +982,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             ILToNativeNote = report.ILToNativeNote,
             Disassembly = disassembly,
             DisassemblyNote = disassemblyNote,
+            CodeHeader = report.CodeHeader,
+            CodeHeaderNote = report.CodeHeaderNote,
+            CodeVersions = report.CodeVersions,
+            CodeVersionsNote = report.CodeVersionsNote,
+            NativeExceptionClauses = report.NativeExceptionClauses,
+            NativeExceptionClausesNote = report.NativeExceptionClausesNote,
             Redactions = redactor.Redactions,
             Next = position?.NextCursor is not { } cursor ? []
                 : native ? [Next("get_method", arguments.Handle, "More native instructions follow.", ("address", address), ("list", "native"), ("cursor", cursor), ("maxItems", maxItems))]

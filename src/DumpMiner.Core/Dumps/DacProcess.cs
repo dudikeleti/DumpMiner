@@ -3,6 +3,7 @@
 
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -53,6 +54,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int ValueGetNumLocations = 28;
     private const int ValueGetLocationByIndex = 29;
     private const int GetCodeHeaderData = 26;
+    private const int TraverseEHInfo = 64;
     private const int GetTieredVersions = 3;
 
     // CLRDATA_SIMPFRAME_UNRECOGNIZED | MANAGED_METHOD | RUNTIME_MANAGED_CODE | RUNTIME_UNMANAGED_CODE.
@@ -68,6 +70,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int MaxValueBytes = 1 << 16;
     private const int MaxNameLength = 512;
     private const int MaxTieredVersions = 16;
+    private const int MaxExceptionClauses = 4096;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -417,19 +420,155 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                CodeHeader header;
-                if (((delegate* unmanaged<nint, ulong, CodeHeader*, int>)(*(nint**)sos)[GetCodeHeaderData])(sos, address, &header) != S_OK || header.MethodStart == 0)
-                {
-                    return null;
-                }
-
-                return (header.MethodStart, TierOf(header));
+                return Header(sos, address) is { } header ? (header.MethodStart, TierOf(header)) : null;
             }
             finally
             {
                 ReleaseInstance(sos);
             }
         }
+    }
+
+    /// <summary>
+    /// The header the runtime keeps of the native code that holds the instruction at <paramref name="address"/>: where
+    /// the code is, how it was made and where its GC information is; null when no managed method's code holds it.
+    /// </summary>
+    public DacCodeHeader? CodeHeaderAt(ulong address)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                return Header(sos, address) is { } header
+                    ? new DacCodeHeader(header.MethodStart, header.MethodSize, header.HotRegionSize, header.ColdRegionStart, header.ColdRegionSize, header.GCInfo, (DacJitKind)header.JitType)
+                    : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The versions of native code the runtime keeps of the method whose descriptor is <paramref name="methodDesc"/>,
+    /// as tiered compilation and on-stack replacement made them, oldest first, each with its size where its header is
+    /// in the dump; null when the library keeps no record of versions.
+    /// </summary>
+    public IReadOnlyList<DacCodeVersion>? CodeVersions(ulong methodDesc)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface5) is not (not 0 and var sos5))
+            {
+                return null;
+            }
+
+            try
+            {
+                TieredVersion* versions = stackalloc TieredVersion[MaxTieredVersions];
+                int count;
+                if (((delegate* unmanaged<nint, ulong, int, TieredVersion*, int, int*, int>)(*(nint**)sos5)[GetTieredVersions])(sos5, methodDesc, 0, versions, MaxTieredVersions, &count) < 0)
+                {
+                    return null;
+                }
+
+                nint sos = Interface(ISOSDacInterface);
+                try
+                {
+                    // The runtime lists the version the method started with, then the ones it made later, newest
+                    // first: it links each new version in at the head of its list.
+                    int listed = Math.Min(count, MaxTieredVersions);
+                    List<DacCodeVersion> found = [];
+                    for (int n = 0; n < listed; n++)
+                    {
+                        int i = n == 0 ? 0 : listed - n;
+                        if (versions[i].NativeCode == 0)
+                        {
+                            continue;
+                        }
+
+                        CodeHeader? header = sos == 0 ? null : Header(sos, versions[i].NativeCode);
+                        found.Add(new DacCodeVersion(versions[i].NativeCode, header?.MethodSize, (DacCodeTier)versions[i].Tier));
+                    }
+
+                    return found;
+                }
+                finally
+                {
+                    if (sos != 0)
+                    {
+                        ReleaseInstance(sos);
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseInstance(sos5);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The exception handling clauses of the native code that holds the instruction at <paramref name="address"/>, as
+    /// the JIT compiler laid them out, in the order the runtime keeps them: offsets from the start of the code, as
+    /// SOS's <c>ehinfo</c> prints them. Null when no managed method's code holds the address, or its clauses could not
+    /// be read.
+    /// </summary>
+    public IReadOnlyList<DacExceptionClause>? ExceptionClauses(ulong address)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            var clauses = new List<DacExceptionClause>();
+            GCHandle handle = GCHandle.Alloc(clauses);
+            try
+            {
+                int result = ((delegate* unmanaged<nint, ulong, delegate* unmanaged<uint, uint, EHInfo*, nint, int>, nint, int>)(*(nint**)sos)[TraverseEHInfo])(
+                    sos, address, &AddClause, GCHandle.ToIntPtr(handle));
+                // A damaged dump that lists clauses without end is cut at the limit.
+                return result == S_OK || clauses.Count >= MaxExceptionClauses ? clauses : null;
+            }
+            finally
+            {
+                handle.Free();
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static int AddClause(uint index, uint count, EHInfo* clause, nint token)
+    {
+        var clauses = (List<DacExceptionClause>)GCHandle.FromIntPtr(token).Target!;
+        clauses.Add(new DacExceptionClause(
+            (DacClauseKind)clause->ClauseType,
+            clause->TryStartOffset,
+            clause->TryEndOffset,
+            clause->HandlerStartOffset,
+            clause->HandlerEndOffset,
+            clause->IsDuplicateClause != 0,
+            clause->ClauseType == (int)DacClauseKind.Filter ? clause->FilterOffset : null,
+            clause->IsCatchAllHandler != 0,
+            clause->ModuleAddress,
+            clause->CatchMethodTable,
+            clause->CatchToken));
+        return clauses.Count < MaxExceptionClauses ? 1 : 0;
+    }
+
+    private static CodeHeader? Header(nint sos, ulong address)
+    {
+        CodeHeader header;
+        return ((delegate* unmanaged<nint, ulong, CodeHeader*, int>)(*(nint**)sos)[GetCodeHeaderData])(sos, address, &header) == S_OK && header.MethodStart != 0 ? header : null;
     }
 
     private DacCodeTier TierOf(in CodeHeader header)
@@ -483,6 +622,23 @@ internal sealed unsafe class DacProcess : IDisposable
         public ulong ColdRegionStart;
         public uint ColdRegionSize;
         public uint HotRegionSize;
+    }
+
+    // DACEHInfo, 0x58 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EHInfo
+    {
+        public int ClauseType;
+        public ulong TryStartOffset;
+        public ulong TryEndOffset;
+        public ulong HandlerStartOffset;
+        public ulong HandlerEndOffset;
+        public int IsDuplicateClause;
+        public ulong FilterOffset;
+        public int IsCatchAllHandler;
+        public ulong ModuleAddress;
+        public ulong CatchMethodTable;
+        public int CatchToken;
     }
 
     // DacpTieredVersionData.
@@ -758,6 +914,74 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
 /// <param name="Bytes">The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.</param>
 /// <param name="Home">The stack address the value lives at; null when it lives in a register, or nowhere.</param>
 internal sealed record DacArgument(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home);
+
+/// <summary>The header the runtime keeps of a range of native code (<c>DacpCodeHeaderData</c>).</summary>
+/// <param name="Start">Where the code starts.</param>
+/// <param name="Size">The code's size in bytes, hot and cold parts together.</param>
+/// <param name="HotSize">The size of the part that runs usually.</param>
+/// <param name="ColdStart">Where the rarely run part starts; 0 when the code is not split.</param>
+/// <param name="ColdSize">The size of the rarely run part.</param>
+/// <param name="GCInfo">Where the information the garbage collector reads about the code's live references is.</param>
+/// <param name="Kind">Which part of the runtime made the code.</param>
+internal sealed record DacCodeHeader(ulong Start, uint Size, uint HotSize, ulong ColdStart, uint ColdSize, ulong GCInfo, DacJitKind Kind);
+
+/// <summary>A version of a method's native code (<c>DacpTieredVersionData</c>).</summary>
+/// <param name="Start">Where the code starts.</param>
+/// <param name="Size">Its size in bytes; null when the dump lacks its header.</param>
+/// <param name="Tier">The tier it was compiled at.</param>
+internal sealed record DacCodeVersion(ulong Start, uint? Size, DacCodeTier Tier);
+
+/// <summary>An exception handling clause of native code (<c>DACEHInfo</c>), with offsets from the start of the code.</summary>
+/// <param name="Kind">What the handler is.</param>
+/// <param name="TryStart">Where the protected block starts.</param>
+/// <param name="TryEnd">Where it ends, exclusive.</param>
+/// <param name="HandlerStart">Where the handler starts.</param>
+/// <param name="HandlerEnd">Where it ends, exclusive.</param>
+/// <param name="Duplicate">Whether the clause copies another one for a handler compiled apart (runtimes before .NET 9).</param>
+/// <param name="FilterStart">Where a filter starts; null for other kinds.</param>
+/// <param name="CatchAll">Whether a typed handler catches every exception (<c>catch (object)</c>).</param>
+/// <param name="Module">The module whose token <paramref name="CatchToken"/> names the caught type; 0 when <paramref name="CatchMethodTable"/> does.</param>
+/// <param name="CatchMethodTable">The method table of the caught type, when the runtime cached it.</param>
+/// <param name="CatchToken">The metadata token of the caught type in <paramref name="Module"/>.</param>
+internal sealed record DacExceptionClause(
+    DacClauseKind Kind, ulong TryStart, ulong TryEnd, ulong HandlerStart, ulong HandlerEnd, bool Duplicate, ulong? FilterStart, bool CatchAll, ulong Module, ulong CatchMethodTable, int CatchToken);
+
+/// <summary>The library's kinds of exception handling clause (<c>EHClauseType</c>).</summary>
+internal enum DacClauseKind
+{
+    Fault = 0,
+    Finally = 1,
+    Filter = 2,
+    Typed = 3,
+    Unknown = 4,
+}
+
+internal static class DacCodeTiers
+{
+    /// <summary>The tier as reports name it; null for one this version does not know, which reports cannot write.</summary>
+    public static CodeTier? Reported(this DacCodeTier tier) => tier switch
+    {
+        DacCodeTier.Untiered => CodeTier.Untiered,
+        DacCodeTier.MinOptJitted => CodeTier.MinOpts,
+        DacCodeTier.Optimized => CodeTier.Optimized,
+        DacCodeTier.QuickJitted => CodeTier.QuickJitted,
+        DacCodeTier.QuickJittedInstrumented => CodeTier.QuickJittedInstrumented,
+        DacCodeTier.OptimizedTier1 => CodeTier.Tier1,
+        DacCodeTier.OptimizedTier1Instrumented => CodeTier.Tier1Instrumented,
+        DacCodeTier.OptimizedTier1Osr => CodeTier.Tier1Osr,
+        DacCodeTier.ReadyToRun => CodeTier.ReadyToRun,
+        _ => null,
+    };
+}
+
+/// <summary>Which code manager of the runtime made native code (<c>JITTypes</c>).</summary>
+internal enum DacJitKind
+{
+    Unknown = 0,
+    Jit = 1,
+    Precompiled = 2,
+    Interpreter = 3,
+}
 
 /// <summary>The library's kinds of value (<c>CLRDATA_VALUE_*</c>).</summary>
 [Flags]

@@ -57,6 +57,7 @@ import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
 import { blocksAt, callBefore, CodeView, ilCallIn, ilLabel, mappingAt, withParts } from './CodeView';
+import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -911,6 +912,51 @@ describe('CodeView', () => {
         expect(shown).toContain('Prolog: sets up the frame0x7f49ac0c44f0push rbp');
         expect(shown).toContain('Monitor.Enter');
         expect(shown).toContain('0x7f49ac0c455cThe framecall qword ptr [0x7f49ac2aeaa8]');
+    });
+
+    it('lists the versions of the code, its parts, and its handlers as compiled, with the ones the frame is in', async () => {
+        const { session, text } = await explorer([ask.method(frame)]);
+        session.kept.set('code.show', 'jit');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('tier 0, the quick first compilation0x7f49ac0c44f0411 bytesthe runtime calls this version now; the frame runs this version');
+        expect(shown).toContain('Prolog0x7f49ac0c44f00x7f49ac0c452048 bytes');
+        expect(shown).toContain(
+            'finally 1: protects the code from 0x7f49ac0c4554 up to 0x7f49ac0c45c0; its finally block runs from 0x7f49ac0c4650 up to 0x7f49ac0c4668.The frame is in its protected code',
+        );
+        expect(shown).toContain('The GC information is at 0x7f49ac4b2e18');
+        expect(shown).toContain('The local variables, with their types and their signature’s token, are in the IL tab.');
+    });
+
+    it('names a prolog or epilog of a handler by its handler', () => {
+        const part = (kind: 'prolog' | 'epilog', start: string, end: string) => ({ ilOffset: null, kind, start, end });
+        const report: MethodReport = {
+            ...structuredClone(method),
+            ilToNative: [
+                part('prolog', '0x7f49ac0c44f0', '0x7f49ac0c4520'),
+                part('epilog', '0x7f49ac0c4640', '0x7f49ac0c4650'),
+                part('prolog', '0x7f49ac0c4650', '0x7f49ac0c4651'),
+                part('epilog', '0x7f49ac0c4667', '0x7f49ac0c4668'),
+            ],
+        };
+        expect(partsOf(report).map((p) => p.name)).toEqual(['Prolog', 'Epilog', 'Prolog of finally 1', 'Epilog of finally 1']);
+    });
+
+    it('says why the runtime’s records of the code are missing', async () => {
+        const note = 'DumpMiner reads these records through the runtime’s data access library, which it does not use for this dump.';
+        const missing = {
+            ...structuredClone(method),
+            codeHeader: null,
+            codeHeaderNote: note,
+            codeVersions: null,
+            codeVersionsNote: note,
+            nativeExceptionClauses: null,
+            nativeExceptionClausesNote: note,
+        };
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: missing });
+        session.kept.set('code.show', 'jit');
+        const shown = text(<CodeView target={frame} />);
+        expect(shown.split(note)).toHaveLength(4);
+        expect(shown).not.toContain('The GC information');
     });
 
     it('says why the code is not the one a frame runs, and why its native code is not marked by IL', async () => {

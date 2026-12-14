@@ -799,7 +799,18 @@ Shows one managed method of the dump:
 - its native code as x64 or x86 instructions in MASM syntax, each call or jump
   out of the method with what it reaches: a method, also when the call goes
   through a precode or call counting stub (`throughStub`), or a JIT helper. In
-  Markdown, a comment line marks where the code of each IL offset starts.
+  Markdown, a comment line marks where the code of each IL offset starts;
+- what the runtime records of the native code, as SOS's `codeheader`, `dumpmd`
+  and `ehinfo` print it: the code's header (`codeHeader`: what made the code and
+  where its GC information is), every version of native code that tiered
+  compilation and on-stack replacement made (`codeVersions`, oldest first, where
+  `dumpmd` prints the first one last: each one's tier, which is the code the
+  runtime calls now, and which holds the address given),
+  and the exception handling clauses as the JIT compiler laid them out in native
+  code (`nativeExceptionClauses`). These clauses include those of methods the
+  compiler inlined, which the method's own IL lacks, and copies of clauses for
+  code compiled apart (`duplicate`): a handler compiled as a funclet, or a
+  `finally` copied into the protected code.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
@@ -809,7 +820,10 @@ empty, or why it does not hold the address given: a frame can run an earlier
 version of the method's code than the one the runtime records, after tiered
 compilation or on-stack replacement compiled the method again. The IL-to-native
 map is given only when it is of the code in `code`; `ilToNativeNote` says why it
-is empty otherwise.
+is empty otherwise. The runtime's records are read through a second instance of
+its data access library, for 64-bit processes of .NET 5 or later; for other
+dumps `codeHeaderNote`, `codeVersionsNote` and `nativeExceptionClausesNote` say
+why they are null.
 
 The IL is read from the dump, at the address the runtime holds for it, so IL a
 profiler replaced while the process ran is what is shown. When the dump lacks

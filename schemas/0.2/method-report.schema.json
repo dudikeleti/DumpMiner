@@ -966,6 +966,243 @@
         "string",
         "null"
       ]
+    },
+    "codeHeader": {
+      "description": "The header the runtime keeps of the native code Code describes: what made it and where its GC information is, as SOS's codeheader prints it; null, with CodeHeaderNote saying why, when it was not read. The code's tier is that of its version in CodeVersions.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "start": {
+          "description": "Where the code starts.",
+          "type": "string"
+        },
+        "sizeBytes": {
+          "description": "Its size in bytes, the rarely run part included.",
+          "type": "integer"
+        },
+        "madeBy": {
+          "description": "What made the code; null when the runtime did not say, or names a maker this version does not know.",
+          "oneOf": [
+            {
+              "const": "jit",
+              "description": "The JIT compiler, while the process ran."
+            },
+            {
+              "const": "precompiled",
+              "description": "A compiler before the process ran: ReadyToRun code on .NET, an NGen image on .NET Framework."
+            },
+            {
+              "const": "interpreter",
+              "description": "The runtime's interpreter."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        },
+        "gcInfo": {
+          "description": "Where the information is that tells the garbage collector which slots and registers hold references at each instruction.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "sizeBytes",
+        "madeBy",
+        "gcInfo"
+      ]
+    },
+    "codeHeaderNote": {
+      "description": "Why CodeHeader is null; null when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "codeVersions": {
+      "description": "Every version of native code the runtime keeps of the method, as tiered compilation and on-stack replacement made them, oldest first: the code the method started with, precompiled or quickly compiled, then those made after it. SOS's dumpmd prints the same version history, with the code the method started with last; null, with CodeVersionsNote saying why, when they were not read.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "A version of a method's native code that the runtime keeps.",
+        "type": "object",
+        "properties": {
+          "start": {
+            "description": "Where the code starts.",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "Its size in bytes; null when the dump lacks the code's header.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "description": "The tier it was compiled at; null when the runtime names a tier this version does not know.",
+            "oneOf": [
+              {
+                "const": "untiered",
+                "description": "The method is not compiled in tiers: tiered compilation is off or the method asks to be optimized at once, and its code is optimized; or its module was built for debugging, and its code is not."
+              },
+              {
+                "const": "min-opts",
+                "description": "Compiled with minimal optimization."
+              },
+              {
+                "const": "optimized",
+                "description": "Compiled once, fully optimized."
+              },
+              {
+                "const": "quick-jitted",
+                "description": "Tier 0: compiled quickly, unoptimized, to be replaced if the method is called often."
+              },
+              {
+                "const": "quick-jitted-instrumented",
+                "description": "Tier 0 with instrumentation for the tier-1 compilation."
+              },
+              {
+                "const": "tier1",
+                "description": "Tier 1: recompiled optimized after many calls."
+              },
+              {
+                "const": "tier1-instrumented",
+                "description": "Tier 1 with instrumentation."
+              },
+              {
+                "const": "tier1-osr",
+                "description": "Optimized code that replaced a long-running loop's tier-0 code while it ran (on-stack replacement)."
+              },
+              {
+                "const": "ready-to-run",
+                "description": "Precompiled, optimized code from a ReadyToRun image."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "current": {
+            "description": "Whether it is the code the runtime calls now, the code the report's code describes.",
+            "type": "boolean"
+          },
+          "holdsAddress": {
+            "description": "Whether the address the method was found by is in it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "sizeBytes",
+          "tier",
+          "current",
+          "holdsAddress"
+        ]
+      }
+    },
+    "codeVersionsNote": {
+      "description": "Why CodeVersions is null; null when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "nativeExceptionClauses": {
+      "description": "The exception handling clauses of the native code Code describes, as the JIT compiler laid them out, in the order the runtime keeps them, as SOS's ehinfo prints them: those of the IL it kept, and those of methods it inlined, which the method's own IL lacks; empty when the code has none; null, with NativeExceptionClausesNote saying why, when they were not read.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "An exception handling clause of a method's native code, as the JIT compiler laid it out: the native code that the clause protects and its handler. Each end is exclusive. A handler is often compiled apart from the method's body, as a funclet after it.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "description": "What the handler is.",
+            "oneOf": [
+              {
+                "const": "catch",
+                "description": "Handles exceptions of one type."
+              },
+              {
+                "const": "filter",
+                "description": "Handles the exceptions its filter accepts."
+              },
+              {
+                "const": "finally",
+                "description": "Runs whenever the protected block is left."
+              },
+              {
+                "const": "fault",
+                "description": "Runs when the protected block is left by an exception."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "tryStart": {
+            "description": "Where the protected code starts.",
+            "type": "string"
+          },
+          "tryEnd": {
+            "description": "Where it ends.",
+            "type": "string"
+          },
+          "handlerStart": {
+            "description": "Where the handler starts.",
+            "type": "string"
+          },
+          "handlerEnd": {
+            "description": "Where it ends.",
+            "type": "string"
+          },
+          "filterStart": {
+            "description": "Where a filter starts; null for other kinds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catchType": {
+            "description": "The type a catch handler catches, or its metadata token when the runtime cannot name it; null for other kinds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catchesAll": {
+            "description": "Whether a catch handler catches every exception, as catch (object) does.",
+            "type": "boolean"
+          },
+          "duplicate": {
+            "description": "Whether the runtime lists the clause again for code compiled apart: for a handler that is a funclet, as runtimes before .NET 9 do, or for a finally the JIT compiler also copied into the protected code, whose own protected code is then empty and starts where its handler does.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "tryStart",
+          "tryEnd",
+          "handlerStart",
+          "handlerEnd",
+          "filterStart",
+          "catchType",
+          "catchesAll",
+          "duplicate"
+        ]
+      }
+    },
+    "nativeExceptionClausesNote": {
+      "description": "Why NativeExceptionClauses is null, or which clauses it leaves out; null otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -985,6 +1222,12 @@
     "ilToNative",
     "ilToNativeNote",
     "disassembly",
-    "disassemblyNote"
+    "disassemblyNote",
+    "codeHeader",
+    "codeHeaderNote",
+    "codeVersions",
+    "codeVersionsNote",
+    "nativeExceptionClauses",
+    "nativeExceptionClausesNote"
   ]
 }

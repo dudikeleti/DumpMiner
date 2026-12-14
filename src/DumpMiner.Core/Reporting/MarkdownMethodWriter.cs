@@ -42,6 +42,11 @@ public static class MarkdownMethodWriter
             }}");
             string regions = string.Join(", ", report.Code.Select(Region));
             writer.WriteLine($"- Native code: {(report.CodeNote is { } codeNote ? $"{regions}{(regions.Length > 0 ? ". " : string.Empty)}{Escape(codeNote)}" : regions)}");
+            if (report.Code.Count > 0)
+            {
+                WriteCodeRecords(report, writer);
+            }
+
             if (report.ILToNativeNote is { } mapNote)
             {
                 writer.WriteLine($"- IL to native code: {Escape(mapNote)}");
@@ -84,6 +89,7 @@ public static class MarkdownMethodWriter
             }
         }
 
+        WriteNativeClauses(report, writer);
         if (report.Disassembly is { } disassembly)
         {
             WriteDisassembly(report, disassembly, writer);
@@ -223,6 +229,74 @@ public static class MarkdownMethodWriter
             };
             writer.WriteLine($"| {Words(clause.Kind)} | {Range(clause.TryOffset, clause.TryLength)} | {Range(clause.HandlerOffset, clause.HandlerLength)} | {handles} |");
         }
+    }
+
+    // The header, versions and native clauses the runtime keeps of the code, or why each was not read.
+    private static void WriteCodeRecords(MethodReport report, TextWriter writer)
+    {
+        if (report.CodeHeader is { } header)
+        {
+            // The compiled line above says whether the code was made ahead of time, the versions below its tier.
+            string madeBy = header.MadeBy == NativeCodeMaker.Interpreter ? "made by the interpreter, " : string.Empty;
+            writer.WriteLine($"- Code header: {madeBy}GC information at {header.GCInfo}");
+        }
+        else if (report.CodeHeaderNote is { } headerNote)
+        {
+            writer.WriteLine($"- Code header: {Escape(headerNote)}");
+        }
+
+        if (report.CodeVersions is { Count: > 0 } versions)
+        {
+            writer.WriteLine($"- Versions of native code: {string.Join("; ", versions.Select(Version))}");
+        }
+        else if (report.CodeVersionsNote is { } versionsNote)
+        {
+            writer.WriteLine($"- Versions of native code: {Escape(versionsNote)}");
+        }
+
+        if (report.NativeExceptionClausesNote is { } clausesNote)
+        {
+            writer.WriteLine($"- Native exception clauses: {Escape(clausesNote)}");
+        }
+    }
+
+    private static void WriteNativeClauses(MethodReport report, TextWriter writer)
+    {
+        if (report.NativeExceptionClauses is not { Count: > 0 } clauses)
+        {
+            return;
+        }
+
+        writer.WriteLine();
+        writer.WriteLine("## Native exception clauses");
+        writer.WriteLine();
+        writer.WriteLine("| # | Kind | Protected | Handler | Handles |");
+        writer.WriteLine("| ---: | --- | --- | --- | --- |");
+        foreach ((NativeExceptionClause clause, int index) in clauses.Select(static (c, i) => (c, i)))
+        {
+            string handles = clause switch
+            {
+                { CatchesAll: true } => "every exception",
+                { CatchType: { } type } => Escape(type),
+                { FilterStart: { } filter } => $"what the filter at {filter} accepts",
+                _ => string.Empty,
+            };
+            writer.WriteLine(string.Create(Invariant, $"| {index} | {Words(clause.Kind)}{(clause.Duplicate ? " (copy)" : string.Empty)} | {clause.TryStart} to {clause.TryEnd} | {clause.HandlerStart} to {clause.HandlerEnd} | {handles} |"));
+        }
+
+        if (clauses.Any(static c => c.Duplicate))
+        {
+            writer.WriteLine();
+            writer.WriteLine("A copy lists a clause again for code the JIT compiler compiled apart: a handler compiled as a funclet, or a finally copied into the protected code.");
+        }
+    }
+
+    private static string Version(CodeVersion version)
+    {
+        string size = version.SizeBytes is { } bytes ? string.Create(Invariant, $", {bytes:N0} bytes") : string.Empty;
+        string current = version.Current ? ", the code the runtime calls now" : string.Empty;
+        string holds = version.HoldsAddress ? ", holds the address" : string.Empty;
+        return $"{(version.Tier is { } tier ? Words(tier) : "a tier the runtime does not name")} at {version.Start}{size}{current}{holds}";
     }
 
     private static string Range(int offset, int length) => $"{ILDecoder.Label(offset)} to {ILDecoder.Label(offset + length)}";
