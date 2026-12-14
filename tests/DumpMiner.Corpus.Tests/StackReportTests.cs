@@ -174,7 +174,8 @@ public sealed class StackReportTests
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
                 ClrMethod method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer))!;
                 bool isStatic = (method.Attributes & System.Reflection.MethodAttributes.Static) != 0;
-                Assert.Equal(FrameStateReader.ParameterTypes(method.Signature ?? string.Empty).Length + (isStatic ? 0 : 1), frame.Arguments!.Count);
+                int declared = FrameStateReader.ParameterTypes(method.Signature ?? string.Empty).Length + (isStatic ? 0 : 1);
+                Assert.True(declared == frame.Arguments!.Count, $"{where}: {method.Signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
                 if (!isStatic)
                 {
                     Assert.Equal(("this", method.Type.Name), (frame.Arguments[0].Name, frame.Arguments[0].Type));
@@ -202,8 +203,14 @@ public sealed class StackReportTests
                 // The program waits in ScenarioHost.Run(string name), whose locals its PDB names.
                 if (frame is { Name: "DumpMiner.Corpus.ScenarioHost.Run", Source: not null, Locals: { } locals })
                 {
+                    // On Windows the dump can hold no object at the address the argument's home holds.
                     FrameVariable name = Assert.Single(frame.Arguments, a => a.Name == "name");
-                    Assert.Equal(corpusCase.Scenario, dump.Heap.GetObject(Address(name.Address!)).AsString());
+                    Assert.True(name.ObjectType is not null || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"{where}: no string at {name.Address}.");
+                    if (name.ObjectType is not null)
+                    {
+                        Assert.Equal(corpusCase.Scenario, dump.Heap.GetObject(Address(name.Address!)).AsString());
+                    }
+
                     FrameVariable scenario = Assert.Single(locals, l => l.Name == "scenario");
                     Assert.Equal(("DumpMiner.Corpus.Scenario", ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
                     Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.Name);
