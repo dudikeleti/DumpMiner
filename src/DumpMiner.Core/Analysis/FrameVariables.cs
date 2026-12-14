@@ -49,7 +49,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
     /// <summary>The arguments and locals of a frame that runs <paramref name="method"/>, as <paramref name="walked"/> holds them.</summary>
     /// <param name="method">The method the frame runs.</param>
     /// <param name="ilOffset">The IL offset the frame stands at, which chooses the PDB's names of locals; null when not known.</param>
-    /// <param name="walked">The library's frames at the same stack pointer and instruction, the method's first.</param>
+    /// <param name="walked">The library's frames of methods at the same stack pointer and instruction.</param>
     public (IReadOnlyList<FrameVariable>? Arguments, IReadOnlyList<FrameVariable>? Locals, FrameVariablesNote? Note) Read(
         ClrMethod method, int? ilOffset, IReadOnlyList<DacFrame> walked)
     {

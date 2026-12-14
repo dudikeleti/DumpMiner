@@ -47,6 +47,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int StackWalkGetContext = 3;
     private const int StackWalkNext = 5;
     private const int StackWalkGetFrame = 8;
+    private const int StackWalkRequest = 9;
+    private const uint RequestFrameData = 0xf0000000;
     private const int FrameGetNumArguments = 6;
     private const int FrameGetArgumentByIndex = 7;
     private const int FrameGetNumLocalVariables = 8;
@@ -310,6 +312,14 @@ internal sealed unsafe class DacProcess : IDisposable
                 continue;
             }
 
+            // A frame of the runtime (an explicit Frame, such as the one a platform call pushes) can stand at a method's
+            // stack pointer and instruction, with the arguments of another method: SOS prints no variables for it.
+            ulong explicitFrame = 0;
+            if (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0)
+            {
+                continue;
+            }
+
             nint frame;
             if (((delegate* unmanaged<nint, nint*, int>)methods[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
             {
@@ -330,14 +340,14 @@ internal sealed unsafe class DacProcess : IDisposable
         return frames;
     }
 
-    // The arguments, or the local variables, of a frame; null for a frame that runs no managed method, such as a runtime
-    // transition, and for locals when the library cannot read the method's IL header, which lists them. The library
-    // knows no names of locals.
+    // The arguments, or the local variables, of a frame; null when the library cannot read the method's signature, or
+    // for locals its IL header, which lists them. The library knows no names of locals.
     private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot)
     {
         nint* methods = *(nint**)frame;
         uint count;
-        if (((delegate* unmanaged<nint, uint*, int>)methods[countSlot])(frame, &count) != S_OK)
+        // S_FALSE with a count of 0 when the method has no arguments, or its signature no locals.
+        if (((delegate* unmanaged<nint, uint*, int>)methods[countSlot])(frame, &count) < 0)
         {
             return null;
         }
@@ -921,10 +931,10 @@ internal sealed unsafe class DacProcess : IDisposable
 /// <summary>A managed frame as the runtime's data access library walks it.</summary>
 /// <param name="StackPointer">The frame's stack pointer.</param>
 /// <param name="InstructionPointer">The frame's instruction pointer.</param>
-/// <param name="Arguments">The arguments, <c>this</c> first; null for a frame that runs no managed method.</param>
+/// <param name="Arguments">The arguments, <c>this</c> first; null when the library cannot read the method's signature.</param>
 /// <param name="Locals">
-/// The local variables, by slot; null for a frame that runs no managed method, and when the library cannot read the
-/// method's IL header, as for a method without locals or a dump that lacks the header.
+/// The local variables, by slot; null when the library cannot read the method's IL header, as for a method without
+/// locals or a dump that lacks the header.
 /// </param>
 internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals);
 

@@ -239,9 +239,11 @@ public sealed partial class SosAgreementTests
 
             Dictionary<(ulong, ulong), ThreadFrame> frames = report.Frames!.Items.Where(f => f.Kind == FrameKind.Managed)
                 .ToDictionary(f => (Address(f.StackPointer), Address(f.InstructionPointer)));
-            foreach ((ulong sp, ulong ip, string[] parameters, string[] locals) in SosVariables(block))
+            foreach ((ulong sp, ulong ip, string site, string[] parameters, string[] locals) in SosVariables(block))
             {
-                if (!frames.TryGetValue((sp, ip), out ThreadFrame? frame))
+                // SOS prints no variables for a frame of the runtime, "[InlinedCallFrame: ...]", which can stand at a
+                // method's instruction.
+                if (site.StartsWith('[') || !frames.TryGetValue((sp, ip), out ThreadFrame? frame))
                 {
                     continue;
                 }
@@ -288,18 +290,26 @@ public sealed partial class SosAgreementTests
                     _ => variable.Home is { } home && Address(home) == Address(location),
                 },
                 $"{where}: SOS printed {line}, DumpMiner read {variable}");
-            if (Bits(variable) is { } bits)
+            ulong printed = Address(value);
+            if (variable.Type == "System.Boolean")
             {
-                ulong printed = Address(value);
-                Assert.True(printed == bits || printed == (uint)bits || printed == (ushort)bits || printed == (byte)bits, $"{where}: SOS printed {line}, DumpMiner read {variable}");
+                // SOS prints the slot or register the byte lives in; any byte but 0 is true.
+                Assert.True(((byte)printed != 0) == (variable.Value == "true"), $"{where}: SOS printed {line}, DumpMiner read {variable}");
+            }
+            else if (Bits(variable) is { } bits)
+            {
+                // One side can hold more bytes than the other: a negative number sign-extended, or SOS's whole slot.
+                Assert.True(
+                    printed == bits || printed == (uint)bits || printed == (ushort)bits || printed == (byte)bits || (uint)printed == bits || (ushort)printed == bits || (byte)printed == bits,
+                    $"{where}: SOS printed {line}, DumpMiner read {variable}");
             }
         }
     }
 
     // The frames of a thread block of clrstack -a, with the lines under PARAMETERS and LOCALS.
-    private static IEnumerable<(ulong Sp, ulong Ip, string[] Parameters, string[] Locals)> SosVariables(string block)
+    private static IEnumerable<(ulong Sp, ulong Ip, string Site, string[] Parameters, string[] Locals)> SosVariables(string block)
     {
-        (ulong Sp, ulong Ip, List<string> Parameters, List<string> Locals)? frame = null;
+        (ulong Sp, ulong Ip, string Site, List<string> Parameters, List<string> Locals)? frame = null;
         List<string>? section = null;
         foreach (string line in block.Split('\n'))
         {
@@ -307,10 +317,10 @@ public sealed partial class SosAgreementTests
             {
                 if (frame is { } done)
                 {
-                    yield return (done.Sp, done.Ip, [.. done.Parameters], [.. done.Locals]);
+                    yield return (done.Sp, done.Ip, done.Site, [.. done.Parameters], [.. done.Locals]);
                 }
 
-                frame = (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value), [], []);
+                frame = (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value), row.Groups["site"].Value, [], []);
                 section = null;
             }
             else if (frame is { } current)
@@ -329,7 +339,7 @@ public sealed partial class SosAgreementTests
 
         if (frame is { } last)
         {
-            yield return (last.Sp, last.Ip, [.. last.Parameters], [.. last.Locals]);
+            yield return (last.Sp, last.Ip, last.Site, [.. last.Parameters], [.. last.Locals]);
         }
     }
 
@@ -380,10 +390,11 @@ public sealed partial class SosAgreementTests
         }
 
         // gcinfo reads the GC information of the code it is given, the code the report describes; ehinfo that of the
-        // method's current code whatever address it is given.
-        string[] gcInfos = Sos(sos, dump, runtimeDirectory, [.. reports.Select(static r => $"gcinfo {r.CodeHeader?.Start ?? r.Address}")]);
+        // method's current code whatever address it is given. A report without that code has no header by design.
+        MethodReport[] described = [.. reports.Where(static r => r.Code.Count > 0)];
+        string[] gcInfos = described.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. described.Select(static r => $"gcinfo {r.Code[0].Start}")]);
         string[] outputs = withClauses.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. withClauses.Select(static r => $"ehinfo {r.Address}")]);
-        foreach ((MethodReport report, string gcInfo) in reports.Zip(gcInfos))
+        foreach ((MethodReport report, string gcInfo) in described.Zip(gcInfos))
         {
             // gcinfo: "GC info 00007F3DDFC78160", then "Code size: 9c" among the header's fields.
             Assert.Equal(

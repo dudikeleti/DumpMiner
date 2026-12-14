@@ -105,7 +105,7 @@ public sealed record StackReport
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
                 // stack pointer and instruction; only the method's frame has arguments.
-                DacFrame[] walked = [.. walk!.Where(f => f.StackPointer == frame.StackPointer && f.InstructionPointer == frame.InstructionPointer).OrderBy(f => f.Arguments is null)];
+                DacFrame[] walked = [.. walk!.Where(f => f.StackPointer == frame.StackPointer && f.InstructionPointer == frame.InstructionPointer)];
                 (IReadOnlyList<FrameVariable>? arguments, IReadOnlyList<FrameVariable>? locals, FrameVariablesNote? note) = variables.Read(method, described.IlOffset, walked);
                 described = described with { Arguments = arguments, Locals = locals, VariablesNote = note };
             }
