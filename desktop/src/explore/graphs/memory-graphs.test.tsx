@@ -201,10 +201,13 @@ describe('ownerTiles', () => {
         ]);
     });
 
-    /** The tiles a drawing shows, each with whether its box names it, and the tiles the line under the drawing names. */
+    /**
+     * The tiles a drawing shows, each with whether its box names it; the tiles the line under the drawing names, and how
+     * many more it counts.
+     */
     const drawing = (r: RetainedReport) => {
         const markup = renderToStaticMarkup(<OwnerTreemap report={r} />);
-        const [drawn = '', under = ''] = markup.split('<p class="small treemap-unnamed">');
+        const [drawn = '', under = ''] = markup.split('<p class="small treemap-unnamed"');
         const boxes = drawn
             .split('<div class="tile ')
             .slice(1)
@@ -217,7 +220,8 @@ describe('ownerTiles', () => {
         return {
             boxes,
             under: [...under.matchAll(/<span data-key="([^"]+)">/g)].map((m) => m[1]),
-            line: text(under),
+            more: Number(/^ data-more="(\d+)"/.exec(under)?.[1] ?? 0),
+            line: text(under.slice(under.indexOf('>') + 1)),
             titles: [...drawn.matchAll(/title="([^"]+)"/g)].map((m) => text(m[1] ?? '')),
         };
     };
@@ -240,6 +244,19 @@ describe('ownerTiles', () => {
         for (const [key, { depth, parent }] of fills) {
             expect(depth, key).not.toBe(fills.get(parent ?? '')?.depth);
         }
+    });
+
+    it('names the largest parts too small for their names and counts the others, but always names the dashed tiles at the top', () => {
+        const slivers = Array.from({ length: 9 }, (_, i) => owner(`sliver-number-${String(i)}`, null, 60 - i));
+        const { boxes, under, more, line } = drawing(report([owner('big', null, 9_000), ...slivers], 10_000, 30));
+        const counted = boxes.filter((b) => !b.named && !under.includes(b.key)).map((b) => b.key);
+        // Several roots together keep less than any owner listed here, yet the line names them.
+        expect(under).toContain('shared');
+        expect(under).toHaveLength(6);
+        expect(more).toBeGreaterThan(0);
+        expect(counted).toHaveLength(more);
+        expect(counted.every((key) => key.startsWith('sliver-number-'))).toBe(true);
+        expect(line).toMatch(new RegExp(`; and ${String(more)} more, in the list\\.$`));
     });
 
     it('says in the tooltip of each tile that stands for no owner what it holds', () => {
