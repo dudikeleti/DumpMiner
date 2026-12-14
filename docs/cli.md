@@ -584,10 +584,20 @@ as home folders, `/tmp` and the sockets of services under `/run`, is not there.
 The code runs with no capabilities, so it cannot change its mounts, and with a
 new kernel session keyring; it gets an environment of only what the runtime
 needs, a time limit and a managed heap of at most 2 GiB. The clock is the real
-one. `--program` and `--fixed` must name the build's own folder: a home,
-temporary or system folder is refused, as the sandbox never shows one. Where no sandbox can be made (Windows and macOS in this version, or Linux
-where unprivileged user namespaces are restricted, as Ubuntu restricts them from
-23.10), the frames are read but not run, and the report says why. On Ubuntu,
+one. On Windows, each rerun runs in a new app container with no capabilities:
+no network, not even this machine's loopback, and none of the user's files,
+registry keys or processes. It reads what every app container may, such as the
+Windows and program files folders, and the folders granted to it for the run
+(the .NET runtime, DumpMiner and the program's build where every app container
+may not already read them, and the temporary folder, the only one it may
+write); the grants are taken back and the container deleted after the run. A
+job object ends it at the time limit or when DumpMiner ends, limits its memory
+to 4 GiB and, with the process creation policy, lets it start no other process.
+`--program` and `--fixed` must name the build's own folder: a home, temporary
+or system folder is refused, as the sandbox never shows one. Where no sandbox
+can be made (macOS in this version, or Linux where unprivileged user namespaces
+are restricted, as Ubuntu restricts them from 23.10), the frames are read but
+not run, and the report says why. On Ubuntu,
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts the
 restriction for every program until the next restart; an AppArmor profile that
 allows `userns` for `unshare` lifts it for that program alone.

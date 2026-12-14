@@ -37,6 +37,7 @@ export function verdictWords(report: ReproduceReport): string {
 // Each kind of sandbox, in words; a new kind fails to compile until it is worded.
 const SANDBOXES: Record<NonNullable<ReproduceReport['sandbox']['kind']>, string> = {
     'linux-namespaces': 'Linux namespaces, with no capabilities',
+    'windows-app-container': 'a Windows app container, with no capabilities, in a job object',
 };
 
 /** What the sandbox kept the reruns from, or why there was none. */
