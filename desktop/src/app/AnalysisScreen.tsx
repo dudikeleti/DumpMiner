@@ -22,7 +22,7 @@ import type { MemorySession } from '../memory/memory-session';
 import { Report } from '../report/Report';
 import { noteProgressCommitted, reportToLaunchTest } from '../host/launch-test';
 import type { AnalysisSession, AnalysisState } from './analysis-session';
-import { setExpert, setShowCheckIds, useExpert, useShowCheckIds } from './expert';
+import { setExpert, useExpert, useShowCheckIds } from './expert';
 import { showSettings } from './SettingsDialog';
 import { Palette, type PaletteItem } from './Palette';
 import { checkLabel, checkSentences, fileName, kindLabel, sentenceSaysKind, verdictStatus } from './labels';
@@ -91,7 +91,6 @@ export function AnalysisScreen({
     }, []);
 
     const expert = useExpert();
-    const checkIds = useShowCheckIds();
     const [evidence, setEvidence] = useState<OpenEvidence | null>(null);
     const [palette, setPalette] = useState(false);
     // Evidence opened from the palette has no claim to give focus back to: the dump's heading takes it.
@@ -226,7 +225,6 @@ export function AnalysisScreen({
             : []),
         ...(report === null ? [] : [{ id: 'ask', label: `Ask AI about ${placeWords(askPlace(place))}`, group: 'AI', run: () => openAsk(true) }]),
         { id: 'expert', label: expert ? 'Turn the expert view off' : 'Turn the expert view on', group: 'Setting', run: () => setExpert(!expert) },
-        { id: 'check-ids', label: checkIds ? 'Hide check IDs' : 'Show check IDs', group: 'Setting', run: () => setShowCheckIds(!checkIds) },
         { id: 'settings', label: 'Settings', group: 'Setting', run: () => showSettings(true) },
         { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
