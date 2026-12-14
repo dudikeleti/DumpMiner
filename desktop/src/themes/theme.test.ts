@@ -55,13 +55,18 @@ describe('the theme setting', () => {
     it("gives the windows the theme's title bar, the system's while following it, and the page's background", () => {
         // A background as getComputedStyle gives it.
         const computed = (fn: string, ...values: number[]) => `${fn}(${values.join(', ')})`;
+        const spaced = (fn: string, ...values: (number | string)[]) => `${fn}(${values.join(' ')})`;
         expect(windowLook('system', computed('rgb', 14, 17, 22))).toEqual({ theme: null, background: [14, 17, 22] });
         expect(windowLook('folio', computed('rgb', 255, 255, 255))).toEqual({ theme: 'light', background: [255, 255, 255] });
         expect(windowLook('graphite', computed('rgba', 14, 17, 22, 1))?.theme).toBe('dark');
         expect(windowLook('darkroom', computed('rgb', 1, 2, 3))?.theme).toBe('dark');
         expect(windowLook('petrol', computed('rgb', 1, 2, 3))?.theme).toBe('dark');
+        // A theme's background computes to the OKLCH it was written in.
+        expect(windowLook('folio', spaced('oklch', 0.985, 0.002, 90))).toEqual({ theme: 'light', background: [250, 250, 249] });
+        expect(windowLook('graphite', spaced('oklch', '18.5%', 0.004, 255))?.background).toEqual([17, 19, 20]);
         // A background that is not a plain color is left to the page.
         expect(windowLook('folio', computed('rgba', 0, 0, 0, 0))).toBeNull();
+        expect(windowLook('folio', spaced('oklch', 0.985, 0.002, 90, '/', 0.5))).toBeNull();
         expect(windowLook('folio', computed('color', 1, 1, 1))).toBeNull();
     });
 });

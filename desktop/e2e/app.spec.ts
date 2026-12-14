@@ -608,6 +608,47 @@ test('a theme chosen in the main window reaches the key window at once', async (
     expect(await asked(key)).toEqual(['openai_key_state']);
 });
 
+test("each theme loads its own faces and no other's, and sets code in IBM Plex Mono at 0.6em a character, as the reference graph lays out its labels", async ({
+    page,
+}) => {
+    const faces = {
+        folio: ['IBM Plex Mono', 'IBM Plex Sans Variable', 'Schibsted Grotesk Variable'],
+        graphite: ['IBM Plex Mono', 'IBM Plex Sans Variable'],
+        darkroom: ['IBM Plex Mono', 'IBM Plex Sans Variable', 'Newsreader Variable'],
+        petrol: ['Atkinson Hyperlegible Next Variable', 'IBM Plex Mono'],
+    };
+    for (const [theme, families] of Object.entries(faces)) {
+        await page.goto('/');
+        await page.evaluate((chosen) => localStorage.setItem('dumpminer.theme', chosen), theme);
+        await openPage(page);
+        const shown = await page.evaluate(async () => {
+            // The reference graph takes a label's character as 0.6em at the smallest size of the scale (references.ts,
+            // LABEL_CHAR); it is measured at 100px, as at 11.25px Chromium on Linux rounds each character to whole pixels.
+            const text = '0x00007ff8a1b2c3d4 System.Collections.Generic.List<Il1|O0>';
+            const label = document.createElement('span');
+            label.className = 'mono';
+            label.style.fontSize = 'var(--fs-1)';
+            label.style.whiteSpace = 'nowrap';
+            label.textContent = text;
+            document.body.append(label);
+            const smallest = getComputedStyle(label).fontSize;
+            const heading = document.querySelector('h1') ?? document.body;
+            await Promise.all([heading, document.body, label].map((element) => document.fonts.load(`16px ${getComputedStyle(element).fontFamily}`)));
+            await document.fonts.ready;
+            label.style.fontSize = '100px';
+            const character = label.getBoundingClientRect().width / text.length;
+            label.remove();
+            const loaded = [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family.replaceAll('"', ''));
+            return { smallest, character, loaded: [...new Set(loaded)].sort() };
+        });
+        expect(shown.loaded, theme).toEqual(families);
+        expect(shown.smallest, theme).toBe('11.25px');
+        expect(shown.character, theme).toBeCloseTo(60, 1);
+    }
+
+    await page.evaluate(() => localStorage.removeItem('dumpminer.theme'));
+});
+
 test('a dump that does not exist shows the host error, and the user can go back', async ({ page }) => {
     const missing = process.platform === 'win32' ? 'C:\\no-such-folder\\app.dmp' : '/no-such-folder/app.dmp';
     await openPage(page);

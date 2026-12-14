@@ -23,7 +23,7 @@ describe('Themes', () => {
     const tokensRead = [...union(rules.map((sheet) => read(sheet.css)))].filter((name) => !local.has(name) && !SET_BY_SCRIPT.includes(name));
 
     it('finds the themes and the rules that read them', () => {
-        expect(themes.map((sheet) => sheet.path).sort()).toEqual(['themes/folio.css', 'themes/graphite.css']);
+        expect(themes.map((sheet) => sheet.path).sort()).toEqual(['themes/darkroom.css', 'themes/folio.css', 'themes/graphite.css', 'themes/petrol.css']);
         expect(rules.map((sheet) => sheet.path)).toContain('styles.css');
         expect(tokensRead).toContain('--surface-page');
     });

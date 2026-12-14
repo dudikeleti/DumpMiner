@@ -19,7 +19,7 @@
     background: var(--surface-raised);
     border-radius: 0 6px 6px 0;
     padding: 0.5rem 1rem 1rem;
-    font-size: 0.95rem;
+    font-size: var(--fs-3);
 }
 
 @media (max-width: 1099px) {
@@ -62,7 +62,7 @@
 }
 
 .ask .about .react-aria-Label {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .ask .suggestions li {
@@ -82,8 +82,21 @@
 }
 
 .ask .react-aria-Button.suggestion[data-disabled] {
-    color: var(--text-quiet);
+    color: var(--text-disabled);
     cursor: default;
+}
+
+/*
+ * What the AI cited, in its own color, never a warning's: a highlighter on a light page, a dim fill with a line under it on
+ * a dark one. The fill reads only faintly against the page, on purpose, so the line, the link and the results the
+ * statement rests on say it too.
+ */
+.ai-mark {
+    color: inherit;
+    background: var(--ai-mark);
+    border-block-end: 2px solid var(--ai-mark-edge);
+    border-radius: 2px;
+    padding-inline: 0.1em;
 }
 
 /* After the latest answer: the places it names, side by side, each a choice of what the next question is about. */
@@ -103,7 +116,7 @@
 }
 
 .ask .react-aria-Button.link.why {
-    font-size: 0.85rem;
+    font-size: var(--fs-2);
 }
 
 .ask-actions {
@@ -191,4 +204,13 @@
 
 .ask p {
     margin: 0.25rem 0;
+}
+
+@media (forced-colors: active) {
+    .ask-toggle[data-selected] {
+        forced-color-adjust: none;
+        color: HighlightText;
+        background: Highlight;
+        border-color: Highlight;
+    }
 }

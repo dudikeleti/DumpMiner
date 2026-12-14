@@ -1,13 +1,44 @@
 /* A case file, not a dashboard: plain type, one accent for what can be pressed, one for causes. */
 @import './themes/folio.css';
 @import './themes/graphite.css';
+@import './themes/darkroom.css';
+@import './themes/petrol.css';
 
+/*
+ * Every theme shares the type scale, seven sizes on a base of 15px, which the page's layout and its graphs were measured
+ * on: the reference graph's labels take 0.6em of IBM Plex Mono at the smallest (references.ts). Weights between 400 and
+ * 600 come from the variable faces. Running text stops at 68 characters a line.
+ */
 :root {
+    --fs-1: 0.75rem;
+    --fs-2: 0.8667rem;
+    --fs-3: 1rem;
+    --fs-4: 1.1333rem;
+    --fs-5: 1.3333rem;
+    --fs-6: 1.6rem;
+    --fs-7: 2rem;
+    --weight-medium: 500;
+    --weight-strong: 550;
+    --measure: 68ch;
+
     font-family: var(--font-text);
     font-size: 15px;
+    font-weight: var(--weight-text);
     line-height: 1.5;
     background: var(--surface-page);
     color: var(--text);
+    caret-color: var(--caret);
+    scrollbar-color: var(--scrollbar) transparent;
+}
+
+::selection {
+    color: var(--text);
+    background: var(--selection-bg);
+}
+
+::placeholder {
+    color: var(--placeholder);
+    opacity: 1;
 }
 
 * {
@@ -20,27 +51,66 @@ body {
     overflow-wrap: anywhere;
 }
 
+b,
+strong,
+th {
+    font-weight: var(--weight-strong);
+}
+
+p {
+    max-inline-size: var(--measure);
+}
+
+/* Columns of numbers line up, and a count that changes does not shift what follows it. */
+table,
+.figure,
+.part-size,
+.facts dd,
+.status,
+.tag {
+    font-variant-numeric: tabular-nums;
+}
+
 code,
 .mono {
     font-family: var(--font-mono);
     font-size: 0.92em;
 }
 
+/* A theme's own face is for what is read first: the headings, and the verdict at the weight of text. */
+h1,
+h2,
+.verdict .sentence,
+.diff-verdict,
+.figure,
+.drop .big {
+    font-family: var(--font-display);
+    font-optical-sizing: auto;
+    letter-spacing: -0.01em;
+}
+
+h1,
+h2,
+.figure,
+.drop .big {
+    font-weight: var(--weight-display);
+}
+
 h1 {
-    font-size: 1.6rem;
-    font-weight: 600;
+    font-size: var(--fs-6);
+    line-height: 1.15;
     margin: 0 0 0.25rem;
 }
 
 h2 {
-    font-size: 1.1rem;
-    font-weight: 600;
+    font-size: var(--fs-4);
+    line-height: 1.3;
     margin: 1.5rem 0 0.5rem;
 }
 
 h3 {
-    font-size: 0.95rem;
-    font-weight: 600;
+    font-size: var(--fs-3);
+    font-weight: var(--weight-strong);
     margin: 1rem 0 0.25rem;
 }
 
@@ -53,7 +123,7 @@ h1:focus {
 }
 
 .small {
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
 }
 
 .bar {
@@ -66,7 +136,7 @@ h1:focus {
 }
 
 .brand {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .bar > * {
@@ -98,6 +168,7 @@ h1:focus {
 
 .react-aria-Button {
     font: inherit;
+    font-weight: var(--weight-medium);
     color: var(--text-on-claim);
     background: var(--claim);
     border: 1px solid var(--claim);
@@ -111,15 +182,37 @@ h1:focus {
     background: transparent;
 }
 
+.react-aria-Button:not(.quiet, .link, .header-button, .suggestion, .select-button)[data-hovered] {
+    background: var(--claim-hover);
+    border-color: var(--claim-hover);
+}
+
+.react-aria-Button:not(.quiet, .link, .header-button, .suggestion, .select-button)[data-pressed] {
+    background: var(--claim-pressed);
+    border-color: var(--claim-pressed);
+}
+
+.react-aria-Button:is(.quiet, .header-button)[data-hovered] {
+    background: var(--claim-wash);
+}
+
 .react-aria-Button[data-focus-visible],
 .react-aria-Input[data-focused] {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
+/* Disabled has colors of its own: a control made faint by opacity would read differently on every surface and theme. */
 .react-aria-Button[data-disabled] {
-    opacity: 0.6;
+    color: var(--text-disabled);
+    background: var(--surface-sunken);
+    border-color: var(--rule);
     cursor: default;
+}
+
+.react-aria-Button:is(.quiet, .link, .header-button)[data-disabled] {
+    color: var(--text-disabled);
+    background: transparent;
 }
 
 .drop {
@@ -135,8 +228,7 @@ h1:focus {
 }
 
 .drop .big {
-    font-size: 1.2rem;
-    font-weight: 600;
+    font-size: var(--fs-5);
     margin: 0;
 }
 
@@ -151,7 +243,7 @@ h1:focus {
 
 .path .react-aria-Label {
     display: block;
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     margin-bottom: 0.25rem;
 }
 
@@ -172,7 +264,7 @@ h1:focus {
 
 .react-aria-FieldError {
     color: var(--cause);
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
 }
 
 .cols {
@@ -237,7 +329,7 @@ ol.plain li {
 
 .verdict .kind {
     display: inline-block;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     margin: 0;
 }
 
@@ -246,8 +338,15 @@ ol.plain li {
 }
 
 .verdict .sentence {
-    font-size: 1.15rem;
+    font-size: var(--fs-6);
+    line-height: 1.15;
     margin: 0.25rem 0 0.5rem;
+}
+
+@media (min-width: 72rem) {
+    .verdict .sentence {
+        font-size: var(--fs-7);
+    }
 }
 
 .verdict .detail {
@@ -270,22 +369,22 @@ ol.plain li {
 
 .findings .role {
     color: var(--text-quiet);
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
 }
 
 .findings .role.cause {
     color: var(--cause);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .checks .out {
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     color: var(--text-quiet);
 }
 
 .checks .found .out {
     color: var(--cause);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .checks .ruled-out .out {
@@ -333,7 +432,7 @@ ol.plain li {
 
 .verdict .tail {
     color: var(--text-quiet);
-    font-size: 1rem;
+    font-size: var(--fs-3);
 }
 
 .react-aria-Button.link {
@@ -375,7 +474,7 @@ ol.plain li {
 }
 
 .station .label {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .station.cause .label {
@@ -393,12 +492,12 @@ ol.plain li {
 
 .role {
     color: var(--text-quiet);
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
 }
 
 .role.cause {
     color: var(--cause);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .found-text {
@@ -459,7 +558,7 @@ ol.plain li {
     background: var(--surface-raised);
     border-left: 3px solid var(--claim);
     margin-left: -2px;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .frames li.fold {
@@ -472,7 +571,7 @@ ol.plain li {
 
 .stack-frames li.user > div,
 .stack-frames li.user .frame-roots {
-    font-weight: normal;
+    font-weight: var(--weight-text);
 }
 
 .stack-frames .frame-roots {
@@ -486,12 +585,11 @@ ol.plain li {
 
 .cause-text {
     color: var(--cause);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .figure {
-    font-size: 1.6rem;
-    font-weight: 600;
+    font-size: var(--fs-6);
 }
 
 .facts {
@@ -507,7 +605,7 @@ ol.plain li {
 
 .sizes th {
     text-align: start;
-    font-weight: 400;
+    font-weight: var(--weight-text);
     padding-right: 1.5rem;
 }
 
@@ -536,7 +634,7 @@ ul.chips {
 .react-aria-Tab[data-selected] {
     color: var(--text);
     border-bottom-color: var(--claim);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .react-aria-Tab[data-focus-visible],
@@ -637,7 +735,7 @@ ul.parts ul.parts {
 }
 
 .dump-item .letter {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     inline-size: 1.5rem;
     text-align: center;
 }
@@ -649,12 +747,13 @@ ul.parts ul.parts {
 }
 
 .diff-verdict {
-    font-size: 1.15rem;
+    font-size: var(--fs-5);
+    line-height: 1.3;
 }
 
 /* The verdict's first sentence is its headline; the rest names the types and the chain. */
 .diff-verdict .lead {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 details.others > summary {
@@ -676,7 +775,7 @@ details.others > summary {
 table.changes {
     border-collapse: collapse;
     inline-size: 100%;
-    font-size: 0.9rem;
+    font-size: var(--fs-2);
 }
 
 table.changes th,
@@ -689,11 +788,11 @@ table.changes td {
 
 table.changes thead th {
     color: var(--text-quiet);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 table.changes tbody th {
-    font-weight: normal;
+    font-weight: var(--weight-text);
     min-inline-size: 10rem;
 }
 
@@ -711,8 +810,8 @@ table.changes tr.growing > th {
     margin-inline-start: 0.5rem;
     padding: 0 0.4rem;
     border-radius: 3px;
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: var(--fs-1);
+    font-weight: var(--weight-strong);
     color: var(--cause);
     background: var(--cause-wash);
 }
@@ -720,7 +819,7 @@ table.changes tr.growing > th {
 /* The expert view: the switch in the header, and what only it shows. */
 .expert-toggle {
     font: inherit;
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     color: var(--claim);
     background: transparent;
     border: 1px solid var(--claim);
@@ -742,7 +841,7 @@ table.changes tr.growing > th {
 .tip {
     max-width: 22rem;
     padding: 0.5rem 0.75rem;
-    font-size: 0.85rem;
+    font-size: var(--fs-2);
     line-height: 1.4;
     color: var(--text);
     background: var(--surface-raised);
@@ -771,7 +870,7 @@ table.changes tr.growing > th {
 
 kbd {
     font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: var(--fs-1);
     padding: 0 0.3rem;
     border: 1px solid currentColor;
     border-radius: 3px;
@@ -804,7 +903,7 @@ kbd {
     padding: 0.5rem 0.6rem;
     color: var(--text);
     background: var(--surface-page);
-    border: 1px solid var(--rule);
+    border: 1px solid var(--edge);
     border-radius: 4px;
 }
 
@@ -828,7 +927,7 @@ kbd {
 
 /* AI help: the header's settings button, and the report's Explain buttons, which ask in the Ask AI panel. */
 .header-button {
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     padding: 0.15rem 0.7rem;
 }
 
@@ -860,7 +959,7 @@ pre.sent {
     border-radius: 4px;
     white-space: pre-wrap;
     font-family: var(--font-mono);
-    font-size: 0.8rem;
+    font-size: var(--fs-2);
 }
 
 pre.sent:focus-visible {
@@ -880,8 +979,8 @@ pre.sent:focus-visible {
 .field .react-aria-Label,
 .places > .react-aria-Label {
     display: block;
-    font-size: 0.87rem;
-    font-weight: 600;
+    font-size: var(--fs-2);
+    font-weight: var(--weight-strong);
     margin-bottom: 0.25rem;
 }
 
@@ -943,7 +1042,7 @@ pre.sent:focus-visible {
 .react-aria-RadioButton[data-disabled],
 .react-aria-SwitchButton[data-disabled] {
     cursor: default;
-    opacity: 0.6;
+    color: var(--text-disabled);
 }
 
 .check .mark,
@@ -1028,6 +1127,24 @@ pre.sent:focus-visible {
     transform: translateX(0.9rem);
 }
 
+.react-aria-CheckboxButton[data-disabled] .mark,
+.react-aria-RadioButton[data-disabled] .mark {
+    background: var(--surface-sunken);
+    border-color: var(--text-disabled);
+}
+
+.react-aria-CheckboxButton[data-disabled] .mark::after {
+    border-color: var(--text-disabled);
+}
+
+.react-aria-RadioButton[data-disabled] .mark::after {
+    background: var(--text-disabled);
+}
+
+.react-aria-SwitchButton[data-disabled] .track {
+    background: var(--text-disabled);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .switch .track::after {
         transition: none;
@@ -1042,14 +1159,14 @@ pre.sent:focus-visible {
 .station details.help > summary {
     cursor: pointer;
     color: var(--claim);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     inline-size: fit-content;
 }
 
 .station details.help p,
 .station details.help ul {
     margin: 0.3rem 0;
-    max-inline-size: 75ch;
+    max-inline-size: var(--measure);
 }
 
 .station details.help ul {
@@ -1119,7 +1236,7 @@ pre.sent:focus-visible {
 }
 
 .model-item[data-selected] {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .model-item[data-focus-visible] {
@@ -1164,10 +1281,61 @@ pre.sent:focus-visible {
 }
 
 .key-window h1 {
-    font-size: 1.25rem;
+    font-size: var(--fs-5);
     margin-block-end: 0.75rem;
 }
 
 .key-window .setup-actions {
     margin-block-start: 0.75rem;
+}
+
+/*
+ * High contrast (Windows' contrast themes): the system replaces every color and drops every background, so a state that
+ * only a fill shows gets a line or the system's own highlight instead. Borders stay, in the system's color: the cause's
+ * and a lead's stations, a warning's banner, the selected tab and what the AI cited keep theirs.
+ */
+@media (forced-colors: active) {
+    .meter,
+    .download-bar .track,
+    .switch .track,
+    .tag {
+        border: 1px solid CanvasText;
+    }
+
+    .meter > span,
+    .part.native-unclaimed > .part-row .meter > span,
+    .part.native-unclaimed > details > summary .meter > span,
+    .download-bar .fill,
+    .switch .track::after {
+        forced-color-adjust: none;
+        background: CanvasText;
+    }
+
+    .react-aria-SwitchButton[data-selected] .track,
+    .react-aria-CheckboxButton[data-selected] .mark,
+    .react-aria-RadioButton[data-selected] .mark::after,
+    .palette-items .react-aria-MenuItem[data-focused],
+    .model-item:is([data-focused], [data-hovered]),
+    .expert-toggle[data-selected] {
+        forced-color-adjust: none;
+        color: HighlightText;
+        background: Highlight;
+        border-color: Highlight;
+    }
+
+    .react-aria-SwitchButton[data-selected] .track::after {
+        background: HighlightText;
+    }
+
+    .react-aria-CheckboxButton[data-selected] .mark::after {
+        border-color: HighlightText;
+    }
+
+    .react-aria-Button[data-disabled],
+    .react-aria-CheckboxButton[data-disabled],
+    .react-aria-RadioButton[data-disabled],
+    .react-aria-SwitchButton[data-disabled] {
+        color: GrayText;
+        border-color: GrayText;
+    }
 }
