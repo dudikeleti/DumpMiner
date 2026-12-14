@@ -143,17 +143,20 @@ const VISIBLE = 4;
 /**
  * The parts of the drawing too small for their names, largest first, owners each a link to its objects: the drawing
  * shows them as slivers, and a name only in a tooltip is out of reach of a keyboard and of a quick look. A part that
- * stands for no owner is named only when it can be seen.
+ * stands for no owner is named only when it can be seen. The line names the largest few and counts the rest, but always
+ * names the dashed tiles at the top, which nothing else in the drawing explains.
  */
 function Unnamed({ tiles, report }: { tiles: readonly Tile[]; report: RetainedReport }) {
     const unnamed = tiles
         .filter((tile) => tile.bytes > 0 && (tile.kind === 'owner' || Math.min(tile.rect.w, tile.rect.h) >= VISIBLE) && !tileText(tile, report).showName)
         .sort((a, b) => b.bytes - a.bytes);
-    const shown = unnamed.slice(0, UNNAMED_SHOWN);
-    const hidden = unnamed.slice(UNNAMED_SHOWN);
+    const always = unnamed.filter((tile) => tile.parent === null && tile.kind !== 'owner');
+    const largest = unnamed.filter((tile) => !always.includes(tile)).slice(0, Math.max(0, UNNAMED_SHOWN - always.length));
+    const shown = unnamed.filter((tile) => always.includes(tile) || largest.includes(tile));
+    const hidden = unnamed.filter((tile) => !shown.includes(tile));
     const hiddenOwners = hidden.filter((tile) => tile.kind === 'owner').length;
     return unnamed.length === 0 ? null : (
-        <p className="small treemap-unnamed">
+        <p className="small treemap-unnamed" data-more={hidden.length}>
             Too small to name in the drawing:{' '}
             {shown.map((tile, i) => (
                 <span key={tile.key} data-key={tile.key}>

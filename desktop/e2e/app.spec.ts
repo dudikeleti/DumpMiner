@@ -329,20 +329,25 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
 }
 
 /**
- * Every part of the treemap a reader can see is named, in its box or in the line under the drawing: a box that names
- * nothing reads as empty. Only a box under 3 px across or down, no more than its border, goes without.
+ * Every part of the treemap a reader can see is named, in its box or in the line under the drawing, which names the
+ * largest and counts the others, but never leaves out the dashed tiles at the top: a box that names nothing reads as
+ * empty. Only a box under 3 px across or down, no more than its border, goes without.
  */
 async function expectTreemapNamesItsParts(page: Page): Promise<void> {
-    const named = new Set(
-        await page.locator('[data-graph="owners"] .treemap-unnamed [data-key]').evaluateAll((all) => all.map((e) => e.getAttribute('data-key'))),
-    );
+    const line = page.locator('[data-graph="owners"] .treemap-unnamed');
+    const named = new Set(await line.locator('[data-key]').evaluateAll((all) => all.map((e) => e.getAttribute('data-key'))));
+    const more = (await line.count()) === 0 ? 0 : Number(await line.getAttribute('data-more'));
     const nameless = await page.locator('[data-graph="owners"] .tile').evaluateAll((tiles) =>
         tiles.flatMap((tile) => {
             const box = tile.getBoundingClientRect();
-            return Math.min(box.width, box.height) >= 3 && tile.querySelector('.tile-label') === null ? [tile.getAttribute('data-key') ?? ''] : [];
+            return Math.min(box.width, box.height) >= 3 && tile.querySelector('.tile-label') === null
+                ? [{ key: tile.getAttribute('data-key') ?? '', top: tile.getAttribute('data-parent') === '' }]
+                : [];
         }),
     );
-    expect(nameless.filter((key) => !named.has(key))).toEqual([]);
+    const counted = nameless.filter((tile) => !named.has(tile.key));
+    expect(counted.filter((tile) => tile.top && !/^[0-9a-f]{16}$/.test(tile.key))).toEqual([]);
+    expect(counted.length).toBeLessThanOrEqual(more);
 }
 
 /**
