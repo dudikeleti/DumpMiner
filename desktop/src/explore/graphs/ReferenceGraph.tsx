@@ -189,6 +189,10 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
             ) : (
                 <>
                     <p>
+                        {/* What the drawing below does not show yet, so that it is not read as the answer to why the object is alive. */}
+                        {state.opened.some((o) => o.way === 'referrers')
+                            ? 'The graph below goes up one step for each Show what references it, so the chain can go on above its top box. '
+                            : 'The graph below shows what this object references, not what keeps it alive. '}
                         To see the whole chain at once, from each root that keeps this object alive (a static field, a local variable of a thread, a GC handle)
                         to the object, press Find what keeps it alive.
                     </p>

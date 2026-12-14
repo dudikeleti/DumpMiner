@@ -526,6 +526,12 @@
     font-size: 11px;
 }
 
+/* A chart drawn to its own scale says so where a reader looks for the scale, in the ink of text, not the muted axis. */
+.growth-chart .axis.own {
+    fill: var(--ink);
+    font-style: italic;
+}
+
 .growth-chart .end {
     fill: var(--ink);
     font-size: 12px;

@@ -64,8 +64,8 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
     const sayBytes = (value: number): string => bytes(value);
     const sayCount = (value: number): string => `${count(value)} ${value === 1 ? 'object' : 'objects'}`;
     const [say, sayOther] = measure === 'bytes' ? [sayBytes, sayCount] : [sayCount, sayBytes];
-    const plot = growthPlot(values, scale);
-    const [first, last] = [plot.points.at(0), plot.points.at(-1)];
+    const shared = growthPlot(values, scale);
+    const [first, last] = [shared.points.at(0), shared.points.at(-1)];
     const change = first === undefined || last === undefined || first === last ? null : last.value - first.value;
     // The other measure over the same dumps, so that a chart of bytes still says how many objects came, and the reverse.
     const [otherFirst, otherLast] = [others[first?.dump ?? -1], others[last?.dump ?? -1]];
@@ -77,10 +77,17 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
         measure === 'bytes'
             ? values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : bytes(value)}`).join(' · ')
             : `${values.map((value, i) => `${letter(i)} ${value === null ? 'not compared' : count(value)}`).join(' · ')} objects`;
-    // A line that rises a few pixels on the shared scale reads as flat, though the row grew.
-    const unseen = change !== null && change > 0 && first !== undefined && last !== undefined && first.y - last.y < 6;
+    // A line that rises a few pixels on the shared scale reads as flat, though the row grew: it is drawn to its own scale
+    // instead, which its chart says in words and on the plot, so that its height is not compared with the others'.
+    const own = change !== null && change > 0 && first !== undefined && last !== undefined && first.y - last.y < 6;
+    const plot = own ? growthPlot(values) : shared;
+    const end = plot.points.at(-1);
     return (
-        <figure className="growth-chart" data-row={id} data-values={values.map((v) => (v === null ? '' : String(v))).join(',')}>
+        <figure
+            className={own ? 'growth-chart own-scale' : 'growth-chart'}
+            data-row={id}
+            data-values={values.map((v) => (v === null ? '' : String(v))).join(',')}
+        >
             <figcaption>
                 <div>{name}</div>
                 <span className="numbers small">
@@ -91,21 +98,34 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                             {otherChange !== null && otherChange !== 0 && `, ${signedSay(otherChange, sayOther)}`}
                         </span>
                     )}
-                    {unseen && (
+                    {own && (
                         <span className="mute">
-                            Too small to see beside the largest line, which sets the scale these charts share.
+                            Drawn to its own scale, 0 to {say(plot.top)}: on the scale the other charts share, its rise would look flat.
                             {measure === 'bytes' && " A type's bytes are its objects' own size: the arrays and strings they hold count under their own types."}
                         </span>
                     )}
                 </span>
             </figcaption>
-            <svg width={CHART.width} height={CHART.height} viewBox={`0 0 ${String(CHART.width)} ${String(CHART.height)}`} role="img" aria-label={said}>
+            <svg
+                width={CHART.width}
+                height={CHART.height}
+                viewBox={`0 0 ${String(CHART.width)} ${String(CHART.height)}`}
+                role="img"
+                aria-label={own ? `${said}; drawn to its own scale` : said}
+            >
                 <line className="grid" x1={CHART.left} x2={CHART.width - CHART.right} y1={CHART.top} y2={CHART.top} />
-                {/* The top of the plot needs its own label only when the last point, which is labelled, is not the largest. */}
-                {last?.value !== plot.top && (
-                    <text className="axis" x={CHART.left} y={CHART.top - 5}>
-                        {say(plot.top)}
+                {/* The top of the plot needs its own label only when the last point, which is labelled, is not the largest,
+                    or when the chart has a scale of its own. */}
+                {own ? (
+                    <text className="axis own" x={CHART.left} y={CHART.top - 5}>
+                        {`own scale: ${say(plot.top)} at the top`}
                     </text>
+                ) : (
+                    end?.value !== plot.top && (
+                        <text className="axis" x={CHART.left} y={CHART.top - 5}>
+                            {say(plot.top)}
+                        </text>
+                    )
                 )}
                 <line className="baseline" x1={CHART.left} x2={CHART.width - CHART.right} y1={plot.baseline} y2={plot.baseline} />
                 <path className="growth-line" d={plot.path} />
@@ -120,9 +140,9 @@ function GrowthChart({ row, id, measure, scale, name }: { row: GrowthRow; id: st
                         {values[i] === null ? ' –' : ''}
                     </text>
                 ))}
-                {last !== undefined && (
-                    <text className="end" x={last.x + 8} y={last.y + 4}>
-                        {say(last.value)}
+                {end !== undefined && (
+                    <text className="end" x={end.x + 8} y={end.y + 4}>
+                        {say(end.value)}
                     </text>
                 )}
             </svg>

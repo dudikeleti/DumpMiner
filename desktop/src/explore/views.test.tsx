@@ -339,6 +339,12 @@ describe('HeapView', () => {
         expect(text).not.toContain('One root reaches it');
     });
 
+    it('says what the graph does not show before the roots are searched', async () => {
+        const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
+        const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />));
+        expect(text).toContain('The graph below shows what this object references, not what keeps it alive. To see the whole chain at once');
+    });
+
     it('draws the object and what it references as a graph, with the chains from its roots once searched', async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0, graph: true }} />);

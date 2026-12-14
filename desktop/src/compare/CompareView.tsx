@@ -53,6 +53,9 @@ function status(state: CompareState): string {
     return '';
 }
 
+/** Before a second dump is listed there is no order to tell, only what to add. */
+const ADD_SAID = 'Add dumps of this process taken before or after this one: DumpMiner lists them oldest first and says how it knows their order.';
+
 /** How the list of dumps is ordered, in words. */
 const ORDER_SAID: Record<ListOrder, string> = {
     recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
@@ -79,6 +82,9 @@ export function CompareView({ session }: { session: CompareSession }) {
     const fileTimes = [...state.dumps.map((dump) => dump.modifiedAt), ...beside.map((file) => file.modifiedAt)].filter((at) => at !== null);
     // Told apart as shown: to the second.
     const timesTell = new Set(fileTimes.map(when)).size === fileTimes.length;
+    // Whether the files of the dumps listed were written at one moment, which only matters once there is an order to tell.
+    const listedTimes = state.dumps.map((dump) => dump.modifiedAt).filter((at) => at !== null);
+    const sameMoment = state.dumps.length > 1 && listedTimes.length > 1 && new Set(listedTimes.map(when)).size < listedTimes.length;
 
     const choose = async () => {
         const chosen = await chooseFiles({
@@ -98,7 +104,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                 <h2 id="compare-dumps">Compare with other dumps of this process</h2>
                 <p>
                     Dumps of one process written minutes apart show what grows: memory that leaks grows in every dump, while a cache stops growing once it is
-                    full. {ORDER_SAID[allTimed(opened) ? 'recorded' : state.order]}
+                    full. {state.dumps.length < 2 ? ADD_SAID : ORDER_SAID[allTimed(opened) ? 'recorded' : state.order]}
                 </p>
                 <ol className="plain dump-list">
                     {state.dumps.map((dump, index) => (
@@ -154,9 +160,9 @@ export function CompareView({ session }: { session: CompareSession }) {
                         first. Compared in the wrong order, growth reads as shrinking.
                     </p>
                 )}
-                {!allTimed(opened) && fileTimes.length > 1 && !timesTell && (
+                {!allTimed(opened) && sameMoment && (
                     <p className="small mute">
-                        Their files were written at the same moment, as copied files often are, so the file times cannot tell their order either.
+                        The files of these dumps were written at the same moment, as copied files often are, so the file times cannot tell their order either.
                     </p>
                 )}
                 {outOfOrder === null && againstFiles !== null && timesTell && (
@@ -319,8 +325,9 @@ export function DiffResult({ report }: { report: DiffReport }) {
             {drawn?.graph === true && (
                 <p className="small">
                     Each chart draws one type, or one chain of references from a root to where the objects pile up, each holding the next, in every dump
-                    compared. The charts of a list share one scale from zero, so a line&apos;s height compares across them, and each gives its value in every
-                    dump and what changed, in bytes and in objects. A type&apos;s name lists its objects in the dump of this report.
+                    compared. The charts of a list share one scale from zero, so a line&apos;s height compares across them, except a chart that says it has a
+                    scale of its own, as its rise would look flat on the shared one. Each gives its value in every dump and what changed, in bytes and in
+                    objects. A type&apos;s name lists its objects in the dump of this report.
                 </p>
             )}
             {/* What keeps the growth alive first, as the verdict leads with it; then every type that changed. */}

@@ -372,17 +372,25 @@ public static class DumpDiff
             // as the subscribers of an event, which hold the byte arrays) is in the verdict and not only its top or its end.
             IReadOnlyList<OwnerStep> path = ownerChains is null || chain is null ? [] : ownerChains.EndOf(chain).Steps;
             string root = chain is null ? string.Empty : $"{(chain.Root.Kind == RootKind.Multiple ? string.Empty : "the ")}{RootNames.Text(chain.Root.Kind, chain.Root.Name)}";
+            // How much of the live heap's growth the chain's gain is, so that its figure is not read as one more sum of types.
+            string? share = chain is null ? null : HeapShare(chain.BytesDelta, heaps[^1].Bytes - heaps[0].Bytes);
             string kept = chain is null ? string.Empty : chains.Count == 1
-                ? string.Create(c, $"{root} kept more and more objects alive over the {heaps.Length} dumps compared: {Gained(chain.BytesDelta, chain.CountDelta)} more.")
-                : string.Create(c, $"{chains.Count} chains of references kept more and more objects alive over the {heaps.Length} dumps compared; the one that gained the most, {Gained(chain.BytesDelta, chain.CountDelta)} more, starts at {root}.");
+                ? string.Create(c, $"{root} kept more and more objects alive over the {heaps.Length} dumps compared: {Gained(chain.BytesDelta, chain.CountDelta)} more{(share is null ? string.Empty : $", {share}")}.")
+                : string.Create(c, $"{chains.Count} chains of references kept more and more objects alive over the {heaps.Length} dumps compared; the one that gained the most, {Gained(chain.BytesDelta, chain.CountDelta)} more{(share is null ? string.Empty : $" ({share})")}, starts at {root}.");
             string steps = chain is null ? string.Empty : $" The chain, each holding the next: {OwnerChains.Describe(path, shown: 6)}.";
 
             // The types that grew on that chain are named in its order, each with its gain, so that they read as what the
             // chain holds (the subscribers, then their buffers), not the largest first as if it were a cause of its own.
             List<TypeChange> onChain = [.. types.Where(t => t.Growing && path.Any(s => s.Type == t.Type)).OrderBy(t => path.Select(s => s.Type).ToList().IndexOf(t.Type))];
+            // When the objects the chain gained are exactly those of the types that grew, the verdict says so, so that its count
+            // (such as 12,000) is read as these types' objects together and not as a figure of its own.
+            string its = chains.Count == 1 ? "its" : "that";
+            string listed = And(onChain.Select(t => $"{t.Type} ({Rose(t.BytesDelta, t.CountDelta)})"));
             string grewTypes = onChain.Count == growingTypes && growingTypes is > 0 and <= 4
-                ? string.Create(c, $"{Many(growingTypes, "type")} grew, {(growingTypes == 1 ? "on" : "all of them on")} {(chains.Count == 1 ? "its" : "that")} chain of references: {And(onChain.Select(t => $"{t.Type} ({Rose(t.BytesDelta, t.CountDelta)})"))}.")
-                : string.Create(c, $"{Many(growingTypes, "type")} grew{(onChain.Count == 0 ? string.Empty : string.Create(c, $", {onChain.Count} of them on {(chains.Count == 1 ? "its" : "that")} chain"))}; {topType}");
+                ? chain is not null && chain.CountDelta > 0 && onChain.All(t => t.CountDelta > 0) && onChain.Sum(t => t.CountDelta) == chain.CountDelta
+                    ? string.Create(c, $"The {HeapFindings.Count(chain.CountDelta)} objects {(chains.Count == 1 ? "it" : "that chain")} gained are of the {(growingTypes == 1 ? "one type that grew, on" : string.Create(c, $"{growingTypes} types that grew, all on"))} {its} chain of references: {listed}.")
+                    : string.Create(c, $"{Many(growingTypes, "type")} grew, {(growingTypes == 1 ? "on" : "all of them on")} {its} chain of references: {listed}.")
+                : string.Create(c, $"{Many(growingTypes, "type")} grew{(onChain.Count == 0 ? string.Empty : string.Create(c, $", {onChain.Count} of them on {its} chain"))}; {topType}");
             string text = (growingTypes, chains.Count) switch
             {
                 (0, _) => $"No type grew, but {kept}{steps}",
@@ -416,6 +424,24 @@ public static class DumpDiff
         {
             Kind = DiffVerdictKind.NoGrowth,
             Text = string.Create(c, $"No {what} grew {threshold} over the {heaps.Length} dumps; the live heap went from {HeapFindings.Bytes(heaps[0].Bytes)} to {HeapFindings.Bytes(heaps[^1].Bytes)}.{noOwners}{processes}"),
+        };
+    }
+
+    // The chain's gain against the live heap's: null when either did not grow in bytes.
+    private static string? HeapShare(long gained, long grew)
+    {
+        if (gained <= 0 || grew <= 0)
+        {
+            return null;
+        }
+
+        double percent = 100.0 * gained / grew;
+        return percent switch
+        {
+            > 100.5 => "more than the whole live heap grew, as other objects were freed",
+            >= 99.5 => "all of the live heap's growth",
+            < 1 => "under 1% of the live heap's growth",
+            _ => string.Create(CultureInfo.InvariantCulture, $"{percent:0}% of the live heap's growth"),
         };
     }
 
