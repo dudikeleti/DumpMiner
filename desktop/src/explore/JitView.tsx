@@ -54,7 +54,8 @@ function Versions({ report }: { report: MethodReport }) {
         <>
             <p className="small">
                 Tiered compilation first compiles a method quickly (tier 0), then once it has run often, again with full optimization (tier 1); a loop that runs
-                long moves to optimized code while it runs (on-stack replacement). The runtime keeps each version a thread may still run.
+                long moves to optimized code while it runs (on-stack replacement). The runtime keeps each version a thread may still run; they are listed oldest
+                first.
             </p>
             <div className="table-wrap">
                 <table className="changes explore-table versions">

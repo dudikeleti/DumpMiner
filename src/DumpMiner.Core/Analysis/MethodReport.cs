@@ -92,7 +92,8 @@ public sealed record MethodReport
 
     /// <summary>
     /// Every version of native code the runtime keeps of the method, as tiered compilation and on-stack replacement made
-    /// them, in the order the runtime lists them, as SOS's <c>dumpmd</c> prints its version history; null, with
+    /// them, oldest first: the code the method started with, precompiled or quickly compiled, then those made after it.
+    /// SOS's <c>dumpmd</c> prints the same version history, with the code the method started with last; null, with
     /// <see cref="CodeVersionsNote"/> saying why, when they were not read.
     /// </summary>
     public required IReadOnlyList<CodeVersion>? CodeVersions { get; init; }

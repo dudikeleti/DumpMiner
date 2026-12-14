@@ -473,8 +473,8 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The versions of native code the runtime keeps of the method whose descriptor is <paramref name="methodDesc"/>,
-    /// as tiered compilation and on-stack replacement made them, each with its size where its header is in the dump;
-    /// null when the library keeps no record of versions.
+    /// as tiered compilation and on-stack replacement made them, oldest first, each with its size where its header is
+    /// in the dump; null when the library keeps no record of versions.
     /// </summary>
     public IReadOnlyList<DacCodeVersion>? CodeVersions(ulong methodDesc)
     {
@@ -497,9 +497,13 @@ internal sealed unsafe class DacProcess : IDisposable
                 nint sos = Interface(ISOSDacInterface);
                 try
                 {
+                    // The runtime lists the version the method started with, then the ones it made later, newest
+                    // first: it links each new version in at the head of its list.
+                    int listed = Math.Min(count, MaxTieredVersions);
                     List<DacCodeVersion> found = [];
-                    for (int i = 0; i < Math.Min(count, MaxTieredVersions); i++)
+                    for (int n = 0; n < listed; n++)
                     {
+                        int i = n == 0 ? 0 : listed - n;
                         if (versions[i].NativeCode == 0)
                         {
                             continue;
