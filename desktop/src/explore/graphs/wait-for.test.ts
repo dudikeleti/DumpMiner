@@ -27,7 +27,13 @@ function overlaps(graph: WaitGraph): boolean {
 /** Whether every box lies inside the graph's size. */
 const inside = (graph: WaitGraph) =>
     graph.nodes.every((n) => n.x >= 0 && n.y >= 0 && n.x + NODE_WIDTH <= graph.width && n.y + NODE_HEIGHT <= graph.height) &&
-    graph.edges.every((e) => e.label.x - LABEL_WIDTH / 2 >= 0 && e.label.x + LABEL_WIDTH / 2 <= graph.width);
+    graph.edges.every(
+        (e) =>
+            e.label.x - LABEL_WIDTH / 2 >= 0 &&
+            e.label.x + LABEL_WIDTH / 2 <= graph.width &&
+            e.label.y - LABEL_HEIGHT / 2 >= 0 &&
+            e.label.y + LABEL_HEIGHT / 2 <= graph.height,
+    );
 
 describe('waitForGraphs', () => {
     it('draws two threads that wait for each other as one loop, from the lowest thread', () => {

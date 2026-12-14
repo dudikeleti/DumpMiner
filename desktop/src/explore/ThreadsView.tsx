@@ -8,7 +8,7 @@ import { Answered, Incomplete } from './Answered';
 import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { WaitForGraphs } from './graphs/WaitForGraph';
+import { LockNameSaid, WaitForGraphs } from './graphs/WaitForGraph';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
 import { ThreadStack } from './StackView';
 import { groupHeadline, groupMatches, lockCycles } from './threads';
@@ -127,7 +127,8 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                             {report.locks.map((lock) => (
                                 <tr key={lock.lockObject.address} className={cycle.locks.has(lock.lockObject.address) ? 'growing' : undefined}>
                                     <th scope="row">
-                                        <ObjectLink address={lock.lockObject.address}>{lock.lockObject.address}</ObjectLink>{' '}
+                                        <ObjectLink address={lock.lockObject.address}>{lock.lockObject.address}</ObjectLink>
+                                        <LockNameSaid address={lock.lockObject.address} />{' '}
                                         <span className="small">
                                             <TypeLink type={lock.lockObject.type} />
                                         </span>
@@ -344,6 +345,7 @@ function LockObject({ lock }: { lock: HeldLock }) {
     return (
         <>
             <TypeLink type={lock.lockObject.type} /> <ObjectLink address={lock.lockObject.address} />
+            <LockNameSaid address={lock.lockObject.address} />
         </>
     );
 }

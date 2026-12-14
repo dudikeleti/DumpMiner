@@ -112,6 +112,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_exceptions", "List the exceptions on the heap",
                 "List the exception objects on an open dump's heap, also those no rule reported: those threads are throwing first, then live ones, then garbage, each with its type, HRESULT, throw site, the number of frames it was thrown through and its inner exception, with every exception counted by type. Messages are withheld unless the user started the server with --include-exception-messages. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListExceptionsArguments, McpSchemas.ExceptionListView, openWorld: online, ListExceptionsAsync),
+            .. (settings.Rerun is null ? (ToolDefinition[])[] :
+            [
+                Define("reproduce_exception", "Run an exception's frames again",
+                    "Run the program's own frames of an exception of an open dump again, each with the arguments, objects and static fields the dump holds, and tell whether a rerun throws the dump's exception again: the same class and message, from the same frames, at the same IL offset where the frame's code is unoptimized. Frames run innermost first until one throws it again; with fixed, every frame runs, and each that throws it again also runs with the fixed build, to tell whether the fix stops it. Unoptimized code (tier 0, or a module built for debugging) keeps every argument; optimized code keeps one only while the method needs it, so an argument of a class it lost is guessed from objects of that class near the frame (guessed, with the object's address, which may be wrong) and a frame that lost an argument of a struct or primitive type, or a method inlined into its caller, does not run. Each frame shows its code tier and why it did not run. The code runs in a sandbox: on Linux, with no network, no file writes outside an empty temporary folder and no other processes, with the real clock; elsewhere nothing runs and the result says why. Each rerun runs up to timeLimitSeconds, and a frame up to 32 guesses, so a call can take minutes. Exception messages are withheld unless the user started the server with --include-exception-messages. Offered only when the user started the server with --allow-reproduce.",
+                    McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: false, ReproduceExceptionAsync),
+            ]),
             Define("get_object", "Show an object",
                 "Show one object of an open dump's heap by address: its type, size and generation, its method table, module and type token, its header (hash code, sync block, whether its finalizer is suppressed, and the thread that holds its monitor), and its fields with their offsets, values and the objects they reference, or one page of an array's elements, or a string's length. An exception object also shows its type, HRESULT, stack and inner exceptions. With retained, it also measures what the object keeps alive and the object or root that keeps it alive; the first such call walks the whole heap, which takes a while on a large dump. Addresses come from findings, paths, list_objects and other objects' fields. It reads what is at the address, which can be an object no longer in use. The text of strings, the elements of arrays of numbers, characters and Booleans, and exception messages are withheld unless the user started the server with --include-object-contents and --include-exception-messages.",
                 McpArgumentsContext.Default.GetObjectArguments, McpSchemas.ObjectView, openWorld: online, GetObjectAsync),
@@ -1213,6 +1219,50 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         return Success(document, McpJsonContext.Default.ReferrerView, redactor);
     }
 
+    private async Task<ToolResult> ReproduceExceptionAsync(ReproduceExceptionArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        EngineLaunch worker = _settings.Rerun ?? throw new InvalidOperationException("reproduce_exception is only offered with --allow-reproduce.");
+        var request = new ReproduceRequest
+        {
+            Worker = worker,
+            Thread = arguments.Thread,
+            Frame = arguments.Frame is { } frame ? (int)NotNegative(frame, "frame") : null,
+            Program = arguments.Program,
+            Fixed = arguments.Fixed,
+            TimeLimitSeconds = InRange(arguments.TimeLimitSeconds, 1, MaxRerunSeconds, "timeLimitSeconds"),
+        };
+        ReproduceReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Reproduce, request, EngineJsonContext.Default.ReproduceRequest, AnalysisJsonContext.Default.ReproduceReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        ReproducedFrame? threw = report.Frames.FirstOrDefault(f => f.Outcome == RerunOutcome.Reproduced);
+        var document = new ReproductionView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Reproduced = report.Reproduced,
+            FixConfirmed = report.FixConfirmed,
+            Thread = report.Thread,
+            Exception = redactor.Exception(report.Exception),
+            Frames = [.. report.Frames.Select(redactor.Reproduced)],
+            Program = [.. report.Program.Select(redactor.Assembly)],
+            Runtimes = report.Runtimes,
+            Sandbox = report.Sandbox,
+            Notes = [.. report.Notes.Select(redactor.ProgramText)],
+            Redactions = redactor.Redactions,
+            Next = (threw, report.Thread) switch
+            {
+                ({ Method.MethodDesc: { } methodDesc }, _) => [Next("decompile", arguments.Handle, "Read the code of the innermost frame that threw the exception again.", ("target", methodDesc))],
+                (_, { } thread) => [Next("get_stack", arguments.Handle, "See the thread's stack frame by frame, with the objects each frame keeps alive.", ("thread", thread.ManagedThreadId))],
+                _ => [],
+            },
+        };
+        return Success(document, McpJsonContext.Default.ReproductionView, redactor);
+    }
+
     private async Task<ToolResult> GetMemoryAsync(GetMemoryArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
         var request = new MemoryOptions { MeasureFreeSpace = arguments.FreeSpace };
@@ -1580,6 +1630,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     }
 
     private static bool IsDrivePath(string path) => path is [var drive, ':', '\\' or '/', ..] && char.IsAsciiLetter(drive);
+
+    // Each rerun of reproduce_exception may run this long; a frame runs up to 32 of them.
+    private const int MaxRerunSeconds = 300;
 
     private static int InRange(int value, int min, int max, string name) =>
         value >= min && value <= max ? value : throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} must be from {min} to {max}; it is {value}."));

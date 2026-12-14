@@ -30,9 +30,31 @@ const time = (dump: CompareDump): number | null => (dump.capturedAt === null ? n
 /** Whether every dump records when it was written, so the list can follow that order. */
 export const allTimed = (dumps: readonly CompareDump[]): boolean => dumps.every((dump) => dump.capturedAt !== null);
 
-/** The dumps oldest first when every one records when it was written; otherwise as they are. */
-function byTime(dumps: readonly CompareDump[]): readonly CompareDump[] {
-    return allTimed(dumps) ? dumps.toSorted((a, b) => (time(a) ?? 0) - (time(b) ?? 0)) : dumps;
+/**
+ * How the list is ordered, oldest first: by the time each dump records, when every one records it; otherwise by when
+ * their files were written, when those tell every file apart to the second; otherwise by their names; and as the user
+ * put them once they move one.
+ */
+export type ListOrder = 'recorded' | 'file times' | 'names' | 'yours';
+
+const fileSecond = (dump: CompareDump): number => Math.floor(Date.parse(dump.modifiedAt ?? '') / 1000);
+const names = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
+
+/** The dumps in the order `ListOrder` describes, with that order; `moved` when the user has moved a dump. */
+export function arrange(dumps: readonly CompareDump[], moved: boolean): { readonly dumps: readonly CompareDump[]; readonly order: ListOrder } {
+    if (allTimed(dumps)) {
+        return { dumps: dumps.toSorted((a, b) => (time(a) ?? 0) - (time(b) ?? 0)), order: 'recorded' };
+    }
+
+    if (moved) {
+        return { dumps, order: 'yours' };
+    }
+
+    const timed = dumps.every((dump) => dump.modifiedAt !== null) && new Set(dumps.map(fileSecond)).size === dumps.length;
+    return timed
+        ? { dumps: dumps.toSorted((a, b) => fileSecond(a) - fileSecond(b)), order: 'file times' }
+        : { dumps: dumps.toSorted((a, b) => names.compare(baseName(a.path), baseName(b.path))), order: 'names' };
 }
 
 /** The first dump listed after one written later than it, with that one; null when the list keeps the recorded order. */
@@ -91,8 +113,9 @@ export type ComparePhase = 'idle' | 'opening' | 'comparing';
 /** What the compare view shows; a new object on every change. */
 export interface CompareState {
     readonly phase: ComparePhase;
-    /** Oldest first: by when each was written, when every dump records it, and otherwise as the user ordered them. */
+    /** Oldest first, in `order`. */
     readonly dumps: readonly CompareDump[];
+    readonly order: ListOrder;
     /** A dump that could not be added, and why. */
     readonly addError: (CompareFailure & { readonly path: string }) | null;
     readonly report: DiffReport | null;
@@ -121,6 +144,8 @@ export class CompareSession {
     readonly #listeners = new Set<() => void>();
     #stop: AbortController | null = null;
     #closed = false;
+    /** Whether the user moved a dump, after which their order stays. */
+    #moved = false;
     #state: CompareState;
 
     constructor(client: HostClient, path: string, handle: string, origin: DumpOrigin | null) {
@@ -128,6 +153,7 @@ export class CompareSession {
         this.#state = {
             phase: 'idle',
             dumps: [{ path, handle, own: true, capturedAt: origin?.capturedAt ?? null, app: origin?.entryAssembly ?? null, modifiedAt: null }],
+            order: origin?.capturedAt == null ? 'names' : 'recorded',
             addError: null,
             report: null,
             stale: false,
@@ -143,13 +169,18 @@ export class CompareSession {
         try {
             const beside = await this.#client.dumpsBeside(handle);
             if (!this.#closed) {
-                this.#update({ beside, dumps: this.#state.dumps.map((d) => ({ ...d, modifiedAt: this.#fileTime(d.path, beside) })) });
+                this.#update({ beside, ...this.#arranged(this.#state.dumps.map((d) => ({ ...d, modifiedAt: this.#fileTime(d.path, beside) }))) });
             }
         } catch (error) {
             if (!this.#closed) {
                 this.#update({ besideError: failure(error) });
             }
         }
+    }
+
+    /** The dumps in their order, while none is opening; as they are, with the order kept, while one is. */
+    #arranged(dumps: readonly CompareDump[]): { readonly dumps: readonly CompareDump[]; readonly order: ListOrder } {
+        return dumps.some((dump) => dump.handle === null) ? { dumps, order: this.#state.order } : arrange(dumps, this.#moved);
     }
 
     #fileTime(path: string, beside: DumpFolder | null = this.#state.beside): string | null {
@@ -179,7 +210,7 @@ export class CompareSession {
         return dumps.length >= MAX_DUMPS ? `At most ${String(MAX_DUMPS)} dumps can be compared at once.` : null;
     }
 
-    /** Opens a dump and adds it at the end of the list, as the latest, or where its time puts it when every dump records one. */
+    /** Opens a dump and adds it at the end of the list, then puts the list in its order (see `ListOrder`). */
     async add(path: string): Promise<void> {
         const refused = this.refusal(path);
         if (refused !== null) {
@@ -213,7 +244,7 @@ export class CompareSession {
             this.#update({
                 phase: 'idle',
                 stale: this.#state.report !== null,
-                dumps: byTime(this.#state.dumps.map((d) => (d.path === path ? { ...d, handle, capturedAt, app: entryAssembly } : d))),
+                ...this.#arranged(this.#state.dumps.map((d) => (d.path === path ? { ...d, handle, capturedAt, app: entryAssembly } : d))),
             });
         } catch (error) {
             this.#update({ phase: 'idle', addError: { path, ...failure(error) }, dumps: this.#state.dumps.filter((d) => d.path !== path) });
@@ -231,7 +262,8 @@ export class CompareSession {
 
         dumps.splice(index, 1);
         dumps.splice(to, 0, moved);
-        this.#update({ dumps, stale: this.#state.report !== null });
+        this.#moved = true;
+        this.#update({ dumps, order: allTimed(dumps) ? 'recorded' : 'yours', stale: this.#state.report !== null });
     }
 
     /** Removes a dump this view added, and closes it. */
