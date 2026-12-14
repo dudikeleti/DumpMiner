@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { srgbBytes } from './color';
 
 /** The themes, each set by a stylesheet in this folder on `<html data-theme>`; Folio is also the page's look without one. */
 export const THEMES = ['folio', 'graphite', 'darkroom', 'petrol'] as const;
@@ -37,14 +38,20 @@ export interface WindowLook {
     readonly background: readonly [number, number, number];
 }
 
-/** The look for a choice and the background the page computed; null when the background is not a plain color. */
+/**
+ * The look for a choice and the background the page computed, which a theme's OKLCH computes to unchanged; null when the
+ * background is not an opaque color.
+ */
 export function windowLook(choice: ThemeChoice, background: string): WindowLook | null {
     const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*1)?\)$/.exec(background);
-    if (rgb === null) {
-        return null;
-    }
-
-    return { theme: choice === 'system' ? null : SCHEMES[choice], background: [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] };
+    const oklch = /^oklch\(([\d.]+)(%?) ([\d.]+) ([\d.]+)(?: \/ 1)?\)$/.exec(background);
+    const bytes =
+        rgb !== null
+            ? ([Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] as const)
+            : oklch !== null
+              ? srgbBytes([Number(oklch[1]) / (oklch[2] === '%' ? 100 : 1), Number(oklch[3]), Number(oklch[4])])
+              : null;
+    return bytes === null ? null : { theme: choice === 'system' ? null : SCHEMES[choice], background: bytes };
 }
 
 function stored(): ThemeChoice {

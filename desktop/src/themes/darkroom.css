@@ -1,0 +1,96 @@
+/*
+ * Darkroom, the warm dark theme for long sessions late at night: a warm brown-black, ink the color of bone at a lightness
+ * of 0.88 rather than white, less glare and less blue light, and the cause glowing like a safelight. Its headings are set
+ * in a newspaper face, Newsreader, rather than in a face for controls.
+ */
+:root[data-theme='darkroom'] {
+    color-scheme: dark;
+
+    --font-display: 'Newsreader Variable', Georgia, serif;
+    --font-text: 'IBM Plex Sans Variable', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --weight-text: 400;
+    --weight-display: 500;
+
+    --tone-page: oklch(0.17 0.01 55);
+    --tone-raised: oklch(0.2 0.012 55);
+    --tone-sunken: oklch(0.23 0.013 55);
+    --tone-rule: oklch(0.275 0.014 55);
+    --tone-edge: oklch(0.52 0.018 65);
+    --tone-other: oklch(0.42 0.016 65);
+    --tone-ink: oklch(0.88 0.018 80);
+    --tone-quiet: oklch(0.68 0.018 70);
+    --tone-faint: oklch(0.48 0.016 65);
+    --tone-claim: oklch(0.76 0.1 252);
+    --tone-claim-hover: oklch(0.82 0.085 252);
+    --tone-claim-pressed: oklch(0.7 0.11 252);
+    --tone-claim-wash: oklch(0.255 0.035 252);
+    --tone-selection: oklch(0.34 0.06 252);
+    --tone-cause: oklch(0.68 0.16 35);
+    --tone-cause-wash: oklch(0.24 0.045 35);
+    --tone-mark: oklch(0.29 0.05 88);
+    --tone-mark-line: oklch(0.78 0.13 90);
+    --tone-ok: oklch(0.76 0.11 150);
+    --tone-warn: oklch(0.76 0.11 65);
+    --tone-warn-wash: oklch(0.245 0.035 70);
+    --tone-scrim: oklch(0 0 0 / 0.5);
+    --tone-shade: oklch(0 0 0 / 0.4);
+    --tone-shade-deep: oklch(0 0 0 / 0.5);
+
+    --surface-page: var(--tone-page);
+    --surface-raised: var(--tone-raised);
+    --surface-sunken: var(--tone-sunken);
+    --surface-overlay: var(--tone-page);
+    --scrim: var(--tone-scrim);
+    --shadow-1: 0 2px 8px var(--tone-shade);
+    --shadow-2: 0 12px 32px var(--tone-shade-deep);
+
+    --text: var(--tone-ink);
+    --text-quiet: var(--tone-quiet);
+    --text-on-claim: var(--tone-page);
+    --text-disabled: var(--tone-faint);
+
+    --rule: var(--tone-rule);
+    --edge: var(--tone-edge);
+
+    --claim: var(--tone-claim);
+    --claim-hover: var(--tone-claim-hover);
+    --claim-pressed: var(--tone-claim-pressed);
+    --claim-wash: var(--tone-claim-wash);
+    --cause: var(--tone-cause);
+    --cause-wash: var(--tone-cause-wash);
+    --ai-mark: var(--tone-mark);
+    --ai-mark-edge: var(--tone-mark-line);
+    --ok: var(--tone-ok);
+    --warn: var(--tone-warn);
+    --warn-wash: var(--tone-warn-wash);
+
+    --focus-ring: var(--tone-claim);
+    --selection-bg: var(--tone-selection);
+    --placeholder: var(--tone-quiet);
+    --caret: var(--tone-claim);
+    --scrollbar: var(--tone-edge);
+    --code-here: var(--tone-warn-wash);
+
+    --viz-cat-1: #338ced;
+    --viz-cat-1-label: #0b0b0b;
+    --viz-cat-2: #e76624;
+    --viz-cat-2-label: #0b0b0b;
+    --viz-cat-3: #00a888;
+    --viz-cat-3-label: #0b0b0b;
+    --viz-cat-4: #d28e05;
+    --viz-cat-4-label: #0b0b0b;
+    --viz-cat-5: #e24d8b;
+    --viz-cat-5-label: #0b0b0b;
+    --viz-cat-6: #0aac23;
+    --viz-cat-6-label: #0b0b0b;
+    --viz-other: var(--tone-other);
+    --viz-ramp-1: color-mix(in oklab, var(--tone-claim) 20%, var(--tone-page));
+    --viz-ramp-2: color-mix(in oklab, var(--tone-claim) 28%, var(--tone-page));
+    --viz-ramp-3: color-mix(in oklab, var(--tone-claim) 36%, var(--tone-page));
+    --viz-ramp-4: color-mix(in oklab, var(--tone-claim) 44%, var(--tone-page));
+    --viz-ramp-5: color-mix(in oklab, var(--tone-claim) 52%, var(--tone-page));
+    --viz-ramp-edge: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-grid: var(--tone-rule);
+    --viz-axis: var(--tone-quiet);
+}

@@ -1,0 +1,96 @@
+/*
+ * Petrol, the cool dark theme for reading addresses and type names. Its ground's hue, 215°, is the exact complement of
+ * the cause's vermilion, 35°, so that the cause stands out more here than in any other theme. Its text is set in Atkinson
+ * Hyperlegible Next, in which I, l and 1, and O and 0, never look alike; the ink is a warm bone, not a gray cyan.
+ */
+:root[data-theme='petrol'] {
+    color-scheme: dark;
+
+    --font-display: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+    --font-text: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --weight-text: 400;
+    --weight-display: 600;
+
+    --tone-page: oklch(0.19 0.022 215);
+    --tone-raised: oklch(0.22 0.024 215);
+    --tone-sunken: oklch(0.25 0.025 215);
+    --tone-rule: oklch(0.295 0.024 215);
+    --tone-edge: oklch(0.54 0.024 215);
+    --tone-other: oklch(0.44 0.022 215);
+    --tone-ink: oklch(0.92 0.015 85);
+    --tone-quiet: oklch(0.72 0.018 210);
+    --tone-faint: oklch(0.51 0.02 215);
+    --tone-claim: oklch(0.78 0.11 268);
+    --tone-claim-hover: oklch(0.84 0.075 268);
+    --tone-claim-pressed: oklch(0.72 0.12 268);
+    --tone-claim-wash: oklch(0.27 0.045 268);
+    --tone-selection: oklch(0.38 0.07 268);
+    --tone-cause: oklch(0.72 0.17 35);
+    --tone-cause-wash: oklch(0.265 0.05 35);
+    --tone-mark: oklch(0.32 0.05 100);
+    --tone-mark-line: oklch(0.84 0.14 100);
+    --tone-ok: oklch(0.8 0.12 160);
+    --tone-warn: oklch(0.82 0.11 80);
+    --tone-warn-wash: oklch(0.27 0.04 80);
+    --tone-scrim: oklch(0 0 0 / 0.5);
+    --tone-shade: oklch(0 0 0 / 0.4);
+    --tone-shade-deep: oklch(0 0 0 / 0.5);
+
+    --surface-page: var(--tone-page);
+    --surface-raised: var(--tone-raised);
+    --surface-sunken: var(--tone-sunken);
+    --surface-overlay: var(--tone-page);
+    --scrim: var(--tone-scrim);
+    --shadow-1: 0 2px 8px var(--tone-shade);
+    --shadow-2: 0 12px 32px var(--tone-shade-deep);
+
+    --text: var(--tone-ink);
+    --text-quiet: var(--tone-quiet);
+    --text-on-claim: var(--tone-page);
+    --text-disabled: var(--tone-faint);
+
+    --rule: var(--tone-rule);
+    --edge: var(--tone-edge);
+
+    --claim: var(--tone-claim);
+    --claim-hover: var(--tone-claim-hover);
+    --claim-pressed: var(--tone-claim-pressed);
+    --claim-wash: var(--tone-claim-wash);
+    --cause: var(--tone-cause);
+    --cause-wash: var(--tone-cause-wash);
+    --ai-mark: var(--tone-mark);
+    --ai-mark-edge: var(--tone-mark-line);
+    --ok: var(--tone-ok);
+    --warn: var(--tone-warn);
+    --warn-wash: var(--tone-warn-wash);
+
+    --focus-ring: var(--tone-claim);
+    --selection-bg: var(--tone-selection);
+    --placeholder: var(--tone-quiet);
+    --caret: var(--tone-claim);
+    --scrollbar: var(--tone-edge);
+    --code-here: var(--tone-warn-wash);
+
+    --viz-cat-1: #338ced;
+    --viz-cat-1-label: #0b0b0b;
+    --viz-cat-2: #e76624;
+    --viz-cat-2-label: #0b0b0b;
+    --viz-cat-3: #00a888;
+    --viz-cat-3-label: #0b0b0b;
+    --viz-cat-4: #d28e05;
+    --viz-cat-4-label: #0b0b0b;
+    --viz-cat-5: #e24d8b;
+    --viz-cat-5-label: #0b0b0b;
+    --viz-cat-6: #0aac23;
+    --viz-cat-6-label: #0b0b0b;
+    --viz-other: var(--tone-other);
+    --viz-ramp-1: color-mix(in oklab, var(--tone-claim) 20%, var(--tone-page));
+    --viz-ramp-2: color-mix(in oklab, var(--tone-claim) 28%, var(--tone-page));
+    --viz-ramp-3: color-mix(in oklab, var(--tone-claim) 36%, var(--tone-page));
+    --viz-ramp-4: color-mix(in oklab, var(--tone-claim) 44%, var(--tone-page));
+    --viz-ramp-5: color-mix(in oklab, var(--tone-claim) 52%, var(--tone-page));
+    --viz-ramp-edge: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-grid: var(--tone-rule);
+    --viz-axis: var(--tone-quiet);
+}

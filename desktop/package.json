@@ -23,8 +23,11 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.1",
+    "@fontsource-variable/ibm-plex-sans": "5.3.1",
+    "@fontsource-variable/newsreader": "5.3.1",
+    "@fontsource-variable/schibsted-grotesk": "5.3.1",
     "@fontsource/ibm-plex-mono": "5.3.2",
-    "@fontsource/ibm-plex-sans": "5.3.1",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-dialog": "2.9.0",
     "react": "19.3.1",

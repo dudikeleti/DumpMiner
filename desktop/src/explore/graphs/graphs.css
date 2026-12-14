@@ -21,7 +21,7 @@
 }
 
 .graph figcaption {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     margin-block-end: 0.5rem;
 }
 
@@ -97,8 +97,8 @@
 }
 
 .graph .node.wait .thread-title .os {
-    font-size: 0.75rem;
-    font-weight: 400;
+    font-size: var(--fs-1);
+    font-weight: var(--weight-text);
 }
 
 .graph .node.wait {
@@ -111,12 +111,12 @@
 }
 
 .graph .node-title {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
 }
 
 .graph .node-ids {
-    font-weight: 400;
-    font-size: 0.87rem;
+    font-weight: var(--weight-text);
+    font-size: var(--fs-2);
     overflow-wrap: anywhere;
 }
 
@@ -127,7 +127,7 @@
 .graph .edge-label {
     align-items: center;
     padding: 0 0.4rem;
-    font-size: 0.8rem;
+    font-size: var(--fs-1);
     /* Each of its two links a target 24 pixels high, under the words "waits for". */
     line-height: 24px;
     background: var(--surface-page);
@@ -159,7 +159,7 @@
 
 .view-switch .react-aria-RadioButton {
     display: block;
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     color: var(--claim);
     border: 1px solid var(--claim);
     padding: 0.15rem 0.8rem;
@@ -223,12 +223,12 @@
 }
 
 .graph .ref-node .node-title {
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     line-height: 1.25;
 }
 
 .graph .ref-node.root .node-title {
-    font-size: 0.8rem;
+    font-size: var(--fs-1);
 }
 
 .graph .two-lines {
@@ -250,7 +250,7 @@
     position: absolute;
     block-size: 18px;
     line-height: 18px;
-    font-size: 0.75rem;
+    font-size: var(--fs-1);
     color: var(--text-quiet);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -292,8 +292,8 @@
     container-type: inline-size;
     display: flex;
     align-items: center;
-    font-size: 0.8rem;
-    font-weight: 600;
+    font-size: var(--fs-1);
+    font-weight: var(--weight-strong);
 }
 
 .composition .segment-share {
@@ -352,7 +352,7 @@
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
     margin: 0.5rem 0 0;
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     color: var(--text-quiet);
 }
 
@@ -376,7 +376,7 @@
 }
 
 .treemap-figure figcaption {
-    font-weight: 400;
+    font-weight: var(--weight-text);
 }
 
 .treemap {
@@ -434,7 +434,7 @@
 .treemap .tile-label {
     padding-inline: 5px;
     line-height: 24px;
-    font-size: 0.8rem;
+    font-size: var(--fs-1);
     color: var(--text);
 }
 
@@ -487,7 +487,7 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 0.15rem;
-    font-size: 0.87rem;
+    font-size: var(--fs-2);
     overflow-wrap: anywhere;
     margin-block-end: 0.25rem;
 }
@@ -540,7 +540,7 @@
 
 .growth-chart .axis {
     fill: var(--viz-axis);
-    font-size: 11px;
+    font-size: var(--fs-1);
 }
 
 /* A chart drawn to its own scale says so where a reader looks for the scale, in the ink of text, not the muted axis. */
@@ -551,8 +551,8 @@
 
 .growth-chart .end {
     fill: var(--text);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--fs-1);
+    font-weight: var(--weight-strong);
 }
 
 /*
@@ -564,4 +564,19 @@
     inline-size: var(--bleed);
     max-inline-size: none;
     margin-inline-start: calc((100% - var(--bleed)) / 2);
+}
+
+/* High contrast drops the fills of the bar's parts and of the drawing chosen, so a line parts and marks them. */
+@media (forced-colors: active) {
+    .composition .segment {
+        outline: 1px solid CanvasText;
+        outline-offset: -1px;
+    }
+
+    .view-switch .react-aria-RadioButton[data-selected] {
+        forced-color-adjust: none;
+        color: HighlightText;
+        background: Highlight;
+        border-color: Highlight;
+    }
 }

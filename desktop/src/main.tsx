@@ -1,6 +1,4 @@
-import '@fontsource/ibm-plex-sans/400.css';
-import '@fontsource/ibm-plex-sans/600.css';
-import '@fontsource/ibm-plex-mono/400.css';
+import './themes/fonts';
 import './styles.css';
 import { invoke } from '@tauri-apps/api/core';
 import { StrictMode } from 'react';
