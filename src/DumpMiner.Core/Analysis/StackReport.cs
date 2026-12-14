@@ -89,7 +89,7 @@ public sealed record StackReport
         for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources, session.IlOffsets));
+            items.Add(Describe(i, frames[i], roots?[(frames[i].StackPointer, frames[i].InstructionPointer)], sources, session.Dac));
         }
 
         return new StackReport
@@ -140,7 +140,7 @@ public sealed record StackReport
     private static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, IlOffsetLookup? ilOffsets)
+    private static ThreadFrame Describe(int index, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? ilOffsets)
     {
         Frame mapped = ClrMapping.Frame(frame)!;
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
@@ -175,9 +175,9 @@ public sealed record StackReport
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
     // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
     // read when the runtime's library cannot be asked. An entry's end is where the next one starts.
-    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, IlOffsetLookup? ilOffsets)
+    private static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
     {
-        if (ilOffsets?.Find(ip) is { } found)
+        if (ilOffsets?.IlOffset(ip) is { } found)
         {
             return Mapped(found);
         }

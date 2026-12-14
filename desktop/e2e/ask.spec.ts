@@ -87,6 +87,11 @@ test.describe('Ask AI', () => {
                     { kind: 'fact', text: 'Thread 999 holds a third lock.', citations: ['O2'] },
                 ],
                 nextCapture: [],
+                // The second names a thread no result shows, so DumpMiner drops it.
+                nextQuestions: [
+                    { question: 'Which lock does thread 4 wait for?', about: { kind: 'thread', value: '4' } },
+                    { question: 'What does thread 999 hold?', about: null },
+                ],
             };
         });
         try {
@@ -154,6 +159,36 @@ test.describe('Ask AI', () => {
             expect(followUp.slice(0, model.requests[2]?.messages.length)).toEqual(model.requests[2]?.messages.map((m) => m.content));
             expect(followUp.join('\n')).toContain('Is this thread waiting, and for what?');
             await expect(first).toBeVisible();
+
+            // The latest answer leads on: a place it names becomes what the next question is about.
+            await expect(first.getByRole('region', { name: 'Keep investigating' })).toHaveCount(0);
+            await second.getByRole('region', { name: 'Keep investigating' }).getByRole('button', { name: 'thread 4', exact: true }).click();
+            await expect(ask.getByRole('radio', { name: 'thread 4, from the answer' })).toBeChecked();
+            await expect(ask.getByLabel('Or your own question')).toBeFocused();
+            await expect(ask.getByRole('button', { name: 'What is this thread doing?' })).toBeVisible();
+
+            // Why a statement holds: a follow-up that quotes it, after everything the conversation sent.
+            await second.getByRole('button', { name: 'Why? Take the locks in one order everywhere.' }).click();
+            const why = ask.getByRole('article', { name: /^“Why do you say “Take the locks in one order everywhere\.”\?/ });
+            await expect(why.getByRole('region', { name: 'Answer' })).toBeVisible();
+            const asked = model.requests.at(-1)?.messages.map((m) => m.content) ?? [];
+            expect(asked.join('\n')).toContain('Why do you say “Take the locks in one order everywhere.”? Show which results support it');
+            expect(asked.slice(0, model.requests[3]?.messages.length)).toEqual(model.requests[3]?.messages.map((m) => m.content));
+            await expect(second.getByRole('button', { name: /^Why\?/ })).toHaveCount(0);
+            await expect(why.getByRole('button', { name: /^Why\?/ })).toHaveCount(2);
+            await expectAccessible(page);
+
+            // A question the model suggests asking next is asked at once, about the place it names.
+            const suggested = why.getByRole('region', { name: 'Keep investigating' });
+            await expect(suggested).toContainText('Which lock does thread 4 wait for? About thread 4.');
+            await expect(suggested).not.toContainText('thread 999');
+            await suggested.getByRole('button', { name: 'Which lock does thread 4 wait for?' }).click();
+            const next = ask.getByRole('article', { name: '“Which lock does thread 4 wait for?”' });
+            await expect(next.getByRole('region', { name: 'Answer' })).toBeVisible();
+            await expect(next).toContainText('About thread 4');
+            const nextAsked = model.requests.at(-1)?.messages.map((m) => m.content) ?? [];
+            expect(nextAsked.join('\n')).toContain('Which lock does thread 4 wait for?');
+            expect(nextAsked.slice(0, asked.length)).toEqual(asked);
 
             // Waiting for a slow model can be stopped; the next question starts a new conversation.
             model.hang.on = true;

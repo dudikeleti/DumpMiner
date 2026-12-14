@@ -146,6 +146,9 @@ public sealed class Investigator
     // Longer than any type name .NET writes, generic arguments included, in the corpus and the runtime's own assemblies.
     private const int MostNameLength = 4096;
 
+    // A question to ask next is short; a longer one is a statement in disguise.
+    private const int MostNextQuestionLength = 300;
+
     /// <summary>
     /// The context window for a conversation that opens with <paramref name="openingCharacters"/> characters and may
     /// make <paramref name="toolCalls"/> calls. It stays the same for the whole conversation, so it is planned up front.
@@ -212,12 +215,22 @@ public sealed class Investigator
         private const string Exhausted = "You have used all your tool calls.";
 
         // Kept for the whole conversation: what the model was shown, by the same IDs and placeholders, so that a question
-        // can cite the results of the questions before it.
+        // can cite the results of the questions before it. A new window keeps the placeholders and shows again only the
+        // results that answers cite, so the grounding and the calls are of the window.
         private InvestigationPrompt _prompt = null!;
-        private readonly ObservationGrounding _grounding = new();
+        private ObservationGrounding _grounding = new();
         private readonly HiddenNames _hidden = new();
         private readonly List<ChatMessage> _messages = [];
         private readonly Dictionary<string, string> _calls = new(StringComparer.Ordinal);
+
+        // Every result of the conversation, and every question answered, as the model was shown them, for a new window.
+        private readonly OrderedDictionary<string, ShownResult> _results = new(StringComparer.Ordinal);
+        private readonly ObservationGrounding _everything = new();
+        private readonly List<AnsweredQuestion> _answered = [];
+        private CarriedConversation? _carried;
+
+        // Messages of the window before the question being answered.
+        private int _asked;
         private Verdict? _rulesVerdict;
         private string? _rulesProblem;
         private int _contextTokens;
@@ -253,7 +266,7 @@ public sealed class Investigator
         public async Task<Investigation> RunAsync(InvestigationRequest request, bool send, IInvestigationObserver? observer, CancellationToken cancellationToken)
         {
             Begin(request, observer);
-            int answered = _messages.Count;
+            _asked = _messages.Count;
             Investigation investigation;
             try
             {
@@ -261,17 +274,35 @@ public sealed class Investigator
             }
             catch (OperationCanceledException)
             {
-                Unanswered(answered);
+                Unanswered();
                 throw;
             }
 
             if (investigation.Status == InvestigationStatus.Failed)
             {
-                Unanswered(answered);
+                Unanswered();
             }
 
+            Remember(investigation);
             investigation = _hidden.Show(investigation);
             return investigation.Answer is { } answer ? WithMentions(investigation, answer) : investigation;
+        }
+
+        // A question whose answer has accepted statements, in the model's words, with the results they cite.
+        private void Remember(Investigation investigation)
+        {
+            if (investigation.Answer is not { } answer || _request.Question is not { } question)
+            {
+                return;
+            }
+
+            Statement? summary = answer.Summary.Status == StatementStatus.Accepted ? answer.Summary : null;
+            Statement[] statements = [.. investigation.Statements.Where(s => s.Status == StatementStatus.Accepted)];
+            if (summary is not null || statements.Length > 0)
+            {
+                IReadOnlyList<string> cited = _everything.ResultsOf(statements.Prepend(summary).OfType<Statement>().SelectMany(s => s.Citations.Concat(_grounding.IdsIn(s.Text))));
+                _answered.Add(new AnsweredQuestion(_hidden.HideText(question), HiddenPlace(), summary, statements, cited));
+            }
         }
 
         private void Begin(InvestigationRequest request, IInvestigationObserver? observer)
@@ -285,13 +316,14 @@ public sealed class Investigator
             _toolsMs = _modelMs = 0;
             _inputTokens = _outputTokens = null;
             _requests = 0;
+            _carried = null;
         }
 
         // A question that got no answer leaves the conversation at its last user message: the results in it, without
         // the instruction that ended it, are shown first with the next question, so the model reads each result once.
-        private void Unanswered(int answered)
+        private void Unanswered()
         {
-            if (_messages.Count > answered && _messages[^1].Role == ChatRole.User)
+            if (_messages.Count > _asked && _messages[^1].Role == ChatRole.User)
             {
                 _messages.RemoveAt(_messages.Count - 1);
                 _unanswered = _lastResults.Length == 0 ? null : _lastResults;
@@ -350,7 +382,7 @@ public sealed class Investigator
 
             _prompt = InvestigationPrompt.CreateForQuestions(tools.QuestionTools, owner._catalog);
             _answering = true;
-            string pending = InvestigationPrompt.Question(_request.Question!, HiddenPlace(), tools.DumpName, opening, FirstInstruction());
+            string pending = InvestigationPrompt.Question(_hidden.HideText(_request.Question!), HiddenPlace(), tools.DumpName, opening, FirstInstruction());
             _messages.Add(new ChatMessage(ChatRole.System, _prompt.Instructions));
             _contextTokens = Math.Max(ConversationTokens, ContextTokens(_prompt.Instructions.Length + pending.Length, _request.MaxToolCalls));
             return await ConverseAsync(pending, string.Join("\n\n", opening), send, cancellationToken).ConfigureAwait(false);
@@ -360,8 +392,23 @@ public sealed class Investigator
         private async Task<Investigation> NextQuestionAsync(bool send, CancellationToken cancellationToken)
         {
             // The window keeps its size, so a model never drops the oldest messages, which hold the results that
-            // answers cite: a conversation without room for another question ends.
-            int room = RoomCharacters() - _request.Question!.Length - (_unanswered?.Length ?? 0);
+            // answers cite. When less than a quarter of it is left, the conversation goes on in a new window with what
+            // its answers rest on; a question that does not fit even then is refused.
+            string question = _hidden.HideText(_request.Question!);
+            string? earlier = _unanswered;
+            int room = RoomCharacters(Characters()) - question.Length - (earlier?.Length ?? 0);
+            if (room < WindowCharacters() / 4)
+            {
+                Window window = NewWindow();
+                int roomThen = RoomCharacters(window.Messages.Sum(m => m.Text.Length)) - question.Length - window.Lead.Length;
+                if (roomThen > room && roomThen >= SmallestResult)
+                {
+                    Move(window);
+                    earlier = window.Lead;
+                    room = roomThen;
+                }
+            }
+
             if (room < SmallestResult)
             {
                 return Result(InvestigationStatus.Failed) with
@@ -369,8 +416,8 @@ public sealed class Investigator
                     Error = new ErrorDetail
                     {
                         Code = ErrorCode.ResourceLimit,
-                        Message = string.Create(CultureInfo.InvariantCulture, $"The conversation has no room for another question: its questions and results fill the {_contextTokens} tokens the model reads."),
-                        Hint = "Start a new conversation. A question about one object, thread or type opens with less than a question about the whole dump.",
+                        Message = string.Create(CultureInfo.InvariantCulture, $"The conversation has no room for this question, even with only what its answers rest on: the {_contextTokens} tokens the model reads cannot hold it."),
+                        Hint = "Start a new conversation, or ask a shorter question. A question about one object, thread or type opens with less than a question about the whole dump.",
                     },
                 };
             }
@@ -379,9 +426,9 @@ public sealed class Investigator
             List<string> shownIn = [];
             foreach (PlannedCall call in _request.Place is { } place ? tools.PlaceCalls(place) : [])
             {
-                if (_calls.TryGetValue(Key(call.Tool, (JsonObject)_hidden.Hide(WithoutNulls(call.Arguments))), out string? earlier))
+                if (_calls.TryGetValue(Key(call.Tool, (JsonObject)_hidden.Hide(WithoutNulls(call.Arguments))), out string? shownBefore))
                 {
-                    shownIn.Add(earlier);
+                    shownIn.Add(shownBefore);
                     continue;
                 }
 
@@ -390,11 +437,98 @@ public sealed class Investigator
                 results.Add(text);
             }
 
-            string pending = InvestigationPrompt.FollowUp(_unanswered, _request.Question!, HiddenPlace(), results, shownIn, FirstInstruction());
-            string carried = string.Join("\n\n", _unanswered is null ? results : [_unanswered, .. results]);
+            string pending = InvestigationPrompt.FollowUp(earlier, question, HiddenPlace(), results, shownIn, FirstInstruction());
+            string carried = string.Join("\n\n", earlier is null ? results : [earlier, .. results]);
             _unanswered = null;
             return await ConverseAsync(pending, carried, send, cancellationToken).ConfigureAwait(false);
         }
+
+        // The new window: the instructions, the earlier questions with what of their answers stood, and, each as the
+        // call that made it, the analysis and the results the answers cite, newest question first, within half the
+        // window. The last result, or the earlier questions when no result fits, leads the next question's message.
+        private Window NewWindow()
+        {
+            int budget = WindowCharacters() / 2;
+            List<AnsweredQuestion> questions = [];
+            int used = 0;
+            for (int i = _answered.Count - 1; i >= 0; i--)
+            {
+                int length = _answered[i].Text(_ => true).Length;
+                if (used + length > budget / 4)
+                {
+                    break;
+                }
+
+                questions.Insert(0, _answered[i]);
+                used += length;
+            }
+
+            List<ShownResult> kept = [];
+            void Keep(string id)
+            {
+                if (_results.TryGetValue(id, out ShownResult? result) && !kept.Contains(result) && used + result.Text.Length <= budget)
+                {
+                    kept.Add(result);
+                    used += result.Text.Length;
+                }
+            }
+
+            if (_results.Values.FirstOrDefault(r => r.Tool == "analyze_dump") is { } analysis)
+            {
+                Keep(analysis.Id);
+            }
+
+            for (int i = questions.Count - 1; i >= 0; i--)
+            {
+                foreach (string id in questions[i].Cited)
+                {
+                    Keep(id);
+                }
+            }
+
+            kept.Sort((a, b) => _results.IndexOf(a.Id).CompareTo(_results.IndexOf(b.Id)));
+            HashSet<string> shown = [.. kept.Select(r => r.Id)];
+            string opening = InvestigationPrompt.NewWindow(
+                tools.DumpName,
+                [.. questions.Select(q => q.Text(id => _everything.ResultsOf([id]).Any(shown.Contains)))],
+                _answered.Count - questions.Count,
+                kept.Count > 0);
+            List<ChatMessage> messages = [new ChatMessage(ChatRole.System, _prompt.Instructions)];
+            string lead = opening;
+            foreach (ShownResult result in kept)
+            {
+                messages.Add(new ChatMessage(ChatRole.User, lead));
+                messages.Add(new ChatMessage(ChatRole.Assistant, InvestigationPrompt.Replayed(result.Tool, result.Arguments, result.Reason)));
+                lead = result.Text;
+            }
+
+            return new Window(messages, lead, kept, new CarriedConversation
+            {
+                Questions = questions.Count,
+                QuestionsLeftOut = _answered.Count - questions.Count,
+                Results = [.. kept.Select(r => r.Id)],
+                Dropped = [.. _results.Keys.Where(id => !shown.Contains(id))],
+            });
+        }
+
+        private void Move(Window window)
+        {
+            _messages.Clear();
+            _messages.AddRange(window.Messages);
+            _grounding = new ObservationGrounding();
+            _calls.Clear();
+            foreach (ShownResult result in window.Results)
+            {
+                _grounding.Add(result.Id, result.Node);
+                _calls[Key(result.Tool, result.Arguments)] = result.Id;
+            }
+
+            _unanswered = null;
+            _carried = window.Carried;
+            _asked = _messages.Count;
+        }
+
+        private int WindowCharacters() => (int)(_contextTokens * _charactersPerToken);
 
         // A type or a module is a name from the dump, which the model sees as the results show it.
         private InvestigationPlace? HiddenPlace() => _request.Place is { Kind: PlaceKind.Type or PlaceKind.Module } place
@@ -533,10 +667,13 @@ public sealed class Investigator
             }
 
             _grounding.Add(id, shown);
+            _everything.Add(id, shown);
             // DumpMiner's own calls for a place carry its name as the person gave it; the model sees it, and asks for it, as
             // the results show it.
             var shownArguments = (JsonObject)_hidden.Hide(given);
             _calls[Key(tool, shownArguments)] = id;
+            string text = InvestigationPrompt.Observation(id, tool, shownArguments, json);
+            _results[id] = new ShownResult(id, tool, shownArguments, reason, text, shown);
             if (tool == "analyze_dump" && observation.Document is { } analysis)
             {
                 ReadVerdict(analysis);
@@ -560,7 +697,7 @@ public sealed class Investigator
                 Arguments = JsonElement.Parse(_hidden.Show((JsonObject)given.DeepClone()).ToJsonString()),
                 Reason = reason is null ? null : _hidden.ShowText(reason),
             });
-            return (InvestigationPrompt.Observation(id, tool, shownArguments, json), error);
+            return (text, error);
         }
 
         // The analysis's verdict, and the problem it diagnosed, if any: the conclusion says when it names another.
@@ -627,9 +764,11 @@ public sealed class Investigator
         }
 
         // Characters a result may take: what the context has left after the conversation so far and the conclusion.
-        private int RoomCharacters()
+        private int RoomCharacters() => RoomCharacters(Characters());
+
+        private int RoomCharacters(int characters)
         {
-            double used = Characters() / _charactersPerToken;
+            double used = characters / _charactersPerToken;
             return (int)Math.Max(0, (_contextTokens - ConclusionTokens - used) * _charactersPerToken);
         }
 
@@ -879,10 +1018,74 @@ public sealed class Investigator
                 {
                     Summary = StatementCheck.Check(StatementKind.Inference, Text(given["text"])!, Citations(given["citations"]), _grounding),
                     CannotTell = given["cannotTell"] is JsonValue cannotTell && cannotTell.TryGetValue(out bool value) && value,
+                    NextQuestions = NextQuestions(root),
                 },
                 Statements = Statements(root),
                 NextCapture = Recipes(root),
             };
+        }
+
+        // The questions to ask next that name only what the results showed, each about a place they showed; null for none.
+        // Unlike a statement they cite nothing, so they are checked against everything the model was given.
+        private List<NextQuestion>? NextQuestions(JsonObject root)
+        {
+            List<NextQuestion> questions = [];
+            foreach (JsonObject item in (root["nextQuestions"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (questions.Count == InvestigationPrompt.MaxNextQuestions)
+                {
+                    break;
+                }
+
+                if (Text(item["question"])?.Trim() is not { Length: > 0 and <= MostNextQuestionLength } question
+                    || StatementCheck.QuestionProblem(question, _grounding) is not null
+                    || questions.Exists(q => q.Question == question))
+                {
+                    continue;
+                }
+
+                InvestigationPlace? about = item["about"] is JsonObject place ? Shown(place) : null;
+                if (item["about"] is JsonObject && about is null)
+                {
+                    continue;
+                }
+
+                questions.Add(new NextQuestion { Question = question, About = about });
+            }
+
+            return questions.Count == 0 ? null : questions;
+        }
+
+        // A place a result showed, in the model's words: an object, lock or method at an address, a thread, a name or an ID.
+        private InvestigationPlace? Shown(JsonObject place)
+        {
+            PlaceKind? kind = Text(place["kind"]) switch
+            {
+                "object" => PlaceKind.HeapObject,
+                "thread" => PlaceKind.Thread,
+                "type" => PlaceKind.Type,
+                "lock" => PlaceKind.Lock,
+                "method" => PlaceKind.Method,
+                "module" => PlaceKind.Module,
+                "finding" => PlaceKind.Finding,
+                "evidence" => PlaceKind.Evidence,
+                _ => null,
+            };
+            if (kind is not { } known || Text(place["value"])?.Trim() is not { Length: > 0 } value)
+            {
+                return null;
+            }
+
+            GroundingFacts given = _grounding.Given;
+            bool shown = known switch
+            {
+                PlaceKind.HeapObject or PlaceKind.Lock or PlaceKind.Method => Mentions.Addresses(value).FirstOrDefault() is { } address && given.HasAddress(address),
+                PlaceKind.Thread => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long id) && given.HasThread(id),
+                PlaceKind.Type or PlaceKind.Module => given.HasName(value),
+                _ => _grounding.Contains(value),
+            };
+            var about = new InvestigationPlace { Kind = known, Value = value };
+            return shown && PlaceProblem(about) is null && PlaceProblem(about with { Value = _hidden.ShowText(value) }) is null ? about : null;
         }
 
         // The places each accepted statement of an answer names, found in what it cites with the names put back, so that
@@ -986,6 +1189,7 @@ public sealed class Investigator
                 Messages = [.. _messages.Select(m => new TranscriptMessage { Role = RoleOf(m.Role), Text = m.Text })],
                 Characters = Characters(),
                 Requests = _requests,
+                Carried = _carried,
             },
             Usage = _inputTokens is null && _outputTokens is null ? null : new TokenUsage { InputTokens = _inputTokens, OutputTokens = _outputTokens },
             Timing = new InvestigationTiming { ToolsMs = _toolsMs, ModelMs = _modelMs, TotalMs = owner._time.GetElapsedTime(_start).TotalMilliseconds },
@@ -1063,4 +1267,15 @@ public sealed class Investigator
     private sealed record Call(string Tool, JsonObject Arguments, string? Reason);
 
     private sealed record Final(ConclusionKind Kind, string? Problem, IReadOnlyList<Subject> Subjects, string Text, string[] Citations, JsonObject Root);
+
+    // A result as the model was shown it: the call, in the arguments and placeholders the model saw, and the message.
+    private sealed record ShownResult(string Id, string Tool, JsonObject Arguments, string? Reason, string Text, JsonNode Node);
+
+    // A question in the model's words, with its accepted statements and the results that hold what they cite.
+    private sealed record AnsweredQuestion(string Question, InvestigationPlace? Place, Statement? Summary, IReadOnlyList<Statement> Statements, IReadOnlyList<string> Cited)
+    {
+        public string Text(Func<string, bool> shown) => InvestigationPrompt.Earlier(Question, Place, Summary, Statements, shown);
+    }
+
+    private sealed record Window(List<ChatMessage> Messages, string Lead, List<ShownResult> Results, CarriedConversation Carried);
 }

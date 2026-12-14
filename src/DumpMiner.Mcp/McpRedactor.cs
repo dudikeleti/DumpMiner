@@ -180,6 +180,62 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return exception with { Message = null };
     }
 
+    /// <summary>The exception with its message withheld, unless exception messages are included.</summary>
+    public ExceptionInfo? Exception(ExceptionInfo? exception)
+    {
+        if (exception?.Message is null || includeExceptionMessages)
+        {
+            return exception;
+        }
+
+        _exceptionMessages++;
+        return exception with { Message = null };
+    }
+
+    /// <summary>
+    /// The frame with the messages of the exceptions its reruns threw, and the program's text at the end of its
+    /// reasons, withheld, unless exception messages are included.
+    /// </summary>
+    public ReproducedFrame Reproduced(ReproducedFrame frame) => includeExceptionMessages ? frame : frame with
+    {
+        Reason = frame.Reason is { } reason ? ProgramText(reason) : null,
+        Thrown = Thrown(frame.Thrown),
+        Fixed = frame.Fixed is { } fixedRun
+            ? fixedRun with { Reason = fixedRun.Reason is { } why ? ProgramText(why) : null, Thrown = Thrown(fixedRun.Thrown) }
+            : null,
+    };
+
+    /// <summary>
+    /// A reason or note of a reproduce report with the program's text it ends with withheld, such as an exception's
+    /// message, unless exception messages are included.
+    /// </summary>
+    public string ProgramText(string text)
+    {
+        if (includeExceptionMessages)
+        {
+            return text;
+        }
+
+        string kept = Reproduce.ProgramText.Withhold(text, out bool withheld);
+        _exceptionMessages += withheld ? 1 : 0;
+        return kept;
+    }
+
+    /// <summary>The assembly with its path reduced to the file name, unless paths are included.</summary>
+    public ProgramAssembly Assembly(ProgramAssembly assembly) =>
+        includePaths || assembly.Path is not { } path ? assembly : assembly with { Path = Redaction.FileNameOf(path) };
+
+    private RerunThrow? Thrown(RerunThrow? thrown)
+    {
+        if (thrown?.Message is null)
+        {
+            return thrown;
+        }
+
+        _exceptionMessages++;
+        return thrown with { Message = null };
+    }
+
     /// <summary>The evidence with exception messages withheld and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {

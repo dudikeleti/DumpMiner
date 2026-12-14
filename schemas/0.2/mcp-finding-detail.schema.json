@@ -388,6 +388,14 @@
               "description": "Neither the dump nor a file of the same build outside it holds the image of the module the request needs, as for a module generated at run time or a heap dump analysed away from the machine that wrote it."
             },
             {
+              "const": "no-exception",
+              "description": "No thread of the dump has a managed exception, or the thread asked for has none."
+            },
+            {
+              "const": "sandbox-unavailable",
+              "description": "Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS, or on Linux where unprivileged user namespaces are not allowed."
+            },
+            {
               "type": "null"
             }
           ],

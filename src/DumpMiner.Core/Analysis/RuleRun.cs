@@ -154,4 +154,13 @@ public enum OutcomeReason
     /// a module generated at run time or a heap dump analysed away from the machine that wrote it.
     /// </summary>
     ImageNotFound,
+
+    /// <summary>No thread of the dump has a managed exception, or the thread asked for has none.</summary>
+    NoException,
+
+    /// <summary>
+    /// Code from the dump runs only inside a sandbox, and none could be made on this machine, as on Windows and macOS,
+    /// or on Linux where unprivileged user namespaces are not allowed.
+    /// </summary>
+    SandboxUnavailable,
 }

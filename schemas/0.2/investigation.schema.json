@@ -843,11 +843,88 @@
         "cannotTell": {
           "description": "True when the model says the results cannot decide the question; NextCapture can say what would.",
           "type": "boolean"
+        },
+        "nextQuestions": {
+          "description": "Questions the model suggests asking next to go on investigating, at most three, the most useful first; each mentions only names, threads, addresses and numbers that the results showed, and is about a place they showed. Null when the model suggested none, or none passed that check.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A question the model suggests asking next.",
+            "type": "object",
+            "properties": {
+              "question": {
+                "description": "The question, in the model's words.",
+                "type": "string"
+              },
+              "about": {
+                "description": "What the question is about, as Place takes it; null for the whole dump.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "description": "What kind of place it is.",
+                    "oneOf": [
+                      {
+                        "const": "object",
+                        "description": "An object on the heap, by its address."
+                      },
+                      {
+                        "const": "thread",
+                        "description": "A managed thread, by its managed thread ID."
+                      },
+                      {
+                        "const": "type",
+                        "description": "A type, by its full name."
+                      },
+                      {
+                        "const": "lock",
+                        "description": "A lock, by the address of the object it locks."
+                      },
+                      {
+                        "const": "method",
+                        "description": "A method, by its method descriptor or an address in its native code."
+                      },
+                      {
+                        "const": "module",
+                        "description": "A module, by its file name."
+                      },
+                      {
+                        "const": "finding",
+                        "description": "A finding of the analysis, by its ID."
+                      },
+                      {
+                        "const": "evidence",
+                        "description": "An evidence item of the analysis, by its ID."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "value": {
+                    "description": "The place, as Value gives it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "value"
+                ]
+              }
+            },
+            "required": [
+              "question",
+              "about"
+            ]
+          }
         }
       },
       "required": [
         "summary",
-        "cannotTell"
+        "cannotTell",
+        "nextQuestions"
       ]
     },
     "alternatives": {
@@ -1102,12 +1179,50 @@
         "requests": {
           "description": "Requests made to the model.",
           "type": "integer"
+        },
+        "carried": {
+          "description": "What came along when the conversation had run out of room before this question and went on in a new window of the same size; null when it did not. Messages are then those of the new window.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "questions": {
+              "description": "Earlier questions whose accepted statements came along, as text.",
+              "type": "integer"
+            },
+            "questionsLeftOut": {
+              "description": "Earlier questions left out, the oldest first, so that the newer ones fit.",
+              "type": "integer"
+            },
+            "results": {
+              "description": "The results shown again, by ID: the analysis, then those the accepted statements cite, newest question first, while they fit.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "dropped": {
+              "description": "The results no longer shown, by ID.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "questions",
+            "questionsLeftOut",
+            "results",
+            "dropped"
+          ]
         }
       },
       "required": [
         "messages",
         "characters",
-        "requests"
+        "requests",
+        "carried"
       ]
     },
     "error": {

@@ -315,6 +315,28 @@ internal sealed record GetStackArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>reproduce_exception</c>.</summary>
+internal sealed record ReproduceExceptionArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("Managed ID of the thread whose exception to run again, as list_threads and findings give it. By default, the thread the crash record names, else the first thread with an exception.")]
+    public int? Thread { get; init; }
+
+    [Description("Only this frame, by its position in the exception's stack trace (0 is the innermost). By default, the program's own frames, innermost first, until one throws the exception again.")]
+    public int? Frame { get; init; }
+
+    [Description("Full path of a folder with a build of the program to run instead of the dump's own build.")]
+    public string? Program { get; init; }
+
+    [Description("Full path of a folder with a fixed build of the program: each frame that throws the dump's exception again also runs with it, to tell whether the fix stops the exception.")]
+    public string? Fixed { get; init; }
+
+    [Description("Seconds each rerun may take (1-300, default 20).")]
+    public int TimeLimitSeconds { get; init; } = 20;
+}
+
 /// <summary>Arguments of <c>get_method</c>.</summary>
 internal sealed record GetMethodArguments
 {

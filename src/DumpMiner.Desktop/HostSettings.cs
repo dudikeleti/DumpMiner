@@ -11,6 +11,9 @@ public sealed record HostSettings
     /// <summary>How to start an engine process for each open dump.</summary>
     public required EngineLaunch Engine { get; init; }
 
+    /// <summary>How to start a rerun process for <see cref="HostProtocol.Reproduce"/>: the command-line tool's <c>rerun</c> command; null where reruns are not offered.</summary>
+    public EngineLaunch? Rerun { get; init; }
+
     /// <summary>Receives diagnostics, including the engines' standard error. Never standard output, which carries the protocol.</summary>
     public required Action<string> Log { get; init; }
 

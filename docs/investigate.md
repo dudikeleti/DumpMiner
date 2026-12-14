@@ -99,9 +99,14 @@ process. The steps are the same, with three differences:
   give them.
 - **Answer.** The model ends with an answer in place of a conclusion: a summary
   of one to three sentences, whether the results cannot decide the question
-  (`cannotTell`), more statements, and what to capture next time. The summary is
-  checked as every statement is; a rejected summary is kept and shown as
-  rejected, never as the answer.
+  (`cannotTell`), more statements, what to capture next time, and at most three
+  questions to ask next (`nextQuestions`), each about a place the results show
+  or the whole dump. The summary is checked as every statement is; a rejected
+  summary is kept and shown as rejected, never as the answer. A question to ask
+  next cites nothing, so it is kept only when every ID, address, thread, link,
+  name and number it holds is in what the model was shown, and its place is one
+  a result shows (an object, lock or method at an address, a thread, a type or
+  module by name, a finding or evidence by ID); the others are dropped.
 
 Each accepted statement of an answer lists its `mentions`: the objects, threads,
 types, methods, modules, findings and evidence it names that the results it
@@ -120,8 +125,15 @@ question that fails or is stopped leaves its unread results to the next
 question. The conversation keeps the context window its first question opened,
 at least 32,768 tokens, because a model that runs out of room drops the oldest
 messages, which hold the results that answers cite, and Ollama loads the model
-again for a larger window. A question that does not fit fails with
-`resource-limit`: start a new conversation.
+again for a larger window. When less than a quarter of the window is left
+before a question, the conversation goes on in a new window of the same size,
+within half of it: the earlier questions with the statements of their answers
+that the evidence check accepted, the newest first, and, each as the call that
+made it, the analysis and the results those statements cite, under the `O`
+numbers they had, while they fit. The model can no longer cite any other
+result, and calls its tool again if it needs it; names stay hidden as before.
+`sent.carried` says what came along and what was dropped. A question that does
+not fit even then fails with `resource-limit`: start a new conversation.
 
 ### When a diagnosis is lowered
 
@@ -186,7 +198,9 @@ sentence, also with its spaces escaped, and each run of words between the
 code's punctuation that holds a sentence once C#'s keywords are left out. A thread name such as
 `.NET Long Running Task` stays. The model writes the placeholder, and the
 investigation shows the words again in its calls, subjects and statements;
-`sent` keeps what the model was shown. Long names of real code read like
+`sent` keeps what the model was shown. A question that quotes those words, such as one that
+asks why an earlier statement holds, shows the model the placeholders in their
+place. Long names of real code read like
 sentences too, so a shorter name run together, such as `IgnoreTheLockTable`, is
 still shown: of 417,000 names in .NET 11, ASP.NET Core and .NET Framework 4.8,
 the rule hides 0.08%, mostly resource keys such as
@@ -257,9 +271,10 @@ command for you to run.
 
 ## Output
 
-Markdown, the default, shows the rules' verdict, the model's conclusion as the
-check left it, the alternatives, the other statements with the rejected ones
-struck through, what to capture next, the hypotheses the model held when it
+Markdown, the default, shows the rules' verdict, the model's conclusion or
+answer as the check left it, the alternatives, the other statements with the
+rejected ones struck through, what to capture next, for a question the
+questions to ask next with their places, the hypotheses the model held when it
 stopped, every tool call, and how much was sent. `--json` writes an
 investigation document
 ([`investigation.schema.json`](../schemas/0.2/investigation.schema.json)):
@@ -274,11 +289,11 @@ investigation document
 | `steps` | Every tool call: its result's ID, whether the opening or the model chose it, the arguments, the model's reason, the error of a failed call, the characters shown and whether they were shortened. |
 | `hypotheses` | The hypotheses the model held when it stopped. |
 | `conclusion` | Kind, problem, subjects, the checked summary, the downgrade and whether it disagrees with the rules; `null` for a question. |
-| `answer` | For a question: the checked summary with its mentions, and `cannotTell`; `null` otherwise. |
+| `answer` | For a question: the checked summary with its mentions, `cannotTell`, and the questions to ask next that passed their check (null for none); `null` otherwise. |
 | `alternatives` | Other problems the model weighed, `ruled-out` or `possible`, each with a checked reason. |
 | `statements` | More checked statements: facts, inferences and suggestions; for a question, with their mentions. |
 | `nextCapture` | The recipes the model chose, with its reason and DumpMiner's commands. |
-| `sent` | Every message, the characters sent and the number of requests. |
+| `sent` | Every message, the characters sent and the number of requests; `carried` when the question went on in a new window (see [Questions](#questions)), else null. |
 | `error` | Why there is no conclusion or answer, with a hint; `null` otherwise. |
 | `usage` | Input and output tokens over all requests, as the provider reports them. |
 | `timing` | Time in tool calls, waiting for the model, and in total. |

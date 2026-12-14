@@ -10,6 +10,7 @@ import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Quoted } from './ObjectView';
 import { codePlace } from './places';
+import { RunAgain } from './ReproduceView';
 
 type HeldLock = LockReport['locks'][number];
 
@@ -75,6 +76,7 @@ export function Stack({ report, locks = NO_LOCKS, onAll }: { report: StackReport
                     </>
                 )}
             </p>
+            {thread.currentException !== null && <RunAgain thread={thread.managedThreadId} />}
             {report.rootsNote !== null && <p className="banner">{rootsNoteWords(report.rootsNote)}</p>}
             {[...mapNotes(frames.items), ...sourceNotes(frames.items)].map((note) => (
                 <p key={note} className="small">

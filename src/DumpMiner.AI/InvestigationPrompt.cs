@@ -16,6 +16,9 @@ internal sealed class InvestigationPrompt
     /// <summary>Most statements and alternatives a conclusion keeps.</summary>
     public const int MaxStatements = 8;
 
+    /// <summary>The most questions an answer suggests asking next.</summary>
+    public const int MaxNextQuestions = 3;
+
     /// <summary>The problem for one that no rule names.</summary>
     public const string OtherProblem = "other";
 
@@ -187,6 +190,46 @@ internal sealed class InvestigationPrompt
         _ => "",
     };
 
+    /// <summary>
+    /// The first user message of a new window: the dump, then the questions asked so far with their statements that the
+    /// evidence check accepted, each citing only results shown again.
+    /// </summary>
+    public static string NewWindow(string dumpName, IReadOnlyList<string> questions, int questionsLeftOut, bool results)
+    {
+        string asked = questions.Count == 0
+            ? "No answer so far had a statement that the evidence check accepted."
+            : $"The questions asked so far, and the statements of their answers that the evidence check accepted:\n\n{string.Join("\n\n", questions)}";
+        string older = questionsLeftOut == 0 ? "" : $" {questionsLeftOut} older question{(questionsLeftOut == 1 ? " is" : "s are")} left out.";
+        string shown = results
+            ? "The results these answers cite follow, each as the call that made it, under the ID it had. Other results of the conversation are no longer shown: never cite one, and call its tool again if you need it."
+            : "No result of the conversation is shown any more: never cite one, and call its tool again if you need it.";
+        return $"Dump: {dumpName}\n\nThis conversation ran out of room, so it goes on here.{older} {asked}\n\n{shown}";
+    }
+
+    /// <summary>
+    /// An earlier question with the statements of its answer that the evidence check accepted: its summary, when it
+    /// was, and the others. A statement cites only the IDs that <paramref name="shown"/> keeps.
+    /// </summary>
+    public static string Earlier(string question, InvestigationPlace? place, Statement? summary, IReadOnlyList<Statement> statements, Func<string, bool> shown)
+    {
+        string Cites(Statement statement) => statement.Citations.Where(shown).ToArray() is { Length: > 0 } cited ? $" [{string.Join(", ", cited)}]" : "";
+        string answer = summary is null ? "Answer: its summary did not stand." : $"Answer: {summary.Text}{Cites(summary)}";
+        IEnumerable<string> lines = statements.Select(s => $"- {AnalysisJsonContext.Wire(s.Kind)}: {s.Text}{Cites(s)}");
+        return string.Join('\n', [$"Question: {question}{About(place)}", answer, .. lines]);
+    }
+
+    /// <summary>A call shown again in a new window, as the step that asked for it.</summary>
+    public static string Replayed(string tool, JsonObject arguments, string? reason) => new JsonObject
+    {
+        ["hypotheses"] = new JsonArray(),
+        ["next"] = new JsonObject
+        {
+            ["tool"] = tool,
+            ["arguments"] = arguments.DeepClone(),
+            ["reason"] = reason ?? "DumpMiner's own call, shown again.",
+        },
+    }.ToJsonString();
+
     /// <summary>One result, as the model reads it.</summary>
     public static string Observation(string id, string tool, JsonObject arguments, string json) => $"{id} = {tool} {Observations.Json(arguments)}\n{json}";
 
@@ -215,6 +258,7 @@ internal sealed class InvestigationPrompt
         - {CheckDefinition("your answer names")}
         - statements: at most {MaxStatements} more facts, inferences or suggestions that support or qualify the answer, most important first, each citing what it rests on.
         - nextCapture: the recipes that would decide what these results cannot, with why; none when the results decide.
+        - nextQuestions: at most {MaxNextQuestions} short questions the developer could ask next to go on with this investigation, most useful first, none when nothing is left to ask. Each is about a place a result shows: kind and value as the results write them (an object, lock or method by its address, a thread by its managed thread ID, a type or module by its name, a finding or evidence by its ID), or null about for the whole dump. Name only what the results show.
         """;
 
     // The conclusion of a diagnosis and the answer to a question both name problems.
@@ -328,6 +372,26 @@ internal sealed class InvestigationPrompt
             }),
             ["statements"] = Statements(),
             ["nextCapture"] = NextCapture(),
+            ["nextQuestions"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = StrictObject(new JsonObject
+                {
+                    ["question"] = new JsonObject { ["type"] = "string" },
+                    ["about"] = new JsonObject
+                    {
+                        ["anyOf"] = new JsonArray
+                        {
+                            new JsonObject { ["type"] = "null" },
+                            StrictObject(new JsonObject
+                            {
+                                ["kind"] = Enum(["object", "thread", "type", "lock", "method", "module", "finding", "evidence"]),
+                                ["value"] = new JsonObject { ["type"] = "string" },
+                            }),
+                        },
+                    },
+                }),
+            },
         });
         return JsonElement.Parse(schema.ToJsonString());
     }

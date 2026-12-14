@@ -924,6 +924,67 @@ public sealed record RootPathView
 }
 
 /// <summary>
+/// Result of <c>reproduce_exception</c>: the program's own frames of an exception of the dump, each run again in a
+/// sandbox with the arguments and state the dump holds, and whether it threw the exception again.
+/// </summary>
+public sealed record ReproductionView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>
+    /// Complete; partial when another runtime in the dump could not be opened; failed when nothing was run, which
+    /// <c>reasonCode</c> says why.
+    /// </summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>
+    /// Why nothing was run: <c>no-exception</c> (no thread has one), <c>sandbox-unavailable</c>, <c>no-runtime</c> or
+    /// <c>heap-not-in-dump</c>; null when frames were run.
+    /// </summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>Whether a frame's rerun threw the dump's exception again.</summary>
+    public required bool Reproduced { get; init; }
+
+    /// <summary>
+    /// With a fixed build: whether the outermost frame that threw the exception again no longer throws it with the fixed
+    /// build; null without one, or when no frame threw it again.
+    /// </summary>
+    public required bool? FixConfirmed { get; init; }
+
+    /// <summary>The thread whose exception was run again; null when there is none.</summary>
+    public required ThreadRef? Thread { get; init; }
+
+    /// <summary>The exception; its message is withheld unless the user started the server with --include-exception-messages.</summary>
+    public required ExceptionInfo? Exception { get; init; }
+
+    /// <summary>The program's own frames of the exception's stack trace, innermost first, each with what its rerun did.</summary>
+    public required IReadOnlyList<ReproducedFrame> Frames { get; init; }
+
+    /// <summary>The program's assemblies the reruns loaded, and where each came from.</summary>
+    public required IReadOnlyList<ProgramAssembly> Program { get; init; }
+
+    /// <summary>The runtime versions of the dumped process and of the reruns.</summary>
+    public required RerunRuntimes Runtimes { get; init; }
+
+    /// <summary>What the sandbox allowed the reruns, or why there was none.</summary>
+    public required SandboxInfo Sandbox { get; init; }
+
+    /// <summary>What was rebuilt otherwise than the dump holds it, and other remarks.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
 /// The result of <c>get_memory</c>: where the memory of an open dump's process goes, as <c>dumpminer memory</c> measures it.
 /// </summary>
 public sealed record MemoryView

@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type RefObject } from 'react';
+import { useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import {
     Button,
     CheckboxButton,
@@ -23,7 +23,20 @@ import { useExpert } from '../app/expert';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import type { AnalysisReport, Investigation, InvestigationPlace } from '../host/protocol';
 import { count, plural } from '../report/format';
-import { askPlace, destination, mentionPlace, placeWords, splitMentions, stepWords, suggestions, type Mention, type Statement } from './ask-places';
+import {
+    askPlace,
+    destination,
+    mentionPlace,
+    namedPlaces,
+    placeWords,
+    samePlace,
+    splitMentions,
+    stepWords,
+    suggestions,
+    whyQuestion,
+    type Mention,
+    type Statement,
+} from './ask-places';
 import {
     EVERYTHING,
     MAX_QUESTION,
@@ -65,6 +78,24 @@ export function AskPanel({
     const settings = useAiSettings();
     const problem = settings.on ? settingsProblem(settings) : 'Turn on AI help and choose a model first.';
     const words = (place: InvestigationPlace | null) => placeWords(place, (id) => findingTitle(report, id));
+    // What the next question is about: the place on screen, a place an answer named, or the whole dump.
+    const [about, setAbout] = useState<About>({ choice: 'here', named: null });
+    const input = useRef<HTMLTextAreaElement>(null);
+    const busy = state.exchanges.at(-1)?.phase === 'asking';
+    // Going on from an answer only follows its conversation: a new one would not hide the names that its later results
+    // showed, and the answer's words can hold them. While a follow-up is answered, its choices stay, disabled.
+    const follows = busy || (session?.follows(modelChoice(settings)) ?? false);
+    const last = state.exchanges.findLast((e) => e.phase === 'done' && e.investigation?.answer != null);
+    const askAbout = (place: InvestigationPlace) => {
+        setAbout({ choice: 'named', named: place });
+        input.current?.focus();
+    };
+    const askWhy = (text: string) => {
+        session?.followUp(whyQuestion(text), null);
+    };
+    const askNext = (question: string, place: InvestigationPlace | null) => {
+        session?.followUp(question, place);
+    };
     return (
         <aside className="ask" aria-labelledby="ask-title">
             <div className="ask-head">
@@ -87,10 +118,11 @@ export function AskPanel({
                             read={state.exchanges.flatMap((e) => e.steps)}
                             words={words}
                             onEvidence={onEvidence}
+                            follow={problem === null && follows && exchange === last ? { busy, onAbout: askAbout, onWhy: askWhy, onAsk: askNext } : null}
                         />
                     ))}
                     {problem === null ? (
-                        <Composer session={session} state={state} settings={settings} />
+                        <Composer session={session} state={state} settings={settings} about={about} onAbout={setAbout} input={input} words={words} />
                     ) : (
                         <div className="box">
                             <p>A language model answers questions about this dump by reading it with DumpMiner&apos;s own tools, as you would. {problem}</p>
@@ -138,11 +170,37 @@ function goesTo(settings: AiSettings): string {
     }
 }
 
-function Composer({ session, state, settings }: { session: AskSession; state: AskState; settings: AiSettings }) {
+/** What the next question is about: the place on screen, a place an answer named, or the whole dump. */
+interface About {
+    readonly choice: 'here' | 'named' | 'whole';
+    /** The place an answer named that the user chose to ask about next; null before they chose one. */
+    readonly named: InvestigationPlace | null;
+}
+
+function Composer({
+    session,
+    state,
+    settings,
+    about,
+    onAbout,
+    input,
+    words,
+}: {
+    session: AskSession;
+    state: AskState;
+    settings: AiSettings;
+    about: About;
+    onAbout: (about: About) => void;
+    input: RefObject<HTMLTextAreaElement | null>;
+    words: (place: InvestigationPlace | null) => string;
+}) {
     const current = askPlace(useCurrentPlace() ?? { tab: 'report' });
-    const [whole, setWhole] = useState(false);
     const [question, setQuestion] = useState('');
-    const place = whole ? null : current;
+    // A named place that is the one on screen is offered once, as the place on screen.
+    const named = samePlace(about.named, current) ? null : about.named;
+    const choice: About['choice'] =
+        about.choice === 'named' ? (named === null ? 'here' : 'named') : about.choice === 'here' && current === null ? 'whole' : about.choice;
+    const place = choice === 'whole' ? null : choice === 'named' ? named : current;
     const model = modelChoice(settings);
     const follows = session.follows(model);
     const internet = settings.place === 'openai';
@@ -154,19 +212,30 @@ function Composer({ session, state, settings }: { session: AskSession; state: As
     const last = state.exchanges.at(-1);
     return (
         <section className="ask-compose" aria-label="Ask a question">
-            {current === null ? (
+            {current === null && named === null ? (
                 <p className="small">
-                    About <b>the whole dump</b>. To ask about an object, a type&apos;s objects, a thread or a module, open it in a view.
+                    About <b>the whole dump</b>. To ask about an object, a type&apos;s objects, a thread or a module, open it in a view, or choose one an answer
+                    names.
                 </p>
             ) : (
-                <RadioGroup className="about" value={whole ? 'whole' : 'here'} onChange={(value) => setWhole(value === 'whole')}>
+                <RadioGroup className="about" value={choice} onChange={(value) => onAbout({ choice: value as About['choice'], named: about.named })}>
                     <Label>About</Label>
-                    <RadioField value="here" className="place">
-                        <RadioButton>
-                            <span className="mark" aria-hidden="true" />
-                            {placeWords(current)}
-                        </RadioButton>
-                    </RadioField>
+                    {current !== null && (
+                        <RadioField value="here" className="place">
+                            <RadioButton>
+                                <span className="mark" aria-hidden="true" />
+                                {placeWords(current)}
+                            </RadioButton>
+                        </RadioField>
+                    )}
+                    {named !== null && (
+                        <RadioField value="named" className="place">
+                            <RadioButton>
+                                <span className="mark" aria-hidden="true" />
+                                {words(named)}, from the answer
+                            </RadioButton>
+                        </RadioField>
+                    )}
                     <RadioField value="whole" className="place">
                         <RadioButton>
                             <span className="mark" aria-hidden="true" />
@@ -187,6 +256,7 @@ function Composer({ session, state, settings }: { session: AskSession; state: As
             <TextField className="field" value={question} onChange={setQuestion} maxLength={MAX_QUESTION}>
                 <Label>Or your own question</Label>
                 <TextArea
+                    ref={input}
                     rows={2}
                     onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.shiftKey && !busy && question.trim() !== '') {
@@ -237,12 +307,22 @@ const GROUPS = [
     { kind: 'suggestion', title: 'What to check or change next', note: 'Advice to review, not a command to run.' },
 ] as const;
 
+/** How the latest answer leads on: a question about a place it names, or why it says what it says. */
+interface Follow {
+    /** Whether a question is being answered, so that no other can be asked. */
+    readonly busy: boolean;
+    readonly onAbout: (place: InvestigationPlace) => void;
+    readonly onWhy: (statementText: string) => void;
+    readonly onAsk: (question: string, place: InvestigationPlace | null) => void;
+}
+
 function ExchangeView({
     exchange,
     session,
     read,
     words,
     onEvidence,
+    follow,
 }: {
     exchange: Exchange;
     session: AskSession;
@@ -250,6 +330,8 @@ function ExchangeView({
     read: readonly LiveStep[];
     words: (place: InvestigationPlace | null) => string;
     onEvidence: (evidenceId: string) => void;
+    /** Null for an answer the conversation has moved on from. */
+    follow: Follow | null;
 }) {
     const expert = useExpert();
     const [showSent, setShowSent] = useState(false);
@@ -289,13 +371,19 @@ function ExchangeView({
                 )
             )}
             {exchange.phase === 'stopped' && <p className="small mute">Stopped. The answer, if any, was not kept.</p>}
+            {investigation?.sent.carried != null && <p className="small mute carried">{carriedWords(investigation.sent.carried)}</p>}
             {exchange.error !== null && (
                 <div className="banner error" role="alert">
                     <p>{exchange.error.message}</p>
                     {exchange.error.hint !== null && <p className="small">{exchange.error.hint}</p>}
                 </div>
             )}
-            {answer != null && investigation !== null && <Answer investigation={investigation} answer={answer} steps={read} onEvidence={onEvidence} />}
+            {answer != null && investigation !== null && (
+                <Answer investigation={investigation} answer={answer} steps={read} onEvidence={onEvidence} follow={follow} />
+            )}
+            {answer != null && investigation !== null && follow !== null && (
+                <KeepInvestigating questions={answer.nextQuestions ?? []} places={namedPlaces(investigation, exchange.place)} words={words} follow={follow} />
+            )}
             {investigation !== null && (
                 <div className="note-actions">
                     <Button className="react-aria-Button link" onPress={() => setShowSent(true)}>
@@ -339,11 +427,13 @@ function Answer({
     answer,
     steps,
     onEvidence,
+    follow,
 }: {
     investigation: Investigation;
     answer: Answered;
     steps: readonly LiveStep[];
     onEvidence: (evidenceId: string) => void;
+    follow: Follow | null;
 }) {
     const expert = useExpert();
     const summary = answer.summary;
@@ -353,7 +443,8 @@ function Answer({
         <section className="answer" aria-label="Answer">
             {summary.status === 'accepted' ? (
                 <p className="answer-text">
-                    <Mentioned statement={summary} onEvidence={onEvidence} /> <Rests statement={summary} steps={steps} />
+                    <Mentioned statement={summary} onEvidence={onEvidence} /> <Rests statement={summary} steps={steps} />{' '}
+                    <Why statement={summary} follow={follow} />
                 </p>
             ) : (
                 <div className="banner">
@@ -398,7 +489,8 @@ function Answer({
                             <ul className="plain">
                                 {statements.map((statement, i) => (
                                     <li key={i}>
-                                        <Mentioned statement={statement} onEvidence={onEvidence} /> <Rests statement={statement} steps={steps} />
+                                        <Mentioned statement={statement} onEvidence={onEvidence} /> <Rests statement={statement} steps={steps} />{' '}
+                                        <Why statement={statement} follow={follow} />
                                     </li>
                                 ))}
                             </ul>
@@ -469,6 +561,81 @@ function MentionLink({ mention, onEvidence }: { mention: Mention; onEvidence: (e
     );
 }
 
+/** Asks the model why it said what an accepted statement of the latest answer says. */
+function Why({ statement, follow }: { statement: Statement | Answered['summary']; follow: Follow | null }) {
+    if (follow === null) {
+        return null;
+    }
+
+    return (
+        <Button
+            className="react-aria-Button link why"
+            isDisabled={follow.busy}
+            aria-label={`Why? ${statement.text}`}
+            onPress={() => follow.onWhy(statement.text)}
+        >
+            Why?
+        </Button>
+    );
+}
+
+type NextQuestion = NonNullable<Answered['nextQuestions']>[number];
+
+/** What the latest answer leads on to: the questions the model suggests asking next, and the places it names, each a choice of what the next question is about. */
+function KeepInvestigating({
+    questions,
+    places,
+    words,
+    follow,
+}: {
+    questions: readonly NextQuestion[];
+    places: readonly InvestigationPlace[];
+    words: (place: InvestigationPlace | null) => string;
+    follow: Follow;
+}) {
+    if (questions.length === 0 && places.length === 0) {
+        return null;
+    }
+
+    return (
+        <section className="keep" aria-label="Keep investigating">
+            {questions.length > 0 && (
+                <>
+                    <p className="small mute">Questions the model suggests asking next, each asked at once:</p>
+                    <ul className="plain next-questions">
+                        {questions.map((next) => (
+                            <li key={next.question}>
+                                <Button
+                                    className="react-aria-Button suggestion"
+                                    isDisabled={follow.busy}
+                                    onPress={() => follow.onAsk(next.question, next.about)}
+                                >
+                                    {next.question}
+                                </Button>
+                                <span className="small mute"> About {words(next.about)}.</span>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+            {places.length > 0 && (
+                <>
+                    <p className="small mute">Ask next about a place this answer names:</p>
+                    <ul className="plain places">
+                        {places.map((place) => (
+                            <li key={`${place.kind} ${place.value}`}>
+                                <Button className="react-aria-Button suggestion" isDisabled={follow.busy} onPress={() => follow.onAbout(place)}>
+                                    {words(place)}
+                                </Button>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+        </section>
+    );
+}
+
 /** What a statement rests on: the results it cites, in words. */
 function Rests({ statement, steps }: { statement: Statement | Answered['summary']; steps: readonly LiveStep[] }) {
     if (statement.citations.length === 0) {
@@ -480,6 +647,20 @@ function Rests({ statement, steps }: { statement: Statement | Answered['summary'
         return step === undefined ? id : `${id}, ${stepWords(step.tool, step.arguments).toLowerCase()}`;
     });
     return <span className="small mute rests">(rests on {words.join('; ')})</span>;
+}
+
+type Carried = NonNullable<Investigation['sent']['carried']>;
+
+/** What went on with a question when its conversation had run out of room. */
+export function carriedWords(carried: Carried): string {
+    const answers =
+        carried.questions === 0
+            ? 'none of the earlier answers, since none had a statement the evidence check accepted'
+            : `what the evidence check accepted of ${plural(carried.questions, 'earlier answer')}`;
+    const older = carried.questionsLeftOut === 0 ? '' : ` (${plural(carried.questionsLeftOut, 'older question')} left out)`;
+    const shown = carried.results.length === 0 ? '' : `, and ${carried.results.join(', ')} shown again`;
+    const dropped = carried.dropped.length === 0 ? '' : ` The model can no longer cite ${carried.dropped.join(', ')}.`;
+    return `The conversation had run out of room, so this question went on in a new one with ${answers}${older}${shown}.${dropped}`;
 }
 
 /** Exactly what went to the model in the conversation so far: every message, and where it went. */
@@ -498,6 +679,7 @@ function SentText({ investigation }: { investigation: Investigation }) {
                     {!model.isLocal && <b> This text left this machine.</b>}
                 </p>
             )}
+            {sent.carried !== null && <p className="small">{carriedWords(sent.carried)} The messages below are those of the new window.</p>}
             <ul className="small">
                 <li>Exception messages: {request.includeExceptionMessages ? 'sent' : 'withheld'}.</li>
                 <li>File paths: {request.includePaths ? 'sent as they are' : 'each one replaced by <path>'}.</li>

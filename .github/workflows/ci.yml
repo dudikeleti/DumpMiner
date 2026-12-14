@@ -93,11 +93,19 @@ jobs:
         name: Build
         run: dotnet build --no-restore --configuration Release
 
+      # Ubuntu lets a program make an unprivileged user namespace, which the sandbox of `reproduce` needs, only where
+      # AppArmor allows it; the runner is thrown away after the job, so every program may.
+      - &allow-sandbox
+        name: Allow the reproduce sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Test
         run: dotnet test --no-build --configuration Release
         env:
           # Tests write sample reports, SARIF and explanations that use every part of the contract, validated below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
 
       - name: Validate the output against its schemas
         shell: pwsh
@@ -339,9 +347,12 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - *allow-sandbox
+
       - name: Test the desktop host on the corpus
         run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
         env:
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
   corpus-tool-tests:
@@ -364,6 +375,8 @@ jobs:
 
       - *generate-corpus
 
+      - *allow-sandbox
+
       # SOS, as dotnet-dump runs it, is the reference for the heap lists. dotnet-dump does not read the macOS corpus.
       - name: Install dotnet-dump
         if: runner.os != 'macOS'
@@ -373,12 +386,14 @@ jobs:
         run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Serve the corpus to an agent over MCP
         run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           # Every tool's results on every corpus dump, validated against the published schemas below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
 
