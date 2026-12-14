@@ -524,7 +524,7 @@
                   "type": "integer"
                 },
                 "inDumpBytes": {
-                  "description": "The bytes from its start that the dump holds, up to the first page it lacks, as SOS's eeheap counts them.",
+                  "description": "The bytes of the 4 KiB pages from its start that the dump holds, up to the first page whose start it lacks, as SOS's eeheap counts them: a page counts whole when the dump holds only its first bytes.",
                   "type": "integer"
                 }
               },

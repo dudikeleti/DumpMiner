@@ -400,14 +400,15 @@ public sealed record RuntimeReport
 
         public LoaderHeap Heap(LoaderHeapKind kind, MemoryRange range) => new(kind, Hex.Address(range.Start), (long)range.Length, InDump(range));
 
-        // As SOS's eeheap counts it: whole pages from the start, up to the first the dump lacks.
+        // As SOS's eeheap counts it: pages from the start, up to the first whose start the dump lacks. A page counts
+        // whole when the dump holds only its first bytes, as Windows dumps hold parts of precode pages.
         private long InDump(MemoryRange range)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(Page);
             try
             {
                 long bytes = 0;
-                for (ulong at = range.Start; at < range.End && memory.Read(at, buffer.AsSpan(0, Page)) == Page; at += Page)
+                for (ulong at = range.Start; at < range.End && memory.Read(at, buffer.AsSpan(0, Page)) > 0; at += Page)
                 {
                     bytes += Page;
                 }
@@ -600,7 +601,10 @@ public enum RuntimeDomainKind
 /// <param name="Kind">What the runtime keeps in it.</param>
 /// <param name="Address">Where it starts.</param>
 /// <param name="Size">The bytes it spans.</param>
-/// <param name="InDumpBytes">The bytes from its start that the dump holds, up to the first page it lacks, as SOS's <c>eeheap</c> counts them.</param>
+/// <param name="InDumpBytes">
+/// The bytes of the 4 KiB pages from its start that the dump holds, up to the first page whose start it lacks, as SOS's
+/// <c>eeheap</c> counts them: a page counts whole when the dump holds only its first bytes.
+/// </param>
 public sealed record LoaderHeap(LoaderHeapKind Kind, string Address, long Size, long InDumpBytes);
 
 /// <summary>What a runtime heap holds. New kinds may be added; treat an unknown kind as <see cref="Other"/>.</summary>
