@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
 namespace DumpMiner.Corpus.Scenarios;
@@ -10,7 +11,8 @@ internal sealed class AwaitingRequestsScenario : Scenario
 {
     private const int Requests = 32;
 
-    private static TaskCompletionSource<decimal>? s_downstream;
+    // The handle that keeps the downstream call's completion source, as the runtime keeps pending I/O.
+    private static GCHandle s_pendingIo;
 
     public override string Name => "awaiting-requests";
 
@@ -29,8 +31,10 @@ internal sealed class AwaitingRequestsScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        // A real downstream call is kept alive by its pending I/O; this one by a static field.
-        var downstream = s_downstream = new TaskCompletionSource<decimal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // A real downstream call is kept alive by its pending I/O, which the runtime holds through a GC handle until the
+        // operating system completes it; this one by such a handle.
+        var downstream = new TaskCompletionSource<decimal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        s_pendingIo = GCHandle.Alloc(downstream);
         var requests = Enumerable.Range(0, Requests).Select(_ => Quotes.QuoteClient.HandleRequestAsync(downstream.Task)).ToArray();
         if (requests.Any(r => r.IsCompleted))
         {
@@ -39,6 +43,7 @@ internal sealed class AwaitingRequestsScenario : Scenario
 
         return new JsonObject
         {
+            ["pendingIoHandle"] = s_pendingIo.IsAllocated,
             ["awaitingMethod"] = "DumpMiner.Corpus.Scenarios.Quotes.QuoteClient.HandleRequestAsync",
             ["pendingRequests"] = Requests,
         };

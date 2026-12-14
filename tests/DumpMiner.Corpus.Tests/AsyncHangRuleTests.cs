@@ -23,6 +23,7 @@ public sealed class AsyncHangRuleTests
         ["completion-source"] = "the task of a TaskCompletionSource that nothing but hung calls can reach",
         ["semaphore"] = "a SemaphoreSlim that nothing but hung calls can reach",
         ["never-started"] = "a task that was never started, which nothing but hung calls can reach",
+        ["static-completion-source"] = "the task of a TaskCompletionSource that only static fields of the program can reach",
     };
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -64,20 +65,28 @@ public sealed class AsyncHangRuleTests
         // One finding per method, the one with the most calls first.
         Assert.Equal(
             [.. groups.OrderByDescending(group => corpusCase.Facts[$"{group}Calls"]!.GetValue<int>()).Select(group => Subject.Method(corpusCase.Facts[$"{group}Method"]!.GetValue<string>()))],
-            report.Findings.Select(static f => Assert.Single(f.Subjects)));
+            report.Findings.Select(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Method)));
         foreach (string group in groups)
         {
             string method = corpusCase.Facts[$"{group}Method"]!.GetValue<string>();
             int calls = corpusCase.Facts[$"{group}Calls"]!.GetValue<int>();
             int perHolder = corpusCase.Facts[$"{group}CallsPerHolder"]?.GetValue<int>() ?? 1;
             Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(method)));
+            string waits = corpusCase.Facts[$"{group}Waits"]!.GetValue<string>();
+            string what = WaitsFor[waits];
+            if (waits == "static-completion-source")
+            {
+                AssertOnStaticSource(corpusCase, report, finding, group, method, calls, what);
+                continue;
+            }
+
             Assert.Equal((FindingRole.Cause, Severity.High, Confidence.High), (finding.Role, finding.Severity, finding.Confidence));
+            Assert.Equal([Subject.Method(method)], finding.Subjects);
             Assert.Empty(finding.NotChecked);
             CounterEvidence counter = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>(), c => c.Name == "hung-async-calls");
             Assert.InRange(counter.Value, perHolder == calls ? calls : calls - (StaleReferences * perHolder), calls);
 
             // A template of its own for each kind of wait, and for one call.
-            string what = WaitsFor[corpusCase.Facts[$"{group}Waits"]!.GetValue<string>()];
             string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
             string template = counter.Value == 1 ? $"{{0}} of {{1}} waits forever: it awaits {what}." : $"{{0}} of {{1}} wait forever: each awaits {what}.";
             Assert.Equal(template, finding.Message.Template);
@@ -92,6 +101,64 @@ public sealed class AsyncHangRuleTests
             Assert.EndsWith(".InFlight", path.Root.Name, StringComparison.Ordinal);
             Assert.Contains(path.Steps, s => s.Type.Contains($"+<{method[(method.LastIndexOf('.') + 1)..]}>d__", StringComparison.Ordinal));
             Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", path.Steps[^1].Type);
+        }
+    }
+
+    // Calls that all await one completion source that only a static field holds: code that reads the field can still
+    // complete it, so the finding has low confidence, says why, and shows how the field reaches the task.
+    private static void AssertOnStaticSource(CorpusCase corpusCase, AnalysisReport report, Finding finding, string group, string method, int calls, string what)
+    {
+        string field = corpusCase.Facts[$"{group}Field"]!.GetValue<string>();
+        Assert.Equal((FindingRole.Cause, Severity.High, Confidence.Low), (finding.Role, finding.Severity, finding.Confidence));
+        Assert.Equal([Subject.Method(method), Subject.Field(field)], finding.Subjects);
+        Assert.Empty(finding.NotChecked);
+        Assert.Equal(
+            $"Code that reads {field} can still complete the TaskCompletionSource, as for a gate that opens when startup ends; the dump cannot show whether any will.",
+            finding.Doubt);
+        CounterEvidence counter = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>(), c => c.Name == "async-calls-on-static-sources");
+        Assert.Equal(calls, counter.Value);
+        Assert.InRange(calls, AsyncHangRule.MinCallsOnStaticSource, int.MaxValue);
+        string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
+        Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}, such as {{2}}.", finding.Message.Template);
+        Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
+        Assert.Equal($"{count} calls of {method} that await {what}", counter.Title);
+
+        // The chain of references starts at the static field and ends at the task the calls await.
+        ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
+        Assert.Equal(finding.Message.Arguments[2].EvidenceId, report.Evidence.Single(e => e.Value == path).Key);
+        Assert.Equal((RootKind.StaticField, field), (path.Root.Kind, path.Root.Name));
+        Assert.Equal(["System.Threading.Tasks.TaskCompletionSource<System.Int32>", "System.Threading.Tasks.Task<System.Int32>"], path.Steps.Select(static s => s.Type));
+    }
+
+    // A debug build makes an async method's state machine a class, an object of its own, which the calls count as part
+    // of them; an optimized one keeps it in the task.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Calls_of_a_debug_build_are_found_with_their_state_machines(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        string[] groups = [.. Groups(corpusCase).Where(g => corpusCase.Facts[$"{g}StateMachines"] is not null)];
+        if (groups.Length == 0)
+        {
+            return;
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        Dictionary<string, (int Count, bool ValueType)> machines = [];
+        foreach (ClrObject obj in dump.Runtime.Heap.EnumerateObjects())
+        {
+            if (obj.Type is { Name: { } name } type && name.Contains(">d__", StringComparison.Ordinal) && !name.Contains("AsyncStateMachineBox", StringComparison.Ordinal))
+            {
+                machines[name] = (machines.GetValueOrDefault(name).Count + 1, type.IsValueType);
+            }
+        }
+
+        foreach (string group in groups)
+        {
+            string method = corpusCase.Facts[$"{group}Method"]!.GetValue<string>();
+            string prefix = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
+            int objects = machines.Where(m => m.Key.StartsWith(prefix, StringComparison.Ordinal)).Sum(static m => m.Value.Count);
+            Assert.Equal(corpusCase.Facts[$"{group}StateMachines"]!.GetValue<string>() == "class" ? corpusCase.Facts[$"{group}Calls"]!.GetValue<int>() : 0, objects);
         }
     }
 

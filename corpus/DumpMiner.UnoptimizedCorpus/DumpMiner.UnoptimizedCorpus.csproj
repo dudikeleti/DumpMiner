@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Code of the corpus that a scenario runs as a debug build compiles it: without optimizations, so that the compiler
+    makes each async method's state machine a class, an object of its own, instead of a struct inside its task. Its
+    name does not start with DumpMiner.Corpus, so that tests that select modules by that name still find one.
+  -->
+  <PropertyGroup>
+    <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
+    <TargetFramework />
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <Optimize>false</Optimize>
+    <RootNamespace>DumpMiner.UnoptimizedCorpus</RootNamespace>
+    <Description>Code of the dump corpus compiled without optimizations, as in a debug build.</Description>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>
