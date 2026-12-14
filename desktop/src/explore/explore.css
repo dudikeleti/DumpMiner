@@ -130,7 +130,7 @@ table.explore-table tr.focused > th {
 .thread-group .here {
     font-weight: var(--weight-strong);
     color: var(--text);
-    background: var(--code-here);
+    background: var(--warn-wash);
     padding: 0 0.25rem;
     border-radius: 2px;
 }
@@ -255,9 +255,42 @@ pre.code {
     tab-size: 4;
 }
 
+/*
+ * Code takes few colors, so that each says something: strings, numbers and the names a declaration defines, with
+ * punctuation, comments and addresses dimmed. Keywords keep the color of text.
+ */
+.code-string {
+    color: var(--code-string);
+}
+
+.code-number {
+    color: var(--code-number);
+}
+
+.code-def {
+    color: var(--code-def);
+}
+
+.code-punct {
+    color: var(--code-punct);
+}
+
+.code-comment {
+    color: var(--code-comment);
+}
+
+/* The frame's own line: the cause's wash, and a mark in the gutter that stays without the fill. */
 table.explore-table tr.here > th,
 table.explore-table tr.here > td {
     background: var(--code-here);
+}
+
+table.explore-table tr.here > th {
+    border-inline-start: 3px solid var(--cause);
+}
+
+table.explore-table tr.here .tag {
+    box-shadow: inset 0 0 0 1px var(--cause);
 }
 
 table.explore-table tr.part > th {

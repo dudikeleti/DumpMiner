@@ -53,6 +53,31 @@ interface CliAnalysis {
     findings: { ruleId: string; subjects: { kind: string; id: string }[] }[];
 }
 
+/**
+ * Checks a state in the themes that the system's light or dark does not choose, then follows the system again. Each is
+ * chosen as another window of the app chooses it, through storage, so that the dump stays open.
+ */
+async function expectReadsWellInChosenThemes(page: Page, state: string): Promise<void> {
+    const choose = (theme: string | null) =>
+        page.evaluate((chosen) => {
+            if (chosen === null) {
+                localStorage.removeItem('dumpminer.theme');
+            } else {
+                localStorage.setItem('dumpminer.theme', chosen);
+            }
+
+            dispatchEvent(new StorageEvent('storage', { key: 'dumpminer.theme' }));
+        }, theme);
+    for (const theme of ['darkroom', 'petrol']) {
+        await choose(theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await expectReadsWell(page, `${state}, ${theme}`, ['dark']);
+    }
+
+    await choose(null);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'graphite');
+}
+
 // The host names folders by their full path, which on Windows spells out the short 8.3 names the runner's temp path uses.
 const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpdir(), 'dumpminer-e2e-')));
 
@@ -240,14 +265,25 @@ test.describe('the explorer', () => {
             await expect(panel.locator('.banner')).toContainText('No C# on this machine.');
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
+            await expect(panel.locator('pre.code .code-def')).toHaveText(['Transfer']);
         }
         await expectReadsWell(page, 'the C# of a method');
+        await expectReadsWellInChosenThemes(page, 'the C# of a method');
 
         await panel.getByRole('tab', { name: 'IL' }).click();
         await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);
         await expect(panel.locator('ol.clauses > li')).toHaveCount(method.il?.exceptionClauses.length ?? 0);
         await expect(panel.locator('ul.locals > li')).toHaveCount(method.il?.locals.length ?? 0);
+        // The frame's line: the cause's wash, and a mark in the gutter in the cause's color.
+        const frameLine = panel.locator('table.il tr.here > th');
+        await expect(frameLine).toHaveCount(1);
+        const [mark, cause] = await frameLine.evaluate((th) => [
+            getComputedStyle(th).borderInlineStartColor,
+            getComputedStyle(th.querySelector('.tag') ?? th).color,
+        ]);
+        expect(mark).toBe(cause);
         await expectReadsWell(page, 'the IL of a method');
+        await expectReadsWellInChosenThemes(page, 'the IL of a method');
 
         await panel.getByRole('tab', { name: 'Native code' }).click();
         const native = panel.locator('table.native tbody tr:not(.part)');
