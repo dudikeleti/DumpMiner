@@ -172,8 +172,15 @@ public sealed class ReferrerReportTests
             case ReferenceKind.Element:
                 Assert.True(type.IsArray, $"{referrer.Type} is not an array.");
                 ulong element = type.GetArrayElementAddress(address, referrer.Index!.Value);
-                ulong slot = referrer.Field is null ? element : element + (ulong)FieldOffset(type.ComponentType!, referrer.Field);
-                Assert.Equal(target, Read(heap, slot));
+                if (referrer.Field is null)
+                {
+                    Assert.Equal(target, Read(heap, element));
+                }
+                else
+                {
+                    Assert.Contains(FieldOffsets(type.ComponentType!, referrer.Field), o => Read(heap, element + (ulong)o) == target);
+                }
+
                 break;
             default:
                 Assert.Equal(ReferenceKind.Field, referrer.Kind);
@@ -182,7 +189,7 @@ public sealed class ReferrerReportTests
                 Assert.Equal(target, Read(heap, address + (ulong)heap.Runtime.DataTarget.DataReader.PointerSize + (ulong)offset));
                 if (referrer.Field is { } field)
                 {
-                    Assert.Equal(offset, FieldOffset(type, field));
+                    Assert.Contains(offset, FieldOffsets(type, field));
                 }
                 else
                 {
@@ -199,18 +206,18 @@ public sealed class ReferrerReportTests
         type.Fields.SelectMany(f => f.IsObjectReference ? [f.Offset]
             : f is { ElementType: ClrElementType.Struct, Type: { } inner } ? ReferenceFieldOffsets(inner).Select(o => f.Offset + o) : []);
 
-    // The offset of a field, a struct's field as outer.inner, from where the fields start; backing fields go by property.
-    private static int FieldOffset(ClrType type, string path)
+    // Where a field can be, a struct's field as outer.inner, from where the fields start; backing fields go by property.
+    // A type can declare a field with the name of a base type's field, as PooledByteBufferWriter's _stream does, so a
+    // name can be at more than one offset.
+    private static IEnumerable<int> FieldOffsets(ClrType type, string path)
     {
-        int offset = 0;
+        IEnumerable<(int Offset, ClrType? Type)> found = [(0, type)];
         foreach (string name in path.Split('.'))
         {
-            ClrInstanceField field = type.Fields.Single(f => HeapGraph.FieldName(f.Name) == name);
-            offset += field.Offset;
-            type = field.Type!;
+            found = [.. found.SelectMany(at => at.Type?.Fields.Where(f => HeapGraph.FieldName(f.Name) == name).Select(f => (at.Offset + f.Offset, f.Type)) ?? [])];
         }
 
-        return offset;
+        return found.Select(at => at.Offset);
     }
 
     private static ulong Read(ClrHeap heap, ulong address) =>
