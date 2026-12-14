@@ -66,7 +66,8 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
         MetadataReader? metadata = MetadataOf(method.Type.Module);
         // A header without a local signature gives its token's table and row 0; no header in the dump gives no IL info.
         uint? localSignature = method.GetILInfo() is { } il ? il.LocalVarSignatureToken & RowMask : null;
-        bool isStatic = (method.Attributes & MethodAttributes.Static) != 0;
+        // A method without metadata, such as an IL stub, has no attributes to say whether it is static; the library names its this.
+        bool isStatic = (method.MetadataToken & RowMask) != 0 ? (method.Attributes & MethodAttributes.Static) != 0 : arguments is not [{ Name: "this" }, ..];
         bool ofStruct = method.Type is { IsValueType: true };
         ImmutableArray<DeclaredType> parameters = [];
         ImmutableArray<DeclaredType> locals = [];

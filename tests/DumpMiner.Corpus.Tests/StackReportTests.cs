@@ -173,7 +173,10 @@ public sealed class StackReportTests
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
                 Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
                 ClrMethod method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer))!;
-                bool isStatic = (method.Attributes & System.Reflection.MethodAttributes.Static) != 0;
+                // A method without metadata, such as an IL stub, has no attributes; the library names its this.
+                bool isStatic = (method.MetadataToken & 0x00FFFFFF) != 0
+                    ? (method.Attributes & System.Reflection.MethodAttributes.Static) != 0
+                    : frame.Arguments is not [{ Name: "this" }, ..];
                 int declared = FrameStateReader.ParameterTypes(method.Signature ?? string.Empty).Length + (isStatic ? 0 : 1);
                 Assert.True(declared == frame.Arguments!.Count, $"{where}: {method.Signature} declares {declared} arguments, the library read {frame.Arguments.Count}.");
                 if (!isStatic)
