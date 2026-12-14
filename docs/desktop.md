@@ -60,14 +60,16 @@ in the folder of the dump (the `dumpsBeside` method), each with when its file wa
 written, to add with one press; the user can also add a dump by path, or with the
 file dialog in the app, which opens in that folder. When every dump records when
 it was written, as Windows minidumps do, the list keeps them in that order, oldest
-first, and says so when the user moves one out of it; otherwise the user puts them
-in that order, and the list says when their file times disagree with it, as a hint
+first, and says so when the user moves one out of it; otherwise it lists them by
+when their files were written, when those tell every file apart to the second, or
+else by their names, numbers counted as numbers, says which, and keeps the user's
+order once they move one, saying when their file times disagree with it, as a hint
 only, since copying a file changes its time. The list also says when the dumps are
 of different apps. Each added dump opens in an engine of its own when it is
 added, so a path that is no dump is refused at once; it closes when it is removed or the report is left. The
 result leads with the diff's verdict, gives each dump its letter and live heap,
-then draws each type that grew from each dump to the next, and each chain of
-owners that did, as a small chart of its number of objects, or on a switch its bytes, in each
+then draws each chain of owners that grew from each dump to the next, which says
+what keeps the growth alive, and then each type that did, as a small chart of its number of objects, or on a switch its bytes, in each
 dump from zero, the charts of a list on one scale so that their heights compare.
 Objects come first: in bytes a few large arrays flatten every other line, while
 counts show what grows together. A chain is named from its root through every
@@ -88,7 +90,8 @@ Four more tabs explore the dump itself, as `dumpminer threads`, `locks`,
 graphs of who waits for whom: an arrow from the threads that wait for a lock to
 the thread that holds it, labelled with the object locked and the text of its first text field, such as a Name, each thread's box naming the locks it holds that others wait for, threads that wait for
 each other in a cycle as a red loop, and the threads that wait for one lock and
-hold none in one box; a switch lists the same locks as a table. Then it lists
+hold none in one box, and in the expert view each thread's OS thread; a switch lists the same locks as a table, which
+names each lock's object by that text too. Then it lists
 every live thread's stack, grouped by identical stack, with the program's own
 code marked; a thread gone to shows its own stack, as `stack` reads it: each
 frame's IL offset and source line, and the objects each frame keeps alive. A
@@ -111,7 +114,10 @@ would free: the heap measured without its root or one of its fields, as
 cut too.
 A switch draws an object as a graph of references instead: the object, what it
 references, and on request what references it and the chains from the roots that
-keep it alive, which it also says in words: each root and the objects on its way. Any box can show what references it and what it references, 20 at
+keep it alive, which it also says in words: each root and the objects on its way,
+with what each delegate on it is to its event. A line under the graph says what
+the fields of .NET's own delegates that label its arrows hold, and the expert view
+gives the SOS commands for the box picked and its roots. Any box can show what references it and what it references, 20 at
 a time, so the graph grows both ways from the object; each arrow is labelled
 with the field or element that holds the reference, and each box goes to its
 object's own view. A graph wider than the page's column takes the width of the

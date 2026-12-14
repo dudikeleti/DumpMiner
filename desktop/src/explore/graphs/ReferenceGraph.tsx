@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { Button, ToggleButton } from 'react-aria-components';
 import type { ObjectReport, ReferrerReport, RootPath, RootPathReport } from '../../host/protocol';
 import { plural, rootKind, shortName } from '../../report/format';
-import { holderOf, stepGloss } from '../chains';
+import { useExpert } from '../../app/expert';
+import { Sos } from '../../report/Evidence';
+import { delegateRole, holderOf, RUNTIME_LABELS, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
 import { ObjectLink, TypeLink } from '../links';
@@ -82,6 +84,7 @@ function useRoom(figure: RefObject<HTMLElement | null>): number | undefined {
  */
 export function ReferenceGraph({ target }: { target: ObjectReport & { target: NonNullable<ObjectReport['target']> } }) {
     const session = useExplorer()?.session ?? null;
+    const expert = useExpert();
     const address = target.target.address;
     const [state, setState] = useKept<GraphState>(`object.${address}.graph`, {
         selected: objectKey(address),
@@ -179,15 +182,15 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
             <h3 id="graph">References around it</h3>
             <p className="small mute">
                 An arrow goes from what holds a reference to the object it references, labelled with the field or element that holds it. Pick a box to open what
-                references it or what it references.
+                references it or what it references, one step at a time.
             </p>
             {rootsAsked ? (
                 <KeptAliveBy answer={roots} />
             ) : (
                 <>
                     <p>
-                        DumpMiner finds the roots that reach this object: static fields, local variables of threads, GC handles. It draws the chain of
-                        references from each root to the object.
+                        To see the whole chain at once, from each root that keeps this object alive (a static field, a local variable of a thread, a GC handle)
+                        to the object, press Find what keeps it alive.
                     </p>
                     <p>
                         <Button className="react-aria-Button" onPress={() => setRootsAsked(true)}>
@@ -261,7 +264,40 @@ export function ReferenceGraph({ target }: { target: ObjectReport & { target: No
                     </div>
                 </div>
             </figure>
+            <LabelsSaid labels={graph.edges.map(({ edge }) => edge.label)} />
+            {expert && (
+                <Sos
+                    commands={[
+                        ...(selected?.kind === 'object' ? [`${selected.type.endsWith(']') ? 'dumparray' : 'dumpobj'} ${selected.address}`] : []),
+                        ...(rootsAsked ? [`gcroot ${address}`] : []),
+                    ]}
+                />
+            )}
         </section>
+    );
+}
+
+/** What the arrows labelled with the fields of .NET's own delegates hold, once for each label on the graph. */
+function LabelsSaid({ labels }: { labels: readonly (string | null)[] }) {
+    const said = [...new Set(labels.map((label) => label?.replace(/^\[\d+\]/, '') ?? ''))].flatMap((label) => {
+        const gloss = RUNTIME_LABELS[label];
+        return gloss === undefined ? [] : [{ label, gloss }];
+    });
+    if (said.length === 0) {
+        return null;
+    }
+
+    return (
+        <p className="small mute">
+            On the arrows,{' '}
+            {said.map(({ label, gloss }, i) => (
+                <span key={label}>
+                    {i > 0 && (i === said.length - 1 ? ', and ' : ', ')}
+                    <span className="mono">{label}</span> is {gloss}
+                </span>
+            ))}
+            .
+        </p>
     );
 }
 
@@ -327,7 +363,7 @@ function ChainWords({ path }: { path: RootPath }) {
             the {rootKind(path.root.kind)} <span className="mono">{path.root.name}</span>
             {through.length === 0 && left === 0 ? ', directly' : ', through '}
             {through.map((step, i) => {
-                const gloss = stepGloss(holderOf(path, i), step);
+                const gloss = stepGloss(holderOf(path, i), step) ?? delegateRole(path, i, false);
                 return (
                     <span key={`${step.address}-${String(i)}`}>
                         {i > 0 && (i === through.length - 1 && left === 0 ? ' and ' : ', ')}

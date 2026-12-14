@@ -6,7 +6,17 @@ import type { DiffDump, DiffReport, OwnerChange, TypeChange } from '../host/prot
 import { isFullPath } from '../host/paths';
 import { inTauri } from '../host/tauri-transport';
 import { bytes, count, plural, rootKind, shortName, when } from '../report/format';
-import { MAX_DUMPS, againstFileTimes, againstTime, allTimed, apps, type CompareFailure, type CompareSession, type CompareState } from './compare-session';
+import {
+    MAX_DUMPS,
+    againstFileTimes,
+    againstTime,
+    allTimed,
+    apps,
+    type CompareFailure,
+    type CompareSession,
+    type CompareState,
+    type ListOrder,
+} from './compare-session';
 import { useCurrentPlace, useExplorer } from '../explore/context';
 import { GrowthCharts, MeasureSwitch, type Measure } from '../explore/graphs/GrowthCharts';
 import { ViewSwitch } from '../explore/graphs/ViewSwitch';
@@ -42,6 +52,15 @@ function status(state: CompareState): string {
 
     return '';
 }
+
+/** How the list of dumps is ordered, in words. */
+const ORDER_SAID: Record<ListOrder, string> = {
+    recorded: 'DumpMiner lists them oldest first, by the time each dump records.',
+    'file times':
+        'These dumps do not record when they were written, so DumpMiner lists them oldest first by when their files were written: A is the first. Copying a file changes its time, so if these files are copies, check the order; Earlier and Later move a dump.',
+    names: 'These dumps do not record when they were written, so DumpMiner lists them in the order of their names, numbers counted as numbers (2 before 10): A is the first. Check that this is the order they were taken; Earlier and Later move a dump.',
+    yours: 'These dumps do not record when they were written, so they are in the order you put them, oldest first: A is the first dump taken. Earlier and Later move a dump.',
+};
 
 /** Compares the dump of the report with other dumps of the same process to find what grew. */
 export function CompareView({ session }: { session: CompareSession }) {
@@ -79,10 +98,7 @@ export function CompareView({ session }: { session: CompareSession }) {
                 <h2 id="compare-dumps">Compare with other dumps of this process</h2>
                 <p>
                     Dumps of one process written minutes apart show what grows: memory that leaks grows in every dump, while a cache stops growing once it is
-                    full.{' '}
-                    {allTimed(opened)
-                        ? 'DumpMiner lists them oldest first, by the time each dump records.'
-                        : 'These dumps do not record when they were written, so put them in that order yourself, oldest first: A is the first dump taken. Earlier and Later move a dump.'}
+                    full. {ORDER_SAID[allTimed(opened) ? 'recorded' : state.order]}
                 </p>
                 <ol className="plain dump-list">
                     {state.dumps.map((dump, index) => (
@@ -307,12 +323,7 @@ export function DiffResult({ report }: { report: DiffReport }) {
                     dump and what changed, in bytes and in objects. A type&apos;s name lists its objects in the dump of this report.
                 </p>
             )}
-            <h3>Types whose live objects changed</h3>
-            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
-            <p className="small mute">
-                <GrowthRule report={report} />
-                {types.truncated && ` Only the first ${count(types.items.length)} of ${count(types.total)} changed types are listed.`}
-            </p>
+            {/* What keeps the growth alive first, as the verdict leads with it; then every type that changed. */}
             <h3>What keeps the growth alive</h3>
             {owners === null ? (
                 <p className="mute">Owners were not measured in every compared dump, so the growth cannot be followed to what keeps it alive.</p>
@@ -326,12 +337,23 @@ export function DiffResult({ report }: { report: DiffReport }) {
                         drawn={drawn}
                         types={types.items}
                     />
-                    {owners.truncated && (
-                        <p className="small mute">
-                            Only the first {count(owners.items.length)} of {count(owners.total)} changed owners are listed.
-                        </p>
-                    )}
+                    <p className="small mute">
+                        <GrowthRule report={report} />
+                        {owners.truncated && ` Only the first ${count(owners.items.length)} of ${count(owners.total)} changed owners are listed.`}
+                    </p>
                 </>
+            )}
+            <h3>Types whose live objects changed</h3>
+            <Changes label="types" rows={types.items} dumps={report.dumps.length} name={drawn?.graph === true ? TypeLinkName : TypeName} drawn={drawn} />
+            {owners === null && (
+                <p className="small mute">
+                    <GrowthRule report={report} />
+                </p>
+            )}
+            {types.truncated && (
+                <p className="small mute">
+                    Only the first {count(types.items.length)} of {count(types.total)} changed types are listed.
+                </p>
             )}
         </section>
     );

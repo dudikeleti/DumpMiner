@@ -1,3 +1,4 @@
+import { useExpert } from '../../app/expert';
 import type { LockReport } from '../../host/protocol';
 import { useAnswer, useExplorer } from '../context';
 import { ask } from '../explore-session';
@@ -37,6 +38,13 @@ const quote = (text: string, max: number): string => `“${text.length > max ? `
 /** The locks of a lock report as graphs: who waits for whom, through which lock, with each cycle drawn as a loop. */
 export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | 'unknownWaiters'> }) {
     const graphs = waitForGraphs(report);
+    // The OS thread of each .NET thread, which the expert view gives as SOS's syncblk does.
+    const os = new Map(
+        [...report.locks.flatMap((lock) => [...(lock.owner === null ? [] : [lock.owner]), ...lock.waiters]), ...report.unknownWaiters].map((t) => [
+            t.managedThreadId,
+            t.osThreadId,
+        ]),
+    );
     return (
         <div className="graphs wait-for">
             <p className="small mute legend">
@@ -45,7 +53,7 @@ export function WaitForGraphs({ report }: { report: Pick<LockReport, 'locks' | '
                 {graphs.some((g) => g.kind === 'cycle') && <span className="cause-text"> A red loop is a deadlock.</span>}
             </p>
             {graphs.map((graph) => (
-                <Graph key={graph.nodes[0]?.item.key} graph={graph} named={graphs.length > 1} />
+                <Graph key={graph.nodes[0]?.item.key} graph={graph} named={graphs.length > 1} os={os} />
             ))}
         </div>
     );
@@ -68,7 +76,7 @@ function caption(graph: WaitGraph): string {
 }
 
 /** One graph; named when there are several, as the sentence above the graphs names a single one. */
-function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
+function Graph({ graph, named, os }: { graph: WaitGraph; named: boolean; os: ReadonlyMap<number, number> }) {
     return (
         <figure className="graph" data-graph={graph.kind} data-threads={graph.threads.join(' ')}>
             {named && <figcaption>{caption(graph)}</figcaption>}
@@ -90,7 +98,7 @@ function Graph({ graph, named }: { graph: WaitGraph; named: boolean }) {
                             data-threads={threadsOf(item).join(' ')}
                             style={{ insetInlineStart: x, insetBlockStart: y, inlineSize: NODE_WIDTH, blockSize: NODE_HEIGHT }}
                         >
-                            <Node node={item} holds={held(graph, item)} />
+                            <Node node={item} holds={held(graph, item)} os={item.kind === 'thread' ? os.get(item.thread) : undefined} />
                         </div>
                     ))}
                     {graph.edges.map(({ edge, label }) => (
@@ -144,19 +152,35 @@ function LockName({ address }: { address: string }) {
 }
 
 /** The lock a thread holds, a link to the locked object: by the text that names it when it has one, else by its address. */
+/** After a locked object's address, the text that tells it apart, as ` (Name “savings”)`; nothing when it has none. */
+export function LockNameSaid({ address }: { address: string }) {
+    const name = useLockName(address);
+    return name === null ? null : (
+        <span className="mute">
+            {' '}
+            ({name.field} {quote(name.text, NAME_SHOWN)})
+        </span>
+    );
+}
+
 function HeldLock({ address }: { address: string }) {
     const name = useLockName(address);
     return <ObjectLink address={address}>{name === null ? address : quote(name.text, NAME_SHOWN)}</ObjectLink>;
 }
 
-function Node({ node, holds }: { node: WaitNode; holds: readonly string[] }) {
+function Node({ node, holds, os }: { node: WaitNode; holds: readonly string[]; os: number | undefined }) {
+    const expert = useExpert();
     switch (node.kind) {
         case 'thread': {
             const note = node.note === null ? null : NOTES[node.note];
             return (
                 <>
-                    <span className="node-title">
+                    <span
+                        className="node-title thread-title"
+                        title={expert && os !== undefined && os !== 0 ? `Thread ${String(node.thread)}, OS thread 0x${os.toString(16)}` : undefined}
+                    >
                         <ThreadLink id={node.thread}>Thread {node.thread}</ThreadLink>
+                        {expert && os !== undefined && os !== 0 && <span className="os mute mono"> · OS 0x{os.toString(16)}</span>}
                     </span>
                     {holds[0] !== undefined && (
                         <span className="node-sub small clamp">

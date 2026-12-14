@@ -801,7 +801,7 @@ test.describe('on the corpus', () => {
         const path = panel.getByLabel('Or another dump, by its full path');
 
         // Added out of order: dumps that record when they were written (Windows minidumps) take that order, the others
-        // the order the user gives them.
+        // the order their file times give, or else their names.
         await beside.getByRole('button', { name: 'Add step3.dmp' }).click();
         await expect(names.filter({ hasText: 'step3.dmp' })).toHaveCount(1);
         await expect(beside.getByRole('button', { name: 'Add step3.dmp' })).toHaveCount(0);
@@ -810,33 +810,50 @@ test.describe('on the corpus', () => {
         await expect(names.filter({ hasText: 'step2.dmp' })).toHaveCount(1);
         await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
 
-        // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
         const outOfOrder = panel.locator('.banner', { hasText: 'Out of order' });
+        const hint = panel.locator('.banner', { hasText: 'Check the order' });
         const [, step2At, step3At] = cli.dumps.map((dump) => dump.dump.capturedAt);
+        const steps = ['step1.dmp', 'step2.dmp', 'step3.dmp'];
         if (step2At != null && step3At != null) {
             await expect(panel).toContainText('DumpMiner lists them oldest first, by the time each dump records.');
+            if (Date.parse(step2At) < Date.parse(step3At)) {
+                await expect(names).toHaveText(steps);
+                await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
+                await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
+            } else {
+                // Minidumps record whole seconds, so steps written in the same second keep the order they were added in.
+                await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
+                await expect(outOfOrder).toHaveCount(0);
+            }
+
+            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
         } else {
-            await expect(panel).toContainText('These dumps do not record when they were written, so put them in that order yourself');
-            // Their file times hint at the order when the files are as the dumps were taken.
-            const hint = panel.locator('.banner', { hasText: 'Check the order' });
-            await expect(hint).toHaveCount(timesTell && statSync(second).mtimeMs < statSync(third).mtimeMs ? 1 : 0);
+            const written = (file: string) => statSync(join(series, file)).mtimeMs;
+            await expect(panel).toContainText(
+                timesTell
+                    ? 'so DumpMiner lists them oldest first by when their files were written'
+                    : 'so DumpMiner lists them in the order of their names, numbers counted as numbers',
+            );
             await expect(panel.getByText('so the file times cannot tell their order either')).toHaveCount(timesTell ? 0 : 1);
+            await expect(names).toHaveText(timesTell ? steps.toSorted((a, b) => written(a) - written(b)) : steps);
+            await expect(hint).toHaveCount(0);
+
+            // Once the user moves a dump, the list keeps their order and says so; file times then only hint against it.
+            await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
+            await expect(panel).toContainText('so they are in the order you put them');
+            await expect(hint).toHaveCount(timesTell && written('step1.dmp') < written('step2.dmp') ? 1 : 0);
+            await panel.getByRole('button', { name: 'Move step2.dmp later' }).click();
+            for (const [i, file] of steps.entries()) {
+                // The steps in the order they were taken, whatever their file times say.
+                const at = (await names.allTextContents()).indexOf(file);
+                for (let k = at; k > i; k--) {
+                    await panel.getByRole('button', { name: `Move ${file} earlier` }).click();
+                }
+            }
         }
 
-        if (step2At != null && step3At != null && Date.parse(step2At) < Date.parse(step3At)) {
-            await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
-            await panel.getByRole('button', { name: 'Move step3.dmp earlier' }).click();
-            await expect(outOfOrder).toContainText('step2.dmp was written before step3.dmp, so it goes first.');
-        } else {
-            await expect(names).toHaveText(['step1.dmp', 'step3.dmp', 'step2.dmp']);
-            await expect(outOfOrder).toHaveCount(0);
-        }
-
-        await panel.getByRole('button', { name: 'Move step2.dmp earlier' }).click();
-
-        await expect(names).toHaveText(['step1.dmp', 'step2.dmp', 'step3.dmp']);
+        await expect(names).toHaveText(steps);
         await expect(outOfOrder).toHaveCount(0);
-        await expect(panel.locator('.banner', { hasText: 'Check the order' })).toHaveCount(0);
         await expect(panel.locator('.banner', { hasText: 'Different apps' })).toHaveCount(0);
 
         await path.fill(second);
