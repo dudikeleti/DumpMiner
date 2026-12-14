@@ -18,8 +18,8 @@ public sealed partial class DumpSession : IDisposable
     private readonly Lock _ownedLock = new();
     private readonly string? _dacPath;
     private readonly bool _verifyDac;
-    private bool _ilOffsetsMade;
-    private IlOffsetLookup? _ilOffsets;
+    private bool _dacMade;
+    private DacProcess? _dac;
 
     private DumpSession(
         DumpSummary summary, DataTarget target, ClrRuntime? runtime, string? dacPath, bool verifyDac, SymbolStoreFileLocator files, DumpMemoryMap? memoryMap, List<IDisposable> owned)
@@ -55,44 +55,45 @@ public sealed partial class DumpSession : IDisposable
     /// <summary>Gets the address space as the dump file describes it; null when the file's index cannot be read.</summary>
     internal DumpMemoryMap? MemoryMap { get; }
 
-    /// <summary>Gets why <see cref="IlOffsets"/> is null; null before it is first read, or when it is not null.</summary>
-    internal string? IlOffsetsFailure { get; private set; }
+    /// <summary>Gets why <see cref="Dac"/> is null; null before it is first read, or when it is not null.</summary>
+    internal string? DacFailure { get; private set; }
 
     /// <summary>
-    /// Gets the IL offsets of native code as the runtime's data access library reads them, made on first use; null when
-    /// no runtime was opened, the runtime is older than .NET 5, or a second instance of its library could not be made.
+    /// Gets a second instance of the runtime's data access library, which reads IL offsets of native code, stack frames'
+    /// arguments and the tier of code as debuggers read them, made on first use; null when no runtime was opened, the
+    /// runtime is older than .NET 5, or the instance could not be made.
     /// </summary>
-    internal IlOffsetLookup? IlOffsets
+    internal DacProcess? Dac
     {
         get
         {
             lock (_ownedLock)
             {
-                if (!_ilOffsetsMade)
+                if (!_dacMade)
                 {
-                    _ilOffsetsMade = true;
+                    _dacMade = true;
                     if (Runtime is not { } runtime || _dacPath is not { } dacPath)
                     {
-                        IlOffsetsFailure = "No runtime was opened.";
+                        DacFailure = "No runtime was opened.";
                     }
                     else if (MapsToStatementBefore(Summary.Runtimes.FirstOrDefault(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName)))
                     {
-                        IlOffsetsFailure = "The runtime is older than .NET 5, whose library can map an instruction to the statement before it.";
+                        DacFailure = "The runtime is older than .NET 5, whose library can map an instruction to the statement before it.";
                     }
                     else
                     {
-                        _ilOffsets = IlOffsetLookup.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out string? failure);
-                        IlOffsetsFailure = failure;
+                        _dac = DacProcess.TryCreate(Target.DataReader, Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, _verifyDac, out string? failure);
+                        DacFailure = failure;
                     }
 
-                    if (_ilOffsets is not null)
+                    if (_dac is not null)
                     {
                         // Disposed first, before the runtime and the dump it reads.
-                        _owned.Add(_ilOffsets);
+                        _owned.Add(_dac);
                     }
                 }
 
-                return _ilOffsets;
+                return _dac;
             }
         }
     }
@@ -193,7 +194,7 @@ public sealed partial class DumpSession : IDisposable
     {
         lock (_ownedLock)
         {
-            _ilOffsetsMade = true;
+            _dacMade = true;
             DisposeAll(_owned);
         }
     }
