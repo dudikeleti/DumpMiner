@@ -747,7 +747,7 @@ describe('ModulesView', () => {
         );
         expect(named).toContain(".NET assembly, a Microsoft package in your program's folder");
         expect(shown).toContain(".NET assembly, in your program's folder");
-        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesyour program');
+        expect(shown).toContain('Shop.dll/app/Shop.dllIts typesSave its fileyour program');
     });
 
     it('marks the module gone to', async () => {

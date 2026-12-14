@@ -107,6 +107,33 @@ public sealed class ModuleExtractor
     }
 
     /// <summary>
+    /// The modules loaded at <paramref name="imageBases"/>, each <c>0x</c> and hexadecimal digits, in the order of
+    /// <see cref="Modules"/>; null, with <paramref name="unknown"/> naming the first, when an address is not where a
+    /// module is loaded.
+    /// </summary>
+    public IReadOnlyList<DumpModule>? SelectAt(IReadOnlyCollection<string> imageBases, out string? unknown)
+    {
+        ArgumentNullException.ThrowIfNull(imageBases);
+        HashSet<ulong> loaded = [.. Modules.Select(m => Base(m))];
+        HashSet<ulong> wanted = [];
+        foreach (string imageBase in imageBases)
+        {
+            if (!ObjectReport.TryParseAddress(imageBase, out ulong address) || !loaded.Contains(address))
+            {
+                unknown = imageBase;
+                return null;
+            }
+
+            wanted.Add(address);
+        }
+
+        unknown = null;
+        return [.. Modules.Where(m => wanted.Contains(Base(m)))];
+
+        static ulong Base(DumpModule module) => ObjectReport.TryParseAddress(module.ImageBase, out ulong address) ? address : 0;
+    }
+
+    /// <summary>
     /// Why modules must not be extracted into <paramref name="folder"/>, or null when it is missing or empty. Module
     /// names come from the dump, so files are only ever created in a folder of their own, never next to the user's.
     /// </summary>

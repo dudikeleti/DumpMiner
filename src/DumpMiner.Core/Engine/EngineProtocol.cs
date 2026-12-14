@@ -278,6 +278,12 @@ public sealed record ExtractRequest
     /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
 
+    /// <summary>
+    /// Only the modules loaded at these addresses (<c>0x</c> and hexadecimal digits, as the module report gives each
+    /// module's <c>imageBase</c>); empty to choose by <see cref="Names"/>. Not given together with <see cref="Names"/>.
+    /// </summary>
+    public IReadOnlyList<string> ImageBases { get; init; } = [];
+
     /// <summary>Full path of the folder to write the modules into: missing, which creates it, or empty.</summary>
     public required string Folder { get; init; }
 }

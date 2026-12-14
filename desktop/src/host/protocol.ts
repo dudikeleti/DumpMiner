@@ -29,7 +29,7 @@ import type { TypeReport } from '../generated/type-report';
 import type { WhatIfReport } from '../generated/whatif-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '9';
+export const PROTOCOL_VERSION = '10';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -242,6 +242,8 @@ export interface SaveModulesParams {
     folder: string;
     /** Parts of file names to write; all modules when left out. */
     names?: string[];
+    /** Only the modules loaded at these addresses, each module's `imageBase`; not with `names`. */
+    imageBases?: string[];
 }
 
 /** Parameters of the host's `saveObject` method. */

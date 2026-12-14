@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, RuleCatalog } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import goldenCatalog from '../../../tests/golden/0.2/rule-catalog.json';
-import { setExpert } from '../app/expert';
+import { setExpert, setShowCheckIds } from '../app/expert';
 import { EvidenceBody, type Evidence } from './Evidence';
 import { Report } from './Report';
 
@@ -21,7 +21,10 @@ const evidence = (id: string): Evidence => {
 const body = (id: string): string => renderToStaticMarkup(<EvidenceBody evidence={evidence(id)} />);
 
 describe('the expert view', () => {
-    afterEach(() => setExpert(false));
+    afterEach(() => {
+        setExpert(false);
+        setShowCheckIds(false);
+    });
 
     it('is off at first: no rule IDs, addresses, OS thread IDs or SOS', () => {
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />) + ['E1', 'E2', 'E3', 'E6'].map(body).join('');
@@ -32,9 +35,9 @@ describe('the expert view', () => {
         expect(markup).not.toContain('The same in SOS');
     });
 
-    it('adds rule IDs, addresses, OS thread IDs, signatures and the same view in SOS', () => {
+    it('adds addresses, OS thread IDs, signatures and the same view in SOS, but not the check IDs', () => {
         setExpert(true);
-        expect(renderToStaticMarkup(<Report report={report} catalog={catalog} />)).toContain('high confidence · <span class="mono">DM9001</span>');
+        expect(renderToStaticMarkup(<Report report={report} catalog={catalog} />)).not.toContain('confidence · ');
         expect(body('E6')).toContain('<code>pe 0x7f5000</code>');
         expect(body('E3')).toContain('<code>gcroot 0x7f4000</code>');
         expect(body('E3')).toContain('fedcba9876543210');
@@ -43,6 +46,15 @@ describe('the expert view', () => {
         expect(body('E1')).toContain('0123456789abcdef');
         expect(body('E1')).toContain('<code>clrstack -all</code>');
         expect(body('E5')).toContain('<code>eeheap -gc</code>');
+    });
+
+    it('leaves the check IDs to their own setting, which shows them beside each check, with the expert view off too', () => {
+        setShowCheckIds(true);
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        expect(markup).toContain('high confidence · <span class="mono">DM9001</span>');
+        expect(markup).toContain('<li>Rule DM9005<span class="mute mono"> DM9005</span></li>');
+        expect(markup).toContain('<b>Rule DM9003</b><span class="small mute mono"> DM9003</span>');
+        expect(markup).not.toContain('The same in SOS');
     });
 
     it('shows every frame, also those outside the program', () => {

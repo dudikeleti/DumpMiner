@@ -878,7 +878,21 @@ public sealed class EngineServer : IDisposable
         }
 
         var extractor = new ModuleExtractor(session);
-        IReadOnlyList<DumpModule> selected = extractor.Select(request.Names);
+        IReadOnlyList<DumpModule> selected;
+        if (request.ImageBases.Count == 0)
+        {
+            selected = extractor.Select(request.Names);
+        }
+        else if (request.Names.Count > 0)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, "Give names or imageBases, not both."));
+        }
+        else
+        {
+            selected = extractor.SelectAt(request.ImageBases, out string? unknown)
+                ?? throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, $"No module is loaded at {unknown}.", "Give each module's imageBase as the module report lists it."));
+        }
+
         try
         {
             return extractor.Report(selected, [.. extractor.Extract(selected, request.Folder, cancellationToken)]);

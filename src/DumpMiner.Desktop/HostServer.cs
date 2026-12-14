@@ -854,7 +854,7 @@ public sealed class HostServer : IAsyncDisposable
             (dump, engine, budget) =>
             {
                 string folder = NewFolder(parameters.Folder, () => OutputFolder.Create(parameters.Folder, dump.Path, "modules"));
-                var request = new ExtractRequest { Folder = folder, Names = parameters.Names };
+                var request = new ExtractRequest { Folder = folder, Names = parameters.Names, ImageBases = parameters.ImageBases };
                 return engine.RequestAsync(EngineProtocol.Extract, request, EngineJsonContext.Default.ExtractRequest, AnalysisJsonContext.Default.ModuleReport, notification: null, budget.Token);
             },
             cancellationToken);

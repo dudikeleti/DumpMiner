@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "9";
+    public const string Version = "10";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -249,6 +249,9 @@ public sealed record SaveModulesParams
 
     /// <summary>Only modules whose file name contains one of these, ignoring case; empty for all.</summary>
     public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// <summary>Only the modules loaded at these addresses, as the module report gives them; not with <see cref="Names"/>.</summary>
+    public IReadOnlyList<string> ImageBases { get; init; } = [];
 }
 
 /// <summary>Parameters of <see cref="HostProtocol.Reproduce"/>, with the command-line tool's defaults.</summary>

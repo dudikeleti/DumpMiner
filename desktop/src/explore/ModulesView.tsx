@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Input, Label, SearchField } from 'react-aria-components';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { LoadedModule, ModuleReport } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -102,6 +102,8 @@ function Beside({ modules }: { modules: readonly LoadedModule[] }) {
 function Modules({ report, focus }: { report: ModuleReport; focus: string | null }) {
     const expert = useExpert();
     const [filter, setFilter] = useKept('modules.filter', '');
+    const [chosen, setChosen] = useState<LoadedModule | null>(null);
+    const saveHeading = useRef<HTMLHeadingElement>(null);
     const focused = useRef<HTMLTableRowElement>(null);
     useEffect(() => {
         focused.current?.scrollIntoView({ block: 'center' });
@@ -174,11 +176,19 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                     <th scope="row">
                                         <span className="mono">{m.name}</span>
                                         <span className="small mute mono module-path">{m.path ?? 'no path: loaded from bytes'}</span>
-                                        {m.inRuntimeList && (
-                                            <span className="small">
-                                                <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>
-                                            </span>
-                                        )}
+                                        <span className="small module-actions">
+                                            {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
+                                            <Button
+                                                className="react-aria-Button link"
+                                                onPress={() => {
+                                                    setChosen(m);
+                                                    // The save section is below the list: the next step is there.
+                                                    requestAnimationFrame(() => saveHeading.current?.focus());
+                                                }}
+                                            >
+                                                Save its file
+                                            </Button>
+                                        </span>
                                     </th>
                                     <td>
                                         {kind(m)}
@@ -193,7 +203,13 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                 </div>
             )}
             {expert && <Sos commands={['lm']} />}
-            <SaveModules shown={filter.trim() === '' ? null : shown} total={report.modules.length} />
+            <SaveModules
+                shown={filter.trim() === '' ? null : shown}
+                total={report.modules.length}
+                chosen={chosen}
+                onAll={() => setChosen(null)}
+                heading={saveHeading}
+            />
         </>
     );
 }
@@ -230,29 +246,63 @@ function caveats(extraction: Extraction): string[] {
 }
 
 /**
- * Saves the modules' files, all of them or those the filter shows, into a new folder for the dump inside a folder the
- * user chooses, so that a decompiler can read their code.
+ * Saves the modules' files, the one chosen in the list, those the filter shows or all of them, into a new folder for
+ * the dump inside a folder the user chooses, so that a decompiler can read their code. Modules are named by the
+ * address each is loaded at, so that exactly those listed are written.
  */
-function SaveModules({ shown, total }: { shown: readonly LoadedModule[] | null; total: number }) {
+function SaveModules({
+    shown,
+    total,
+    chosen,
+    onAll,
+    heading,
+}: {
+    shown: readonly LoadedModule[] | null;
+    total: number;
+    chosen: LoadedModule | null;
+    onAll: () => void;
+    heading: RefObject<HTMLHeadingElement | null>;
+}) {
     const session = useExplorer()?.session ?? null;
-    const names = shown?.map((m) => m.name) ?? [];
-    const [saving, save] = useSave((folder) => (session === null ? Promise.reject(new Error('No dump is open.')) : session.saveModules(folder, names)));
-    if (session === null || shown?.length === 0) {
+    const imageBases = chosen !== null ? [chosen.imageBase] : (shown?.map((m) => m.imageBase) ?? []);
+    const [saving, save] = useSave((folder) => (session === null ? Promise.reject(new Error('No dump is open.')) : session.saveModules(folder, imageBases)));
+    if (session === null || (chosen === null && shown?.length === 0)) {
         return null;
     }
 
     return (
         <section aria-labelledby="save-modules">
-            <h3 id="save-modules">Save the modules&apos; files</h3>
+            <h3 id="save-modules" ref={heading} tabIndex={-1}>
+                {chosen === null ? (
+                    "Save the modules' files"
+                ) : (
+                    <>
+                        Save the file of <span className="mono">{chosen.name}</span>
+                    </>
+                )}
+            </h3>
             <p>
                 To read a module&apos;s code in a decompiler, save its file. DumpMiner rebuilds each file from the dump, or takes the same build from this
                 machine or from a symbol server (a site, such as Microsoft&apos;s, that serves the files of published builds), and writes the files into a new
-                folder named after the dump, inside the folder you choose. Type a name in &quot;Find modules by name or path&quot; to save only the modules the
-                list then shows.
+                folder named after the dump, inside the folder you choose.{' '}
+                {chosen === null
+                    ? 'Press "Save its file" on a module to save that one only, or type a name in "Find modules by name or path" to save only the modules the list then shows.'
+                    : `Only ${chosen.name}, loaded at ${chosen.imageBase}, is written.`}
             </p>
+            {chosen !== null && (
+                <Button className="react-aria-Button quiet" onPress={onAll}>
+                    {shown === null ? `Choose all ${count(total)} modules instead` : `Choose the ${plural(shown.length, 'module')} shown instead`}
+                </Button>
+            )}{' '}
             <FolderChoice
-                action={shown === null ? `Save all ${count(total)} modules` : `Save the ${plural(shown.length, 'module')} shown`}
-                title="Save the modules in a folder"
+                action={
+                    chosen !== null
+                        ? `Save ${chosen.name}`
+                        : shown === null
+                          ? `Save all ${count(total)} modules`
+                          : `Save the ${plural(shown.length, 'module')} shown`
+                }
+                title={chosen !== null ? `Save ${chosen.name} in a folder` : 'Save the modules in a folder'}
                 isDisabled={saving.status === 'saving'}
                 onFolder={save}
             />
