@@ -365,7 +365,8 @@
     vertical-align: -0.05rem;
 }
 
-/* What keeps the objects alive as a treemap: one hue, stronger the deeper an owner sits, each step far enough from the
+/* What keeps the objects alive as a treemap: one hue, stronger the deeper an owner sits (past the fifth level the last
+   two steps in turn), each step far enough from the
    page and from the step before it to read as a fill, not as an empty frame, and every step under ink that reads at
    4.5:1. On a dark page a step reads weaker than the same step on a light one, so the dark steps start stronger. An
    owner's own objects show its color; dashed tiles are bytes that owners not listed or several roots together keep
