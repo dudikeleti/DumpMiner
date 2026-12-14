@@ -53,7 +53,7 @@ import { chainCuts } from './chains';
 import { exploreItems, queryItems } from './palette';
 import { codePlace, comparePlace, describePlace, metadataPlace, moduleOf, objectPlace, threadPlace, typePlace, whatIfPlace, type Place } from './places';
 import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
-import { frameVariablesNoteWords, unnamedWords, whereItLives } from './FrameVariables';
+import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
@@ -244,6 +244,15 @@ describe('ThreadsView', () => {
             'V_1 has no name here: the PDB names a slot for the IL a variable is in scope for, and where this frame is in its IL is not known; a slot the compiler uses for itself has no name at all.',
         );
         expect(unnamedWords(frame, locals.slice(2))).toBeNull();
+        const [self, to, amount] = (frame.arguments ?? []) as [FrameVariable, FrameVariable, FrameVariable];
+        const args = [self, to, amount];
+        expect(unnamedArgumentWords(args)).toBeNull();
+        expect(unnamedArgumentWords(args.map((v) => (v.index === 0 ? v : { ...v, name: null })))).toBe(
+            'argument 1 and argument 2 have no name: the runtime’s data access library names arguments from their method’s metadata, and has no name for them in this dump.',
+        );
+        expect(unnamedArgumentWords([{ ...to, name: null }])).toBe(
+            'argument 1 has no name: the runtime’s data access library names arguments from their method’s metadata, and has no name for it in this dump.',
+        );
 
         const [, , , startedAt, fee] = locals as [FrameVariable, FrameVariable, FrameVariable, FrameVariable, FrameVariable];
         expect(whereItLives(fee)).toBe('nowhere here');

@@ -43,6 +43,7 @@ export function FrameVariables({ frame, open: initiallyOpen }: { frame: StackFra
     const counted = [args.length > 0 ? plural(args.length, 'argument') : '', locals.length > 0 ? plural(locals.length, 'local') : '']
         .filter((words) => words !== '')
         .join(' and ');
+    const unnamedArgs = unnamedArgumentWords(args);
     const unnamed = unnamedWords(frame, locals);
     const gone = [...args, ...locals].some((v) => !v.available);
     return (
@@ -55,11 +56,23 @@ export function FrameVariables({ frame, open: initiallyOpen }: { frame: StackFra
                     <VariableTable frame={frame} args={args} locals={locals} />
                     {gone && <p className="mute">Not kept here: optimized code keeps a variable only while it still needs it.</p>}
                     {notRead !== null && <p className="mute">{notRead}</p>}
+                    {unnamedArgs !== null && <p className="mute">{unnamedArgs}</p>}
                     {unnamed !== null && <p className="mute">{unnamed}</p>}
                 </>
             )}
         </div>
     );
+}
+
+/** Why some arguments go by their position rather than a name; null when every argument has a name. */
+export function unnamedArgumentWords(args: readonly FrameVariable[]): string | null {
+    const unnamed = args.filter((v) => v.name === null).map((v) => `argument ${String(v.index)}`);
+    if (unnamed.length === 0) {
+        return null;
+    }
+
+    const one = unnamed.length === 1;
+    return `${listed(unnamed)} ${one ? 'has' : 'have'} no name: the runtime’s data access library names arguments from their method’s metadata, and has no name for ${one ? 'it' : 'them'} in this dump.`;
 }
 
 /** Why some locals go by their IL slot, V_n, rather than a name; null when every local has a name. */
