@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
 using static DumpMiner.Tests.Cli.CliRunner;
@@ -9,7 +10,7 @@ using static DumpMiner.Tests.Cli.CliRunner;
 namespace DumpMiner.Tests.Cli;
 
 /// <summary>Runs <c>threads</c> on real dumps from the generated corpus; skipped when there is none.</summary>
-public sealed class ThreadsCommandTests
+public sealed partial class ThreadsCommandTests
 {
     [Fact]
     public void Every_live_thread_is_in_one_group_largest_first()
@@ -59,7 +60,9 @@ public sealed class ThreadsCommandTests
         Assert.Contains($"- Live managed threads: {report.Threads}, in {report.Groups.Count} groups with identical stacks", markdown, StringComparison.Ordinal);
         // The thread table, then the groups. Titles are escaped, which MarkdownThreadWriterTests covers; signatures
         // are hex digits.
-        Assert.Equal(["## Thread table", .. report.Groups.Select(g => $"## {g.Title}")], markdown.ReplaceLineEndings("\n").Split('\n').Where(line => line.StartsWith("## ", StringComparison.Ordinal)));
+        Assert.Equal(
+            ["## Thread table", .. report.Groups.Select(g => $"## {g.Title}")],
+            markdown.ReplaceLineEndings("\n").Split('\n').Where(line => line.StartsWith("## ", StringComparison.Ordinal)).Select(line => Unescaped().Replace(line, "$1")));
         Assert.All(report.ThreadList, t => Assert.Contains($"| 0x{t.OSThreadId:x} |", markdown, StringComparison.Ordinal));
         Assert.All(report.Groups, g => Assert.Contains($"Stack signature `{g.StackSignature}`.", markdown, StringComparison.Ordinal));
         Assert.Contains("   at System.Threading.Monitor", markdown, StringComparison.Ordinal);
@@ -124,4 +127,8 @@ public sealed class ThreadsCommandTests
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
         return Path.Combine(root, corpusCase, "dump.dmp");
     }
+
+    // A character Markdown escapes, as the report writes it.
+    [GeneratedRegex(@"\\(.)")]
+    private static partial Regex Unescaped();
 }
