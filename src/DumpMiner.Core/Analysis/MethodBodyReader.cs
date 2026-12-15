@@ -67,7 +67,7 @@ internal static class MethodBodyReader
             int rva = pe.GetMetadataReader().GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(rid)).RelativeVirtualAddress;
             return rva == 0
                 ? (null, "The same build of the module, found outside the dump, has no IL for this method.")
-                : (Describe(BodyParts.Of(pe.GetMethodBody(rva)), info.Address, file.Source, metadata, method), null);
+                : (Describe(BodyParts.Of(pe, rva), info.Address, file.Source, metadata, method), null);
         }
         catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
         {
@@ -104,7 +104,7 @@ internal static class MethodBodyReader
             return (null, "The dump lacks the method's IL, and does not record where the module's image is in the process.");
         }
 
-        BodyParts body = BodyParts.Of(pe.GetMethodBody(definition.RelativeVirtualAddress));
+        BodyParts body = BodyParts.Of(pe, definition.RelativeVirtualAddress);
         return (Describe(body, address, file.Source, metadata, method), null);
     }
 
@@ -147,6 +147,7 @@ internal static class MethodBodyReader
     private static MethodIL Describe(BodyParts body, ulong address, ModuleFileSource source, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method)
     {
         var names = new ILNames(metadata?.Provider.GetMetadataReader(), method.MetadataToken);
+        (IReadOnlyList<LocalVariable> locals, string? signature) = body.LocalSignature.IsNil ? ([], null) : names.Locals(body.LocalSignature);
         return new MethodIL
         {
             Source = source,
@@ -155,24 +156,34 @@ internal static class MethodBodyReader
             MaxStack = body.MaxStack,
             InitLocals = body.InitLocals,
             LocalSignature = body.LocalSignature.IsNil ? null : ILNames.Token(MetadataTokens.GetToken(body.LocalSignature)),
+            LocalSignatureBytes = signature,
+            Header = body.Layout.Header,
             MetadataSource = metadata?.Source,
             Instructions = ILDecoder.Decode(body.IL, names),
-            ExceptionClauses = [.. body.Regions.Select(r => new ExceptionClause(
-                r.Kind switch
-                {
-                    ExceptionRegionKind.Catch => ExceptionClauseKind.Catch,
-                    ExceptionRegionKind.Filter => ExceptionClauseKind.Filter,
-                    ExceptionRegionKind.Finally => ExceptionClauseKind.Finally,
-                    ExceptionRegionKind.Fault => ExceptionClauseKind.Fault,
-                    _ => ExceptionClauseKind.Unknown,
-                },
-                r.TryOffset,
-                r.TryLength,
-                r.HandlerOffset,
-                r.HandlerLength,
-                r.Kind == ExceptionRegionKind.Catch ? names.Type(r.CatchType) : null,
-                r.Kind == ExceptionRegionKind.Filter ? r.FilterOffset : null))],
-            Locals = body.LocalSignature.IsNil ? [] : names.Locals(body.LocalSignature),
+            ExceptionClauses = [.. body.Regions.Select((r, i) =>
+            {
+                StoredClause stored = body.Layout.Clauses[i];
+                return new ExceptionClause(
+                    r.Kind switch
+                    {
+                        ExceptionRegionKind.Catch => ExceptionClauseKind.Catch,
+                        ExceptionRegionKind.Filter => ExceptionClauseKind.Filter,
+                        ExceptionRegionKind.Finally => ExceptionClauseKind.Finally,
+                        ExceptionRegionKind.Fault => ExceptionClauseKind.Fault,
+                        _ => ExceptionClauseKind.Unknown,
+                    },
+                    r.TryOffset,
+                    r.TryLength,
+                    r.HandlerOffset,
+                    r.HandlerLength,
+                    r.Kind == ExceptionRegionKind.Catch ? names.Type(r.CatchType) : null,
+                    r.Kind == ExceptionRegionKind.Filter ? r.FilterOffset : null,
+                    stored.Flags,
+                    r.Kind == ExceptionRegionKind.Catch ? ILNames.Token((int)stored.ClassTokenOrFilterOffset) : null,
+                    stored.Fat,
+                    stored.Bytes);
+            })],
+            Locals = locals,
         };
     }
 
@@ -237,7 +248,7 @@ internal static class MethodBodyReader
         {
             fixed (byte* start = bytes)
             {
-                return BodyParts.Of(MethodBodyBlock.Create(new BlobReader(start, bytes.Length)));
+                return BodyParts.Of(MethodBodyBlock.Create(new BlobReader(start, bytes.Length)), bytes);
             }
         }
         catch (BadImageFormatException)
@@ -247,9 +258,21 @@ internal static class MethodBodyReader
     }
 
     /// <summary>What the report needs of a method body, copied out of the memory the body was parsed from.</summary>
-    private sealed record BodyParts(byte[] IL, int MaxStack, bool InitLocals, StandaloneSignatureHandle LocalSignature, ImmutableArray<ExceptionRegion> Regions)
+    private sealed record BodyParts(byte[] IL, int MaxStack, bool InitLocals, StandaloneSignatureHandle LocalSignature, ImmutableArray<ExceptionRegion> Regions, MethodBodyLayout Layout)
     {
-        public static BodyParts Of(MethodBodyBlock body) =>
-            new(body.GetILBytes() ?? [], body.MaxStack, body.LocalVariablesInitialized, body.LocalSignature, body.ExceptionRegions);
+        /// <param name="body">The parsed body.</param>
+        /// <param name="bytes">The body's bytes, header to its last section.</param>
+        /// <exception cref="BadImageFormatException">The bytes do not lay out the clauses the parsed body has.</exception>
+        public static BodyParts Of(MethodBodyBlock body, ReadOnlySpan<byte> bytes) =>
+            MethodBodyLayout.Read(bytes[..Math.Min(body.Size, bytes.Length)]) is { } layout && layout.Clauses.Count == body.ExceptionRegions.Length
+                ? new(body.GetILBytes() ?? [], body.MaxStack, body.LocalVariablesInitialized, body.LocalSignature, body.ExceptionRegions, layout)
+                : throw new BadImageFormatException("The method body's header or exception sections could not be read.");
+
+        /// <summary>The body at <paramref name="rva"/> of a module's file.</summary>
+        public static BodyParts Of(PEReader file, int rva)
+        {
+            MethodBodyBlock body = file.GetMethodBody(rva);
+            return Of(body, file.GetSectionData(rva).GetContent(0, body.Size).AsSpan());
+        }
     }
 }

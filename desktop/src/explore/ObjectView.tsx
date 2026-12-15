@@ -16,6 +16,8 @@ import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
 import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
+import { fieldRows, knownElement, type FieldRow, type KnownStruct } from './known-structs';
 
 /** The most characters of a string the view asks for at once. */
 const TEXT_LIMIT = 1_048_576;
@@ -33,7 +35,14 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
         <section aria-labelledby="object">
             <Crumbs place={{ kind: 'object', address, elementOffset }} type={type} />
             <h2 id="object" tabIndex={-1}>
-                {type === null ? 'Object' : <span className="mono">{shortName(type)}</span>} at <span className="mono">{address}</span>
+                {type === null ? (
+                    'Object'
+                ) : (
+                    <span className="mono">
+                        <Breakable text={shortName(type)} />
+                    </span>
+                )}{' '}
+                at <span className="mono">{address}</span>
             </h2>
             {explorer !== null && (
                 <ViewSwitch
@@ -145,7 +154,12 @@ export function Value({ item, quote = false }: { item: Held; quote?: boolean }) 
             ) : (
                 <>
                     <ObjectLink address={item.address} />
-                    {item.objectType !== null && <span className="small mute mono"> {shortName(item.objectType)}</span>}
+                    {item.objectType !== null && (
+                        <span className="small mute mono">
+                            {' '}
+                            <Breakable text={shortName(item.objectType)} />
+                        </span>
+                    )}
                     {quote && item.objectType === 'System.String' && <Quoted address={item.address} />}
                 </>
             );
@@ -173,7 +187,12 @@ export function Quoted({ address }: { address: string }) {
         return null;
     }
 
-    return <span className="mono quoted"> “{text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text}”</span>;
+    return (
+        <span className="mono quoted">
+            {' '}
+            “<Breakable text={text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text} />”
+        </span>
+    );
 }
 
 function Fields({ fields }: { fields: readonly ObjectField[] }) {
@@ -185,7 +204,10 @@ function Fields({ fields }: { fields: readonly ObjectField[] }) {
     );
 }
 
-/** The fields of an object, or of a struct in an array. */
+/**
+ * The fields of an object, or of a struct in an array. A struct of the base library, such as a decimal or a DateTime,
+ * reads as one value; Expert also lists its fields as the struct stores them.
+ */
 function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
     const expert = useExpert();
     return (
@@ -204,22 +226,62 @@ function FieldTable({ fields }: { fields: readonly ObjectField[] }) {
                     </tr>
                 </thead>
                 <tbody>
-                    {fields.map((field, i) => (
-                        <tr key={`${field.declaringType ?? ''}.${field.name}.${String(i)}`}>
-                            <th scope="row" className="mono">
-                                {field.name}
-                                {field.declaringType !== null && <span className="small mute"> of {shortName(field.declaringType)}</span>}
-                            </th>
-                            {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
-                            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : shortName(field.type)}</td>
-                            <td>
-                                <Value item={field} quote />
-                            </td>
-                        </tr>
-                    ))}
+                    {fieldRows(fields).map((row, i) =>
+                        row.kind === 'field' ? (
+                            <FieldRow key={`${row.field.declaringType ?? ''}.${row.field.name}.${String(i)}`} field={row.field} />
+                        ) : (
+                            <KnownRows key={`${row.struct.name}.${String(i)}`} struct={row.struct} />
+                        ),
+                    )}
                 </tbody>
             </table>
         </div>
+    );
+}
+
+function FieldRow({ field, part = false }: { field: ObjectField; part?: boolean }) {
+    const expert = useExpert();
+    return (
+        <tr className={part ? 'part' : undefined}>
+            <th scope="row" className="mono">
+                <span>
+                    <Breakable text={field.name} />
+                </span>
+                {field.declaringType !== null && (
+                    <span className="small mute">
+                        {' '}
+                        of <Breakable text={shortName(field.declaringType)} />
+                    </span>
+                )}
+            </th>
+            {expert && <td className="num mono small">0x{field.offset.toString(16)}</td>}
+            <td className="mono small">{field.type === null ? <span className="mute">reference</span> : <Breakable text={shortName(field.type)} />}</td>
+            <td>
+                <Value item={field} quote />
+            </td>
+        </tr>
+    );
+}
+
+/** A struct read as one value, then, in Expert, the fields it is made of. */
+function KnownRows({ struct }: { struct: KnownStruct }) {
+    const expert = useExpert();
+    return (
+        <>
+            <tr>
+                <th scope="row" className="mono">
+                    <Breakable text={struct.name} />
+                </th>
+                {expert && <td className="num mono small">0x{struct.offset.toString(16)}</td>}
+                <td className="mono small">
+                    <Breakable text={shortName(struct.type)} />
+                </td>
+                <td className="mono">
+                    <Breakable text={struct.value} />
+                </td>
+            </tr>
+            {expert && struct.parts.map((part) => <FieldRow key={part.name} field={part} part />)}
+        </>
     );
 }
 
@@ -246,33 +308,7 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
                 .
             </p>
             {elements.items.length > 0 && elements.items.every((item) => item.kind === 'value') && <ValueGrid items={elements.items} />}
-            {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && (
-                <div className="table-wrap">
-                    <table className="changes explore-table elements">
-                        <thead>
-                            <tr>
-                                <th scope="col" className="num">
-                                    Index
-                                </th>
-                                <th scope="col">Value</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {elements.items.map((item) => (
-                                <tr key={item.index}>
-                                    <th scope="row" className="num">
-                                        {count(item.index)}
-                                    </th>
-                                    <td>
-                                        <Value item={item} />
-                                        {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
+            {elements.items.length > 0 && !elements.items.every((item) => item.kind === 'value') && <ElementTable items={elements.items} />}
             {elements.length > elements.items.length && (
                 <Pager
                     first={elementOffset}
@@ -285,6 +321,121 @@ function Elements({ report, elementOffset }: { report: ObjectReport; elementOffs
             )}
         </section>
     );
+}
+
+/** One struct element's cells: the element read as one value, or its fields, a struct of the base library as one. */
+type StructCells = { readonly known: KnownStruct } | { readonly rows: readonly FieldRow[] };
+
+/**
+ * The elements of an array of references or of structs. Plain sets structs of one shape in one table, a column for each
+ * field; Expert lists each struct's fields as it stores them, with their offsets.
+ */
+function ElementTable({ items }: { items: readonly ArrayElement[] }) {
+    const expert = useExpert();
+    const columns = expert ? null : structColumns(items);
+    if (columns !== null) {
+        return (
+            <div className="table-wrap" role="region" aria-label="Elements" tabIndex={0}>
+                <table className="changes explore-table elements">
+                    <thead>
+                        <tr>
+                            <th scope="col" className="num">
+                                Index
+                            </th>
+                            {columns.names.map((name) => (
+                                <th scope="col" key={name} className="mono">
+                                    <Breakable text={name} />
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {columns.rows.map(({ item, cells }) => (
+                            <tr key={item.index}>
+                                <th scope="row" className="num">
+                                    {count(item.index)}
+                                </th>
+                                <StructCellsView cells={cells} />
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        );
+    }
+
+    return (
+        <div className="table-wrap">
+            <table className="changes explore-table elements">
+                <thead>
+                    <tr>
+                        <th scope="col" className="num">
+                            Index
+                        </th>
+                        <th scope="col">Value</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {items.map((item) => {
+                        const known = item.fields === null ? null : knownElement(item.fields);
+                        return (
+                            <tr key={item.index}>
+                                <th scope="row" className="num">
+                                    {count(item.index)}
+                                </th>
+                                <td>
+                                    {known === null ? (
+                                        <Value item={item} />
+                                    ) : (
+                                        <>
+                                            <span className="mono">{known.value}</span>
+                                            <span className="small mute mono"> {shortName(known.type)}</span>
+                                        </>
+                                    )}
+                                    {item.fields !== null && item.fields.length > 0 && <FieldTable fields={item.fields} />}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function StructCellsView({ cells }: { cells: StructCells }) {
+    if ('known' in cells) {
+        return <td className="mono">{cells.known.value}</td>;
+    }
+
+    return cells.rows.map((row) =>
+        row.kind === 'known' ? (
+            <td key={row.struct.name} className="mono">
+                <Breakable text={row.struct.value} />
+            </td>
+        ) : (
+            <td key={row.field.name}>
+                <Value item={row.field} />
+            </td>
+        ),
+    );
+}
+
+/** The columns of struct elements that all have the same fields; null when any element is not a struct, or differs. */
+function structColumns(items: readonly ArrayElement[]): { names: readonly string[]; rows: readonly { item: ArrayElement; cells: StructCells }[] } | null {
+    const rows: { item: ArrayElement; cells: StructCells }[] = [];
+    for (const item of items) {
+        if (item.kind !== 'struct' || item.fields === null || item.fields.length === 0) {
+            return null;
+        }
+
+        const known = knownElement(item.fields);
+        rows.push({ item, cells: known === null ? { rows: fieldRows(item.fields) } : { known } });
+    }
+
+    const namesOf = (c: StructCells) => ('known' in c ? ['Value'] : c.rows.map((row) => (row.kind === 'known' ? row.struct.name : row.field.name)));
+    const names = rows[0] === undefined ? [] : namesOf(rows[0].cells);
+    return names.length > 0 && rows.every(({ cells }) => namesOf(cells).join('\n') === names.join('\n')) ? { names, rows } : null;
 }
 
 /** The methods a delegate calls when it is invoked, each with the object it is called on. */
