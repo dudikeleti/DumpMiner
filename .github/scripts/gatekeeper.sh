@@ -8,7 +8,8 @@
 #
 #   gatekeeper.sh <app .dmg> <command-line .tar.gz> <dumpminer installed as a .NET tool>
 #
-# Writes what it finds as Markdown to $GITHUB_STEP_SUMMARY (standard output without it), for the install guide.
+# Writes what it finds as Markdown to standard output, which the job's log keeps, and to $GITHUB_STEP_SUMMARY when it is
+# set, for the install guide.
 # Whatever Gatekeeper does with a quarantined copy is a finding, not a failure, and no step waits more than a minute
 # for a dialog that nobody on a runner can answer. It fails only when the app or the tool does not run once the
 # attribute is removed, as the install guide tells people to do.
@@ -20,7 +21,7 @@ if [[ $# -ne 3 ]]; then
     exit 2
 fi
 dmg=$1 archive=$2 tool=$3
-summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+summary=${GITHUB_STEP_SUMMARY:-}
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 failed=0
@@ -28,7 +29,10 @@ failed=0
 # The attribute Safari writes on a download: flags, the time in hexadecimal seconds, the agent and an event ID.
 quarantine="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
 
-say() { printf '%s\n' "$@" >> "$summary"; }
+say() {
+    printf '%s\n' "$@"
+    [[ -z $summary ]] || printf '%s\n' "$@" >> "$summary"
+}
 
 # Runs a command with a time limit, and records its exit code and output.
 attempt() {
