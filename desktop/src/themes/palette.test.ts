@@ -134,3 +134,22 @@ describe.each(themes)("$file's palette", ({ css }) => {
         });
     });
 });
+
+describe('the dark themes', () => {
+    const dark = themes.filter(({ css }) => /color-scheme:\s*dark/.test(css)).map(({ file, css }) => ({ file, ...palette(css) }));
+    const pairs = dark.flatMap((one, index) => dark.slice(index + 1).map((other) => [one, other] as const));
+
+    it('are three', () => {
+        expect(dark.map(({ file }) => file).sort()).toEqual(['darkroom.css', 'graphite.css', 'petrol.css']);
+    });
+
+    // Near black the eye sees little color, and a laptop's panel shows less: 2 apart in OKLab is about the least
+    // difference one sees side by side, so each theme's surfaces and links keep 5 from every other theme's, enough to
+    // know a theme by itself.
+    it.each(pairs.flatMap(([one, other]) => [...SURFACES, '--claim'].map((token) => [one.file, other.file, token, one, other] as const)))(
+        'keep %s and %s 5 apart in OKLab on %s',
+        (_one, _other, token, one, other) => {
+            expect(distance(one.color(token), other.color(token))).toBeGreaterThanOrEqual(5);
+        },
+    );
+});

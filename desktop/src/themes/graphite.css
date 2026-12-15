@@ -1,7 +1,8 @@
 /*
- * Graphite, the dark theme for most nights: a nearly neutral charcoal, so that no tint of the ground shifts the hues of
- * a chart, printed in two spot inks and a highlighter. In the dark a surface rises by its lightness and a thin line,
- * not by a shadow, and what the AI cited is a dim fill with a line under it, since a bright highlighter would glare.
+ * Graphite, the dark theme for most nights: a neutral charcoal, the lightest of the three dark grounds, so that no tint
+ * shifts the hues of a chart, with white ink and a bright cobalt for what can be pressed. In the dark a surface rises by
+ * its lightness and a thin line, not by a shadow, and what the AI cited is a dim fill with a line under it, since a
+ * bright highlighter would glare.
  */
 :root[data-theme='graphite'] {
     color-scheme: dark;
@@ -12,38 +13,38 @@
     --weight-text: 400;
     --weight-display: 550;
 
-    --tone-page: oklch(0.185 0.004 255);
-    --tone-raised: oklch(0.215 0.005 255);
-    --tone-sunken: oklch(0.245 0.006 255);
-    --tone-rule: oklch(0.29 0.006 255);
-    --tone-edge: oklch(0.53 0.008 255);
-    --tone-other: oklch(0.42 0.008 255);
+    --tone-page: oklch(0.255 0.004 265);
+    --tone-raised: oklch(0.29 0.005 265);
+    --tone-sunken: oklch(0.32 0.006 265);
+    --tone-rule: oklch(0.365 0.006 265);
+    --tone-edge: oklch(0.6 0.008 265);
+    --tone-other: oklch(0.47 0.008 265);
     --tone-chart-1: oklch(0.72 0.097 193);
     --tone-chart-2: oklch(0.72 0.074 92);
-    --tone-chart-3: oklch(0.62 0.084 140);
+    --tone-chart-3: oklch(0.64 0.084 140);
     --tone-chart-4: oklch(0.65 0.065 326);
     --tone-chart-5: oklch(0.83 0.07 62);
     --tone-chart-6: oklch(0.83 0.03 242);
-    --tone-ink: oklch(0.93 0.004 255);
-    --tone-quiet: oklch(0.72 0.008 255);
-    --tone-faint: oklch(0.5 0.006 255);
-    --tone-claim: oklch(0.74 0.13 263);
-    --tone-claim-hover: oklch(0.8 0.095 263);
-    --tone-claim-pressed: oklch(0.68 0.14 263);
-    --tone-claim-wash: oklch(0.27 0.045 263);
-    --tone-selection: oklch(0.37 0.08 263);
-    --tone-cause: oklch(0.7 0.17 33);
-    --tone-cause-wash: oklch(0.255 0.045 33);
-    --tone-mark: oklch(0.31 0.055 100);
-    --tone-mark-line: oklch(0.82 0.15 100);
-    --tone-ok: oklch(0.78 0.13 155);
-    --tone-warn: oklch(0.8 0.12 78);
-    --tone-warn-wash: oklch(0.26 0.035 78);
-    --tone-code-string: oklch(0.76 0.13 148);
-    --tone-code-number: oklch(0.76 0.13 330);
-    --tone-code-def: oklch(0.83 0.09 204);
-    --tone-code-punct: oklch(0.635 0.008 255);
-    --tone-code-comment: oklch(0.67 0.035 85);
+    --tone-ink: oklch(0.95 0.003 265);
+    --tone-quiet: oklch(0.75 0.006 265);
+    --tone-faint: oklch(0.55 0.006 265);
+    --tone-claim: oklch(0.74 0.13 262);
+    --tone-claim-hover: oklch(0.8 0.1 262);
+    --tone-claim-pressed: oklch(0.68 0.145 262);
+    --tone-claim-wash: oklch(0.33 0.05 262);
+    --tone-selection: oklch(0.36 0.07 262);
+    --tone-cause: oklch(0.71 0.17 33);
+    --tone-cause-wash: oklch(0.31 0.055 33);
+    --tone-mark: oklch(0.36 0.06 100);
+    --tone-mark-line: oklch(0.83 0.15 100);
+    --tone-ok: oklch(0.79 0.13 155);
+    --tone-warn: oklch(0.81 0.12 78);
+    --tone-warn-wash: oklch(0.31 0.04 78);
+    --tone-code-string: oklch(0.77 0.13 148);
+    --tone-code-number: oklch(0.77 0.13 330);
+    --tone-code-def: oklch(0.84 0.09 204);
+    --tone-code-punct: oklch(0.7 0.008 265);
+    --tone-code-comment: oklch(0.69 0.035 85);
     --tone-scrim: oklch(0 0 0 / 0.5);
     --tone-shade: oklch(0 0 0 / 0.4);
     --tone-shade-deep: oklch(0 0 0 / 0.5);
