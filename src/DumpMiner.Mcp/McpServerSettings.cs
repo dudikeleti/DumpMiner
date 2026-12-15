@@ -60,7 +60,7 @@ public sealed record McpServerSettings
     public int MaxOpenDumps { get; init; } = DefaultMaxOpenDumps;
 
     /// <summary>Default of <see cref="CallTimeLimit"/>, in seconds.</summary>
-    public const int DefaultCallTimeLimitSeconds = 600;
+    public const int DefaultCallTimeLimitSeconds = 1800;
 
     /// <summary>
     /// Longest a tool call may work on a dump. The DAC can loop on a damaged dump, so a call that runs longer is
