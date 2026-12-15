@@ -222,9 +222,10 @@ public sealed record MethodReport
         : [.. clauses.Select(c => c with { ILClause = ILClauseOf(c, il.ExceptionClauses, map) })];
 
     // The IL clause of the native clause's kind whose blocks hold the IL offsets the native blocks start at, the innermost
-    // when several do; null when neither start maps to IL. A finally the JIT compiler copied has an empty protected
-    // block, so only its handler is matched. A fault can be an IL finally: once the compiler copied the finally into
-    // every way out of the protected block, it keeps the clause as a fault, for an exception only.
+    // when several do; null when neither start maps to IL, or when two clauses of one protected block both fit, as
+    // catches of different types do when the handler's start does not map. A finally the JIT compiler copied has an
+    // empty protected block, so only its handler is matched. A fault can be an IL finally: once the compiler copied the
+    // finally into every way out of the protected block, it keeps the clause as a fault, for an exception only.
     private static int? ILClauseOf(NativeExceptionClause clause, IReadOnlyList<ExceptionClause> il, ILToNativeMap[] map)
     {
         int? tryAt = clause.TryStart == clause.TryEnd ? null : ILOffsetAt(map, clause.TryStart);
@@ -235,27 +236,37 @@ public sealed record MethodReport
         }
 
         int? found = null;
+        bool tied = false;
         for (int i = 0; i < il.Count; i++)
         {
             ExceptionClause candidate = il[i];
             bool tries = tryAt is not { } t || (t >= candidate.TryOffset && t < candidate.TryOffset + candidate.TryLength);
             bool handles = handlerAt is not { } h || (h >= (candidate.FilterOffset ?? candidate.HandlerOffset) && h < candidate.HandlerOffset + candidate.HandlerLength);
             bool kind = candidate.Kind == clause.Kind || (clause.Kind == ExceptionClauseKind.Fault && candidate.Kind == ExceptionClauseKind.Finally);
-            if (kind && tries && handles && (found is not { } best || candidate.TryLength < il[best].TryLength))
+            if (!(kind && tries && handles))
             {
-                found = i;
+                continue;
+            }
+
+            if (found is not { } best || candidate.TryLength < il[best].TryLength)
+            {
+                (found, tied) = (i, false);
+            }
+            else if (candidate.TryOffset == il[best].TryOffset && candidate.TryLength == il[best].TryLength)
+            {
+                tied = true;
             }
         }
 
-        return found;
+        return tied ? null : found;
     }
 
     // The IL offset whose native code holds the address; for a handler compiled apart, whose code starts with a prolog
-    // of its own, the IL offset of the code right after that prolog.
+    // of its own, the IL offset of the code right after that prolog. The runtime's map can list an entry twice.
     private static int? ILOffsetAt(ILToNativeMap[] map, string address)
     {
         ulong at = ulong.Parse(address.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
-        ILToNativeMap[] ordered = [.. map.OrderBy(static e => e.StartAddress)];
+        ILToNativeMap[] ordered = [.. map.Distinct().OrderBy(static e => e.StartAddress)];
         for (int i = 0; i < ordered.Length; i++)
         {
             ILToNativeMap entry = ordered[i];
