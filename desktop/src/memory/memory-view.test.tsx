@@ -9,18 +9,10 @@ import type { Place } from '../explore/places';
 import type { MemorySession, MemoryState } from './memory-session';
 import { Composition, MemoryView, Owners } from './MemoryView';
 import { setExpert } from '../app/expert';
+import { textOf } from '../testing/text';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
 const retained = () => structuredClone(goldenRetained) as unknown as RetainedReport;
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
 
 const MARKUP = '<img src=x onerror=alert(1)>';
 

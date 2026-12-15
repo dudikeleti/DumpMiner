@@ -101,17 +101,9 @@ import { ilOperandClass } from './ILView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 import { addressAt, MEMORY_RANGE } from './MemoryView';
+import { textOf } from '../testing/text';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&amp;/g, '&');
 
 /** The host's answers, by its client's method names, as the golden documents have them. */
 const GOLDEN: Record<string, unknown> = {

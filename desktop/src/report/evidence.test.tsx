@@ -4,6 +4,7 @@ import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import { setExpert } from '../app/expert';
 import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
+import { textOf } from '../testing/text';
 
 type Evidence = AnalysisReport['evidence'][string];
 type Frame = Extract<Evidence, { kind: 'thread-group' }>['frames'][number];
@@ -17,13 +18,6 @@ const evidence = (id: string): Evidence => {
 
     return found;
 };
-
-const textOf = (markup: string): string =>
-    markup
-        .replace(/<[^>]*>/g, '')
-        .replace(/&#x27;/g, "'")
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>');
 
 const frame = (name: string, module: string | null, kind = 'managed'): Frame => ({ kind, name, module, instructionPointer: '0x1' }) as Frame;
 
