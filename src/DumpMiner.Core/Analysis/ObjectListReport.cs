@@ -73,7 +73,11 @@ public sealed record ObjectListReport
 /// <param name="Skip">Number of objects before <see cref="Items"/>, in this order; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether objects follow <see cref="Items"/>.</param>
 /// <param name="Items">The objects.</param>
-public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items);
+/// <param name="MethodTables">
+/// The method tables of the listed type, as SOS's <c>dumpheap -mt</c> takes them, lowest first: one for each module or
+/// load context that defines a type of that name and has live objects of it. Empty when every type is listed.
+/// </param>
+public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items, IReadOnlyList<string> MethodTables);
 
 /// <summary>How long an object list took, in milliseconds.</summary>
 /// <param name="TotalMs">From opening the heap to the list of the type's live objects.</param>
@@ -130,10 +134,12 @@ public sealed class ObjectList
     // Null when the heap was not measured.
     private readonly ClrHeap? _heap;
     private readonly List<(ulong Address, ulong Size)> _objects;
+    private readonly string[] _methodTables;
     private readonly long _bytes;
 
-    private ObjectList(DumpSummary dump, OutcomeReason? reason, string? type, long minBytes, ClrHeap? heap, List<(ulong Address, ulong Size)> objects, LiveHeapTotals? heapTotals, double totalMs)
+    private ObjectList(DumpSummary dump, OutcomeReason? reason, string? type, long minBytes, ClrHeap? heap, List<(ulong Address, ulong Size)> objects, string[] methodTables, LiveHeapTotals? heapTotals, double totalMs)
     {
+        _methodTables = methodTables;
         Dump = dump;
         Reason = reason;
         Type = type;
@@ -186,7 +192,7 @@ public sealed class ObjectList
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new(dump, shortfall, type, minBytes, null, [], null, RetainedAnalysis.Elapsed(start));
+            return new(dump, shortfall, type, minBytes, null, [], [], null, RetainedAnalysis.Elapsed(start));
         }
 
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
@@ -197,7 +203,8 @@ public sealed class ObjectList
         List<(ulong Address, ulong Size)> objects = graph.Collected!;
         CollectionsMarshal.AsSpan(objects).Sort(static (a, b) => b.Size != a.Size ? b.Size.CompareTo(a.Size) : a.Address.CompareTo(b.Address));
         objects.TrimExcess();
-        return new(dump, null, type, minBytes, session.Runtime!.Heap, objects, live.Totals, RetainedAnalysis.Elapsed(start));
+        string[] methodTables = type is null ? [] : [.. graph.CollectedMethodTables.Order().Select(Hex.Address)];
+        return new(dump, null, type, minBytes, session.Runtime!.Heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>Whether this list holds the objects <paramref name="options"/> asks for, whatever the page.</summary>
@@ -232,7 +239,7 @@ public sealed class ObjectList
             Type = Type,
             MinBytes = MinBytes,
             Heap = HeapTotals,
-            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count)),
+            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count), _methodTables),
             Timing = new ObjectListTiming(TotalMs),
         };
     }

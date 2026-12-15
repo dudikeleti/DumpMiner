@@ -33,6 +33,17 @@ export function share(part: number, whole: number): string {
 
 export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+/** How long something has run, to the second: 45 s, 1 min 12 s, 2 h 5 min. */
+export function elapsed(ms: number): string {
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+    if (seconds < 60) {
+        return `${String(seconds)} s`;
+    }
+
+    const minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? `${String(minutes)} min ${String(seconds % 60)} s` : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
+}
+
 const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 /** A time from the report, such as when a dump was written, in this machine's time zone and language. */

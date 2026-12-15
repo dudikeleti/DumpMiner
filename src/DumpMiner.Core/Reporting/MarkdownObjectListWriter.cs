@@ -33,6 +33,11 @@ public static class MarkdownObjectListWriter
         {
             writer.WriteLine();
             writer.WriteLine(Listed(objects, report.Type is null ? "No live object is this large." : report.MinBytes > 0 ? "No live object of this type is this large." : "No live object of this type."));
+            if (objects.MethodTables.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine($"Method {(objects.MethodTables.Count == 1 ? "table" : "tables")}: {string.Join(", ", objects.MethodTables)}.");
+            }
             if (objects.Items.Count > 0 && report.Type is null)
             {
                 writer.WriteLine();
