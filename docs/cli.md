@@ -2,7 +2,9 @@
 
 `dumpminer` analyses a dump and writes the result for people (Markdown) or for
 programs (JSON, SARIF). Every command runs without prompts, so scripts, CI jobs
-and AI agents can call it directly.
+and AI agents can call it directly. [Installing DumpMiner](install.md) says how
+to get it: a command-line archive, the .NET tool, or the desktop app, which
+includes it.
 
 ```shell
 dumpminer analyze crash.dmp                 # Markdown report on standard output

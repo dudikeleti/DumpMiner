@@ -7,18 +7,24 @@
 //   macros run only at build time and are not shipped), with the license files in each crate;
 // - the page: the npm packages and fonts Vite bundled (dist/.vite/licenses.json, see vite.config.ts).
 //
-//   node scripts/notices.mjs <published host folder> <output file>
+// With --host-only, the notices of the host alone, for the command-line tool's release archives and .NET tool packages,
+// which ship the published host without the app; that needs neither Rust nor the built page.
+//
+//   node scripts/notices.mjs [--host-only] <published host folder> <output file>
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const repository = dirname(desktop);
-const [hostFolder, output] = process.argv.slice(2);
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'host-only': { type: 'boolean', default: false } } });
+const hostOnly = values['host-only'];
+const [hostFolder, output] = positionals;
 if (hostFolder === undefined || output === undefined) {
-    throw new Error('Usage: node scripts/notices.mjs <published host folder> <output file>');
+    throw new Error('Usage: node scripts/notices.mjs [--host-only] <published host folder> <output file>');
 }
 
 const licenseFile = /^(licen[cs]e|copying|notice|copyright)/i;
@@ -81,63 +87,70 @@ for (const [key, library] of Object.entries(deps.libraries)) {
     });
 }
 
-// The shell: the Rust crates linked into it.
-const target = /^host: (\S+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
-const metadata = JSON.parse(
-    execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', target], {
-        cwd: join(desktop, 'src-tauri'),
-        encoding: 'utf8',
-        maxBuffer: 256 * 1024 * 1024,
-    }),
-);
-const packages = new Map(metadata.packages.map((p) => [p.id, p]));
-const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
-const linked = new Set();
-const pending = [metadata.resolve.root];
-while (pending.length > 0) {
-    for (const dependency of nodes.get(pending.pop()).deps) {
-        const crate = packages.get(dependency.pkg);
-        const normal = dependency.dep_kinds.some((kind) => kind.kind === null);
-        const procMacro = crate.targets.some((t) => t.kind.includes('proc-macro'));
-        if (normal && !procMacro && !linked.has(crate.id)) {
-            linked.add(crate.id);
-            pending.push(crate.id);
+if (!hostOnly) {
+    addAppComponents();
+}
+
+/** The app's own components: the shell's Rust crates and the page's npm packages and fonts. */
+function addAppComponents() {
+    // The shell: the Rust crates linked into it.
+    const target = /^host: (\S+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
+    const metadata = JSON.parse(
+        execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', target], {
+            cwd: join(desktop, 'src-tauri'),
+            encoding: 'utf8',
+            maxBuffer: 256 * 1024 * 1024,
+        }),
+    );
+    const packages = new Map(metadata.packages.map((p) => [p.id, p]));
+    const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
+    const linked = new Set();
+    const pending = [metadata.resolve.root];
+    while (pending.length > 0) {
+        for (const dependency of nodes.get(pending.pop()).deps) {
+            const crate = packages.get(dependency.pkg);
+            const normal = dependency.dep_kinds.some((kind) => kind.kind === null);
+            const procMacro = crate.targets.some((t) => t.kind.includes('proc-macro'));
+            if (normal && !procMacro && !linked.has(crate.id)) {
+                linked.add(crate.id);
+                pending.push(crate.id);
+            }
         }
     }
-}
 
-for (const id of linked) {
-    const crate = packages.get(id);
-    const folder = dirname(crate.manifest_path);
-    const files = filesIn(folder).map((file) => read(join(folder, file)));
-    if (crate.license_file && files.length === 0) {
-        files.push(read(join(folder, crate.license_file)));
+    for (const id of linked) {
+        const crate = packages.get(id);
+        const folder = dirname(crate.manifest_path);
+        const files = filesIn(folder).map((file) => read(join(folder, file)));
+        if (crate.license_file && files.length === 0) {
+            files.push(read(join(folder, crate.license_file)));
+        }
+
+        const license = crate.license ?? 'see its license file';
+        const holders = crate.authors.length > 0 ? crate.authors.map((a) => a.replace(/\s*<[^>]*>/, '')).join(', ') : `the ${crate.name} authors`;
+        const url = crate.repository ?? `https://crates.io/crates/${crate.name}`;
+        components.push({
+            section: 'shell',
+            name: crate.name,
+            version: crate.version,
+            license,
+            url,
+            texts: files.length > 0 ? files : [standardText(license, holders, url)],
+        });
     }
 
-    const license = crate.license ?? 'see its license file';
-    const holders = crate.authors.length > 0 ? crate.authors.map((a) => a.replace(/\s*<[^>]*>/, '')).join(', ') : `the ${crate.name} authors`;
-    const url = crate.repository ?? `https://crates.io/crates/${crate.name}`;
-    components.push({
-        section: 'shell',
-        name: crate.name,
-        version: crate.version,
-        license,
-        url,
-        texts: files.length > 0 ? files : [standardText(license, holders, url)],
-    });
-}
-
-// The page: what Vite bundled.
-const bundled = JSON.parse(readFileSync(join(desktop, 'dist', '.vite', 'licenses.json'), 'utf8'));
-for (const p of bundled) {
-    components.push({
-        section: 'page',
-        name: p.name,
-        version: p.version,
-        license: p.identifier ?? 'see its license text',
-        url: `https://www.npmjs.com/package/${p.name}`,
-        texts: [p.text?.trim() || standardText(p.identifier, `the ${p.name} authors`, `https://www.npmjs.com/package/${p.name}`)],
-    });
+    // The page: what Vite bundled.
+    const bundled = JSON.parse(readFileSync(join(desktop, 'dist', '.vite', 'licenses.json'), 'utf8'));
+    for (const p of bundled) {
+        components.push({
+            section: 'page',
+            name: p.name,
+            version: p.version,
+            license: p.identifier ?? 'see its license text',
+            url: `https://www.npmjs.com/package/${p.name}`,
+            texts: [p.text?.trim() || standardText(p.identifier, `the ${p.name} authors`, `https://www.npmjs.com/package/${p.name}`)],
+        });
+    }
 }
 
 // One copy of each text, with the components it applies to.
@@ -159,14 +172,15 @@ const sections = {
     page: "The app's page (JavaScript packages and fonts)",
 };
 const rule = '='.repeat(100);
+const [product, ships] = hostOnly ? ['DumpMiner command-line tool', 'The tool ships the'] : ['DumpMiner desktop app', 'The app ships the'];
 const lines = [
-    'DumpMiner desktop app: third-party notices',
+    `${product}: third-party notices`,
     '',
-    'DumpMiner is licensed under the Apache License 2.0 (LICENSE.txt, NOTICE.txt). The app ships the',
+    `DumpMiner is licensed under the Apache License 2.0 (LICENSE.txt, NOTICE.txt). ${ships}`,
     'third-party components below under their own licenses. Each license text follows the list, once,',
     'with the components it applies to.',
 ];
-for (const [section, title] of Object.entries(sections)) {
+for (const [section, title] of Object.entries(sections).filter(([section]) => !hostOnly || section === 'host')) {
     lines.push('', rule, title, rule, '');
     for (const c of components.filter((c) => c.section === section).sort((a, b) => a.name.localeCompare(b.name))) {
         lines.push(`${c.name} ${c.version} | ${c.license} | ${c.url}`);
