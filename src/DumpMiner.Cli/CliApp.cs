@@ -51,7 +51,7 @@ internal sealed partial class CliApp
 
     private static readonly EvaluationJsonContext EvaluationJson = new(Relaxed(EvaluationJsonContext.Default.Options));
 
-    private static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, InvestigationEvaluation.Schema, .. McpSchemas.All];
+    internal static readonly IReadOnlyList<PublishedSchema> Schemas = [.. PublishedSchema.All, EvaluationReport.Schema, InvestigationEvaluation.Schema, .. McpSchemas.All];
 
     private static readonly StringComparison PathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
@@ -209,9 +209,11 @@ internal sealed partial class CliApp
         var rules = new Command("rules", "List the analysis rules of this version.") { rulesJsonOption };
         rules.SetAction(parse => Rules(parse.GetValue(rulesJsonOption)));
 
+        // Named <name> in usage lines: the accepted names, listed in full, would widen every line of the root help.
         var schemaArgument = new Argument<string>("name")
         {
-            Description = "Which schema to write.",
+            Description = $"Which schema to write, one of:\n{string.Join("\n", Schemas.Select(s => s.Name))}\n",
+            HelpName = "name",
             DefaultValueFactory = _ => PublishedSchema.AnalysisReport.Name,
         };
         schemaArgument.AcceptOnlyFromAmong([.. Schemas.Select(s => s.Name)]);
