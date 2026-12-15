@@ -334,11 +334,14 @@ public sealed record AsyncFrame
 
     /// <summary>
     /// The awaiter a state machine is suspended at (SOS: <c>&lt;&lt; Awaiting: … &gt;&gt;</c> above a chain's first
-    /// frame); null for any other task, and when no awaiter holds a task or value task source, as for <c>Task.Yield</c>.
+    /// frame), chosen as SOS chooses it; null for any other task, and when no awaiter field is in use.
     /// </summary>
     public required AsyncAwaiter? Awaiter { get; init; }
 
-    /// <summary>What the awaiter holds: the task or value task source the state machine awaits; null when <see cref="Awaiter"/> is.</summary>
+    /// <summary>
+    /// What the awaiter holds: the task or value task source the state machine awaits; null when <see cref="Awaiter"/> is,
+    /// and when the awaiter holds neither, as <c>Task.Yield</c>'s does.
+    /// </summary>
     public required ObjectRef? Awaits { get; init; }
 
     /// <summary>Whether a root reaches it.</summary>
@@ -738,7 +741,7 @@ public sealed class AsyncSnapshot
     {
         string name = task.Type?.Name ?? HeapGraph.UnknownType;
         int flags = ClrTasks.State(task) ?? 0;
-        ClrTasks.Awaiter? awaiter = ClrTasks.CurrentAwaiter(task);
+        ClrTasks.Awaiter? awaiter = ClrTasks.CurrentAwaiter(task, flags);
         string? stateMachineType = ClrTasks.StateMachineType(name);
         AsyncFrameKind kind = KindOf(task, name, flags, stateMachineType is not null);
         return new AsyncFrame
@@ -756,7 +759,7 @@ public sealed class AsyncSnapshot
             Flags = ClrTasks.Flags(flags, out int other),
             OtherFlags = other == 0 ? null : Hex.Address((uint)other),
             Awaiter = awaiter is { } a ? new AsyncAwaiter(a.Field, Hex.Address(a.Address), Hex.Address(a.Type.MethodTable), a.Type.Name ?? HeapGraph.UnknownType) : null,
-            Awaits = awaiter is { } held ? ClrMapping.Reference(held.Awaited) : null,
+            Awaits = awaiter is { Awaited: { IsNull: false } awaited } ? ClrMapping.Reference(awaited) : null,
             Resumes = null,
             SuspendedMethods = null,
             Live = live,

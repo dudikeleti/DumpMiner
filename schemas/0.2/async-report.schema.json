@@ -762,7 +762,7 @@
                       ]
                     },
                     "awaiter": {
-                      "description": "The awaiter a state machine is suspended at (SOS: << Awaiting: … >> above a chain's first frame); null for any other task, and when no awaiter holds a task or value task source, as for Task.Yield.",
+                      "description": "The awaiter a state machine is suspended at (SOS: << Awaiting: … >> above a chain's first frame), chosen as SOS chooses it; null for any other task, and when no awaiter field is in use.",
                       "type": [
                         "object",
                         "null"
@@ -793,7 +793,7 @@
                       ]
                     },
                     "awaits": {
-                      "description": "What the awaiter holds: the task or value task source the state machine awaits; null when Awaiter is.",
+                      "description": "What the awaiter holds: the task or value task source the state machine awaits; null when Awaiter is, and when the awaiter holds neither, as Task.Yield's does.",
                       "type": [
                         "object",
                         "null"
