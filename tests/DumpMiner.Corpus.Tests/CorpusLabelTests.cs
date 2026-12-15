@@ -27,6 +27,7 @@ public sealed class CorpusLabelTests
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
         "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
+        "exception-storm",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -288,6 +289,101 @@ public sealed class CorpusLabelTests
                     Assert.Contains(retrier["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(retrierThread));
 
                     Assert.Single(dump.Runtime.Threads, t => t.CurrentException is not null);
+                    break;
+                }
+
+            case "exception-storm":
+                {
+                    // Each group of workers is inside its catch block, so its exception is still in flight on it.
+                    string type = facts["exceptionType"]!.GetValue<string>();
+                    List<ClrThread> throwing = [];
+                    foreach (var group in new[] { facts["backingOff"]!, facts["retrying"]! })
+                    {
+                        foreach (int workerId in group["managedThreadIds"]!.AsArray().Select(node => node!.GetValue<int>()))
+                        {
+                            ClrThread worker = dump.Thread(workerId);
+                            Assert.Equal(type, worker.CurrentException?.Type.Name);
+                            Assert.Contains(group["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(worker.CurrentException!.StackTrace));
+                            Assert.Contains(group["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(worker));
+                            throwing.Add(worker);
+                        }
+                    }
+
+                    Assert.Equal(throwing.Count, dump.Runtime.Threads.Count(t => t.CurrentException is not null));
+
+                    // The import kept the first errors and dropped the rest: no list and no thread holds them, and the
+                    // no-GC region left them on the heap, in generation 0.
+                    ClrObject kept = dump.StaticObject(facts["keptIn"]!.GetValue<string>());
+                    Assert.Equal(facts["kept"]!.GetValue<int>(), kept.ReadField<int>("_size"));
+                    HashSet<ulong> held = [.. Enumerable.Range(0, kept.ReadField<int>("_size")).Select(i => kept.ReadObjectField("_items").AsArray().GetObjectValue(i).Address)];
+                    held.UnionWith(throwing.Select(t => t.CurrentException!.Address));
+                    List<ClrException> thrown = ThrownIn(dump, type, facts["throwingMethod"]!.GetValue<string>());
+                    Assert.Contains(facts["catchingMethod"]!.GetValue<string>(), OpenDump.Frames(thrown[0].StackTrace));
+                    List<ClrException> dropped = [.. thrown.Where(e => !held.Contains(e.Address))];
+                    Assert.Equal(facts["dropped"]!.GetValue<int>(), dropped.Count);
+                    Assert.All(dropped, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+
+                    // Each wrapped exception holds the parser's exception as its inner exception, and both were dropped.
+                    JsonNode wrapped = facts["wrapped"]!;
+                    List<ClrException> wrappers = ThrownIn(dump, wrapped["exceptionType"]!.GetValue<string>(), wrapped["throwingMethod"]!.GetValue<string>());
+                    Assert.Equal(wrapped["dropped"]!.GetValue<int>(), wrappers.Count);
+                    ulong[] inner = [.. wrappers.Select(e => e.Inner!.Address).Order()];
+                    Assert.Equal(
+                        inner,
+                        ThrownIn(dump, wrapped["innerType"]!.GetValue<string>(), wrapped["innerThrowingMethod"]!.GetValue<string>())
+                            .Select(e => e.Address)
+                            .Where(a => !held.Contains(a))
+                            .Order());
+                    Assert.All(wrappers.Select(e => e.Address).Concat(inner), a => Assert.Equal(Generation.Generation0, GenerationOf(dump, a)));
+
+                    // Each failed refresh's exception was thrown, and its task wrapped it in an exception never thrown.
+                    JsonNode timedOut = facts["timedOut"]!;
+                    List<ClrException> refreshes = ThrownIn(dump, timedOut["exceptionType"]!.GetValue<string>(), timedOut["throwingMethod"]!.GetValue<string>());
+                    Assert.Equal(timedOut["dropped"]!.GetValue<int>(), refreshes.Count);
+                    Assert.All(refreshes, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+                    List<ClrException> readAs = [.. dump.Objects(timedOut["readAs"]!.GetValue<string>()).Select(o => o.AsException()!)];
+                    Assert.Equal(refreshes.Select(e => e.Address).Order(), readAs.Select(e => e.Inner!.Address).Order());
+                    Assert.All(readAs, e => Assert.Empty(e.StackTrace));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    break;
+                }
+
+            case "exception-log":
+                {
+                    // The log is full of live errors; those it evicted were thrown before the last collection, which
+                    // promoted them, and only the errors since then are in generation 0.
+                    ClrObject log = dump.StaticObject(facts["loggedIn"]!.GetValue<string>());
+                    ClrArray items = log.ReadObjectField("_array").AsArray();
+                    int logged = facts["logged"]!.GetValue<int>();
+                    Assert.Equal(logged, log.ReadField<int>("_size"));
+                    HashSet<ulong> inLog = [.. Enumerable.Range(0, items.Length).Select(i => items.GetObjectValue(i)).Where(o => !o.IsNull).Select(o => o.Address)];
+                    Assert.Equal(logged, inLog.Count);
+
+                    List<ClrException> thrown = ThrownIn(dump, facts["exceptionType"]!.GetValue<string>(), facts["throwingMethod"]!.GetValue<string>());
+                    Assert.Subset(thrown.Select(e => e.Address).ToHashSet(), inLog);
+                    Assert.Equal(logged + facts["evicted"]!.GetValue<int>(), thrown.Count);
+                    Assert.Equal(facts["loggedSinceCollection"]!.GetValue<int>(), thrown.Count(e => GenerationOf(dump, e.Address) == Generation.Generation0));
+                    Assert.All(thrown.Where(e => !inLog.Contains(e.Address)), e => Assert.Equal(Generation.Generation2, GenerationOf(dump, e.Address)));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
+                    break;
+                }
+
+            case "scattered-exceptions":
+                {
+                    // Many exceptions, but no more than this many of one type thrown in one method.
+                    int perPlace = facts["thrownPerPlace"]!.GetValue<int>();
+                    Assert.All(facts["thrown"]!.AsArray(), place =>
+                    {
+                        List<ClrException> thrown = ThrownIn(dump, place!["exceptionType"]!.GetValue<string>(), place["throwingMethod"]!.GetValue<string>());
+                        Assert.Equal(perPlace, thrown.Count);
+                        Assert.All(thrown, e => Assert.Equal(Generation.Generation0, GenerationOf(dump, e.Address)));
+                    });
+
+                    // Objects that describe a problem without being thrown have no stack trace.
+                    List<ClrObject> unthrown = [.. dump.Objects(facts["unthrownType"]!.GetValue<string>())];
+                    Assert.Equal(facts["unthrown"]!.GetValue<int>(), unthrown.Count);
+                    Assert.All(unthrown, o => Assert.Empty(o.AsException()!.StackTrace));
+                    Assert.True(facts["noGcRegion"]!.GetValue<bool>());
                     break;
                 }
 
@@ -1345,6 +1441,12 @@ public sealed class CorpusLabelTests
             AssertWaitsFor(dump, threads[i], threads[(i + 1) % threads.Count].ManagedThreadId, lockType);
         }
     }
+
+    /// <summary>The exceptions of <paramref name="type"/> on the heap that were thrown through <paramref name="method"/>.</summary>
+    private static List<ClrException> ThrownIn(OpenDump dump, string type, string method) =>
+        [.. dump.Objects(type).Select(o => o.AsException()!).Where(e => OpenDump.Frames(e.StackTrace).Contains(method))];
+
+    private static Generation? GenerationOf(OpenDump dump, ulong address) => dump.Heap.GetSegmentByAddress(address)?.GetGeneration(address);
 
     /// <summary>Asserts that an exception has the labelled type and that its stack trace contains the labelled thrower.</summary>
     private static ClrException AssertException(ClrException? exception, JsonObject facts)

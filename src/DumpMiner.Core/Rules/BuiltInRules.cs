@@ -20,6 +20,7 @@ internal static class BuiltInRules
         new ExcessiveThreadsRule(),
         new UnobservedTaskExceptionRule(),
         new AsyncHangRule(),
+        new ExceptionStormRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
         new LargeRetentionRule(),
