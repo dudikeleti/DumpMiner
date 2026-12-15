@@ -254,8 +254,8 @@ public sealed record StackReport
     private const int FirstSafeMajorVersion = 11;
 
     // A ref to a location on the stack, such as the this of a struct's method, is reported as an interior root, and the
-    // runtime's data access library names the object that location references. The location is the root, and the frame
-    // that owns it reports it; the ref keeps nothing alive itself, so it is left out.
+    // runtime's data access library names the object that location references. The location is a root only when the
+    // frame that owns it reports it; the ref keeps nothing alive itself, so it is left out.
     internal static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
