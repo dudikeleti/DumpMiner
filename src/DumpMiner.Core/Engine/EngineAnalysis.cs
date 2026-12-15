@@ -64,7 +64,7 @@ public static class EngineAnalysis
     /// while more expensive rules still run.
     /// </param>
     /// <param name="cancellationToken">Cancels the analysis, which then ends with a partial report.</param>
-    public static async Task<AnalysisReport> AnalyzeAsync(
+    public static Task<AnalysisReport> AnalyzeAsync(
         EngineClient engine,
         AnalysisRunner runner,
         DumpSummary dump,
@@ -72,6 +72,44 @@ public static class EngineAnalysis
         TimeSpan opening,
         Action<RuleCompleted>? completed,
         Action<StageCompleted>? stageCompleted,
+        CancellationToken cancellationToken) =>
+        AnalyzeAsync(
+            engine,
+            runner,
+            dump,
+            options,
+            opening,
+            progress: (rule, stage) =>
+            {
+                completed?.Invoke(rule);
+                if (stage is not null)
+                {
+                    stageCompleted?.Invoke(stage);
+                }
+            },
+            cancellationToken);
+
+    /// <inheritdoc cref="AnalyzeAsync(EngineClient, AnalysisRunner, DumpSummary, AnalysisOptions, TimeSpan, Action{RuleCompleted}?, CancellationToken)"/>
+    /// <param name="engine">An engine with <paramref name="dump"/> open.</param>
+    /// <param name="runner">A runner with the engine's rules, which gives the rules that did not complete their outcomes.</param>
+    /// <param name="dump">The dump the engine has open.</param>
+    /// <param name="options">
+    /// The rules to run and the time left for them in <see cref="AnalysisOptions.TimeLimit"/>; when no time is left, the
+    /// engine is not asked and every rule is reported as cut off by the time limit.
+    /// </param>
+    /// <param name="opening">How long opening the dump took; the report's times count from when it started.</param>
+    /// <param name="progress">
+    /// Receives each rule's outcome as it completes, together with the verdict so far when the rule completes the rules
+    /// of its cost, so that a first verdict can be shown while more expensive rules still run; null otherwise.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the analysis, which then ends with a partial report.</param>
+    public static async Task<AnalysisReport> AnalyzeAsync(
+        EngineClient engine,
+        AnalysisRunner runner,
+        DumpSummary dump,
+        AnalysisOptions options,
+        TimeSpan opening,
+        Action<RuleCompleted, StageCompleted?>? progress,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -123,11 +161,7 @@ public static class EngineAnalysis
                         }
 
                         anyCompleted = true;
-                        completed?.Invoke(rule);
-                        if (stage is not null)
-                        {
-                            stageCompleted?.Invoke(stage);
-                        }
+                        progress?.Invoke(rule, stage);
                     }
                 },
                 backstop.Token).ConfigureAwait(false);

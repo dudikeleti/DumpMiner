@@ -1,0 +1,121 @@
+name: Publish the .NET tool
+
+# Pushes the .NET tool of a published release to nuget.org, so that `dotnet tool install --global dumpminer` installs
+# it. Nothing is built here: the packages are the release's own files, which the release workflow built, tested and
+# attested, checked against the release's SHA256SUMS and attestations. Each system's package goes first and the package
+# that lists them last, so that the tool is not offered before its packages are there. A package already on nuget.org is
+# skipped, so a run can be repeated: from the Actions tab, with the release's tag.
+#
+# nuget.org accepts either of:
+# - trusted publishing: a trusted publishing policy on nuget.org for this repository and the workflow file
+#   publish-tool.yml, owned by the account that owns the dumpminer packages, whose user name is in the NUGET_USER
+#   repository variable;
+# - an API key in the NUGET_API_KEY repository secret, allowed to push the packages dumpminer and dumpminer.*. It is
+#   used only when NUGET_USER is not set.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the published release whose packages to push, such as v2.0.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  publish:
+    name: Push to nuget.org
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
+      # For trusted publishing: nuget.org exchanges the workflow's OIDC token for a short-lived API key.
+      id-token: write
+
+    steps:
+      - name: Check the nuget.org credentials
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
+          HAS_API_KEY: ${{ secrets.NUGET_API_KEY != '' }}
+        run: |
+          if [[ -n "$NUGET_USER" ]]; then
+            echo "Trusted publishing as $NUGET_USER."
+          elif [[ "$HAS_API_KEY" == true ]]; then
+            echo "The API key in the NUGET_API_KEY secret."
+          else
+            echo "::error::nuget.org needs credentials. Either set up trusted publishing: on nuget.org, add a trusted publishing policy for the repository $GITHUB_REPOSITORY and the workflow file publish-tool.yml, then set the repository variable NUGET_USER (Settings > Secrets and variables > Actions > Variables) to the nuget.org user name that owns the policy. Or create an API key on nuget.org that may push the packages dumpminer and dumpminer.*, and store it in the repository secret NUGET_API_KEY. Then run this workflow again from the Actions tab with the release's tag."
+            exit 1
+          fi
+
+      - name: Download the release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$TAG is not a release tag such as v2.0.0 or v2.0.0-rc.1."
+            exit 1
+          fi
+          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != false ]]; then
+            echo "::error::The release $TAG is a draft. Publish it first; publishing runs this workflow."
+            exit 1
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.nupkg' --pattern SHA256SUMS --dir packages
+          ls -l packages
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      # Each package must be the one the release workflow built from the tag: listed in SHA256SUMS, and attested.
+      - name: Check the packages
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          expected=("dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg" "dumpminer.$VERSION.nupkg")
+          found=(*.nupkg)
+          if [[ "$(printf '%s\n' "${found[@]}" | sort)" != "$(printf '%s\n' "${expected[@]}" | sort)" ]]; then
+            echo "::error::The release has the packages ${found[*]}, not ${expected[*]}."
+            exit 1
+          fi
+          for package in "${expected[@]}"; do
+            listed=$(awk -v file="$package" '$2 == file { print $1 }' SHA256SUMS)
+            actual=$(sha256sum "$package" | cut -d ' ' -f 1)
+            if [[ "$listed" != "$actual" ]]; then
+              echo "::error::$package does not match SHA256SUMS (listed: ${listed:-nothing}, file: $actual)."
+              exit 1
+            fi
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --deny-self-hosted-runners
+          done
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Log in to nuget.org
+        id: login
+        if: vars.NUGET_USER != ''
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push the packages
+        working-directory: packages
+        env:
+          TRUSTED_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          SECRET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          api_key=${TRUSTED_API_KEY:-$SECRET_API_KEY}
+          for package in "dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg" "dumpminer.$VERSION.nupkg"; do
+            dotnet nuget push "$package" --api-key "$api_key" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+          echo "nuget.org has dumpminer $VERSION once it has validated and indexed the packages: https://www.nuget.org/packages/dumpminer/$VERSION" >> "$GITHUB_STEP_SUMMARY"
