@@ -35,6 +35,7 @@ internal enum InstanceKind
 
     /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
     Exception,
+
     /// <summary>
     /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
     /// which keeps the locals of one method of the call until it resumes.
