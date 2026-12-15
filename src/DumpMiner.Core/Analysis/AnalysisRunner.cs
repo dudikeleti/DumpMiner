@@ -217,7 +217,7 @@ public sealed class AnalysisRunner
             RuleResult result = rule.Evaluate(context, deadline.Token);
             if (RuleOutputValidator.Validate(result, context, state) is { } error)
             {
-                return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"The rule returned an invalid result: {error}");
+                return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"The check returned an invalid result: {error}");
             }
 
             (run, links) = result.Value switch

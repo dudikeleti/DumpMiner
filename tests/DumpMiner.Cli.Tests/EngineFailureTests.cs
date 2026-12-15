@@ -30,9 +30,10 @@ public sealed class EngineFailureTests
         // DM0004 runs after DM0003, so it was running when the engine stopped; the rules after it never started.
         RuleRun[] after = [.. report.Rules.SkipWhile(r => r.RuleId != "DM0004")];
         Assert.Equal((RuleOutcome.Failed, OutcomeReason.EngineCrashed), (after[0].Outcome, after[0].ReasonCode));
-        Assert.StartsWith("The analysis engine stopped while the rule ran (exit code ", after[0].Message, StringComparison.Ordinal);
+        Assert.StartsWith("The analysis engine stopped while the check ran (exit code ", after[0].Message, StringComparison.Ordinal);
         Assert.All(after[1..], r => Assert.Equal((RuleOutcome.Cancelled, OutcomeReason.EngineCrashed), (r.Outcome, r.ReasonCode)));
-        Assert.Contains("were not checked, because the analysis engine stopped", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("checks did not finish, because the analysis engine stopped", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.EndsWith(" Leaving out the check that stopped the engine (Lock contention) can check the others.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -72,8 +73,8 @@ public sealed class EngineTimeLimitTests
         Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, r => r.RuleId == "DM0003").Outcome);
         RuleRun[] after = [.. report.Rules.SkipWhile(r => r.RuleId != "DM0004")];
         Assert.All(after, r => Assert.Equal((RuleOutcome.Cancelled, OutcomeReason.TimeLimit), (r.Outcome, r.ReasonCode)));
-        Assert.Equal("The analysis ran past its time limit, and the rule did not stop, so the engine process that ran it was ended.", after[0].Message);
-        Assert.Equal("The analysis ran past its time limit before the rule started.", after[1].Message);
+        Assert.Equal("The analysis ran past its time limit, and the check did not stop, so the engine process that ran it was ended.", after[0].Message);
+        Assert.Equal("The analysis ran past its time limit before the check started.", after[1].Message);
     }
 }
 

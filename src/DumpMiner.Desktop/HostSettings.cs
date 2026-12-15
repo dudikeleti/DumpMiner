@@ -67,6 +67,6 @@ public sealed record HostSettings
         CallTimeLimit = CallTimeLimit,
         Owner = "app",
         UnknownHandleHint = HostSettings.UnknownHandleHint,
-        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The rules that finished before the limit still hold.",
+        TimeLimitHint = "The runtime's DAC can loop on a damaged dump. The checks that finished before the limit still hold.",
     };
 }

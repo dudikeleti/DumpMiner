@@ -43,14 +43,10 @@ internal static class VerdictBuilder
         Undecided? undecided = Undecided.Of(runs, heap);
         if (findings.Count == 0)
         {
-            int ruledOut = runs.Count(r => r.Outcome == RuleOutcome.RuledOut);
-            int notChecked = runs.Count(r => r.Outcome is not (RuleOutcome.RuledOut or RuleOutcome.Found or RuleOutcome.Inconclusive));
-            string tally = notChecked > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems; {notChecked} not checked.")
-                : string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} problems.");
+            string tally = Tally(runs);
             return undecided is { Clause: var clause, Remedy: var remedy }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. No known problem was found, but {clause}. {tally}{remedy}", FindingIds = [] }
-                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the rules look for were checked, so this does not show that the process is healthy.", FindingIds = [] };
+                : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.", FindingIds = [] };
         }
 
         Finding best = findings
@@ -71,6 +67,27 @@ internal static class VerdictBuilder
         return best is { Role: FindingRole.Cause, Confidence: Confidence.High }
             ? new Verdict { Kind = VerdictKind.Diagnosed, Text = best.Message.Text + rest, FindingIds = [best.Id] }
             : new Verdict { Kind = VerdictKind.Inconclusive, Text = $"{LeadOf(best)}, not proven: {best.Message.Text} {WhyNotProven(best)}{rest}", FindingIds = [best.Id] };
+    }
+
+    // The checks that did not decide are counted by the clauses that say why, so the tally counts only the others.
+    private static string Tally(IReadOnlyList<RuleRun> runs)
+    {
+        int ruledOut = runs.Count(static r => r.Outcome == RuleOutcome.RuledOut);
+        int notApplicable = runs.Count(static r => r.Outcome == RuleOutcome.NotApplicable);
+        int skipped = runs.Count(static r => r.Outcome == RuleOutcome.Skipped);
+        List<string> rest = [];
+        if (notApplicable > 0)
+        {
+            rest.Add(string.Create(CultureInfo.InvariantCulture, $"{notApplicable} {(notApplicable == 1 ? "does" : "do")} not apply to this dump"));
+        }
+
+        if (skipped > 0)
+        {
+            rest.Add(string.Create(CultureInfo.InvariantCulture, $"{skipped} {(skipped == 1 ? "was" : "were")} left out by the cost limit"));
+        }
+
+        string ruled = string.Create(CultureInfo.InvariantCulture, $"Ruled out {ruledOut} of {runs.Count} checks");
+        return rest.Count == 0 ? $"{ruled}." : $"{ruled}; {string.Join(", and ", rest)}.";
     }
 
     private static bool SameSubjects(Finding a, Finding b) =>
@@ -102,7 +119,7 @@ internal static class VerdictBuilder
         {
             List<string> clauses = [];
             List<string> remedies = [];
-            int inconclusive = runs.Count(r => r.Outcome == RuleOutcome.Inconclusive);
+            int inconclusive = runs.Count(static r => r.Outcome == RuleOutcome.Inconclusive);
             if (inconclusive > 0)
             {
                 // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
@@ -111,7 +128,7 @@ internal static class VerdictBuilder
                     .Where(static r => r.Outcome == RuleOutcome.Inconclusive)
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} problems could not be checked fully and may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
                 remedies.AddRange(shortfalls.Select(heap.Remedy).OfType<string>().Distinct());
             }
 
@@ -119,15 +136,18 @@ internal static class VerdictBuilder
             int timedOut = runs.Count(r => r.ReasonCode == OutcomeReason.TimeLimit);
             if (timedOut > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} problems were not checked, because the analysis ran past its time limit"));
-                remedies.Add("To check them, analyse the dump again with a larger time limit, or with only the rules that were cut off.");
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{timedOut} of {runs.Count} checks did not finish, because the analysis ran past its time limit"));
+                remedies.Add("A longer time limit can check them.");
             }
 
+            // Each surface offers its own way to leave a check out, so the remedy names the check, not the control.
             int crashed = runs.Count(r => r.ReasonCode == OutcomeReason.EngineCrashed);
             if (crashed > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{crashed} of {runs.Count} problems were not checked, because the analysis engine stopped, usually because the runtime's DAC crashed on a damaged dump"));
-                remedies.Add("Analysing the dump again with only the rules that did not run may check them.");
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{crashed} of {runs.Count} checks did not finish, because the analysis engine stopped, usually because the runtime's DAC crashed on a damaged dump"));
+                remedies.Add(runs.FirstOrDefault(static r => r is { Outcome: RuleOutcome.Failed, ReasonCode: OutcomeReason.EngineCrashed }) is { } stopper
+                    ? $"Leaving out the check that stopped the engine ({stopper.Title}) can check the others."
+                    : "Analysing the dump again may check them.");
             }
 
             // A rule that threw, or that the caller cancelled, did not decide its problem either.
@@ -136,17 +156,17 @@ internal static class VerdictBuilder
             {
                 string names = failed switch
                 {
-                    [var only] => $"rule {only}",
-                    { Length: <= NamedFailures } => $"rules {string.Join(", ", failed[..^1])} and {failed[^1]}",
-                    _ => string.Create(CultureInfo.InvariantCulture, $"rules {string.Join(", ", failed[..NamedFailures])} and {failed.Length - NamedFailures} others"),
+                    [var only] => only,
+                    { Length: <= NamedFailures } => $"{string.Join(", ", failed[..^1])} and {failed[^1]}",
+                    _ => string.Create(CultureInfo.InvariantCulture, $"{string.Join(", ", failed[..NamedFailures])} and {failed.Length - NamedFailures} others"),
                 };
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{failed.Length} of {runs.Count} problems were not checked, because {names} failed"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{failed.Length} of {runs.Count} checks failed ({names})"));
             }
 
             int cancelled = runs.Count(static r => r.Outcome == RuleOutcome.Cancelled && !StoppedByLimitOrCrash(r));
             if (cancelled > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} problems were not checked, because the analysis was cancelled"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{cancelled} of {runs.Count} checks did not finish, because the analysis was cancelled"));
             }
 
             return clauses.Count == 0 ? null : new(string.Join(", and ", clauses), string.Concat(remedies.Select(r => $" {r}")));

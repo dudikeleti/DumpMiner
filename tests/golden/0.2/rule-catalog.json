@@ -219,7 +219,7 @@
       "problem": "large-retention",
       "cost": "heap",
       "heapAccess": "objects",
-      "description": "Reports a static field, thread-static field or GC handle that by itself keeps at least 16 MiB and 10% of the live managed heap alive, and the field inside it that holds most of that memory. A thread-static field counts what its values on all threads keep alive. The size is the root\u0027s retained size: exactly the bytes that only this root keeps alive, from the heap\u0027s dominator tree. Memory that several roots share is not attributed to any of them. A large cache can be intended, so the finding is information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the field that holds it is not reported again: the rule cites that finding instead. At most 5 findings, largest first.",
+      "description": "Reports a static field, thread-static field or GC handle that by itself keeps at least 16 MiB and 10% of the live managed heap alive, and the field inside it that holds most of that memory. A thread-static field counts what its values on all threads keep alive. The size is the root\u0027s retained size: exactly the bytes that only this root keeps alive, from the heap\u0027s dominator tree. Memory that several roots share is not attributed to any of them. A large cache can be intended, so the finding is information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the field that holds it is not reported again: the check cites that finding instead. At most 5 findings, largest first.",
       "messageTemplates": [
         "{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."
       ],
