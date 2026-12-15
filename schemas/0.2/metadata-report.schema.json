@@ -638,6 +638,14 @@
           "description": "How many types match the request, listed or not.",
           "type": "integer"
         },
+        "skip": {
+          "description": "How many of the matching types, in metadata order, come before the first one listed; at most Total.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether matching types follow those listed: Skip and the number of Items add up to less than Total.",
+          "type": "boolean"
+        },
         "items": {
           "description": "The types listed.",
           "type": "array",
@@ -736,11 +744,13 @@
       },
       "required": [
         "total",
+        "skip",
+        "truncated",
         "items"
       ]
     },
     "type": {
-      "description": "The type with its members; null for a module.",
+      "description": "The type with the members the request asked for; null for a module.",
       "type": [
         "object",
         "null"
@@ -849,8 +859,31 @@
             "null"
           ]
         },
+        "members": {
+          "description": "Where the members listed are among all of them, counted as one list of its fields, methods, properties, events and nested types, in that order: total counts them all, skip those before the first one listed, and truncated says whether members follow those listed.",
+          "type": "object",
+          "properties": {
+            "total": {
+              "description": "Number of items in the whole list.",
+              "type": "integer"
+            },
+            "skip": {
+              "description": "Number of items before the first one listed; at most Total.",
+              "type": "integer"
+            },
+            "truncated": {
+              "description": "Whether items follow those listed: Skip and the number listed add up to less than Total.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "total",
+            "skip",
+            "truncated"
+          ]
+        },
         "fields": {
-          "description": "Its fields.",
+          "description": "Its fields, those of the page listed.",
           "type": "array",
           "items": {
             "description": "A field.",
@@ -902,7 +935,7 @@
           }
         },
         "methods": {
-          "description": "Its methods, accessors and constructors included.",
+          "description": "Its methods, accessors and constructors included, those of the page listed.",
           "type": "array",
           "items": {
             "description": "A method.",
@@ -962,7 +995,7 @@
           }
         },
         "properties": {
-          "description": "Its properties.",
+          "description": "Its properties, those of the page listed.",
           "type": "array",
           "items": {
             "description": "A property.",
@@ -1014,7 +1047,7 @@
           }
         },
         "events": {
-          "description": "Its events.",
+          "description": "Its events, those of the page listed.",
           "type": "array",
           "items": {
             "description": "An event.",
@@ -1066,7 +1099,7 @@
           }
         },
         "nestedTypes": {
-          "description": "The types nested in it.",
+          "description": "The types nested in it, those of the page listed.",
           "type": "array",
           "items": {
             "description": "A type nested in another.",
@@ -1098,6 +1131,7 @@
         "attributes",
         "layout",
         "methodTable",
+        "members",
         "fields",
         "methods",
         "properties",

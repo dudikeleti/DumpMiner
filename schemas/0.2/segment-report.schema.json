@@ -401,7 +401,7 @@
       "type": "integer"
     },
     "kinds": {
-      "description": "The segments added up by kind, in the order of SegmentKind; empty when they were not read.",
+      "description": "Every segment added up by kind, in the order of SegmentKind, whichever page Segments lists; empty when they were not read.",
       "type": "array",
       "items": {
         "description": "The segments or regions of one kind, on every heap.",
@@ -467,8 +467,31 @@
         ]
       }
     },
+    "page": {
+      "description": "Where Segments are among all the segments: total counts them all, skip those before the first one listed, and truncated says whether segments follow those listed. All 0 and false when they were not read.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Number of items in the whole list.",
+          "type": "integer"
+        },
+        "skip": {
+          "description": "Number of items before the first one listed; at most Total.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items follow those listed: Skip and the number listed add up to less than Total.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "total",
+        "skip",
+        "truncated"
+      ]
+    },
     "segments": {
-      "description": "The segments, by heap, then in the runtime's order; empty when they were not read.",
+      "description": "The segments, by heap, then in the runtime's order, those of the page asked for; empty when they were not read.",
       "type": "array",
       "items": {
         "description": "A segment or region of the managed heap.",
@@ -570,6 +593,7 @@
     "regions",
     "heaps",
     "kinds",
+    "page",
     "segments"
   ]
 }

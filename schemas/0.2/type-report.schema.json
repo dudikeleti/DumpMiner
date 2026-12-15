@@ -450,8 +450,12 @@
           "description": "Number of types that pass MinBytes and NameContains.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of those types before the first of Items, in this order; at most Total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether Items holds fewer than Total.",
+          "description": "Whether types follow Items: Skip and the number of Items add up to less than Total.",
           "type": "boolean"
         },
         "items": {
@@ -484,6 +488,7 @@
       },
       "required": [
         "total",
+        "skip",
         "truncated",
         "items"
       ]

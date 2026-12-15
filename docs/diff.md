@@ -135,9 +135,10 @@ always the case for macOS core dumps.
 
 `types.items` lists the types whose count or bytes changed: growing types first,
 by bytes gained, then the other types by the size of the change, at most `--top`
-of them (default 50; `0` lists all).
-`types.total` is the number of changed types and `types.truncated` says whether
-the list was cut. Each type gives its count and bytes in every dump, the change
+of them (default 50; `0` lists all) after the first `--skip` (default 0).
+`types.total` is the number of changed types, `types.skip` the number left out
+before those listed, and `types.truncated` says whether changed types follow
+those listed. Each type gives its count and bytes in every dump, the change
 from the first compared dump to the last, the trend of its bytes (`bytesTrend`)
 and of its count (`countTrend`): `grew`, `shrank`, `unchanged` or `mixed`, and
 whether it is `growing`. A trend of `grew` with `growing` false means the type
@@ -145,10 +146,10 @@ rose in every interval, but by less than the share of the thresholds.
 
 `owners` lists the owners whose objects changed, in the same shape and with the
 same limit: each owner's `signature`, its `parent`'s signature (`null` at the
-top; the parent itself is not listed when it did not change or the list was
-cut), its `root` and `steps` as in the retained report, then `counts` and
-`bytes` (what it keeps alive in every dump, 0 where it does not occur), the
-deltas, the trends and `growing`. `bytes` is the retained report's
+top; the parent itself is not listed when it did not change or is on another
+page of the list), its `root` and `steps` as in the retained report, then
+`counts` and `bytes` (what it keeps alive in every dump, 0 where it does not
+occur), the deltas, the trends and `growing`. `bytes` is the retained report's
 `retainedBytes`; `counts` also counts the objects of the owners below, unlike the
 retained report's `objectCount`. `owners.signatureVersion` says how the
 signatures were computed; signatures of two reports compare only when it is the
@@ -170,4 +171,5 @@ added. `verdict.kind` and `status` are closed.
   hold objects of the same type are one owner.
 - A word on a thread's stack that happens to hold an object's address keeps that
   object live, as it does for the heap rules. This can add a few objects, never
-  remove one.
+  remove one. The stack of a thread that runs no managed code is not counted
+  ([`stack`](cli.md#stack-dump---thread-id)).

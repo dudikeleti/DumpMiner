@@ -210,16 +210,7 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "dumpminer.ai": {
-        "type": "Project",
-        "dependencies": {
-          "DumpMiner.Core": "[2.0.0-dev, )",
-          "Microsoft.Extensions.AI": "[11.1.0, )",
-          "Microsoft.Extensions.AI.OpenAI": "[11.1.0, )",
-          "OllamaSharp": "[5.5.2, )"
-        }
-      },
-      "dumpminer.cli": {
+      "dumpminer": {
         "type": "Project",
         "dependencies": {
           "DumpMiner.AI": "[2.0.0-dev, )",
@@ -228,6 +219,15 @@
           "DumpMiner.Evaluation": "[2.0.0-dev, )",
           "DumpMiner.Mcp": "[2.0.0-dev, )",
           "System.CommandLine": "[3.0.1, )"
+        }
+      },
+      "dumpminer.ai": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.Core": "[2.0.0-dev, )",
+          "Microsoft.Extensions.AI": "[11.1.0, )",
+          "Microsoft.Extensions.AI.OpenAI": "[11.1.0, )",
+          "OllamaSharp": "[5.5.2, )"
         }
       },
       "dumpminer.core": {

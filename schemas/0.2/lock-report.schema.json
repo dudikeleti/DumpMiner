@@ -386,8 +386,31 @@
       "description": "Number of live managed threads blocked acquiring a lock: the waiters of every lock, and UnknownWaiters; 0 when the locks were not read.",
       "type": "integer"
     },
+    "page": {
+      "description": "Where Locks are among all the locks that threads wait for: total counts them all, skip those before the first one listed, and truncated says whether locks follow those listed. All 0 and false when the locks were not read.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "description": "Number of items in the whole list.",
+          "type": "integer"
+        },
+        "skip": {
+          "description": "Number of items before the first one listed; at most Total.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "Whether items follow those listed: Skip and the number listed add up to less than Total.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "total",
+        "skip",
+        "truncated"
+      ]
+    },
     "locks": {
-      "description": "The locks that at least one thread waits for, by the lowest waiting managed thread ID; empty when there are none or they were not read.",
+      "description": "The locks that at least one thread waits for, by the lowest waiting managed thread ID, those of the page asked for; empty when there are none or they were not read.",
       "type": "array",
       "items": {
         "description": "One lock in a lock table.",
@@ -478,7 +501,7 @@
       }
     },
     "unknownWaiters": {
-      "description": "Threads blocked acquiring a lock that could not be identified from their stack.",
+      "description": "Threads blocked acquiring a lock that could not be identified from their stack, all of them on every page.",
       "type": "array",
       "items": {
         "description": "A reference to a managed thread.",
@@ -493,6 +516,7 @@
     "status",
     "reasonCode",
     "waiting",
+    "page",
     "locks",
     "unknownWaiters"
   ]
