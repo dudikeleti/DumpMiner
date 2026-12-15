@@ -152,7 +152,11 @@ describe('ThreadsView', () => {
         expect(markup).toContain('data-lock="0x7f3a2c01e0a8" data-waiters="5" data-holder="4"');
         expect(textOf(markup)).toContain('A red loop is a deadlock.');
         expect(markup).not.toContain('<table');
-        expect(markup).toContain('aria-label="Show the locks as"');
+        // The switch's name is shown before it, and is what names the group of buttons.
+        const named = /role="radiogroup"[^>]*aria-labelledby="([^"]+)"[^>]*><span class="view-switch-label" id="([^"]+)">Show the locks as<\/span>/.exec(
+            markup,
+        );
+        expect(named?.[1]).toBe(named?.[2]);
         expect(render(<ThreadsView thread={null} locksTable />)).not.toContain('data-graph');
     });
 
@@ -189,7 +193,7 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={5} />);
         const shown = textOf(markup);
         expect(shown).toContain('Thread 5’s own stack');
-        expect(shown).toContain('Thread 5 (OS thread 0x5f6, named “Checkout-1”). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).toContain('Thread 5 (named “Checkout-1”). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
         expect(shown).not.toContain('ThreadOBJ');
         expect(shown).toContain('Shop.Banking.Account.Transfer(Account, Int32) Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
@@ -211,7 +215,9 @@ describe('ThreadsView', () => {
         );
         expect(shown).toContain('25LocalsV_0Banking.Account0x7f3a29c0b088 Banking.AccountV_1System.Booleantrue');
         expect(shown).toContain('stateBanking.TransferState1 Debited');
-        expect(shown).toContain('startedAtSystem.DateTime_dateData = 5249301628419072000');
+        // A DateTime reads as its date; the field it keeps it in is for Expert.
+        expect(shown).toContain('startedAtSystem.DateTime2021-07-11 00:43:19.1684096 UTC');
+        expect(shown).not.toContain('_dateData');
         expect(shown).toContain('feeSystem.Decimalnot kept hereNot kept here: optimized code keeps a variable only while it still needs it.');
         expect(shown).toContain('V_0 and V_1 have no name: the compiler made them for itself, and the PDB names only the source’s variables.');
         expect(shown).not.toContain('Where it lives');
@@ -298,8 +304,10 @@ describe('ThreadsView', () => {
         expect(shown).toContain(
             'Generic.KeyValuePair<System.String, System.Int32>its fields are not read: the dump does not describe its type, as for a generic struct',
         );
-        expect(shown).toContain('thisSystem.DateTimethe struct at 0x7f3a24ffdc40_dateData = 5249301628419072000');
+        expect(shown).toContain('thisSystem.DateTimethe struct at 0x7f3a24ffdc40, 2021-07-11 00:43:19.1684096 UTC');
         expect(shown).toContain('a struct with no fields');
+        setExpert(true);
+        expect(text(<ThreadsView thread={5} />)).toContain('the struct at 0x7f3a24ffdc40, 2021-07-11 00:43:19.1684096 UTC_dateData = 5249301628419072000');
     });
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
@@ -393,10 +401,10 @@ describe('ThreadsView', () => {
         } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
-        expect(shown).toContain('Thread 5 (OS thread 0x5f6) · finalizer. It had ended when the dump was written; its ID was not yet reused.');
+        expect(shown).toContain('Thread 5 · finalizer. It had ended when the dump was written; its ID was not yet reused.');
         // Without the thread's row, the runtime's flags still name the finalizer.
         const { text: older } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: { ...stack, threadDetails: null } });
-        expect(older(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended');
+        expect(older(<ThreadsView thread={5} />)).toContain('Thread 5, the thread that runs finalizers. It had ended');
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
@@ -416,6 +424,19 @@ describe('ThreadsView', () => {
         );
         expect(shown).not.toContain('Each frame says');
         expect(shown).not.toContain('0 frames');
+    });
+
+    it('says when a thread runs no managed code, whose stack words are not references', async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            rootsNote: 'no-managed-code',
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('This thread runs no managed code, so the garbage collector finds no references on its stack.');
+        expect(shown).not.toContain('Keeps alive');
     });
 
     it('adds OS thread IDs, stack signatures, the thread table and SOS in the expert view', async () => {
@@ -440,11 +461,13 @@ describe('ThreadsView', () => {
         expect(textOf(table)).toContain('no .NET thread');
         expect(textOf(table)).toContain('legal-to-join, background, clr-owns');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
-        const m = render(<ThreadsView thread={null} />);
-        console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
+        // A thread's own stack names its OS thread only here.
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const own = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        expect(own.text(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6, named “Checkout-1”). It is throwing');
     });
 
     it('shows what the runtime records of a thread, each frame’s signature and method descriptor, in the expert view', async () => {
@@ -491,7 +514,9 @@ describe('HeapView', () => {
     it('counts the heap and lists the types with the most bytes first, each a link to its objects', async () => {
         const { render } = await explorer([ask.types(100, '')]);
         const markup = render(<HeapView place={{ kind: 'types' }} />);
-        expect(textOf(markup)).toContain('The heap holds 126.5 KiB in 888 live objects of 282 types.');
+        expect(textOf(markup)).toContain(
+            'The heap holds 126.5 KiB in 888 live objects of 282 types: the objects the program can still reach, without dead ones and free space.',
+        );
         expect(textOf(markup)).toContain('The 3 with the most bytes, of 282.');
         expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr/>String</span>');
         expect(textOf(markup)).toContain('System.String24051.0 KiB');
@@ -506,6 +531,19 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Objects 1 to 3 of 96');
     });
 
+    it('gives SOS commands that run and count what the view counts, in the expert view', async () => {
+        const { render } = await explorer([ask.types(100, ''), ask.objects('Shop.CacheEntry', 0)]);
+        expect(textOf(render(<HeapView place={{ kind: 'types' }} />))).not.toContain('dumpheap');
+        setExpert(true);
+        const types = textOf(render(<HeapView place={{ kind: 'types' }} />));
+        expect(types).toContain('dumpheap -stat -live');
+        expect(types).toContain('SOS’s -live does not follow thread-static fields');
+        // By method table: a name with spaces, as a generic one has, would split into several arguments.
+        const objects = textOf(render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />));
+        expect(objects).toContain('dumpheap -mt 0x7f3a1d4c8a10 -live');
+        expect(objects).not.toContain('dumpheap -type');
+    });
+
     it("shows an object's fields, each reference a link, and waits to be asked before it searches for roots", async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
         const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
@@ -513,9 +551,109 @@ describe('HeapView', () => {
         expect(text).toContain('PriceWidget at 0x7f3a29c0b088');
         expect(text).toContain('_buffer');
         expect(text).toContain('0x7f3a29c0b0b0 System.Byte[]');
-        expect(text).toContain('LastPrice._flagsSystem.Int320');
+        // A decimal reads as one value; its fields, as the runtime keeps them, are for Expert.
+        expect(text).toContain('LastPriceSystem.Decimal0');
+        expect(text).not.toContain('LastPrice._flags');
         expect(text).toContain('Find what keeps it alive');
         expect(text).not.toContain('One root reaches it');
+    });
+
+    it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
+        const element = (index: number, address: string) => ({
+            index,
+            kind: 'struct',
+            value: null,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: [
+                {
+                    name: 'Value',
+                    declaringType: null,
+                    type: null,
+                    offset: 0,
+                    token: '0x04000001',
+                    kind: 'reference',
+                    value: null,
+                    enumMember: null,
+                    address,
+                    objectType: 'System.EventHandler<System.Decimal>',
+                },
+            ],
+        });
+        const decimal = (index: number, lo: string) => ({
+            index,
+            kind: 'struct',
+            value: null,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: [
+                {
+                    name: '_flags',
+                    declaringType: null,
+                    type: 'System.Int32',
+                    offset: 0,
+                    token: null,
+                    kind: 'value',
+                    value: '131072',
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+                {
+                    name: '_hi32',
+                    declaringType: null,
+                    type: 'System.UInt32',
+                    offset: 4,
+                    token: null,
+                    kind: 'value',
+                    value: '0',
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+                {
+                    name: '_lo64',
+                    declaringType: null,
+                    type: 'System.UInt64',
+                    offset: 8,
+                    token: null,
+                    kind: 'value',
+                    value: lo,
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+            ],
+        });
+        const array = (elementType: string, items: unknown[]) => ({
+            ...goldenObject,
+            target: { address: '0x7fa0d6020080', type: `${elementType}[]`, size: 1024, generation: 'large' },
+            fields: null,
+            elements: { length: items.length, elementType, truncated: false, items },
+        });
+        const place = { kind: 'object', address: '0x7fa0d6020080', elementOffset: 0 } as const;
+        const wrappers = await explorer([ask.object('0x7fa0d6020080')], {
+            ...GOLDEN,
+            object: array('System.Delegate+Wrapper', [element(0, '0x7fa0d5c0c0c8'), element(1, '0x7fa0d5c0d158')]),
+        });
+        const plain = wrappers.render(<HeapView place={place} />);
+        expect(textOf(plain)).toContain('IndexValue00x7fa0d5c0c0c8 System.EventHandler<System.Decimal>10x7fa0d5c0d158 System.EventHandler<System.Decimal>');
+        expect(textOf(plain)).not.toContain('a struct, its fields follow');
+        expect(plain.match(/<table/g)).toHaveLength(1);
+        setExpert(true);
+        const expert = wrappers.text(<HeapView place={place} />);
+        expect(expert).toContain('0a struct, its fields followFieldOffsetDeclared typeValueValue0x0reference0x7fa0d5c0c0c8');
+        setExpert(false);
+
+        const decimals = await explorer([ask.object('0x7fa0d6020080')], {
+            ...GOLDEN,
+            object: array('System.Decimal', [decimal(0, '150'), decimal(1, '2500')]),
+        });
+        expect(decimals.text(<HeapView place={place} />)).toContain('IndexValue01.50125.00');
+        setExpert(true);
+        expect(decimals.text(<HeapView place={place} />)).toContain('01.50 System.DecimalFieldOffsetDeclared typeValue_flags0x0System.Int32131072');
     });
 
     it('says what the graph does not show before the roots are searched', async () => {
@@ -586,6 +724,9 @@ describe('HeapView', () => {
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');
+        expect(expert).toContain(
+            'LastPrice0x10System.Decimal0LastPrice._flags0x10System.Int320LastPrice._hi320x14System.UInt320LastPrice._lo640x18System.UInt640',
+        );
     });
 
     it('waits to be asked before it measures what an object keeps alive, then names the object that holds it', async () => {
@@ -1580,6 +1721,7 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
+                members: { total: 4, skip: 0, truncated: false },
                 fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
                 methods: [
                     {
@@ -1713,6 +1855,12 @@ describe('RuntimeView', () => {
         );
         expect(shown).toContain('All of them3132.0 KiB16.0 KiB');
         expect(shown).toContain("The JIT compiler's codeKindHeapsSizeIn the dumpCode heap: the JIT compiler's code1256.0 KiB96.0 KiB");
+
+        // Folded in the plain view, which is for anyone; open in the expert view.
+        const { render } = await explorer([ask.runtime()], { ...GOLDEN, runtime: report });
+        expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
+        setExpert(true);
+        expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {

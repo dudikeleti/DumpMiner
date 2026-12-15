@@ -307,13 +307,13 @@ public sealed class SeriesEvaluationTests
         SameProcess = true,
         Thresholds = new DiffThresholds { MinBytes = 1, MinCount = 1 },
         Dumps = [],
-        Types = new TypeChanges { Total = changes.Length, Truncated = false, Items = changes },
+        Types = new TypeChanges { Total = changes.Length, Skip = 0, Truncated = false, Items = changes },
         Owners = null,
         Timing = new DiffTiming { TotalMs = 1, DumpMs = [] },
     };
 
     private static DiffReport WithOwners(DiffReport report, params OwnerChange[] owners) =>
-        report with { Owners = new OwnerChanges { SignatureVersion = "dumpminer-owner-1", Total = owners.Length, Truncated = false, Items = owners } };
+        report with { Owners = new OwnerChanges { SignatureVersion = "dumpminer-owner-1", Total = owners.Length, Skip = 0, Truncated = false, Items = owners } };
 
     // An owner whose chain is the root, then each (type, field) step.
     private static OwnerChange Owner(string signature, string? parent, OwnerRoot root, bool growing, params (string Type, string? Field)[] steps) => new()

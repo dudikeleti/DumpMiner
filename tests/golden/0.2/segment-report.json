@@ -84,6 +84,11 @@
       "reservedBytes": 4194304
     }
   ],
+  "page": {
+    "total": 7,
+    "skip": 0,
+    "truncated": true
+  },
   "segments": [
     {
       "address": "0x7f6781f9e280",

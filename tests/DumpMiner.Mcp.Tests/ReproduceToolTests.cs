@@ -24,9 +24,8 @@ public sealed class ReproduceToolTests
         IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         McpClientTool tool = tools.Single(t => t.Name == "reproduce_exception");
-        using var published = JsonDocument.Parse(McpSchemas.ReproductionView.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
-        Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false });
+        ListedSchemaAssert.Equivalent(McpSchemas.ReproductionView, tool.ProtocolTool.OutputSchema!.Value);
+        Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
     }
 
     [Theory]

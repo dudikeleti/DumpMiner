@@ -2,7 +2,9 @@
 
 `dumpminer` analyses a dump and writes the result for people (Markdown) or for
 programs (JSON, SARIF). Every command runs without prompts, so scripts, CI jobs
-and AI agents can call it directly.
+and AI agents can call it directly. [Installing DumpMiner](install.md) says how
+to get it: a command-line archive, the .NET tool, or the desktop app, which
+includes it.
 
 ```shell
 dumpminer analyze crash.dmp                 # Markdown report on standard output
@@ -112,9 +114,16 @@ what is counted, the report and the limits.
 | `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be one of the dumps or the DAC. |
 | `--top <n>` | List at most this many changed types, and as many changed owners, growing ones first; `0` lists all. Default: 50. |
+| `--skip <n>` | Leave out this many changed types, and as many changed owners, first, each list in its own order. Default: 0. |
 | `--min-bytes <n>`, `--min-count <n>` | How much a type or an owner must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
 | `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
 | `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
+
+`types.total` and `owners.total` count every changed type and owner, and
+`types.skip` and `owners.skip` echo `--skip`; `truncated` says whether more
+follow the page. The verdict weighs every changed type, whichever page is
+listed, and an owner names its parent by signature, whether or not the parent is
+on the page.
 
 Progress, one line per dump, goes to standard error. The exit code is 0 when
 every dump was compared and 1 when one could not be, such as a minidump, or when
@@ -207,7 +216,7 @@ could not be opened or a module could not be extracted complete. See
 Serves DumpMiner to AI agents over the Model Context Protocol on standard input
 and output, until the input ends. Each open dump is analysed in its own engine
 process, so a dump that crashes the runtime's DAC does not stop the server, and a
-call that runs past `--call-time-limit` (600 seconds by default) is stopped. Paths
+call that runs past `--call-time-limit` (1800 seconds by default) is stopped. Paths
 and exception messages are left out of results unless
 `--include-paths` or `--include-exception-messages` is given. No tool writes
 files unless `--write-files-to <folder>` is given, which offers the tools that
@@ -398,6 +407,16 @@ A stack is walked from the registers the dump saved for the thread. For a thread
 the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-thread-context`.
 
+A thread that runs no managed code holds no references the garbage collector
+finds: its stack has no frame of a managed method, and the runtime frames on it
+report none. The background GC thread is one, and so are the finalizer thread
+and the tiered compilation thread while they wait for work. A word on such a
+stack that holds an object's address is left from earlier work, so the report
+lists no roots for the thread and `rootsNote` is `no-managed-code`. `roots`,
+`retained`, `whatif`, `diff` and the heap rules do not count such a stack
+either. The runtime's own code can also protect objects for a thread; .NET 11
+records which, and a thread it protects any for is still counted.
+
 ```sh
 dumpminer stack app.dmp --thread 7
 dumpminer stack app.dmp --os-thread 0x1e58
@@ -447,6 +466,12 @@ rules cite as `lock-table` evidence in the [analysis report](analysis-report.md#
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many locks; 0 lists all. Default: 0. |
+| `--skip <n>` | Leave out this many locks first. Default: 0. |
+
+`page.total` counts every lock, `page.skip` echoes `--skip` and `page.truncated`
+says whether more locks follow the page. `waiting` counts the threads waiting
+for any lock, and `unknownWaiters` lists all of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
 `failed` report that lists no locks, when no runtime could be opened
@@ -469,8 +494,12 @@ load contexts add up.
 | `--json` | Same as `--format json` ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many types; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the types first, most bytes first. Default: 0. |
 | `--min-bytes <n>` | List only types whose live objects take at least this many bytes. Default: 0. |
 | `--name <text>` | List only types whose full name contains this text, ignoring case. |
+
+`types.total` counts the types `--min-bytes` and `--name` keep, `types.skip`
+echoes `--skip` and `types.truncated` says whether more types follow the page.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
@@ -484,7 +513,9 @@ lists it, such as `System.Byte[]`; objects of that name in several application
 domains or load contexts are listed together, and `(unknown type)` lists the
 objects whose type has no name. The objects of a type are the live objects
 `types` counts, so they add up to the type's count and bytes there. A name no
-live object has lists none. `--min-bytes 85000` lists the objects of the large
+live object has lists none. The report also gives the type's method tables, one
+for each module or load context that defines a type of that name, as SOS's
+`dumpheap -mt` takes them. `--min-bytes 85000` lists the objects of the large
 object heap and any other object of that size.
 
 | Option | Meaning |
@@ -570,6 +601,12 @@ the runtime's description of it, as SOS `eeheap -gc` names it.
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/0.2/segment-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many segments or regions; 0 lists all. Default: 0. |
+| `--skip <n>` | Leave out this many segments or regions first. Default: 0. |
+
+`page.total` counts every segment or region, `page.skip` echoes `--skip` and
+`page.truncated` says whether more follow the page; `kinds` adds up every one of
+them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
@@ -1064,7 +1101,8 @@ decompiler library (ICSharpCode.Decompiler):
 - a whole module, by its file name, such as `App.dll`, written as a C# project
   into the folder given with `--project`: a project file, a C# file per type, and
   a `references` folder with the assemblies it builds against that are not part of
-  the .NET runtime.
+  the .NET runtime. The project runs no source generators: the code already holds
+  what they wrote when the module was built.
 
 The image is the module as the dump holds it. When the dump lacks pages of it,
 as a heap dump lacks the pages of module images, the same build of the module
@@ -1121,14 +1159,20 @@ what the runtime did with it:
   with whether the process had loaded one of that name; and its types, in
   metadata order, each with its token, kind, declaration, base type, member
   counts, and the method table the runtime made for it, or null when it made
-  none. `--name` keeps the types whose full name contains a text, and `--top`
-  limits how many are listed (`types.total` counts them all);
+  none. `--name` keeps the types whose full name contains a text, and `--skip`
+  and `--top` select a page of them (`types.total` counts them all,
+  `types.skip` echoes `--skip` and `types.truncated` says whether more types
+  follow the page);
 - for a type, by its full name as `decompile` takes it, optionally after
   `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
   interfaces, attributes and layout, and each field (with its constant, or its
   offset when the layout is explicit), method (with its RVA, its method descriptor
   when the runtime made one, and whether it was compiled), property, event and
-  nested type, with its token, its declaration in C# and its attributes.
+  nested type, with its token, its declaration in C# and its attributes. The
+  members count as one list, the fields, methods, properties, events and nested
+  types in that order, of which `--skip` and `--top` select a page
+  (`members.total` counts them all, `members.skip` echoes `--skip` and
+  `members.truncated` says whether more members follow the page).
 
 Declarations and attribute arguments are written in C# by the same decompiler
 library as `decompile`, which reads the image and the assemblies it references
@@ -1138,7 +1182,8 @@ with `method`, or give its type.
 | Option | Meaning |
 |---|---|
 | `--name <text>` | List only the module's types whose full name contains this text, ignoring case. |
-| `--top <n>` | List at most this many of the module's types; 0 lists all. Default: 100. |
+| `--top <n>` | List at most this many of the module's types, or of the type's members; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many of the module's types, or of the type's members, first. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -1158,7 +1203,9 @@ as an `object-path` in the [analysis report](analysis-report.md#evidence) does,
 and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
-each.
+each. A word on a thread's stack that holds the object's address counts, even
+one left from earlier work, except on the stack of a thread that runs no
+managed code, which is not a root ([`stack`](#stack-dump---thread-id)).
 
 A thread's stack names its `thread` and lists, in `stackSlots`, each stack slot
 or register of the thread's frames that holds the object or an object that leads
@@ -1341,14 +1388,30 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 ### `schema [<name>]`
 
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
-is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
-`error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
-`investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
-`mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
-`mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
-`mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+is installed. The name is one of:
+
+- a command's report: `analysis-report` (the default), `rule-catalog`,
+  `dump-info`, `error-report`, `module-report`, `explanation`, `memory-report`,
+  `diff-report`, `retained-report`, `whatif-report`, `thread-report`,
+  `lock-report`, `type-report`, `object-list-report`, `object-report`,
+  `object-comparison`, `stack-report`, `method-report`, `decompile-report`,
+  `metadata-report`, `root-path-report`, `referrer-report`, `handle-report`,
+  `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
+  `exception-list-report`, `reproduce-report`;
+- an investigation or an evaluation: `investigation`, `evaluation-report`,
+  `investigation-evaluation`;
+- the result of an [MCP tool](mcp.md#tools): `mcp-opened-dump`,
+  `mcp-closed-dump`, `mcp-analysis-overview`, `mcp-finding-detail`,
+  `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`,
+  `mcp-thread-list`, `mcp-lock-list`, `mcp-type-list`, `mcp-object-list`,
+  `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`,
+  `mcp-runtime-view`, `mcp-whatis-view`, `mcp-exception-list`,
+  `mcp-object-view`, `mcp-saved-object`, `mcp-object-comparison`, `mcp-stack`,
+  `mcp-method-view`, `mcp-decompile-view`, `mcp-metadata-view`,
+  `mcp-root-path-view`, `mcp-referrer-view`, `mcp-memory-view`,
+  `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
+
+`dumpminer schema --help` lists the same names.
 
 ## Exit codes
 

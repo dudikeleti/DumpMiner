@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
@@ -26,6 +27,7 @@ public sealed class DiffCommandTests : IDisposable
 
     [Theory]
     [InlineData("--top")]
+    [InlineData("--skip")]
     [InlineData("--min-bytes")]
     [InlineData("--min-count")]
     public void Negative_limits_are_rejected(string option)
@@ -86,6 +88,37 @@ public sealed class DiffCommandTests : IDisposable
         OwnerChange owner = report.Owners!.Items[0];
         Assert.True(owner.Growing);
         Assert.Equal(new OwnerRoot(RootKind.StaticField, "DumpMiner.Corpus.Scenarios.Auditing.AuditTrail.Entries"), owner.Root);
+    }
+
+    [Fact]
+    public void The_changed_types_and_owners_come_a_page_at_a_time_and_an_owner_names_its_parent_on_any_page()
+    {
+        string[] steps = SeriesSteps("static-collection-growth.net11.0");
+        DiffReport all = Diff(steps, "--top", "0");
+        int end = Math.Max(all.Types.Total, all.Owners!.Total);
+
+        DiffReport first = Diff(steps, "--top", "2");
+        DiffReport rest = Diff(steps, "--skip", "2", "--top", "0");
+        DiffReport past = Diff(steps, "--skip", end.ToString(CultureInfo.InvariantCulture), "--top", "2");
+
+        Assert.True(all.Types.Total > 2 && all.Owners.Total > 2, $"{all.Types.Total} types and {all.Owners.Total} owners changed.");
+        Assert.All([first, rest, past], page => Assert.Equal((all.Verdict, all.Types.Total, all.Owners.Total), (page.Verdict, page.Types.Total, page.Owners!.Total)));
+        Assert.Equal((0, 2, all.Types.Total), (first.Types.Skip, rest.Types.Skip, past.Types.Skip));
+        Assert.Equal((0, 2, all.Owners.Total), (first.Owners!.Skip, rest.Owners!.Skip, past.Owners!.Skip));
+        Assert.Equal((true, false, false), (first.Types.Truncated, rest.Types.Truncated, past.Types.Truncated));
+        Assert.Equal((true, false, false), (first.Owners.Truncated, rest.Owners.Truncated, past.Owners.Truncated));
+        Assert.Equal(Json(all.Types.Items), Json([.. first.Types.Items, .. rest.Types.Items]));
+        Assert.Equal(Json(all.Owners.Items), Json([.. first.Owners.Items, .. rest.Owners.Items]));
+        Assert.Empty(past.Types.Items);
+        Assert.Empty(past.Owners.Items);
+
+        // The chain's owners come top-most first, so owners on the later page name their parents on the first by signature.
+        Assert.Contains(rest.Owners.Items, o => first.Owners.Items.Any(p => p.Signature == o.Parent));
+
+        var (exitCode, markdown, error) = Run(["diff", .. steps, "--skip", "2", "--top", "1"]);
+        Assert.True(exitCode == CliApp.Success, error);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"## Types that changed (3 to 3 of {all.Types.Total})"), markdown, StringComparison.Ordinal);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"## Owners that changed (3 to 3 of {all.Owners.Total})"), markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -150,6 +183,17 @@ public sealed class DiffCommandTests : IDisposable
         Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
         return [.. Enumerable.Range(1, 3).Select(step => Path.Combine(root, caseId, $"step{step}.dmp"))];
     }
+
+    private static DiffReport Diff(string[] steps, params string[] options)
+    {
+        var (exitCode, output, error) = Run(["diff", .. steps, "--json", .. options]);
+        Assert.True(exitCode == CliApp.Success, error);
+        return JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.DiffReport)!;
+    }
+
+    // Records compare their lists by reference; the changes are compared by their JSON.
+    private static string Json<T>(IEnumerable<T> items) =>
+        string.Join('\n', items.Select(item => JsonSerializer.Serialize(item, typeof(T), AnalysisJsonContext.Default)));
 
     private static ErrorCode ErrorIn(string output) => JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code;
 }

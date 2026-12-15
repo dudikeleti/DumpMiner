@@ -42,8 +42,9 @@ public static class EngineProtocol
     public const string Threads = "threads";
 
     /// <summary>
-    /// Reads the locks that the open dump's threads wait for, who holds each and who waits for it: no parameters,
-    /// <see cref="LockReport"/> out.
+    /// Reads the locks that the open dump's threads wait for, who holds each and who waits for it: <see cref="LockOptions"/>
+    /// in, <see cref="LockReport"/> out. The locks are read once per open dump; later requests list them with their own
+    /// <see cref="LockOptions.Skip"/> and <see cref="LockOptions.Top"/>.
     /// </summary>
     public const string Locks = "locks";
 
@@ -74,7 +75,11 @@ public static class EngineProtocol
     /// </summary>
     public const string Finalizer = "finalizer";
 
-    /// <summary>The open dump's GC heaps and their segments or regions: no parameters, <see cref="SegmentReport"/> out.</summary>
+    /// <summary>
+    /// The open dump's GC heaps and their segments or regions: <see cref="SegmentOptions"/> in, <see cref="SegmentReport"/>
+    /// out. The segments are read once per open dump; later requests list them with their own
+    /// <see cref="SegmentOptions.Skip"/> and <see cref="SegmentOptions.Top"/>.
+    /// </summary>
     public const string Segments = "segments";
 
     /// <summary>
@@ -422,6 +427,12 @@ public sealed record MetadataRequest
     /// <summary>Most types of a module listed; 0 for all.</summary>
     public int Top { get; init; } = MetadataReport.DefaultTop;
 
+    /// <summary>Members of a type to leave out before the first one listed, as <see cref="MetadataOptions.MemberSkip"/> counts them.</summary>
+    public int MemberSkip { get; init; }
+
+    /// <summary>Most members of a type listed; 0 for all.</summary>
+    public int MemberTop { get; init; }
+
     /// <summary>Whether to replace string constants and string arguments of attributes with <see cref="DecompileReport.WithheldString"/>.</summary>
     public bool WithholdStrings { get; init; }
 }
@@ -535,10 +546,12 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(AnalyzeRequest))]
 [JsonSerializable(typeof(ModulesRequest))]
 [JsonSerializable(typeof(ExtractRequest))]
+[JsonSerializable(typeof(LockOptions))]
 [JsonSerializable(typeof(TypeOptions))]
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]
+[JsonSerializable(typeof(SegmentOptions))]
 [JsonSerializable(typeof(ExceptionListOptions))]
 [JsonSerializable(typeof(ObjectRequest))]
 [JsonSerializable(typeof(CompareObjectsRequest))]

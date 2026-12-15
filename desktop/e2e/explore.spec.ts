@@ -566,6 +566,8 @@ test.describe('the explorer', () => {
         const domain = domains.domains?.find((d) => d.kind === 'application');
         const heaps = domain?.heaps ?? [];
         const section = modules.locator('section[aria-labelledby="domains"]');
+        // The plain view folds the loader heaps, which only someone chasing the runtime's own memory needs.
+        await section.locator('summary', { hasText: 'Show the domains and their loader heaps' }).click();
         await expect(section).toContainText(
             `Application domain ${String(domain?.id)}${domain?.name ? ` (${domain.name})` : ''}: ${plural(domain?.modules ?? 0, 'module')}`,
         );
@@ -1043,8 +1045,12 @@ test.describe('the explorer', () => {
                 const boxes = section.locator(`.graph .node[data-threads="${String(owner)}"]`);
                 for (const address of addresses) {
                     const label = section.locator(`.graph .edge-label[data-lock="${address}"]`).first();
-                    const named = id.startsWith('deadlock') ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
+                    const waited = id.startsWith('deadlock') ? await label.locator('.lock-name').textContent({ timeout: 15_000 }) : null;
                     const text = (await boxes.allTextContents()).join(' ');
+                    // Elsewhere the name may come at any time, to the box and the label at once: read after the boxes, it is
+                    // there if they show it.
+                    const name = label.locator('.lock-name');
+                    const named = waited ?? ((await name.count()) > 0 ? await name.textContent() : null);
                     const quoted = named === null ? null : /“.*”/.exec(named)?.[0];
                     expect(
                         text.includes(`holds ${address}`) || (quoted != null && text.includes(`holds ${quoted}`)) || /and \d+ more/.test(text),
