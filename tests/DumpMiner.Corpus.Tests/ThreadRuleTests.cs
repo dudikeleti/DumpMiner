@@ -290,7 +290,9 @@ public sealed class ThreadRuleTests
         AnalysisReport report = Analyze(corpusCase);
 
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
-        int held = corpusCase.Facts["consumers"]!.GetValue<int>() + 1;
+        // The consumers each hold a pool thread, and one more thread waits for them; the web app's trap awaits its calls
+        // and holds none.
+        int held = corpusCase.Facts["consumers"] is { } consumers ? consumers.GetValue<int>() + 1 : 0;
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         Assert.Matches(
             string.Create(CultureInfo.InvariantCulture, $@"^No work item waits in the thread pool's queues\. Queued work items: 0; thread-pool threads: \d+, blocked: {held}, running: 0, idle: [1-9]\d*\.$"),

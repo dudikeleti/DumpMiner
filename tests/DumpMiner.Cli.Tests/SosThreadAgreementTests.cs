@@ -131,7 +131,15 @@ public sealed partial class SosAgreementTests
             .Distinct(StringComparer.Ordinal)
             .Take(MaxStackHeldObjects)];
         Assert.SkipWhen(objects.Length == 0, $"No frame of {id} holds an object.");
-        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")]);
+        // gcroot crashes SOS too, as dumpheap -live does, on some .NET 10 dumps of Linux whose stacks run a method the dump
+        // lacks the data of, such as a compiled lambda of ASP.NET Core; it does not on others, such as a compiled regular
+        // expression's.
+        if (!TrySos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")], out string[] outputs, out string? failure))
+        {
+            Assert.SkipWhen(RunsUnreadMethodOnLinux(dump), $"gcroot crashes SOS on {id}, whose stacks run a method the dump lacks the data of.");
+            Assert.Fail(failure);
+        }
+
 
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
         ClrHeap heap = session.Runtime.Heap;
