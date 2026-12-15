@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useReducer, useState } from 'react';
 import { Autocomplete, Dialog, Input, Menu, MenuItem, Modal, ModalOverlay, SearchField, useFilter } from 'react-aria-components';
 
 /** Something the palette can go to or do. */
@@ -8,27 +8,48 @@ export interface PaletteItem {
     /** What kind of thing it is, such as View or Evidence; shown after the label and searched with it. */
     readonly group: string;
     readonly run: () => void;
+    /** Shown whatever was typed, as an item made from the typed text is, such as what an address is. */
+    readonly made?: boolean;
 }
+
+/** How long the typed text has to stay the same before the palette looks it up. */
+const SETTLE_MS = 250;
 
 /**
  * Ctrl K (⌘ K on a Mac): type a few letters of a view, a finding or a piece of evidence, and go there with Enter. Every
- * item is also reachable from the page itself; this is the faster way. `fromQuery` adds items made from what was typed,
- * such as an object's address.
+ * item is also reachable from the page itself; this is the faster way. `fromQuery` adds items for what was typed; those
+ * `made` from the text, such as what an address is, are shown as they are, and the others when their text has it.
+ * `onQuerySettled` gets the text once the user stops typing, to look it up, and `subscribe` tells when an answer
+ * came, so that `fromQuery` is asked again.
  */
 export function Palette({
     isOpen,
     onOpenChange,
     items,
     fromQuery,
+    onQuerySettled,
+    subscribe,
 }: {
     isOpen: boolean;
     onOpenChange: (isOpen: boolean) => void;
     items: readonly PaletteItem[];
     fromQuery?: (query: string) => readonly PaletteItem[];
+    onQuerySettled?: (query: string) => void;
+    subscribe?: ((listener: () => void) => () => void) | undefined;
 }) {
     const { contains } = useFilter({ sensitivity: 'base' });
     const [query, setQuery] = useState('');
-    const shown = fromQuery === undefined ? items : [...fromQuery(query), ...items];
+    const [, answered] = useReducer((count: number) => count + 1, 0);
+    useEffect(() => (isOpen ? subscribe?.(answered) : undefined), [isOpen, subscribe]);
+    const settle = useEffectEvent((text: string) => onQuerySettled?.(text));
+    useEffect(() => {
+        const timer = setTimeout(() => settle(query), SETTLE_MS);
+        return () => clearTimeout(timer);
+    }, [query]);
+    const text = query.trim();
+    const shown = [...(fromQuery?.(query) ?? []), ...items].filter(
+        (item) => item.made === true || text === '' || contains(`${item.label} ${item.group}`, text),
+    );
     // Each time it opens, it starts empty.
     const openChange = (open: boolean) => {
         if (!open) {
@@ -41,7 +62,7 @@ export function Palette({
         <ModalOverlay className="palette-overlay" isDismissable isOpen={isOpen} onOpenChange={openChange}>
             <Modal className="palette">
                 <Dialog aria-label="Go to">
-                    <Autocomplete filter={contains} inputValue={query} onInputChange={setQuery}>
+                    <Autocomplete inputValue={query} onInputChange={setQuery}>
                         <SearchField aria-label="Go to a view, evidence, a thread, a type or an address" autoFocus>
                             <Input placeholder="Go to a view, evidence, a thread, a type or an address…" />
                         </SearchField>

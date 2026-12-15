@@ -297,6 +297,9 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Runtime:
                     await _rpc.WriteResultAsync(id, ReadRuntime(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RuntimeRequest), cancellationToken), AnalysisJsonContext.Default.RuntimeReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.WhatIs:
+                    await _rpc.WriteResultAsync(id, WhatIs(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.WhatIsRequest), cancellationToken), AnalysisJsonContext.Default.WhatIsReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.Roots:
                     await _rpc.WriteResultAsync(id, FindRoots(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RootsRequest), cancellationToken), AnalysisJsonContext.Default.RootPathReport).ConfigureAwait(false);
                     break;
@@ -632,6 +635,18 @@ public sealed class EngineServer : IDisposable
         catch (UnknownTypeException ex)
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? RuntimeReport.TypeHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private WhatIsReport WhatIs(WhatIsRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return WhatIsReport.Read(SessionOrFail(), request.Value, cancellationToken);
         }
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
         {

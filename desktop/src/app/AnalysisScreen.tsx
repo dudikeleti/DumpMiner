@@ -14,7 +14,7 @@ import { HeapView } from '../explore/HeapView';
 import { ModulesView } from '../explore/ModulesView';
 import { CodeView } from '../explore/CodeView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
-import { exploreItems, queryItems } from '../explore/palette';
+import { exploreItems, lookUpQuery, queryItems } from '../explore/palette';
 import { ThreadsView } from '../explore/ThreadsView';
 import '../explore/explore.css';
 import { evidenceTitle, type OpenEvidence } from '../report/Evidence';
@@ -379,7 +379,14 @@ export function AnalysisScreen({
                     <Checks state={state} catalog={catalog} />
                 </>
             )}
-            <Palette isOpen={palette} onOpenChange={setPalette} items={items} fromQuery={(query) => queryItems(explore, query, go)} />
+            <Palette
+                isOpen={palette}
+                onOpenChange={setPalette}
+                items={items}
+                fromQuery={(query) => queryItems(explore, query, go)}
+                onQuerySettled={(query) => lookUpQuery(explore, query)}
+                subscribe={explore?.subscribe}
+            />
         </main>
     );
 }

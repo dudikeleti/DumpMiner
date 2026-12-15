@@ -775,9 +775,17 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Code');
     });
 
-    test('deadlock.net11.0: Ctrl K opens a thread, an object at an address, and a module', async ({ page }) => {
+    test('deadlock.net11.0: Ctrl K opens a thread, says what an address or a token is and goes there, and opens a module', async ({ page }) => {
         const dump = corpusDump('deadlock.net11.0');
-        const [cli, locks] = await Promise.all([exploreWithCli(dump), cliJson<CliLocks>('locks', dump), analyze(page, dump)]);
+        const [cli, locks, threads] = await Promise.all([
+            exploreWithCli(dump),
+            cliJson<CliLocks>('locks', dump),
+            cliJson<CliThreadFrames>('threads', dump),
+            analyze(page, dump),
+        ]);
+        const ip =
+            threads.groups.flatMap((g) => g.frames).find((f) => f.name === 'DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer')?.instructionPointer ?? '';
+        const method = await cliJson<{ method: { signature: string; methodDesc: string | null; metadataToken: string } | null }>('method', dump, ip);
         const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
         const go = async (text: string, item: string | RegExp) => {
             await page.keyboard.press('Control+k');
@@ -790,10 +798,23 @@ test.describe('the explorer', () => {
         await expect(selectedTab(page)).toHaveText('Threads');
         await expect(page.locator('.thread-group.focused .here')).toHaveText(String(thread));
 
+        // An address says what it is, as the command-line tool's whatis does, and goes to the view that shows it.
         const lock = locks.locks[0]?.lockObject.address ?? '';
-        await go(lock.toUpperCase().replace('0X', '0x'), `Open the object at ${lock}`);
+        await go(lock.toUpperCase().replace('0X', '0x'), `${lock}: An object of the type `);
         await expect(selectedTab(page)).toHaveText('Heap');
         await expect(page.getByRole('tabpanel', { name: 'Heap' }).getByRole('heading', { level: 2 })).toContainText(lock);
+
+        const methodDesc = method.method?.methodDesc ?? '';
+        await go(methodDesc, `${methodDesc}: The method descriptor of ${method.method?.signature ?? ''}`);
+        await expect(selectedTab(page)).toHaveText('Code');
+        await expect((await answered(page, 'Code', 'code')).getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+
+        // A bare token is looked up in every module, the program's own first.
+        const token = method.method?.metadataToken ?? '';
+        await page.getByRole('tab', { name: 'Report' }).click();
+        await go(token, `${token}: In DumpMiner.Corpus.dll, the method DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer`);
+        await expect(selectedTab(page)).toHaveText('Code');
+        await expect((await answered(page, 'Code', 'code')).getByRole('heading', { level: 3 })).toContainText('Ledger.Transfer');
 
         await expectModules(page, cli);
         const module = cli.modules.modules.at(-1)?.name ?? '';

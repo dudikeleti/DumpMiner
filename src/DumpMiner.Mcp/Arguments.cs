@@ -239,6 +239,16 @@ internal sealed record GetRuntimeArguments
     public string? Cursor { get; init; }
 }
 
+/// <summary>Arguments of <c>what_is</c>.</summary>
+internal sealed record WhatIsArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("An address (0x...), such as one from a log, a native debugger or another tool's result; a metadata token (0x02... type, 0x04... field, 0x06... method), looked up in every module; or a module's file name, ! and a token, as App.dll!0x06000002.")]
+    public required string Value { get; init; }
+}
+
 /// <summary>Arguments of <c>list_exceptions</c>.</summary>
 internal sealed record ListExceptionsArguments
 {
