@@ -130,6 +130,40 @@ public sealed class AsyncHangRuleTests
         Assert.Equal(["System.Threading.Tasks.TaskCompletionSource<System.Int32>", "System.Threading.Tasks.Task<System.Int32>"], path.Steps.Select(static s => s.Type));
     }
 
+    // A thread that sleeps for good is told by the code that made it sleep, read from the dump or, where a heap dump lacks
+    // the module's image, as on Windows, from the same build of the module's file, which the finding then cites.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_asleep_for_good_is_told_by_its_code_and_cited_when_that_code_is_read_outside_the_dump(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        string[] groups = [.. Groups(corpusCase).Where(g => corpusCase.Facts[$"{g}SleepingThread"] is not null)];
+        if (groups.Length == 0)
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        AnalysisReport report = Analyze(corpusCase);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+        IReadOnlyList<ThreadActivity> activities = new ThreadStacks(session.Runtime!, cancellationToken).Activities;
+        foreach (string group in groups)
+        {
+            int thread = corpusCase.Facts[$"{group}SleepingThread"]!.GetValue<int>();
+            SleepCheck sleep = Assert.IsType<SleepCheck>(Assert.Single(activities, a => a.Thread.ManagedThreadId == thread).CheckSleep(session));
+            Assert.True(sleep.ForGood);
+            Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(corpusCase.Facts[$"{group}Method"]!.GetValue<string>())));
+            CounterEvidence[] cited =
+            [
+                .. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()
+                    .Where(c => c.Name == "sleeps-read-outside-the-dump" && c.Title.StartsWith($"Thread {thread} sleeps for good", StringComparison.Ordinal)),
+            ];
+            Assert.Equal(sleep.FileSource is null ? 0 : 1, cited.Length);
+        }
+
+        Assert.DoesNotContain(report.Evidence.Values.OfType<CounterEvidence>(), static c => c.Name == "sleeps-not-checked");
+    }
+
     // A debug build makes an async method's state machine a class, an object of its own, which the calls count as part
     // of them; an optimized one keeps it in the task.
     [Theory]

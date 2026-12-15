@@ -7,6 +7,12 @@ namespace DumpMiner.Tests.Analysis;
 
 public sealed class ThreadActivityTests
 {
+    private const string SleepForMilliseconds = "void [System.Threading.Thread]System.Threading.Thread::Sleep(int32)";
+
+    private const string SleepForTimeSpan = "void [System.Threading.Thread]System.Threading.Thread::Sleep(valuetype [System.Runtime]System.TimeSpan)";
+
+    private const string InfiniteTimeSpan = "valuetype [System.Runtime]System.TimeSpan [System.Runtime]System.Threading.Timeout::InfiniteTimeSpan";
+
     // A runtime frame, such as an InlinedCallFrame, has no method.
     private static readonly FrameDescription Transition = new(Type: null, Method: "", InCoreLibrary: false);
 
@@ -281,6 +287,48 @@ public sealed class ThreadActivityTests
     [InlineData(null, false)]
     public void A_signature_without_a_timeout_or_token_parameter_takes_no_timeout(string? signature, bool expected) =>
         Assert.Equal(expected, ThreadActivity.TakesNoTimeout(signature));
+
+    [Theory]
+    [InlineData("ldc.i4.m1", null, SleepForMilliseconds, true)]
+    [InlineData("ldc.i4.s", "-1", SleepForMilliseconds, true)]
+    [InlineData("ldc.i4", "-1", SleepForMilliseconds, true)]
+    [InlineData("ldsfld", InfiniteTimeSpan, SleepForTimeSpan, true)]
+    [InlineData("ldc.i4", "1000", SleepForMilliseconds, false)]
+    [InlineData("ldc.i4.s", "100", SleepForMilliseconds, false)]
+    [InlineData("ldsfld", "valuetype [System.Runtime]System.TimeSpan Orders.Poller::Interval", SleepForTimeSpan, false)]
+    [InlineData("ldloc.0", null, SleepForMilliseconds, false)]
+    public void Only_a_sleep_with_an_infinite_timeout_lasts_for_good(string opCode, string? operand, string sleep, bool expected) =>
+        Assert.Equal(expected, ThreadActivity.SleepsOnlyForever([Op(0, "nop"), Op(1, opCode, operand), Op(2, "call", sleep), Op(7, "ret")]));
+
+    [Fact]
+    public void A_method_that_can_also_sleep_for_a_while_can_wake()
+    {
+        IReadOnlyList<ILInstruction> il =
+        [
+            Op(0, "ldsfld", "bool Orders.Host::s_standBy"),
+            Op(5, "brfalse.s", "IL_000f"),
+            Op(7, "ldc.i4.m1"),
+            Op(8, "call", SleepForMilliseconds),
+            Op(13, "br.s", "IL_0019"),
+            Op(15, "ldc.i4", "1000"),
+            Op(20, "call", SleepForMilliseconds),
+            Op(25, "ret"),
+        ];
+
+        Assert.False(ThreadActivity.SleepsOnlyForever(il));
+    }
+
+    [Theory]
+    [InlineData("void Orders.Clock::Sleep(int32)")]
+    [InlineData("void [Orders]Orders.System.Threading.Thread::Sleep(int32)")]
+    [InlineData("void [System.Threading.Thread]System.Threading.Thread::SpinWait(int32)")]
+    public void Only_a_call_to_thread_sleep_counts(string call)
+    {
+        Assert.False(ThreadActivity.SleepsOnlyForever([Op(0, "ldc.i4.m1"), Op(1, "call", call), Op(6, "ret")]));
+        Assert.True(ThreadActivity.SleepsOnlyForever([Op(0, "ldc.i4", "5"), Op(5, "call", call), Op(10, "ldc.i4.m1"), Op(11, "call", SleepForMilliseconds), Op(16, "ret")]));
+    }
+
+    private static ILInstruction Op(int offset, string opCode, string? operand = null) => new(offset, opCode, operand, Token: null);
 
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 
