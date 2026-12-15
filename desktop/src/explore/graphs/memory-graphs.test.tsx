@@ -5,7 +5,7 @@ import goldenMemory from '../../../../tests/golden/0.2/memory-report.json';
 import goldenRetained from '../../../../tests/golden/0.2/retained-report.json';
 import { compositionBlocks } from './composition';
 import { OwnerTreemap } from './OwnerTreemap';
-import { HEADER, ownerTiles, squarify, type Rect } from './treemap';
+import { HEADER, LINE, ownerTiles, squarify, treemapHeight, type Rect } from './treemap';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
 const retained = () => structuredClone(goldenRetained) as unknown as RetainedReport;
@@ -17,15 +17,15 @@ const overlap = (a: Rect, b: Rect): boolean =>
     Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 1e-6 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 1e-6;
 
 describe('compositionBlocks', () => {
-    it('draws the measured parts in a fixed order, each with its color and share of what the process committed', () => {
+    it('draws the measured parts largest first, each with its own color and share of what the process committed', () => {
         const { blocks, whole } = compositionBlocks(memory());
         expect(whole).toBe(389849088);
         expect(blocks.map((b) => [b.key, b.slot])).toEqual([
-            ['managed-heap', 1],
-            ['runtime', 2],
-            ['stacks', 3],
-            ['images', 4],
             ['native-unclaimed', 5],
+            ['images', 4],
+            ['stacks', 3],
+            ['runtime', 2],
+            ['managed-heap', 1],
             ['mapped-files', 6],
         ]);
         expect(blocks.find((b) => b.key === 'native-unclaimed')?.share).toBeCloseTo(273027072 / 389849088);
@@ -37,10 +37,10 @@ describe('compositionBlocks', () => {
         report.categories = report.categories.filter((c) => c.category !== 'runtime');
         Object.assign(report.totals, { committedBytes: null });
         expect(compositionBlocks(report).blocks.map((b) => [b.key, b.slot])).toEqual([
-            ['managed-heap', 1],
-            ['stacks', 3],
-            ['images', 4],
             ['native-unclaimed', 5],
+            ['images', 4],
+            ['stacks', 3],
+            ['managed-heap', 1],
             ['mapped-files', 6],
         ]);
     });
@@ -102,6 +102,23 @@ describe('ownerTiles', () => {
         Object.assign(r, { heap: { ...r.heap, liveBytes, sharedBytes }, owners: { ...r.owners, total: items.length, truncated: false, items } });
         return r;
     };
+
+    it('draws a chain of owners that holds nearly everything as high as the chain, with room for every name', () => {
+        // The golden report: 99% of the heap in one owner, 99% of it in the next, 96% of that in the last, which holds no owner.
+        const chain = retained();
+        const height = treemapHeight(chain, 960);
+        expect(height).toBe(2 * LINE + 2 + 2 * (HEADER + 3) + LINE);
+        const tiles = ownerTiles(chain, 960, height);
+        const [first, second, last] = ['092af16a80b750c4', '48b922710edcdf2c', 'a347159348721205'].map((key) => tiles.find((t) => t.key === key));
+        expect([first?.header, second?.header]).toEqual([true, true]);
+        expect(last?.rect.h).toBeGreaterThanOrEqual(2 * LINE + 2);
+        expect(renderToStaticMarkup(<OwnerTreemap report={chain} />)).toContain('<span class="tile-size mute">9.3 MiB, 94% · 9,000 objects</span>');
+
+        // An owner that holds owners worth a tile, or a top that no owner dominates, keeps the drawing's usual height.
+        expect(treemapHeight(report([owner('a', null, 900), owner('b', 'a', 450), owner('c', 'a', 400)], 1000, 0), 960)).toBe(432);
+        expect(treemapHeight(report([owner('a', null, 600), owner('b', null, 300)], 1000, 0), 960)).toBe(432);
+        expect(treemapHeight(report([owner('a', null, 950), owner('b', 'a', 20)], 1000, 0), 960)).toBe(2 * LINE + 2 + LINE);
+    });
 
     it('puts the owners a root holds, what several roots keep together and the rest of the heap at the top, by their bytes', () => {
         const tiles = ownerTiles(report([owner('a', null, 600), owner('b', null, 300), owner('c', 'a', 400)], 1000, 40), 500, 300);

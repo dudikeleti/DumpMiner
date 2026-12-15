@@ -44,16 +44,21 @@ public sealed class ObjectsCommandTests
     }
 
     [Fact]
-    public void An_object_listed_is_the_object_that_the_object_command_reads()
+    public void An_object_listed_is_the_object_that_the_object_command_reads_with_the_type_s_method_table()
     {
         string dump = CorpusDump(Case);
-        HeapObject largest = Objects(dump, "--type", "System.Byte[]", "--top", "1").Objects!.Items[0];
+        LiveObjectList arrays = Objects(dump, "--type", "System.Byte[]", "--top", "1").Objects!;
+        HeapObject largest = arrays.Items[0];
 
         var (exitCode, json, error) = Run("object", dump, largest.Address, "--json", "--max-elements", "1");
 
         Assert.True(exitCode == CliApp.Success, error);
         Assert.True(largest.Live);
-        Assert.Equal(largest with { Live = null }, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!.Target);
+        ObjectReport read = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ObjectReport)!;
+        Assert.Equal(largest with { Live = null }, read.Target);
+        // One module defines System.Byte[]; a list of every type from a size on names no method table.
+        Assert.Equal([read.MethodTable!], arrays.MethodTables);
+        Assert.Empty(Objects(dump, "--min-bytes", "85000").Objects!.MethodTables);
     }
 
     [Fact]
@@ -97,6 +102,7 @@ public sealed class ObjectsCommandTests
         Assert.Contains("The largest 3 of the ", markdown, StringComparison.Ordinal);
         Assert.Contains("| Address | Size |", markdown, StringComparison.Ordinal);
         Assert.Contains("1.0 MiB (1,048,600 bytes), in the large object heap |", markdown, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^Method table: 0x[0-9a-f]+\.\r?$", markdown);
     }
 
     [Fact]

@@ -328,6 +328,9 @@ ILToNative.start                         dump-name
 LegacyWorkRequestView.context            dump-name
 LegacyWorkRequestView.function           dump-name
 LegacyWorkRequestView.isTimerCallback    generated
+ListPage.skip                            generated
+ListPage.total                           generated
+ListPage.truncated                       generated
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated

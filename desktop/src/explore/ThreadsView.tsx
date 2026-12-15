@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { HeldLock, LockReport, ThreadDetails, ThreadGroup, ThreadReport } from '../host/protocol';
-import { Frames, Sos, StackSignature } from '../report/Evidence';
+import { Frames, lockSos, Sos, StackSignature } from '../report/Evidence';
 import { count, plural } from '../report/format';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useCurrentPlace, useExplorer, useKept } from './context';
@@ -180,7 +180,7 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
                 which lock is read from the thread's stack. Events, semaphores, tasks and reader-writer locks record no holder, so a thread that waits for one
                 is not listed here: its stack below shows what it waits in.
             </p>
-            {expert && <Sos commands={lockCommands(report.locks)} />}
+            {expert && report.locks.length > 0 && <Sos commands={lockCommands(report.locks)} />}
         </>
     );
 }
@@ -220,10 +220,16 @@ function LockStateCells({ lock }: { lock: HeldLock }) {
     );
 }
 
-/** The SOS commands that show the locks: syncblk with the index of each lock that has a sync block, or all of them. */
+/**
+ * The SOS commands that show the locks: syncblk with the index of each lock that has a sync block, or all of them, and
+ * dumpobj for a System.Threading.Lock, which keeps its state in its own fields.
+ */
 export function lockCommands(locks: readonly HeldLock[]): string[] {
-    const indexes = locks.map((lock) => lock.state?.syncBlockIndex ?? null).filter((index) => index !== null);
-    return indexes.length === 0 ? ['syncblk'] : [...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`);
+    const indexes = locks
+        .map((lock) => (lock.lockObject.type === 'System.Threading.Lock' ? null : (lock.state?.syncBlockIndex ?? null)))
+        .filter((index) => index !== null);
+    const direct = lockSos(locks).filter((command) => command !== 'syncblk');
+    return indexes.length === 0 ? lockSos(locks) : [...[...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`), ...direct];
 }
 
 function Threads({ report, focus, locks }: { report: ThreadReport; focus: number | null; locks: LockReport | null }) {

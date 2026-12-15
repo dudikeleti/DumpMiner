@@ -344,6 +344,15 @@ public sealed class DacLocator
         RuntimeOpenError error = offline ? RuntimeOpenError.DacUnavailableOffline
             : failed ? RuntimeOpenError.DacFetchFailed
             : RuntimeOpenError.DacNotFound;
+
+        // Few builds have a DAC published that reads a process of another architecture, so a DAC missing for such a dump
+        // is no sign of an unpublished build or a damaged dump.
+        if (error == RuntimeOpenError.DacNotFound && request.Architecture is { } architecture && architecture != HostArchitecture)
+        {
+            notes.Add($"The symbol servers have no DAC that runs as {HostArchitecture} and reads this build's {architecture} runtime.");
+            error = RuntimeOpenError.CrossArchitecture;
+        }
+
         return DacLookup.Failed(error, notes);
     }
 

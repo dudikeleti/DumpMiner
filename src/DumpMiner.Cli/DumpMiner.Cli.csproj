@@ -4,10 +4,24 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>DumpMiner.Cli</RootNamespace>
     <AssemblyName>dumpminer</AssemblyName>
-    <Description>Command-line tool for analysing .NET memory dumps.</Description>
+    <Description>Explains what went wrong in a .NET memory or crash dump, with the evidence from the dump: a command-line tool, and an MCP server for AI agents.</Description>
+    <!-- Only English resources: DumpMiner and its messages are in English. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- dumpminer ships self-contained only, not trimmed and not compiled ahead of time (docs/desktop.md): in the
+         desktop app, in the release archives and as a .NET tool. -->
+    <PublishSelfContained>true</PublishSelfContained>
+  </PropertyGroup>
+
+  <!-- The .NET tool on nuget.org: a package that lists the systems, and a self-contained package for each, the same
+       build as the app's host. On another system the tool does not install. Each system must also be in
+       RuntimeIdentifiers (src/Directory.Build.props), so that restore covers it. -->
+  <PropertyGroup Label=".NET tool">
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dumpminer</ToolCommandName>
-    <PackageId>DumpMiner.Cli</PackageId>
+    <PackageId>dumpminer</PackageId>
+    <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-arm64</ToolPackageRuntimeIdentifiers>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
+    <PackageTags>dotnet-tool;memory-dump;crash-dump;diagnostics;debugging;clrmd;mcp</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,5 +37,26 @@
     <InternalsVisibleTo Include="DumpMiner.Cli.Tests" />
     <InternalsVisibleTo Include="DumpMiner.Mcp.Tests" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <!-- With ToolRuntimeIdentifiersToPack, such as linux-x64, a pack makes the package that lists the systems and only
+       the packages of the systems named, as each system of a release does for its own. -->
+  <Target Name="ChooseToolPackages" BeforeTargets="ComputeToolPackageRuntimeIdentifiersToPack" Condition="'$(ToolRuntimeIdentifiersToPack)' != ''">
+    <ItemGroup>
+      <ToolPackageRuntimeIdentifiersToPack Include="$(ToolRuntimeIdentifiersToPack)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- A system's package redistributes the .NET runtime and DumpMiner's NuGet dependencies, so it carries their notices
+       next to dumpminer, as the app and the release archives do (desktop/scripts/notices.mjs, which needs Node.js). -->
+  <Target Name="AddLicensesToToolPackage" BeforeTargets="PackTool" Condition="'$(PackAsTool)' == 'true' and '$(RuntimeIdentifier)' != ''">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../LICENSE" DestinationFiles="$(PublishDir)LICENSE.txt" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../NOTICE" DestinationFiles="$(PublishDir)NOTICE.txt" />
+    <Exec Command="node &quot;$(MSBuildThisFileDirectory)../../desktop/scripts/notices.mjs&quot; --host-only &quot;$([System.IO.Path]::TrimEndingDirectorySeparator($(PublishDir)))&quot; &quot;$(PublishDir)THIRD-PARTY-NOTICES.txt&quot;"
+          EnvironmentVariables="NUGET_PACKAGES=$(NuGetPackageRoot)" />
+  </Target>
 
 </Project>

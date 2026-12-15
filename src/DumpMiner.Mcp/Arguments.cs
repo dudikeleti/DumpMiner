@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -45,7 +46,8 @@ internal sealed record GetFindingArguments
     [Description("ID of a finding from analyze_dump, such as F1.")]
     public required string FindingId { get; init; }
 
-    [Description("Most stack frames to return per stack, innermost first (1-200, default 30).")]
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most stack frames to return per stack, innermost first.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 }
 
@@ -55,10 +57,12 @@ internal sealed record GetEvidenceArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("IDs of evidence items from analyze_dump or get_finding, such as E1 (1-50 IDs).")]
+    [Length(1, Limits.MaxEvidenceIds)]
+    [Description("IDs of evidence items from analyze_dump or get_finding, such as E1.")]
     public required IReadOnlyList<string> EvidenceIds { get; init; }
 
-    [Description("Most stack frames to return per stack, innermost first (1-200, default 30).")]
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most stack frames to return per stack, innermost first.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 }
 
@@ -71,7 +75,8 @@ internal sealed record ListModulesArguments
     [Description("Only modules whose file name contains this text, ignoring case.")]
     public string? NameContains { get; init; }
 
-    [Description("Most modules to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most modules to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -84,10 +89,12 @@ internal sealed record ExtractModulesArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Extract the modules whose file name contains one of these texts, ignoring case, such as MyApp.dll (1-20 texts); list_modules lists the names.")]
+    [Length(1, Limits.MaxExtractNames)]
+    [Description("Extract the modules whose file name contains one of these texts, ignoring case, such as MyApp.dll; list_modules lists the names.")]
     public required IReadOnlyList<string> Names { get; init; }
 
-    [Description("Most modules one call writes (1-200, default 20). When names match more, the call is refused before anything is written.")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most modules one call writes. When names match more, the call is refused before anything is written.")]
     public int MaxModules { get; init; } = Limits.DefaultItems;
 }
 
@@ -100,10 +107,12 @@ internal sealed record ListThreadsArguments
     [Description("groups, the default, lists the live managed threads grouped by identical stack; table lists every thread in a row, as SOS's clrthreads does: running and ended threads the runtime knows, then OS threads it does not, with OS ID, roles, state, GC mode and current exception.")]
     public ThreadsView View { get; init; } = ThreadsView.Groups;
 
-    [Description("Most groups of threads, or rows of the table, to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most groups of threads, or rows of the table, to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
-    [Description("Most stack frames to return per group, innermost first (1-200, default 30); the table lists no frames.")]
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most stack frames to return per group, innermost first; the table lists no frames.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -127,7 +136,8 @@ internal sealed record ListLocksArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Most locks to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most locks to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -143,7 +153,8 @@ internal sealed record ListTypesArguments
     [Description("Only types whose full name contains this text, ignoring case.")]
     public string? NameContains { get; init; }
 
-    [Description("Only types whose objects counted take at least this many bytes (default 0).")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Only types whose objects counted take at least this many bytes.")]
     public long MinBytes { get; init; }
 
     [Description("Which objects to count: live (the default: a root reaches them), dead (none does; the next collection of their generation frees them) or all, as SOS dumpheap -stat without -live. all also gives every row's live and dead counts, and the free space between objects.")]
@@ -155,7 +166,8 @@ internal sealed record ListTypesArguments
     [Description("List each type once per method table, with its module, as SOS dumpheap -stat does, rather than adding up types of the same name from several load contexts.")]
     public bool ByMethodTable { get; init; }
 
-    [Description("Most types to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most types to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -174,9 +186,11 @@ internal sealed record ListObjectsArguments
     [Description("A method table (0x...), as list_types with byMethodTable gives it, instead of a type name: the objects of that one type, as SOS dumpheap -mt.")]
     public string? MethodTable { get; init; }
 
-    [Description("Only objects of at least this many bytes, with their headers (default 0). Needed above 0 when type and methodTable are omitted.")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Only objects of at least this many bytes, with their headers. Needed above 0 when type and methodTable are omitted.")]
     public long MinBytes { get; init; }
 
+    [Range(0, double.PositiveInfinity)]
     [Description("Only objects of at most this many bytes, with their headers; at least minBytes. Omit for no limit.")]
     public long? MaxBytes { get; init; }
 
@@ -186,7 +200,8 @@ internal sealed record ListObjectsArguments
     [Description("List only the objects in this part of the heap: gen0, gen1, gen2, large, pinned or frozen; omit for the whole heap.")]
     public ObjectGeneration? Generation { get; init; }
 
-    [Description("Most objects to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most objects to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -202,13 +217,16 @@ internal sealed record ListStringsArguments
     [Description("Which strings to count: live (the default), dead (no root reaches them) or all, as SOS dumpheap -strings.")]
     public Liveness Liveness { get; init; }
 
-    [Description("Only values kept at least this many times (1 or more, default 2: values kept more than once).")]
+    [Range(1, int.MaxValue)]
+    [Description("Only values kept at least this many times; 2 lists the values kept more than once.")]
     public int MinCount { get; init; } = StringOptions.DefaultMinCount;
 
-    [Description("Most characters of each value to return, 0-4096 (default 100); the text is withheld unless the user started the server with --include-object-contents.")]
+    [Range(0, StringOptions.MaxMaxLength)]
+    [Description("Most characters of each value to return; the text is withheld unless the user started the server with --include-object-contents.")]
     public int MaxLength { get; init; } = StringOptions.DefaultMaxLength;
 
-    [Description("Most values to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most values to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -224,7 +242,8 @@ internal sealed record ListSyncBlocksArguments
     [Description("Only the entries whose monitor a thread holds, as SOS syncblk without -all.")]
     public bool HeldOnly { get; init; }
 
-    [Description("Most entries to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most entries to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -237,7 +256,8 @@ internal sealed record VerifyHeapArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Most corruptions to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most corruptions to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -256,7 +276,8 @@ internal sealed record ListHandlesArguments
     [Description("Only GC handles whose object has this full type name, exactly as list_types gives it.")]
     public string? Type { get; init; }
 
-    [Description("Most handles to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most handles to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -278,7 +299,8 @@ internal sealed record GetFinalizerQueueArguments
     [Description("With list=objects, only objects of this full type name, exactly as the types list gives it.")]
     public string? Type { get; init; }
 
-    [Description("Most types or objects to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most types or objects to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -302,7 +324,8 @@ internal sealed record ListSegmentsArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Most segments or regions to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most segments or regions to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -318,7 +341,8 @@ internal sealed record GetRuntimeArguments
     [Description("A type's method table (0x...), as list_types, list_objects, get_object and get_metadata give it, or a loaded type's full name; leave it out for the application domains and their loader heaps.")]
     public string? Type { get; init; }
 
-    [Description("Most slots of the type's method table to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most slots of the type's method table to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -344,13 +368,15 @@ internal sealed record ReadMemoryArguments
     [Description("The first address to read (0x...), such as an object's address, a frame's stackPointer or instructionPointer, or a value what_is or another tool gives.")]
     public required string Address { get; init; }
 
-    [Description("Bytes to read, from 1 to 65536 (64 KiB), default 128; rounded up to whole values of unit.")]
+    [Range(1, MemoryReadReport.MaxLength)]
+    [Description("Bytes to read, rounded up to whole values of unit.")]
     public int Length { get; init; } = MemoryReadReport.DefaultLength;
 
-    [Description("How to show the bytes: bytes (as db, 16 a row), words (dw), dwords (dd), qwords (dq), or pointers, one a row with what each points to (dps). Default bytes.")]
+    [Description("How to show the bytes: bytes (as db, 16 a row), words (dw), dwords (dd), qwords (dq), or pointers, one a row with what each points to (dps).")]
     public MemoryUnit Unit { get; init; } = MemoryUnit.Bytes;
 
-    [Description("Most rows to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most rows to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -366,10 +392,11 @@ internal sealed record SaveMemoryArguments
     [Description("The first address to save (0x...).")]
     public required string Address { get; init; }
 
-    [Description("Bytes to save, from 1 to 65536 (64 KiB).")]
+    [Range(1, MemoryReadReport.MaxLength)]
+    [Description("Bytes to save.")]
     public required int Length { get; init; }
 
-    [Description("Write zeros for the bytes the dump does not hold, and count them, instead of refusing to save a range the dump does not hold whole (default false).")]
+    [Description("Write zeros for the bytes the dump does not hold, and count them, instead of refusing to save a range the dump does not hold whole.")]
     public bool FillUnreadable { get; init; }
 }
 
@@ -385,7 +412,8 @@ internal sealed record ListExceptionsArguments
     [Description("Only exceptions that are still in use; by default garbage ones are listed too, after them.")]
     public bool LiveOnly { get; init; }
 
-    [Description("Most exceptions to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most exceptions to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -404,7 +432,8 @@ internal sealed record GetThreadPoolArguments
     [Description("Only the work items that will run this method, as Namespace.Type.Method, as callbacks names it.")]
     public string? Callback { get; init; }
 
-    [Description("Most work items to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most work items to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -423,7 +452,8 @@ internal sealed record ListTimersArguments
     [Description("Only the timers that call this method, as Namespace.Type.Method, as callbacks names it.")]
     public string? Callback { get; init; }
 
-    [Description("Most timers to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most timers to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -448,10 +478,12 @@ internal sealed record ListAsyncArguments
     [Description("Only chains that no root reaches, which nothing can resume.")]
     public bool GarbageOnly { get; init; }
 
-    [Description("Most chains to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most chains to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
-    [Description("Most frames of each chain (1-200, default 30); frameCount says how many it has.")]
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most frames of each chain; frameCount says how many it has.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -467,16 +499,19 @@ internal sealed record GetObjectArguments
     [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
     public required string Address { get; init; }
 
-    [Description("Most elements of an array to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most elements of an array to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
-    [Description("Most characters of a string to return (1-65536, default 1024), when the server includes object contents.")]
+    [Range(1, Limits.MaxTextLength)]
+    [Description("Most characters of a string to return, when the server includes object contents.")]
     public int MaxTextLength { get; init; } = ObjectOptions.DefaultMaxTextLength;
 
-    [Description("Most frames of an exception object's stack to return, innermost first (1-200, default 30).")]
+    [Range(1, Limits.MaxFrames)]
+    [Description("Most frames of an exception object's stack to return, innermost first.")]
     public int MaxFrames { get; init; } = Limits.DefaultFrames;
 
-    [Description("Also measure what the object keeps alive (bytes and objects) and the object or root that keeps it alive (default false). The first such call on a dump walks the whole heap.")]
+    [Description("Also measure what the object keeps alive (bytes and objects) and the object or root that keeps it alive. The first such call on a dump walks the whole heap.")]
     public bool Retained { get; init; }
 
     [Description("nextCursor of the previous page of an array's elements, to get the next one.")]
@@ -492,7 +527,7 @@ internal sealed record SaveObjectArguments
     [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
     public required string Address { get; init; }
 
-    [Description("Write the object as the heap stores it (header word, method table pointer and the rest of it) also for a string or an array, instead of a string's text as UTF-8 or the elements of an array of numbers, characters or Booleans (default false).")]
+    [Description("Write the object as the heap stores it (header word, method table pointer and the rest of it) also for a string or an array, instead of a string's text as UTF-8 or the elements of an array of numbers, characters or Booleans.")]
     public bool Raw { get; init; }
 }
 
@@ -508,7 +543,8 @@ internal sealed record CompareObjectsArguments
     [Description("Where the second object starts, in the same dump.")]
     public required string Right { get; init; }
 
-    [Description("Most differing elements of two arrays to return (1-200, default 20). Every element is compared.")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most differing elements of two arrays to return. Every element is compared.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page of differing elements, to get the next one.")]
@@ -527,7 +563,8 @@ internal sealed record GetStackArguments
     [Description("Instead of thread, the thread's operating system ID: 0x followed by hexadecimal digits, as native debuggers and crash reports print it, or decimal digits, as osThreadId in list_threads. An OS thread the runtime has no record of returns its row and no frames.")]
     public string? OsThread { get; init; }
 
-    [Description("Most frames to return, innermost first (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most frames to return, innermost first.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page of frames, to get the next one.")]
@@ -543,6 +580,7 @@ internal sealed record ReproduceExceptionArguments
     [Description("Managed ID of the thread whose exception to run again, as list_threads and findings give it. By default, the thread the crash record names, else the first thread with an exception.")]
     public int? Thread { get; init; }
 
+    [Range(0, double.PositiveInfinity)]
     [Description("Only this frame, by its position in the exception's stack trace (0 is the innermost). By default, the program's own frames, innermost first, until one throws the exception again.")]
     public int? Frame { get; init; }
 
@@ -552,8 +590,9 @@ internal sealed record ReproduceExceptionArguments
     [Description("Full path of a folder with a fixed build of the program: each frame that throws the dump's exception again also runs with it, to tell whether the fix stops the exception.")]
     public string? Fixed { get; init; }
 
-    [Description("Seconds each rerun may take (1-300, default 20).")]
-    public int TimeLimitSeconds { get; init; } = 20;
+    [Range(1, Limits.MaxRerunSeconds)]
+    [Description("Seconds each rerun may take.")]
+    public int TimeLimitSeconds { get; init; } = Limits.DefaultRerunSeconds;
 }
 
 /// <summary>Arguments of <c>get_method</c>.</summary>
@@ -568,7 +607,8 @@ internal sealed record GetMethodArguments
     [Description("il, the default, returns the method's IL with exception clauses and locals; native returns its native instructions with what each call reaches.")]
     public MethodList List { get; init; } = MethodList.IL;
 
-    [Description("Most instructions to return (1-1000, default 200).")]
+    [Range(1, Limits.MaxInstructions)]
+    [Description("Most instructions to return.")]
     public int MaxItems { get; init; } = Limits.DefaultInstructions;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -592,10 +632,11 @@ internal sealed record DecompileArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("A method, by its descriptor (methodDesc of a method reference) or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, optionally after its module's file name and !, such as App.dll!Namespace.Type.")]
+    [Description("A method, by its descriptor (methodDesc of a method reference) or an address in its native code such as a frame's instructionPointer, as 0x and hexadecimal digits; or a type, by its full name such as Namespace.Type, Namespace.Outer+Inner for a nested type or Namespace.List`1 for a generic one, optionally after its module's file name and !, such as App.dll!Namespace.Type; or a method or a type by its metadata token after its module's file name and !, such as App.dll!0x06000123 for a method or App.dll!0x02000011 for a type.")]
     public required string Target { get; init; }
 
-    [Description("Most lines of C# to return (1-2000, default 400).")]
+    [Range(1, Limits.MaxLines)]
+    [Description("Most lines of C# to return.")]
     public int MaxLines { get; init; } = Limits.DefaultLines;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -614,7 +655,8 @@ internal sealed record GetMetadataArguments
     [Description("For a module: only types whose full name contains this text, ignoring case.")]
     public string? Name { get; init; }
 
-    [Description("Most items to return (1-200, default 20): a module's types, or a type's members.")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most items to return: a module's types, or a type's members.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -630,10 +672,12 @@ internal sealed record FindRootsArguments
     [Description("Where the object starts, such as 0x7f3a2c01d2e8, as findings, evidence and other objects' fields give it.")]
     public required string Address { get; init; }
 
-    [Description("Most roots to return, each with its shortest chain (1-200, default 10).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most roots to return, each with its shortest chain.")]
     public int MaxItems { get; init; } = RootPathOptions.DefaultMaxPaths;
 
-    [Description("Most steps of each chain to return, a third nearest the root and the rest nearest the object (1-200, default 30).")]
+    [Range(1, Limits.MaxSteps)]
+    [Description("Most steps of each chain to return, a third nearest the root and the rest nearest the object.")]
     public int MaxSteps { get; init; } = RootPathOptions.DefaultMaxSteps;
 
     [Description("nextCursor of the previous page of roots, to get the next one.")]
@@ -652,7 +696,8 @@ internal sealed record FindReferrersArguments
     [Description("List only the referrers of this type, by its full name as byType gives it.")]
     public string? Type { get; init; }
 
-    [Description("Most referrers to return (1-200, default 50).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most referrers to return.")]
     public int MaxItems { get; init; } = ReferrerOptions.DefaultTop;
 
     [Description("nextCursor of the previous page of referrers, to get the next one.")]
@@ -665,7 +710,7 @@ internal sealed record GetMemoryArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("Whether to walk the managed heap to measure the free space between objects (default true). The walk takes seconds on a large heap; false skips it and leaves free space unknown.")]
+    [Description("Whether to walk the managed heap to measure the free space between objects. The walk takes seconds on a large heap; false skips it and leaves free space unknown.")]
     public bool FreeSpace { get; init; } = true;
 }
 
@@ -678,10 +723,12 @@ internal sealed record GetRetainedArguments
     [Description("owners, the default, lists who keeps memory alive: a root and the chain of types below it; roots lists the roots themselves.")]
     public RetainedList List { get; init; } = RetainedList.Owners;
 
-    [Description("Only owners or roots that retain at least this many bytes (default 1048576, 1 MiB).")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Only owners or roots that retain at least this many bytes.")]
     public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
 
-    [Description("Most owners or roots to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most owners or roots to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -705,35 +752,42 @@ internal sealed record WhatIfArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("References to remove together (1-16): owner:<signature>, root:<name> or field:<Type>.<field>, as get_retained names them; for a field, a step's field with the type of the step before it.")]
+    [Length(1, Limits.MaxCuts)]
+    [Description("References to remove together: owner:<signature>, root:<name> or field:<Type>.<field>, as get_retained names them; for a field, a step's field with the type of the step before it.")]
     public required IReadOnlyList<string> Cuts { get; init; }
 
-    [Description("Only freed types, and owners after the cut, of at least this many bytes (default 1048576, 1 MiB).")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Only freed types, and owners after the cut, of at least this many bytes.")]
     public long MinBytes { get; init; } = RetainedOptions.DefaultMinBytes;
 
-    [Description("Most freed types, and most owners after the cut, to return (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most freed types, and most owners after the cut, to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 }
 
 /// <summary>Arguments of <c>diff_dumps</c>.</summary>
 internal sealed record DiffDumpsArguments
 {
-    [Description("Handles returned by open_dump for 2 to 8 dumps of one process, in the order they were written; each must still be open.")]
+    [Length(2, Limits.MaxDiffDumps)]
+    [Description("Handles returned by open_dump for the dumps of one process, in the order they were written; each must still be open.")]
     public required IReadOnlyList<string> Handles { get; init; }
 
     [Description("types, the default, lists how the live objects of each type changed; owners lists how what keeps them alive changed.")]
     public DiffList List { get; init; } = DiffList.Types;
 
-    [Description("Whether to compare owners, what keeps the objects alive, as well as types (default true). Measuring them takes a second pass over each heap.")]
+    [Description("Whether to compare owners, what keeps the objects alive, as well as types. Measuring them takes a second pass over each heap.")]
     public bool Owners { get; init; } = true;
 
-    [Description("Bytes a type or an owner must gain over the dumps, its share in every interval, to count as growing (default 1048576, 1 MiB).")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Bytes a type or an owner must gain over the dumps, its share in every interval, to count as growing.")]
     public long MinBytes { get; init; } = DiffOptions.DefaultMinBytes;
 
-    [Description("Objects a type or an owner must gain over the dumps, its share in every interval, to count as growing (default 1000).")]
+    [Range(0, double.PositiveInfinity)]
+    [Description("Objects a type or an owner must gain over the dumps, its share in every interval, to count as growing.")]
     public long MinCount { get; init; } = DiffOptions.DefaultMinCount;
 
-    [Description("Most types or owners to return, growing ones first (1-200, default 20).")]
+    [Range(1, Limits.MaxItems)]
+    [Description("Most types or owners to return, growing ones first.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]
@@ -779,4 +833,10 @@ internal static class Limits
 
     /// <summary>Most dumps one <c>diff_dumps</c> call compares.</summary>
     public const int MaxDiffDumps = 8;
+
+    /// <summary>Seconds each rerun of <c>reproduce_exception</c> may take by default, and at most; a frame runs up to 32 of them.</summary>
+    public const int DefaultRerunSeconds = 20;
+
+    /// <inheritdoc cref="DefaultRerunSeconds"/>
+    public const int MaxRerunSeconds = 300;
 }

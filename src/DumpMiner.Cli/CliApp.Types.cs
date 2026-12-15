@@ -22,6 +22,7 @@ internal sealed partial class CliApp
         var json = new Option<bool>("--json") { Description = "Same as --format json." };
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
         var top = NonNegative("--top", "List at most this many types; 0 lists all.", TypeOptions.DefaultTop);
+        var skip = NonNegative("--skip", "Leave out this many of the types first, most bytes first.", 0);
         var minBytes = NonNegative("--min-bytes", "List only types whose objects counted take at least this many bytes.", 0L);
         var name = new Option<string?>("--name") { Description = "List only types whose full name contains this text, ignoring case." };
         var liveness = LivenessOption("count");
@@ -38,6 +39,7 @@ internal sealed partial class CliApp
             json,
             output,
             top,
+            skip,
             minBytes,
             name,
             liveness,
@@ -54,6 +56,7 @@ internal sealed partial class CliApp
             var options = new TypeOptions
             {
                 Top = parse.GetValue(top),
+                Skip = parse.GetValue(skip),
                 MinBytes = parse.GetValue(minBytes),
                 NameContains = parse.GetValue(name),
                 Liveness = LivenessValues[parse.GetRequiredValue(liveness)],
