@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "0.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "heaps": 1,
+  "records": [
+    {
+      "heap": 0,
+      "reason": "cant-commit",
+      "failure": "none",
+      "largeObjectHeap": false,
+      "allocationBytes": 16777240,
+      "failureBytes": 0,
+      "availableCommitMegabytes": 0,
+      "gcIndex": 7
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_segments",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "See how much memory each part of the heap had committed."
+    },
+    {
+      "tool": "get_memory",
+      "arguments": {
+        "handle": "abcd-1"
+      },
+      "reason": "See where the process's memory went."
+    }
+  ]
+}

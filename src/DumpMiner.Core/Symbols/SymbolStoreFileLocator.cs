@@ -112,6 +112,42 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         };
     }
 
+    /// <summary>
+    /// Finds the ELF file recorded at <paramref name="fileName"/> by its GNU build ID: the file itself when it is on
+    /// this machine, then the cache, then symbol servers for files of a runtime installation.
+    /// </summary>
+    /// <param name="fileName">Path recorded in the dump.</param>
+    /// <param name="buildId">The module's GNU build ID, as the dump records it.</param>
+    public ModuleFile? FindElfImage(string fileName, ImmutableArray<byte> buildId)
+    {
+        if (buildId.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        SymbolFileCheck sameBuild = SymbolFileChecks.Module(ModuleFormat.Elf, build: new ModuleIdentity(Convert.ToHexString(buildId.AsSpan()), 0, 0));
+        if (DacLocator.IsLocalPath(fileName) && sameBuild(fileName) is null)
+        {
+            return new ModuleFile(fileName, ModuleFileSource.LocalFile);
+        }
+
+        if (SymbolKey.TryNormalizeFileName(fileName) is null)
+        {
+            return null;
+        }
+
+        var key = SymbolKey.ForElf(fileName, buildId.AsSpan(), ofRuntime: false);
+        SymbolFetchResult result = Record(_runtimeInstallations.Any(root => DacLocator.IsRuntimeFile(fileName, root))
+            ? store.Fetch(key, sameBuild, cancellationToken)
+            : store.FetchCached(key, sameBuild, NotRuntimeFile));
+        return result switch
+        {
+            { Path: { } path, Status: SymbolFetchStatus.Downloaded } => new ModuleFile(path, ModuleFileSource.SymbolServer),
+            { Path: { } path } => new ModuleFile(path, ModuleFileSource.SymbolCache),
+            _ => null,
+        };
+    }
+
     public string? FindPEImage(string fileName, SymbolProperties archivedUnder, ImmutableArray<byte> buildIdOrUUID, OSPlatform originalPlatform, bool checkProperties)
     {
         bool ofRuntime = archivedUnder == SymbolProperties.Coreclr;

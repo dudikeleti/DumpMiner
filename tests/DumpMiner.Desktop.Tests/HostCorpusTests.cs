@@ -174,6 +174,45 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task Memory_is_read_as_the_cli_reads_it_and_saved_beside_the_dumps_objects()
+    {
+        string dump = Dump("deadlock.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        string chosen = Directory.CreateTempSubdirectory("dumpminer-host-memory-").FullName;
+        try
+        {
+            string address = (await host.ResultAsync("objects", new { handle, type = "System.String", top = 1 }))
+                .GetProperty("objects").GetProperty("items")[0].GetProperty("address").GetString()!;
+
+            JsonElement read = await host.ResultAsync("read-memory", new { handle, address, length = 48, unit = "pointers" });
+            JsonElement cli = await RunCliAsync(["read", dump, address, "--length", "48", "--unit", "pointers", "--json", "--offline"]);
+            Assert.True(JsonElement.DeepEquals(cli.GetProperty("rows"), read.GetProperty("rows")));
+            Assert.True(JsonElement.DeepEquals(cli.GetProperty("symbols"), read.GetProperty("symbols")));
+
+            JsonElement saved = await host.ResultAsync("saveMemory", new { handle, address, length = 48, folder = chosen });
+            JsonElement direct = await host.ErrorAsync("read-memory", new { handle, address, length = 48, save = new { path = Path.Combine(chosen, "x.bin") } });
+            JsonElement unreadable = await host.ErrorAsync("saveMemory", new { handle, address = "0x1000", length = 16, folder = chosen });
+            JsonElement filled = await host.ResultAsync("saveMemory", new { handle, address = "0x1000", length = 16, folder = chosen, fillUnreadable = true });
+
+            string file = saved.GetProperty("saved").GetProperty("path").GetString()!;
+            Assert.Equal(Path.Combine(chosen, "dump-objects", $"{address}-48-bytes.bin"), file);
+            Assert.Equal(
+                cli.GetProperty("rows").EnumerateArray().SelectMany(r => r.GetProperty("values").EnumerateArray()).SelectMany(v => Convert.FromHexString(v.GetString()!).Reverse()),
+                File.ReadAllBytes(file));
+            Assert.Equal(JsonRpc.InvalidParams, direct.GetProperty("code").GetInt32());
+            Assert.False(File.Exists(Path.Combine(chosen, "x.bin")));
+            Assert.Equal("invalid-arguments", unreadable.GetProperty("data").GetProperty("code").GetString());
+            Assert.Equal(new byte[16], File.ReadAllBytes(filled.GetProperty("saved").GetProperty("path").GetString()!));
+        }
+        finally
+        {
+            await host.ResultAsync("close", new { handle });
+            Directory.Delete(chosen, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_dumps_beside_an_open_dump_are_the_other_dumps_in_its_folder()
     {
         string step1 = SeriesDump("event-subscriber-growth.net11.0", "step1.dmp");

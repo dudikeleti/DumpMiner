@@ -38,6 +38,20 @@ public static class MarkdownLockWriter
             MarkdownReportWriter.WriteLocks(report.Locks, writer);
         }
 
+        if (report.Locks.Any(static l => l.State is not null))
+        {
+            writer.WriteLine();
+            writer.WriteLine("| Lock | Kept in | Sync block index | SyncBlock | MonitorHeld | Recursion | Waiting | Owner's Thread object | System.Threading.Lock |");
+            writer.WriteLine("|---|---|---:|---|---:|---:|---:|---|---|");
+            foreach (LockEntry entry in report.Locks)
+            {
+                if (entry.State is { } s)
+                {
+                    writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"| {entry.LockObject.Address} | {Words(s.Storage)} | {s.SyncBlockIndex?.ToString(CultureInfo.InvariantCulture) ?? "none"} | {s.SyncBlock ?? "not read"} | {s.MonitorHeld?.ToString(CultureInfo.InvariantCulture) ?? "not read"} | {s.Recursion} | {s.Waiting?.ToString(CultureInfo.InvariantCulture) ?? "not known"} | {s.OwnerThreadObject ?? "none"} | {s.Lock ?? "none"} |"));
+                }
+            }
+        }
+
         if (report.UnknownWaiters.Count > 0)
         {
             writer.WriteLine();

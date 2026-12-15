@@ -1,0 +1,101 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Native;
+
+/// <summary>
+/// The integer registers of one x64 frame that unwinding knows. Registers are numbered as the Windows unwind codes and
+/// the CONTEXT record number them: rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8 to r15.
+/// </summary>
+internal sealed class X64Registers
+{
+    public const int Rsp = 4;
+    public const int Rbp = 5;
+    public const int Count = 16;
+
+    // DWARF numbers the x64 registers rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp, r8 to r15.
+    private static readonly int[] FromDwarfNumber = [0, 2, 1, 3, 6, 7, 5, 4, 8, 9, 10, 11, 12, 13, 14, 15];
+
+    private readonly ulong[] _values = new ulong[Count];
+    private int _known;
+
+    /// <summary>Gets or sets the instruction pointer: in a caller's frame, where the call returns to.</summary>
+    public ulong Rip { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="Rip"/> is where the frame was stopped, as in the innermost frame
+    /// or one a signal or an exception interrupted, rather than the return address of a call.
+    /// </summary>
+    public bool RipIsExact { get; set; }
+
+    /// <summary>Gets the stack pointer.</summary>
+    public ulong StackPointer => _values[Rsp];
+
+    /// <summary>The registers of a context record ClrMD reads, every one known.</summary>
+    public static X64Registers From(in AMD64Context context)
+    {
+        var registers = new X64Registers { Rip = context.Rip, RipIsExact = true };
+        ReadOnlySpan<ulong> values =
+        [
+            context.Rax, context.Rcx, context.Rdx, context.Rbx, context.Rsp, context.Rbp, context.Rsi, context.Rdi,
+            context.R8, context.R9, context.R10, context.R11, context.R12, context.R13, context.R14, context.R15,
+        ];
+        for (int i = 0; i < Count; i++)
+        {
+            registers.Set(i, values[i]);
+        }
+
+        return registers;
+    }
+
+    /// <summary>The Windows number of the register DWARF numbers <paramref name="dwarfNumber"/>; -1 for others.</summary>
+    public static int FromDwarf(int dwarfNumber) => dwarfNumber is >= 0 and < Count ? FromDwarfNumber[dwarfNumber] : -1;
+
+    public bool IsKnown(int register) => (_known & (1 << register)) != 0;
+
+    public bool TryGet(int register, out ulong value)
+    {
+        value = _values[register];
+        return IsKnown(register);
+    }
+
+    public void Set(int register, ulong value)
+    {
+        _values[register] = value;
+        _known |= 1 << register;
+    }
+
+    public void Forget(int register) => _known &= ~(1 << register);
+
+    /// <summary>A copy that a caller's frame starts from: the same registers, which unwinding then changes.</summary>
+    public X64Registers Clone()
+    {
+        var copy = new X64Registers { Rip = Rip, RipIsExact = RipIsExact, _known = _known };
+        _values.CopyTo(copy._values, 0);
+        return copy;
+    }
+
+    /// <summary>Writes the known registers into a context record, for the runtime's library to walk from.</summary>
+    public void CopyTo(ref AMD64Context context)
+    {
+        context.Rip = Rip;
+        context.Rax = _values[0];
+        context.Rcx = _values[1];
+        context.Rdx = _values[2];
+        context.Rbx = _values[3];
+        context.Rsp = _values[4];
+        context.Rbp = _values[5];
+        context.Rsi = _values[6];
+        context.Rdi = _values[7];
+        context.R8 = _values[8];
+        context.R9 = _values[9];
+        context.R10 = _values[10];
+        context.R11 = _values[11];
+        context.R12 = _values[12];
+        context.R13 = _values[13];
+        context.R14 = _values[14];
+        context.R15 = _values[15];
+    }
+}
