@@ -104,8 +104,43 @@ public sealed partial class HostProtocolTests
         string missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dmp");
         string notADump = typeof(HostProtocolTests).Assembly.Location;
 
+        JsonElement folder = await host.ErrorAsync("open", new { path = Path.GetTempPath() });
+
         Assert.Equal("dump-not-found", Code(await host.ErrorAsync("open", new { path = missing })));
         Assert.Equal("dump-unreadable", Code(await host.ErrorAsync("open", new { path = notADump })));
+        Assert.Equal("dump-not-found", Code(folder));
+        Assert.StartsWith("This is a folder, not a dump: ", folder.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal("Name a dump file in it.", folder.GetProperty("data").GetProperty("hint").GetString());
+    }
+
+    [Fact]
+    public async Task DumpsIn_lists_the_dumps_of_a_folder_and_refuses_what_is_no_folder_here()
+    {
+        await using HostProcess host = HostProcess.Start();
+        string folder = Directory.CreateTempSubdirectory("dumpminer-in-").FullName;
+        try
+        {
+            string dump = Path.Combine(folder, "app.dmp");
+            byte[] bytes = new byte[8192];
+            BitConverter.TryWriteBytes(bytes, 0x504D_444Du);
+            File.WriteAllBytes(dump, bytes);
+            File.WriteAllText(Path.Combine(folder, "notes.txt"), "not a dump");
+
+            JsonElement list = await host.ResultAsync("dumpsIn", new { folder });
+            JsonElement missing = await host.ErrorAsync("dumpsIn", new { folder = Path.Combine(folder, "missing") });
+            JsonElement network = await host.ErrorAsync("dumpsIn", new { folder = "//server/share" });
+
+            Assert.Equal(folder, list.GetProperty("folder").GetString());
+            Assert.Equal([dump], list.GetProperty("dumps").EnumerateArray().Select(d => d.GetProperty("path").GetString()));
+            Assert.Equal(8192, list.GetProperty("dumps")[0].GetProperty("bytes").GetInt64());
+            Assert.False(list.GetProperty("truncated").GetBoolean());
+            Assert.Equal("dump-not-found", Code(missing));
+            Assert.Equal(JsonRpc.InvalidParams, network.GetProperty("code").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

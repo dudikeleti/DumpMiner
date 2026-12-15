@@ -31,7 +31,7 @@ import type { WhatIfReport } from '../generated/whatif-report';
 import type { WhatIsReport } from '../generated/whatis-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '14';
+export const PROTOCOL_VERSION = '15';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -295,7 +295,7 @@ export interface ReproduceParams {
     timeLimitSeconds?: number;
 }
 
-/** A dump file beside another, as the host's `dumpsBeside` lists it. */
+/** A dump file, as the host's `dumpsBeside` and `dumpsIn` list it. */
 export interface DumpFile {
     path: string;
     bytes: number;
@@ -478,6 +478,15 @@ export interface PullModelProgress {
     step: PullProgress;
 }
 
+/** The dumps in a folder: the host's `dumpsIn` result. */
+export interface DumpList {
+    folder: string;
+    /** The one written last first. */
+    dumps: DumpFile[];
+    /** Whether the folder may hold more dumps than are listed. */
+    truncated: boolean;
+}
+
 /** The `data` of a host error: the error detail of the command-line tool's error report. */
 export interface ErrorDetail {
     code: string;
@@ -496,6 +505,7 @@ export const Methods = {
     saveModules: 'saveModules',
     saveObject: 'saveObject',
     dumpsBeside: 'dumpsBeside',
+    dumpsIn: 'dumpsIn',
     reproduce: 'reproduce',
     models: 'models',
     pullModel: 'pullModel',
