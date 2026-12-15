@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
@@ -399,6 +400,8 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     private static IEnumerable<string> Outcomes(JsonElement report) =>
         report.GetProperty("rules").EnumerateArray().Select(r => $"{r.GetProperty("ruleId").GetString()} {r.GetProperty("outcome").GetString()}");
 
+    private static readonly TimeSpan CliTimeLimit = TimeSpan.FromMinutes(5);
+
     private static Task<JsonElement> AnalyzeWithCliAsync(string dump) => RunCliAsync(["analyze", dump, "--json", "--offline"]);
 
     private static async Task<JsonElement> RunCliAsync(string[] arguments)
@@ -410,18 +413,40 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         }
 
         using Process process = Process.Start(start)!;
+        var error = new StringBuilder();
+        process.ErrorDataReceived += (_, e) =>
+        {
+            lock (error)
+            {
+                error.AppendLine(e.Data);
+            }
+        };
+        process.BeginErrorReadLine();
+        string ErrorOutput()
+        {
+            lock (error)
+            {
+                return error.ToString();
+            }
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        timeout.CancelAfter(CliTimeLimit);
         try
         {
-            Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
             string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
             JsonElement report = JsonElement.Parse(output);
 
             // 0 for a complete report and 1 for a partial one; 2 and 3 mean the command could not run.
-            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"{arguments[0]} exited with {process.ExitCode}: {await error}");
+            Assert.True(process.ExitCode == (report.GetProperty("status").GetString() == "complete" ? 0 : 1), $"{arguments[0]} exited with {process.ExitCode}: {ErrorOutput()}");
             return report;
+        }
+        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        {
+            // Each case takes seconds; a command still running after minutes is stuck, and where it is stuck is the finding.
+            string threads = await HungProcess.DescribeAsync(process);
+            throw new TimeoutException($"dumpminer {string.Join(' ', arguments)} did not end within {CliTimeLimit.TotalMinutes} minutes.\nIts standard error:\n{ErrorOutput()}\n{threads}");
         }
         finally
         {

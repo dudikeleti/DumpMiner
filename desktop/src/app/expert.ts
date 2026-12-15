@@ -59,5 +59,11 @@ export const useExpert = expert.use;
  */
 export const setShowCheckIds = checkIds.set;
 
-/** Whether each check's ID is shown beside its name. */
+/** Whether the setting that shows each check's ID is on. */
 export const useShowCheckIds = checkIds.use;
+
+/** Whether each check's ID is shown beside its name: when its setting is on, and always in the expert view. */
+export function useCheckIds(): boolean {
+    const shown = checkIds.use();
+    return expert.use() || shown;
+}

@@ -44,6 +44,12 @@ public static class MarkdownObjectListWriter
             bool sized = report.MinBytes > 0 || report.MaxBytes is not null;
             writer.WriteLine(Listed(objects, report.Type is null && report.MethodTable is null ? $"No {noun} is this large." : sized ? $"No {noun} of this type is this large." : $"No {noun} of this type."));
             bool types = report.Type is null && report.MethodTable is null;
+            if (report.MethodTable is null && objects.MethodTables.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine($"Method {(objects.MethodTables.Count == 1 ? "table" : "tables")}: {string.Join(", ", objects.MethodTables)}.");
+            }
+
             if (report.MethodTable is not null && objects.Items is [var first, ..])
             {
                 writer.WriteLine();

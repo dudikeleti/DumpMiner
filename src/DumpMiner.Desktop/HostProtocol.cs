@@ -121,6 +121,12 @@ public static class HostProtocol
     /// </summary>
     public const string ShellTokenVariable = "DUMPMINER_SHELL_TOKEN";
 
+    /// <summary>
+    /// Environment variable in which the shell gives the host the path of the log that keeps what the host and its
+    /// engines write to standard error, so that the errors a person should report name the file to attach.
+    /// </summary>
+    public const string ShellLogVariable = "DUMPMINER_SHELL_LOG";
+
     /// <summary>Notification from the host while an analysis runs, with <see cref="AnalysisProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
 

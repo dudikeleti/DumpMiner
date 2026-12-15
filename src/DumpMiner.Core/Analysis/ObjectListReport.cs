@@ -89,7 +89,12 @@ public sealed record ObjectListReport
 /// <param name="Skip">Number of objects before <see cref="Items"/>, in this order; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether objects follow <see cref="Items"/>.</param>
 /// <param name="Items">The objects.</param>
-public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items);
+/// <param name="MethodTables">
+/// The method tables of the listed objects, as SOS's <c>dumpheap -mt</c> takes them, lowest first: for a type, one for
+/// each module or load context that defines a type of that name and has objects in the list. Empty when every type is
+/// listed.
+/// </param>
+public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items, IReadOnlyList<string> MethodTables);
 
 /// <summary>How long an object list took, in milliseconds.</summary>
 /// <param name="TotalMs">From opening the heap to the list of the type's live objects.</param>
@@ -185,10 +190,12 @@ public sealed class ObjectList
     // Null when the heap was not measured.
     private readonly ClrHeap? _heap;
     private readonly List<Listed> _objects;
+    private readonly string[] _methodTables;
     private readonly long _bytes;
 
-    private ObjectList(DumpSummary dump, OutcomeReason? reason, ObjectListOptions query, ClrHeap? heap, List<Listed> objects, LiveHeapTotals? heapTotals, double totalMs)
+    private ObjectList(DumpSummary dump, OutcomeReason? reason, ObjectListOptions query, ClrHeap? heap, List<Listed> objects, string[] methodTables, LiveHeapTotals? heapTotals, double totalMs)
     {
+        _methodTables = methodTables;
         Dump = dump;
         Reason = reason;
         Query = query with { Skip = 0, Top = 0 };
@@ -245,7 +252,7 @@ public sealed class ObjectList
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new(dump, shortfall, options, null, [], null, RetainedAnalysis.Elapsed(start));
+            return new(dump, shortfall, options, null, [], [], null, RetainedAnalysis.Elapsed(start));
         }
 
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
@@ -260,15 +267,27 @@ public sealed class ObjectList
         var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, fromRoots ? collect : null, (ulong)options.MinBytes);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
+        HashSet<ulong> listedTypes = [];
         List<Listed> objects = fromRoots
             ? [.. graph.Collected!.Where(o => o.Size <= maxSize).Select(static o => new Listed(o.Address, o.Size, Live: true))]
-            : [.. Walk(heap, graph, options, collect, maxSize, cancellationToken)];
+            : [.. Walk(heap, graph, options, collect, maxSize, listedTypes, cancellationToken)];
         CollectionsMarshal.AsSpan(objects).Sort(static (a, b) => b.Size != a.Size ? b.Size.CompareTo(a.Size) : a.Address.CompareTo(b.Address));
         objects.TrimExcess();
-        return new(dump, null, options, heap, objects, live.Totals, RetainedAnalysis.Elapsed(start));
+        string[] methodTables = type is null && methodTable is null ? [] : [.. (fromRoots ? MethodTablesOf(heap, objects, graph) : listedTypes).Order().Select(Hex.Address)];
+        return new(dump, null, options, heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
-    private static IEnumerable<Listed> Walk(ClrHeap heap, HeapGraph graph, ObjectListOptions options, Func<ClrType, bool> collect, ulong maxSize, CancellationToken cancellationToken)
+    // The walk from the roots knows which types it reached an object of, whatever the object's size: where it reached
+    // more than one, the type of each listed object is read.
+    private static IEnumerable<ulong> MethodTablesOf(ClrHeap heap, List<Listed> objects, HeapGraph graph)
+    {
+        ulong[] reached = [.. graph.CollectedMethodTables];
+        return objects.Count == 0 ? []
+            : reached.Length == 1 ? reached
+            : objects.Select(o => heap.GetObjectType(o.Address)?.MethodTable ?? 0).Where(static t => t != 0).Distinct();
+    }
+
+    private static IEnumerable<Listed> Walk(ClrHeap heap, HeapGraph graph, ObjectListOptions options, Func<ClrType, bool> collect, ulong maxSize, HashSet<ulong> listedTypes, CancellationToken cancellationToken)
     {
         Dictionary<ulong, bool> collects = [];
         foreach (HeapObjectWalk.Item item in HeapObjectWalk.Of(heap, options.Generation, cancellationToken))
@@ -292,6 +311,7 @@ public sealed class ObjectList
             bool live = graph.IsLive(obj.Address);
             if (wanted && options.Liveness switch { Liveness.Live => live, Liveness.Dead => !live, _ => true })
             {
+                listedTypes.Add(type.MethodTable);
                 yield return new Listed(obj.Address, size, live);
             }
         }
@@ -333,7 +353,7 @@ public sealed class ObjectList
             Liveness = Query.Liveness,
             Generation = Query.Generation,
             Heap = HeapTotals,
-            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count)),
+            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count), _methodTables),
             Timing = new ObjectListTiming(TotalMs),
         };
     }

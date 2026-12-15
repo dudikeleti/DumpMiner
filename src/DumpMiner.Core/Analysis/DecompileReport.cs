@@ -273,15 +273,40 @@ public sealed record DecompileReport
         string[] files = [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)];
+        string projectFile = files.First(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
+        RunNoSourceGenerators(Path.Combine(root, projectFile));
         return report with
         {
             Status = RetainedAnalysis.StatusOf(report.Dump, measured: true),
             ReasonCode = null,
             Item = item,
             Source = source,
-            Project = new DecompiledProject(root, files.First(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)), files),
+            Project = new DecompiledProject(root, projectFile, files),
             Notes = references.Notes(),
         };
+    }
+
+    /// <summary>
+    /// Keeps the project's build from running source generators. The module's code already holds what they wrote
+    /// when it was built, and the attributes that ask for it are still on the decompiled members: a method marked
+    /// <c>[LibraryImport]</c> is decompiled as the extern method or the marshalling stub the generator made of it,
+    /// which the generator would refuse as not partial, and a <c>[JsonSerializable]</c> context would get its members twice.
+    /// </summary>
+    private static void RunNoSourceGenerators(string projectFile)
+    {
+        const string End = "</Project>";
+        const string Target = """
+              <!-- The decompiled code already holds what the source generators wrote when the module was built. -->
+              <Target Name="RunNoSourceGenerators" BeforeTargets="CoreCompile">
+                <ItemGroup>
+                  <Analyzer Remove="@(Analyzer)" />
+                </ItemGroup>
+              </Target>
+
+            """;
+        string text = File.ReadAllText(projectFile);
+        int end = text.LastIndexOf(End, StringComparison.Ordinal);
+        File.WriteAllText(projectFile, string.Concat(text.AsSpan(0, end), Target, text.AsSpan(end)));
     }
 
     /// <summary>Replaces each string literal and the text of each interpolated string with a placeholder, and counts them.</summary>

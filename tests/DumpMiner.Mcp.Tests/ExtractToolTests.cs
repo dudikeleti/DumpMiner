@@ -31,8 +31,7 @@ public sealed class ExtractToolTests : IDisposable
         IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         McpClientTool tool = tools.Single(t => t.Name == "extract_modules");
-        using var published = JsonDocument.Parse(McpSchemas.ExtractedModules.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
+        ListedSchemaAssert.Equivalent(McpSchemas.ExtractedModules, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
         Assert.All(tools.Where(t => t.Name is not ("extract_modules" or "save_object" or "save_memory")), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
         Assert.True(Directory.Exists(FilesFolder));

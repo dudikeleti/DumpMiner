@@ -65,8 +65,7 @@ public sealed class MemoryToolTests : IDisposable
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline", "--include-object-contents"]);
         IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
         McpClientTool tool = tools.Single(t => t.Name == "save_memory");
-        using var published = JsonDocument.Parse(McpSchemas.SavedMemoryView.Open());
-        Assert.True(JsonElement.DeepEquals(published.RootElement, tool.ProtocolTool.OutputSchema!.Value));
+        ListedSchemaAssert.Equivalent(McpSchemas.SavedMemoryView, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false });
 
         string withheldHandle = (await Call(withheld, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;

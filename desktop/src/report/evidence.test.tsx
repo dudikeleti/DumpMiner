@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
 import { setExpert } from '../app/expert';
-import { EvidenceBody, hasBody, RestOfFinding, whereItStopped } from './Evidence';
+import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
 
 type Evidence = AnalysisReport['evidence'][string];
 type Frame = Extract<Evidence, { kind: 'thread-group' }>['frames'][number];
@@ -209,5 +209,16 @@ describe("the rest of a finding's evidence", () => {
         const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
         expect(text).toContain('64 MB in Shop.Cache: 64.0 MiB.');
         expect(text).not.toContain('retained-bytes');
+    });
+});
+
+describe('lockSos', () => {
+    const lock = (address: string, type: string) => ({ lockObject: { address, type } });
+
+    it("lists the sync blocks, which name each lock statement's owner, and a System.Threading.Lock's own fields", () => {
+        expect(lockSos([lock('0x10', 'Shop.Account'), lock('0x20', 'Shop.Account')])).toEqual(['syncblk']);
+        expect(lockSos([lock('0x30', 'System.Threading.Lock')])).toEqual(['dumpobj 0x30']);
+        expect(lockSos([lock('0x10', 'Shop.Account'), lock('0x30', 'System.Threading.Lock')])).toEqual(['syncblk', 'dumpobj 0x30']);
+        expect(lockSos([])).toEqual([]);
     });
 });
