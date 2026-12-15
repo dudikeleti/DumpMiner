@@ -439,7 +439,7 @@ function HandleTable({ report }: { report: HandleReport }) {
     );
 }
 
-type SegmentKind = SegmentReport['segments'][number]['kind'];
+type SegmentKind = SegmentReport['segments']['items'][number]['kind'];
 
 const SEGMENT_KIND: Readonly<Record<SegmentKind, string>> = {
     gen0: 'generation 0',
@@ -481,7 +481,7 @@ export function SegmentsList() {
 function SegmentTables({ report }: { report: SegmentReport }) {
     const expert = useExpert();
     const [all, setAll] = useKept('segments.all', false);
-    const shown = all ? report.segments : report.segments.slice(0, SEGMENTS_SHOWN);
+    const shown = all ? report.segments.items : report.segments.items.slice(0, SEGMENTS_SHOWN);
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
@@ -527,7 +527,7 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                     </table>
                 </div>
             )}
-            {report.segments.length > 0 && (
+            {report.segments.items.length > 0 && (
                 <details className="segment-list">
                     <summary>Every {report.regions === true ? 'region' : 'segment'}</summary>
                     <div className="table-wrap" role="region" aria-label={`Every ${report.regions === true ? 'region' : 'segment'}`} tabIndex={0}>
@@ -568,9 +568,9 @@ function SegmentTables({ report }: { report: SegmentReport }) {
                             </tbody>
                         </table>
                     </div>
-                    {shown.length < report.segments.length && (
+                    {shown.length < report.segments.items.length && (
                         <Button className="react-aria-Button quiet" onPress={() => setAll(true)}>
-                            Show all {count(report.segments.length)}
+                            Show all {count(report.segments.items.length)}
                         </Button>
                     )}
                 </details>

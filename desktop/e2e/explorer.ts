@@ -9,7 +9,7 @@ export interface CliThreads {
 
 export interface CliLocks {
     status: string;
-    locks: { lockObject: { address: string; type: string }; owner: { managedThreadId: number } | null; waiters: { managedThreadId: number }[] }[];
+    locks: { items: { lockObject: { address: string; type: string }; owner: { managedThreadId: number } | null; waiters: { managedThreadId: number }[] }[] };
 }
 
 export interface CliTypes {
@@ -88,17 +88,17 @@ export async function expectThreads(page: Page, cli: CliExplorer): Promise<void>
         cli.threads.groups.map((g) => g.stackSignature),
     );
     const locks = panel.locator('section[aria-labelledby="locks"]');
-    expect(await waitArrows(locks)).toEqual(cli.locks.locks.map(lockArrow).sort());
-    if (cli.locks.locks.length > 0) {
+    expect(await waitArrows(locks)).toEqual(cli.locks.locks.items.map(lockArrow).sort());
+    if (cli.locks.locks.items.length > 0) {
         await choose(locks, 'Table');
-        expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.map((l) => l.lockObject.address));
+        expect(await rowHeads(locks.locator('table'))).toEqual(cli.locks.locks.items.map((l) => l.lockObject.address));
         await choose(locks, 'Graph');
         await expect(locks.locator('figure.graph').first()).toBeVisible();
     }
 }
 
 /** A lock as the wait-for graph draws it: its address, the threads that wait for it, and its holder. */
-export const lockArrow = (lock: CliLocks['locks'][number]): string =>
+export const lockArrow = (lock: CliLocks['locks']['items'][number]): string =>
     `${lock.lockObject.address} ${lock.waiters
         .map((w) => w.managedThreadId)
         .sort((a, b) => a - b)

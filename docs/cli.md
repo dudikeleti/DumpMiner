@@ -119,9 +119,8 @@ what is counted, the report and the limits.
 | `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
 | `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
 
-`types.total` and `owners.total` count every changed type and owner, and
-`types.skip` and `owners.skip` echo `--skip`; `truncated` says whether more
-follow the page. The verdict weighs every changed type, whichever page is
+`types` and `owners` are [pages](#pages-of-a-list) of every changed type and
+owner. The verdict weighs every changed type, whichever page is
 listed, and an owner names its parent by signature, whether or not the parent is
 on the page.
 
@@ -417,8 +416,7 @@ rules cite as `lock-table` evidence in the [analysis report](analysis-report.md#
 | `--top <n>` | List at most this many locks; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many locks first. Default: 0. |
 
-`page.total` counts every lock, `page.skip` echoes `--skip` and `page.truncated`
-says whether more locks follow the page. `waiting` counts the threads waiting
+`locks` is a [page](#pages-of-a-list) of every lock. `waiting` counts the threads waiting
 for any lock, and `unknownWaiters` lists all of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
@@ -446,8 +444,8 @@ load contexts add up.
 | `--min-bytes <n>` | List only types whose live objects take at least this many bytes. Default: 0. |
 | `--name <text>` | List only types whose full name contains this text, ignoring case. |
 
-`types.total` counts the types `--min-bytes` and `--name` keep, `types.skip`
-echoes `--skip` and `types.truncated` says whether more types follow the page.
+`types` is a [page](#pages-of-a-list) of the types `--min-bytes` and `--name`
+keep.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
@@ -552,9 +550,8 @@ the runtime's description of it, as SOS `eeheap -gc` names it.
 | `--top <n>` | List at most this many segments or regions; 0 lists all. Default: 0. |
 | `--skip <n>` | Leave out this many segments or regions first. Default: 0. |
 
-`page.total` counts every segment or region, `page.skip` echoes `--skip` and
-`page.truncated` says whether more follow the page; `kinds` adds up every one of
-them, whichever page is listed.
+`segments` is a [page](#pages-of-a-list) of every segment or region; `kinds`
+adds up every one of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
@@ -1107,9 +1104,7 @@ what the runtime did with it:
   metadata order, each with its token, kind, declaration, base type, member
   counts, and the method table the runtime made for it, or null when it made
   none. `--name` keeps the types whose full name contains a text, and `--skip`
-  and `--top` select a page of them (`types.total` counts them all,
-  `types.skip` echoes `--skip` and `types.truncated` says whether more types
-  follow the page);
+  and `--top` select a [page](#pages-of-a-list) of them;
 - for a type, by its full name as `decompile` takes it, optionally after
   `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
   interfaces, attributes and layout, and each field (with its constant, or its
@@ -1117,9 +1112,8 @@ what the runtime did with it:
   when the runtime made one, and whether it was compiled), property, event and
   nested type, with its token, its declaration in C# and its attributes. The
   members count as one list, the fields, methods, properties, events and nested
-  types in that order, of which `--skip` and `--top` select a page
-  (`members.total` counts them all, `members.skip` echoes `--skip` and
-  `members.truncated` says whether more members follow the page).
+  types in that order, of which `--skip` and `--top` select a
+  [page](#pages-of-a-list) (`members`).
 
 Declarations and attribute arguments are written in C# by the same decompiler
 library as `decompile`, which reads the image and the assemblies it references
@@ -1336,6 +1330,17 @@ is installed. The name is one of:
   `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
 
 `dumpminer schema --help` lists the same names.
+
+## Pages of a list
+
+A list that `--skip` and `--top` can shorten is an object in a JSON report:
+`items` is the page, `total` the number of items in the whole list, after any
+filter such as `--name`, `skip` the number left out before the page (`--skip`,
+or `total` when `--skip` is past the end), and `truncated` whether items follow
+the page. A type's members, in `metadata`, keep their kinds apart: the object
+holds `fields`, `methods`, `properties`, `events` and `nestedTypes` in place of
+`items`, paged as one list in that order. A list no option shortens is a plain
+array.
 
 ## Exit codes
 

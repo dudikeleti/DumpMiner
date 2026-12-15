@@ -96,8 +96,9 @@ public sealed record StackReport
         IReadOnlyList<DacFrame>? walk = null;
         string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, out walk);
         using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
-        var items = new List<ThreadFrame>();
-        for (int i = options.Skip; i < frames.Length && (options.Top == 0 || items.Count < options.Top); i++)
+        ListPage page = ListPage.Of(frames.Length, options.Skip, options.Top);
+        var items = new List<ThreadFrame>(page.Count);
+        for (int i = page.Skip; i < page.Skip + page.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClrStackFrame frame = frames[i];
@@ -134,7 +135,7 @@ public sealed record StackReport
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
                 CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.Name ?? HeapGraph.UnknownType } : null,
             },
-            Frames = new StackFrames(frames.Length, options.Skip, options.Skip + items.Count < frames.Length, items),
+            Frames = new StackFrames(page.Total, page.Skip, page.Truncated, items),
             RootsNote = rootsNote,
             VariablesNote = variablesNote,
         };
@@ -287,7 +288,7 @@ public sealed record StackThread
 
 /// <summary>A page of a thread's frames.</summary>
 /// <param name="Total">Number of frames on the stack.</param>
-/// <param name="Skip">Number of frames left out before <see cref="Items"/>.</param>
+/// <param name="Skip">Number of frames left out before <see cref="Items"/>; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether frames follow <see cref="Items"/>.</param>
 /// <param name="Items">The frames, innermost first.</param>
 public sealed record StackFrames(int Total, int Skip, bool Truncated, IReadOnlyList<ThreadFrame> Items);

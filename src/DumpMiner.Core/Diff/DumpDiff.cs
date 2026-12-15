@@ -182,9 +182,8 @@ public static class DumpDiff
             : string.CompareOrdinal(a.Signature, b.Signature));
         int ownersMissing = owners.Length == 0 ? heaps.Count(h => h.Owners is null) : 0;
 
-        List<TypeChange> typePage = ListPage.Take(changes, options.Skip, options.Top, out ListPage types);
-        ListPage? owned = null;
-        List<OwnerChange>? ownerPage = ownerChanges is null ? null : ListPage.Take(ownerChanges, options.Skip, options.Top, out owned);
+        (List<TypeChange> typePage, ListPage types) = ListPage.Take(changes, options.Skip, options.Top);
+        (List<OwnerChange> Items, ListPage Page)? ownerPage = ownerChanges is null ? null : ListPage.Take(ownerChanges, options.Skip, options.Top);
 
         int?[] processIds = [.. censuses.Select(c => c.ProcessId)];
         bool? sameProcess = processIds.Any(id => id is null) ? null : processIds.Distinct().Count() == 1;
@@ -217,13 +216,13 @@ public static class DumpDiff
                 Truncated = types.Truncated,
                 Items = typePage,
             },
-            Owners = ownerPage is null || owned is null ? null : new OwnerChanges
+            Owners = ownerPage is not (var ownerItems, var owned) ? null : new OwnerChanges
             {
                 SignatureVersion = owners[0].SignatureVersion,
                 Total = owned.Total,
                 Skip = owned.Skip,
                 Truncated = owned.Truncated,
-                Items = ownerPage,
+                Items = ownerItems,
             },
             Timing = new DiffTiming { TotalMs = (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds, DumpMs = [.. censuses.Select(c => c.ElapsedMs)] },
         };

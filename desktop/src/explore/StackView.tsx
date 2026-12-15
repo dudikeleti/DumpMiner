@@ -13,7 +13,7 @@ import { FrameVariables } from './FrameVariables';
 import { codePlace } from './places';
 import { RunAgain } from './ReproduceView';
 
-type HeldLock = LockReport['locks'][number];
+type HeldLock = LockReport['locks']['items'][number];
 
 /** The locks a thread holds and the one it waits for, named where its frames keep their objects alive. */
 export interface ThreadLocks {

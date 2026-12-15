@@ -38,46 +38,46 @@
   "status": "complete",
   "reasonCode": null,
   "waiting": 2,
-  "page": {
+  "locks": {
     "total": 2,
     "skip": 0,
-    "truncated": false
-  },
-  "locks": [
-    {
-      "lockObject": {
-        "address": "0x7f3a2c01e100",
-        "type": "Shop.Banking.Account"
-      },
-      "kind": "threading-lock",
-      "owner": {
-        "managedThreadId": 5,
-        "osThreadId": 6304
-      },
-      "waiters": [
-        {
-          "managedThreadId": 4,
-          "osThreadId": 6303
-        }
-      ]
-    },
-    {
-      "lockObject": {
-        "address": "0x7f3a2c01e0a8",
-        "type": "Shop.Banking.Account"
-      },
-      "kind": "threading-lock",
-      "owner": {
-        "managedThreadId": 4,
-        "osThreadId": 6303
-      },
-      "waiters": [
-        {
+    "truncated": false,
+    "items": [
+      {
+        "lockObject": {
+          "address": "0x7f3a2c01e100",
+          "type": "Shop.Banking.Account"
+        },
+        "kind": "threading-lock",
+        "owner": {
           "managedThreadId": 5,
           "osThreadId": 6304
-        }
-      ]
-    }
-  ],
+        },
+        "waiters": [
+          {
+            "managedThreadId": 4,
+            "osThreadId": 6303
+          }
+        ]
+      },
+      {
+        "lockObject": {
+          "address": "0x7f3a2c01e0a8",
+          "type": "Shop.Banking.Account"
+        },
+        "kind": "threading-lock",
+        "owner": {
+          "managedThreadId": 4,
+          "osThreadId": 6303
+        },
+        "waiters": [
+          {
+            "managedThreadId": 5,
+            "osThreadId": 6304
+          }
+        ]
+      }
+    ]
+  },
   "unknownWaiters": []
 }

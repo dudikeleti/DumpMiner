@@ -25,17 +25,17 @@ public static class MarkdownLockWriter
             return;
         }
 
-        ListPage page = report.Page;
-        writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Threads waiting for a lock: {report.Waiting}, for {page.Total} {(page.Total == 1 ? "lock" : "locks")}"));
-        if (page.Skip > 0 || page.Truncated)
+        LockEntryList locks = report.Locks;
+        writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Threads waiting for a lock: {report.Waiting}, for {locks.Total} {(locks.Total == 1 ? "lock" : "locks")}"));
+        if (locks.Skip > 0 || locks.Truncated)
         {
             writer.WriteLine();
-            writer.WriteLine(HeapListHeader.Listed(page.Skip, report.Locks.Count, page.Total, "locks", "No lock."));
+            writer.WriteLine(HeapListHeader.Listed(locks.Skip, locks.Items.Count, locks.Total, "locks", "No lock."));
         }
 
-        if (report.Locks.Count > 0)
+        if (locks.Items.Count > 0)
         {
-            MarkdownReportWriter.WriteLocks(report.Locks, writer);
+            MarkdownReportWriter.WriteLocks(locks.Items, writer);
         }
 
         if (report.UnknownWaiters.Count > 0)

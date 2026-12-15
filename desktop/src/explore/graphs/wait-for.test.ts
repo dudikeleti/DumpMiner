@@ -11,6 +11,9 @@ const lock = (address: string, owner: number | null, waiters: readonly number[])
     waiters: waiters.map(thread),
 });
 
+/** Every lock of a dump, as a report lists them when none is left out. */
+const whole = (locks: readonly HeldLock[]) => ({ total: locks.length, skip: 0, truncated: false, items: [...locks] });
+
 /** Each arrow as waiting threads, lock and holder, as the page's labels carry them. */
 const arrows = (graph: WaitGraph) =>
     graph.edges.map(({ edge }) => [threadsOf(edge.from).join(' '), edge.lock.lockObject.address, threadsOf(edge.to).join(' ')]);
@@ -37,7 +40,7 @@ const inside = (graph: WaitGraph) =>
 
 describe('waitForGraphs', () => {
     it('draws two threads that wait for each other as one loop, from the lowest thread', () => {
-        const graphs = waitForGraphs({ locks: [lock('0xb', 5, [4]), lock('0xa', 4, [5])], unknownWaiters: [] });
+        const graphs = waitForGraphs({ locks: whole([lock('0xb', 5, [4]), lock('0xa', 4, [5])]), unknownWaiters: [] });
         expect(graphs).toHaveLength(1);
         const [cycle] = graphs as [WaitGraph];
         expect(cycle.kind).toBe('cycle');
@@ -55,7 +58,7 @@ describe('waitForGraphs', () => {
     });
 
     it('follows a cycle of three in the order the threads wait', () => {
-        const [cycle] = waitForGraphs({ locks: [lock('0x1', 5, [4]), lock('0x2', 6, [5]), lock('0x3', 4, [6])], unknownWaiters: [] }) as [WaitGraph];
+        const [cycle] = waitForGraphs({ locks: whole([lock('0x1', 5, [4]), lock('0x2', 6, [5]), lock('0x3', 4, [6])]), unknownWaiters: [] }) as [WaitGraph];
         expect(cycle.threads).toEqual([4, 5, 6]);
         expect(arrows(cycle)).toEqual([
             ['4', '0x1', '5'],
@@ -66,7 +69,7 @@ describe('waitForGraphs', () => {
     });
 
     it('draws the threads that wait for a lock and hold none in one box, over the thread that holds it', () => {
-        const graphs = waitForGraphs({ locks: [lock('0xw', 4, [5, 6, 7, 8, 9, 10])], unknownWaiters: [] });
+        const graphs = waitForGraphs({ locks: whole([lock('0xw', 4, [5, 6, 7, 8, 9, 10])]), unknownWaiters: [] });
         expect(graphs).toHaveLength(1);
         const [waits] = graphs as [WaitGraph];
         expect(waits.kind).toBe('waits');
@@ -79,7 +82,7 @@ describe('waitForGraphs', () => {
 
     it('draws a chain of waits as a tree toward the thread it ends at, with a thread that holds a lock in its own box', () => {
         // 7 and 8 wait for 6, which waits for 5 together with 9; 5 waits for nothing.
-        const graphs = waitForGraphs({ locks: [lock('0x5', 5, [6, 9]), lock('0x6', 6, [7, 8])], unknownWaiters: [] });
+        const graphs = waitForGraphs({ locks: whole([lock('0x5', 5, [6, 9]), lock('0x6', 6, [7, 8])]), unknownWaiters: [] });
         expect(graphs).toHaveLength(1);
         const [tree] = graphs as [WaitGraph];
         expect(tree.threads).toEqual([5]);
@@ -99,7 +102,7 @@ describe('waitForGraphs', () => {
     });
 
     it('draws the other waiters of a lock in a cycle as their own graph, ending at the thread in the cycle', () => {
-        const graphs = waitForGraphs({ locks: [lock('0xb', 5, [4, 11, 12]), lock('0xa', 4, [5])], unknownWaiters: [] });
+        const graphs = waitForGraphs({ locks: whole([lock('0xb', 5, [4, 11, 12]), lock('0xa', 4, [5])]), unknownWaiters: [] });
         expect(graphs.map((g) => g.kind)).toEqual(['cycle', 'waits']);
         const [cycle, waits] = graphs as [WaitGraph, WaitGraph];
         expect(arrows(cycle)).toEqual([
@@ -111,7 +114,7 @@ describe('waitForGraphs', () => {
     });
 
     it('ends waits at a box for a lock without a known holder, and says when the holder waits for a lock not found', () => {
-        const graphs = waitForGraphs({ locks: [lock('0xn', null, [3]), lock('0xu', 7, [8])], unknownWaiters: [thread(7)] });
+        const graphs = waitForGraphs({ locks: whole([lock('0xn', null, [3]), lock('0xu', 7, [8])]), unknownWaiters: [thread(7)] });
         expect(graphs.map((g) => arrows(g))).toEqual([[['3', '0xn', '']], [['8', '0xu', '7']]]);
         expect(graphs[0]?.nodes.map((n) => n.item.kind)).toEqual(['waiters', 'no-holder']);
         expect(graphs[0]?.threads).toEqual([]);
@@ -120,7 +123,7 @@ describe('waitForGraphs', () => {
 
     it('draws every lock and every waiting thread exactly once, outside the head of a graph', () => {
         const locks = [lock('0xb', 5, [4, 11]), lock('0xa', 4, [5]), lock('0xc', 11, [20, 21]), lock('0xd', 30, [31]), lock('0xe', null, [40, 41])];
-        const graphs = waitForGraphs({ locks, unknownWaiters: [] });
+        const graphs = waitForGraphs({ locks: whole(locks), unknownWaiters: [] });
         const drawn = graphs.flatMap((g) => g.edges.flatMap(({ edge }) => threadsOf(edge.from).map((t) => `${String(t)} ${edge.lock.lockObject.address}`)));
         const expected = locks.flatMap((l) => l.waiters.map((w) => `${String(w.managedThreadId)} ${l.lockObject.address}`));
         expect(drawn.sort()).toEqual(expected.sort());

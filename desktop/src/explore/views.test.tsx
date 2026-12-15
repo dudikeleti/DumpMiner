@@ -303,7 +303,7 @@ describe('ThreadsView', () => {
     });
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
-        const [held, awaited] = (goldenLocks as unknown as LockReport).locks;
+        const [held, awaited] = (goldenLocks as unknown as LockReport).locks.items;
         const roots = (goldenStack.frames.items[1] as StackFrame).roots ?? [];
         const items = goldenStack.frames.items.map((f, i) =>
             i === 1
@@ -711,10 +711,10 @@ describe('HeapView', () => {
     });
 
     it('offers the other locked object of the same type to compare a locked object with, once the locks are read', async () => {
-        const [first, second] = (goldenLocks as unknown as LockReport).locks;
+        const [first, second] = (goldenLocks as unknown as LockReport).locks.items;
         expect(second).toBeDefined();
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        for (const lock of locks.locks) {
+        for (const lock of locks.locks.items) {
             lock.lockObject.type = 'Shop.Banking.Account';
         }
         const { text } = await explorer([ask.locks()], { ...GOLDEN, locks });
@@ -792,7 +792,7 @@ describe('HeapView', () => {
 
     it('names the threads that wait for an object’s lock, once the Threads view has read the locks', async () => {
         const locks = structuredClone(goldenLocks) as unknown as LockReport;
-        const [first] = locks.locks;
+        const [first] = locks.locks.items;
         if (first === undefined) {
             throw new Error('The golden lock report changed: it has no lock.');
         }
@@ -1665,31 +1665,37 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
-                members: { total: 4, skip: 0, truncated: false },
-                fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
-                methods: [
-                    {
-                        token: '0x06000040',
-                        name: 'Transfer',
-                        declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
-                        rva: '0x2050',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f00',
-                        compiled: true,
-                    },
-                    {
-                        token: '0x06000041',
-                        name: 'Audit',
-                        declaration: 'private void Audit()',
-                        rva: '0x2090',
-                        attributes: [],
-                        methodDesc: '0x7f49ac7f6f18',
-                        compiled: false,
-                    },
-                ],
-                properties: [],
-                events: [],
-                nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                members: {
+                    total: 4,
+                    skip: 0,
+                    truncated: false,
+                    fields: [
+                        { token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] },
+                    ],
+                    methods: [
+                        {
+                            token: '0x06000040',
+                            name: 'Transfer',
+                            declaration: 'public static void Transfer(Account from, Account to, decimal amount)',
+                            rva: '0x2050',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f00',
+                            compiled: true,
+                        },
+                        {
+                            token: '0x06000041',
+                            name: 'Audit',
+                            declaration: 'private void Audit()',
+                            rva: '0x2090',
+                            attributes: [],
+                            methodDesc: '0x7f49ac7f6f18',
+                            compiled: false,
+                        },
+                    ],
+                    properties: [],
+                    events: [],
+                    nestedTypes: [{ token: '0x02000012', name: 'DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry' }],
+                },
             },
         };
     }
@@ -1723,7 +1729,7 @@ describe('MetadataView', () => {
         expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
         expect(shown).toContain('private void Audit() · not compiled');
         expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
-        const [transfer, audit] = report.type?.methods ?? [];
+        const [transfer, audit] = report.type?.members.methods ?? [];
         expect(transfer && methodCodeTarget(module, transfer)).toBe('0x7f49ac7f6f00');
         expect(audit && methodCodeTarget(module, audit)).toBe(`${module}!0x06000041`);
         setExpert(true);

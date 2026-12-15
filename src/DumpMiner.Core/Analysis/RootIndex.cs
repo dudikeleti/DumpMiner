@@ -236,9 +236,9 @@ public sealed class RootIndex : IDisposable
             .Where(r => options.Type is null || string.Equals(r.Type, options.Type, StringComparison.Ordinal))
             .OrderBy(r => rank[r.Type])
             .ThenBy(r => r.Address)];
-        IEnumerable<(ulong Address, string Type)> page = matching.Skip(options.Skip);
-        Referrer[] items = [.. (options.Top == 0 ? page : page.Take(options.Top)).Select(r => DescribeReferrer(index.ClrHeap, r.Address, r.Type, address))];
-        var list = new ReferrerList(referrers.Count, byType, options.Type, matching.Length, options.Skip, options.Skip + items.Length < matching.Length, items);
+        ListPage page = ListPage.Of(matching.Length, options.Skip, options.Top);
+        Referrer[] items = [.. matching.Skip(page.Skip).Take(page.Count).Select(r => DescribeReferrer(index.ClrHeap, r.Address, r.Type, address))];
+        var list = new ReferrerList(referrers.Count, byType, options.Type, page.Total, page.Skip, page.Truncated, items);
         return ReferrerReport(target, live: true, roots, list);
     }
 

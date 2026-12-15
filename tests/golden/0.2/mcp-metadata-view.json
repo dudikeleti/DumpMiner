@@ -44,49 +44,49 @@
     "members": {
       "total": 9,
       "skip": 0,
-      "truncated": true
-    },
-    "fields": [
-      {
-        "token": "0x04000031",
-        "name": "Prefix",
-        "declaration": "public const string Prefix",
-        "constant": "\"<withheld>\"",
-        "offset": null,
-        "attributes": []
-      },
-      {
-        "token": "0x04000032",
-        "name": "_value",
-        "declaration": "private byte[] _value",
-        "constant": null,
-        "offset": null,
-        "attributes": []
-      }
-    ],
-    "methods": [
-      {
-        "token": "0x0600002a",
-        "name": "Refresh",
-        "declaration": "public void Refresh(int attempts)",
-        "rva": "0x2104",
-        "attributes": [],
-        "methodDesc": "0x7f3a80a1c3d8",
-        "compiled": true
-      }
-    ],
-    "properties": [
-      {
-        "token": "0x17000009",
-        "name": "Size",
-        "declaration": "public int Size { get; }",
-        "getter": "0x0600002c",
-        "setter": null,
-        "attributes": []
-      }
-    ],
-    "events": [],
-    "nestedTypes": []
+      "truncated": true,
+      "fields": [
+        {
+          "token": "0x04000031",
+          "name": "Prefix",
+          "declaration": "public const string Prefix",
+          "constant": "\"<withheld>\"",
+          "offset": null,
+          "attributes": []
+        },
+        {
+          "token": "0x04000032",
+          "name": "_value",
+          "declaration": "private byte[] _value",
+          "constant": null,
+          "offset": null,
+          "attributes": []
+        }
+      ],
+      "methods": [
+        {
+          "token": "0x0600002a",
+          "name": "Refresh",
+          "declaration": "public void Refresh(int attempts)",
+          "rva": "0x2104",
+          "attributes": [],
+          "methodDesc": "0x7f3a80a1c3d8",
+          "compiled": true
+        }
+      ],
+      "properties": [
+        {
+          "token": "0x17000009",
+          "name": "Size",
+          "declaration": "public int Size { get; }",
+          "getter": "0x0600002c",
+          "setter": null,
+          "attributes": []
+        }
+      ],
+      "events": [],
+      "nestedTypes": []
+    }
   },
   "notes": [],
   "redactions": {

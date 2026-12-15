@@ -254,7 +254,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
 
         var (segments, segmentPage) = await PageAll("list_segments", McpSchemas.SegmentListView.Name, "segments", new JsonObject { ["handle"] = handle, ["maxItems"] = 3 });
         SegmentReport segmentReport = Cli(["segments", dump, "--json"], AnalysisJsonContext.Default.SegmentReport);
-        AssertSameJson(segmentReport.Segments, McpJsonContext.Default.IReadOnlyListHeapSegment, segments);
+        AssertSameJson(segmentReport.Segments.Items, McpJsonContext.Default.IReadOnlyListHeapSegment, segments);
         AssertSameJson(segmentReport.Kinds, McpJsonContext.Default.IReadOnlyListSegmentKindTotal, segmentPage.GetProperty("kinds"));
 
         // The domains and loader heaps, and a type's slots paged as an agent pages them, are what the CLI reads.
@@ -578,9 +578,9 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         LockReport report = JsonSerializer.Deserialize(output.ToString(), AnalysisJsonContext.Default.LockReport)!;
 
         var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
-        Assert.Equal(redactor.Finish(JsonSerializer.SerializeToNode(report.Locks, McpJsonContext.Default.IReadOnlyListLockEntry)!).ToJsonString(), locks.ToJsonString());
+        Assert.Equal(redactor.Finish(JsonSerializer.SerializeToNode(report.Locks.Items, McpJsonContext.Default.IReadOnlyListLockEntry)!).ToJsonString(), locks.ToJsonString());
         Assert.Equal(JsonSerializer.SerializeToNode(report.UnknownWaiters, McpJsonContext.Default.IReadOnlyListThreadRef)!.ToJsonString(), JsonNode.Parse(lastPage.GetProperty("unknownWaiters").GetRawText())!.ToJsonString());
-        Assert.Equal((report.Waiting, report.Locks.Count), (lastPage.GetProperty("waiting").GetInt32(), lastPage.GetProperty("page").GetProperty("total").GetInt32()));
+        Assert.Equal((report.Waiting, report.Locks.Total), (lastPage.GetProperty("waiting").GetInt32(), lastPage.GetProperty("page").GetProperty("total").GetInt32()));
         Assert.Equal(JsonSerializer.Serialize(report.Status, AnalysisJsonContext.Default.AnalysisStatus), lastPage.GetProperty("status").GetRawText());
     }
 

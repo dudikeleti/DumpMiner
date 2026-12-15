@@ -763,7 +763,7 @@ function Header({ address, header, fields }: { address: string; header: ObjectHe
     const { monitor } = header;
     // The threads that wait for its lock, once the Threads view has read the locks.
     const locks = useExplorer()?.session?.answer(ask.locks());
-    const waiters = locks?.status === 'done' ? (locks.result.locks.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
+    const waiters = locks?.status === 'done' ? (locks.result.locks.items.find((l) => l.lockObject.address === address)?.waiters ?? []) : [];
     // A Lock an object's own field refers to reads as its lock; the monitor's is another one when no field refers to it.
     const otherLocks = fields.filter((f) => f.objectType === 'System.Threading.Lock' && f.address !== null && f.address !== monitor?.lock).map((f) => f.name);
     const says = monitor !== null || header.hashCode !== null || !header.hashCodeKnown || header.finalizerSuppressed;

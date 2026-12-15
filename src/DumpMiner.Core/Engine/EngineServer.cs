@@ -447,11 +447,8 @@ public sealed class EngineServer : IDisposable
     // As with the threads, one walk of the heap serves every page and filter.
     private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
     {
-        if (options.Skip < 0 || options.Top < 0 || options.MinBytes < 0)
-        {
-            throw new JsonRpcParamsException("skip, top and minBytes must be 0 or more.");
-        }
-
+        ThrowIfNegativePage(options.Skip, options.Top);
+        ThrowIfNegative(options.Top, options.MinBytes);
         return Heap().Types(options, cancellationToken);
     }
 

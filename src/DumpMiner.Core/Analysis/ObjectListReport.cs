@@ -227,8 +227,7 @@ public sealed class ObjectList
                 $"This list holds the objects of {Type ?? "every type"} from {MinBytes} bytes, not of {options.Type ?? "every type"} from {options.MinBytes} bytes.", nameof(options));
         }
 
-        int skip = Math.Min(options.Skip, _objects.Count);
-        int count = options.Top == 0 ? _objects.Count - skip : Math.Min(options.Top, _objects.Count - skip);
+        ListPage page = ListPage.Of(_objects.Count, options.Skip, options.Top);
         return new ObjectListReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -239,7 +238,7 @@ public sealed class ObjectList
             Type = Type,
             MinBytes = MinBytes,
             Heap = HeapTotals,
-            Objects = _heap is null ? null : new LiveObjectList(_objects.Count, _bytes, skip, skip + count < _objects.Count, Describe(_heap, skip, count), _methodTables),
+            Objects = _heap is null ? null : new LiveObjectList(page.Total, _bytes, page.Skip, page.Truncated, Describe(_heap, page.Skip, page.Count), _methodTables),
             Timing = new ObjectListTiming(TotalMs),
         };
     }

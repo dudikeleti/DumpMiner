@@ -630,7 +630,7 @@ public sealed partial class SosAgreementTests
         Assert.NotEmpty(printed);
         Assert.Equal(
             printed.Order(),
-            report.Segments.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
+            report.Segments.Items.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
     }
 
     // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through.

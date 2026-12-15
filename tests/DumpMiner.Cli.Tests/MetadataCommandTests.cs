@@ -70,34 +70,37 @@ public sealed class MetadataCommandTests
     {
         string dump = CorpusDump(Case);
         MetadataType all = TypeOf(dump, "--top", "0");
-        int total = all.Fields.Count + all.Methods.Count + all.Properties.Count + all.Events.Count + all.NestedTypes.Count;
+        int total = all.Members.Fields.Count + all.Members.Methods.Count + all.Members.Properties.Count + all.Members.Events.Count + all.Members.NestedTypes.Count;
 
         // The first page ends among the methods, after every field; the rest starts there and ends with the properties.
-        MetadataType first = TypeOf(dump, "--top", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture));
-        MetadataType rest = TypeOf(dump, "--skip", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "0");
+        MetadataType first = TypeOf(dump, "--top", (all.Members.Fields.Count + 1).ToString(CultureInfo.InvariantCulture));
+        MetadataType rest = TypeOf(dump, "--skip", (all.Members.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "0");
         MetadataType past = TypeOf(dump, "--skip", total.ToString(CultureInfo.InvariantCulture), "--top", "3");
 
-        Assert.True(all.Fields.Count > 0 && all.Methods.Count > 1 && all.Properties.Count > 0, $"{all.Fields.Count} fields, {all.Methods.Count} methods, {all.Properties.Count} properties.");
+        Assert.True(all.Members.Fields.Count > 0 && all.Members.Methods.Count > 1 && all.Members.Properties.Count > 0, $"{all.Members.Fields.Count} fields, {all.Members.Methods.Count} methods, {all.Members.Properties.Count} properties.");
         Assert.Equal((total, 0, false), (all.Members.Total, all.Members.Skip, all.Members.Truncated));
         Assert.Equal(
-            (new ListPage(total, 0, true), new ListPage(total, all.Fields.Count + 1, false), new ListPage(total, total, false)),
-            (first.Members, rest.Members, past.Members));
-        Assert.Equal((all.Fields.Count, 1, 0), (first.Fields.Count, first.Methods.Count, first.Properties.Count));
+            ((total, 0, true), (total, all.Members.Fields.Count + 1, false), (total, total, false)),
+            (Where(first.Members), Where(rest.Members), Where(past.Members)));
+        Assert.Equal((all.Members.Fields.Count, 1, 0), (first.Members.Fields.Count, first.Members.Methods.Count, first.Members.Properties.Count));
         MetadataType joined = all with
         {
-            Fields = [.. first.Fields, .. rest.Fields],
-            Methods = [.. first.Methods, .. rest.Methods],
-            Properties = [.. first.Properties, .. rest.Properties],
-            Events = [.. first.Events, .. rest.Events],
-            NestedTypes = [.. first.NestedTypes, .. rest.NestedTypes],
+            Members = all.Members with
+            {
+                Fields = [.. first.Members.Fields, .. rest.Members.Fields],
+                Methods = [.. first.Members.Methods, .. rest.Members.Methods],
+                Properties = [.. first.Members.Properties, .. rest.Members.Properties],
+                Events = [.. first.Members.Events, .. rest.Members.Events],
+                NestedTypes = [.. first.Members.NestedTypes, .. rest.Members.NestedTypes],
+            },
         };
         Assert.Equal(all, joined, MetadataTypeComparer.Instance);
-        Assert.Equal(0, past.Fields.Count + past.Methods.Count + past.Properties.Count + past.Events.Count + past.NestedTypes.Count);
+        Assert.Equal(0, past.Members.Fields.Count + past.Members.Methods.Count + past.Members.Properties.Count + past.Members.Events.Count + past.Members.NestedTypes.Count);
         Assert.Equal((all.Token, all.Declaration, all.MethodTable), (past.Token, past.Declaration, past.MethodTable));
 
-        var (exitCode, markdown, error) = Run("metadata", dump, $"{Module}!{Account}", "--skip", (all.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "2");
+        var (exitCode, markdown, error) = Run("metadata", dump, $"{Module}!{Account}", "--skip", (all.Members.Fields.Count + 1).ToString(CultureInfo.InvariantCulture), "--top", "2");
         Assert.True(exitCode == CliApp.Success, error);
-        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"- Members: {all.Fields.Count + 2} to {all.Fields.Count + 3} of {total}, counting the fields, methods, properties, events and nested types in that order"), markdown, StringComparison.Ordinal);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"- Members: {all.Members.Fields.Count + 2} to {all.Members.Fields.Count + 3} of {total}, counting the fields, methods, properties, events and nested types in that order"), markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("## Fields", markdown, StringComparison.Ordinal);
     }
 
@@ -124,7 +127,7 @@ public sealed class MetadataCommandTests
         Assert.Equal(MetadataTypeKind.Class, type.Kind);
         Assert.Equal("System.Object", type.BaseType);
         Assert.NotNull(type.MethodTable);
-        MetadataMethod transfer = Assert.Single(type.Methods, m => m.Name == "Transfer");
+        MetadataMethod transfer = Assert.Single(type.Members.Methods, m => m.Name == "Transfer");
         Assert.Equal("public static void Transfer(Account from, Account to, Barrier allHoldFirstLock)", transfer.Declaration);
         Assert.Contains(transfer.Attributes, a => a.Type == "System.Runtime.CompilerServices.MethodImplAttribute" && a.Arguments == "MethodImplOptions.NoInlining");
         Assert.True(transfer.Compiled);
@@ -168,6 +171,8 @@ public sealed class MetadataCommandTests
     }
 
     // Records compare their lists by reference; the members are compared by their JSON.
+    private static (int Total, int Skip, bool Truncated) Where(MetadataMembers members) => (members.Total, members.Skip, members.Truncated);
+
     private sealed class MetadataTypeComparer : IEqualityComparer<MetadataType?>
     {
         public static readonly MetadataTypeComparer Instance = new();

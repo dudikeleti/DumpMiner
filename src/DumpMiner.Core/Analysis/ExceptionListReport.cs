@@ -220,8 +220,7 @@ public sealed class HeapExceptions
         ExceptionListOptions.Validate(options);
         bool walked = _reason is null;
         List<ExceptionEntry> kept = [.. _exceptions.Where(e => (!options.LiveOnly || e.Live) && (options.Type is null || string.Equals(e.Type, options.Type, StringComparison.Ordinal)))];
-        int skip = Math.Min(options.Skip, kept.Count);
-        int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
+        ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
         return new ExceptionListReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
@@ -235,7 +234,7 @@ public sealed class HeapExceptions
                     .Select(g => new ExceptionTypeCount(g.Key, g.Count(), g.Count(e => e.Live)))
                     .OrderByDescending(t => t.Count).ThenBy(t => t.Type, StringComparer.Ordinal),
             ],
-            Exceptions = walked ? new HeapExceptionList(kept.Count, skip, skip + count < kept.Count, kept.GetRange(skip, count)) : null,
+            Exceptions = walked ? new HeapExceptionList(page.Total, page.Skip, page.Truncated, kept.GetRange(page.Skip, page.Count)) : null,
             Timing = new ObjectListTiming(_totalMs),
         };
     }
