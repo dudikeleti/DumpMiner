@@ -1,3 +1,4 @@
+import { Button } from 'react-aria-components';
 import type { MethodReport } from '../host/protocol';
 import { plural } from '../report/format';
 import { tierName } from './reproduce-words';
@@ -20,9 +21,10 @@ const HANDLER: Record<NativeClause['kind'], string> = {
 /**
  * What the runtime keeps about the native code the JIT compiler made of a method, as SOS's dumpmd, gcinfo and ehinfo
  * print it: each version of the code and its tier, where the prolog, epilogs and GC information are, and the exception
- * handlers as compiled. <paramref name="here"/> is the instruction a frame is in, when the method was opened from one.
+ * handlers as compiled. `here` is the instruction a frame is in, when the method was opened from one; `onILClause`
+ * shows the IL clause a native clause was compiled from, by its index.
  */
-export function JitView({ report, here }: { report: MethodReport; here: string | null }) {
+export function JitView({ report, here, onILClause }: { report: MethodReport; here: string | null; onILClause: (clause: number) => void }) {
     return (
         <>
             <p>
@@ -34,7 +36,7 @@ export function JitView({ report, here }: { report: MethodReport; here: string |
             <h4>Parts of the code</h4>
             <Parts report={report} />
             <h4>Exception handlers in the native code</h4>
-            <NativeClauses report={report} here={here} />
+            <NativeClauses report={report} here={here} onILClause={onILClause} />
             <p className="small mute">The local variables, with their types and their signature’s token, are in the IL tab.</p>
         </>
     );
@@ -165,7 +167,7 @@ function Parts({ report }: { report: MethodReport }) {
     );
 }
 
-function NativeClauses({ report, here }: { report: MethodReport; here: string | null }) {
+function NativeClauses({ report, here, onILClause }: { report: MethodReport; here: string | null; onILClause: (clause: number) => void }) {
     const clauses = report.nativeExceptionClauses;
     if (clauses === null) {
         return <p className="small mute">{report.nativeExceptionClausesNote}</p>;
@@ -183,7 +185,7 @@ function NativeClauses({ report, here }: { report: MethodReport; here: string | 
                     </p>
                     <ol className="clauses">
                         {clauses.map((clause, i) => (
-                            <NativeClauseItem key={i} clause={clause} number={i + 1} here={here} />
+                            <NativeClauseItem key={i} clause={clause} number={i + 1} here={here} il={ilClauseOf(report, clause)} onILClause={onILClause} />
                         ))}
                     </ol>
                 </>
@@ -193,7 +195,30 @@ function NativeClauses({ report, here }: { report: MethodReport; here: string | 
     );
 }
 
-function NativeClauseItem({ clause, number, here }: { clause: NativeClause; number: number; here: string | null }) {
+interface ILSource {
+    name: string;
+    kind: NativeClause['kind'];
+}
+
+/** The IL clause a native clause was compiled from, named as the IL tab names it: finally 2. */
+function ilClauseOf(report: MethodReport, clause: NativeClause): ILSource | null {
+    const il = clause.ilClause === null ? undefined : report.il?.exceptionClauses[clause.ilClause];
+    return il === undefined || clause.ilClause === null ? null : { name: `${HANDLER[il.kind]} ${String(clause.ilClause + 1)}`, kind: il.kind };
+}
+
+function NativeClauseItem({
+    clause,
+    number,
+    here,
+    il,
+    onILClause,
+}: {
+    clause: NativeClause;
+    number: number;
+    here: string | null;
+    il: ILSource | null;
+    onILClause: (clause: number) => void;
+}) {
     const caught = clause.catchesAll
         ? ' of every exception'
         : clause.catchType === null
@@ -217,6 +242,19 @@ function NativeClauseItem({ clause, number, here }: { clause: NativeClause; numb
                 </>
             )}
             .{clause.duplicate && ' A copy: the runtime lists the clause again for code compiled apart.'}
+            {il !== null && clause.ilClause !== null && (
+                <>
+                    {' '}
+                    Compiled from the IL’s{' '}
+                    <Button className="react-aria-Button link" onPress={() => onILClause(clause.ilClause ?? 0)}>
+                        {il.name}
+                    </Button>
+                    .
+                    {clause.kind === 'fault' &&
+                        il.kind === 'finally' &&
+                        ' The JIT compiler copied that finally into every way out of the protected code, so this clause runs it for an exception only.'}
+                </>
+            )}
             {inTry && <span className="tag">The frame is in its protected code</span>}
             {inHandler && <span className="tag">The frame is in its handler</span>}
         </li>

@@ -1,4 +1,5 @@
 import { Button } from 'react-aria-components';
+import { Breakable } from '../report/Breakable';
 import { count, shortName } from '../report/format';
 import { PAGE } from './explore-session';
 import { PlaceLink } from './links';
@@ -17,7 +18,9 @@ export function Crumbs({ place, type }: { place: HeapPlace; type: string | null 
                 {type !== null && (
                     <li aria-current={place.kind === 'objects' ? 'page' : undefined}>
                         {place.kind === 'objects' ? (
-                            <span className="mono">{shortName(type)}</span>
+                            <span className="mono">
+                                <Breakable text={shortName(type)} />
+                            </span>
                         ) : (
                             <PlaceLink to={typePlace(type)}>{shortName(type)}</PlaceLink>
                         )}

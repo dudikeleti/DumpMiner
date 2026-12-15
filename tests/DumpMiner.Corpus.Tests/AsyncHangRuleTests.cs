@@ -101,17 +101,18 @@ public sealed class AsyncHangRuleTests
             Assert.Equal((FindingRole.Cause, Severity.High, Confidence.High), (finding.Role, finding.Severity, finding.Confidence));
             Assert.Equal([Subject.Method(method)], finding.Subjects);
             Assert.Empty(finding.NotChecked);
-            CounterEvidence counter = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>(), c => c.Name == "hung-async-calls");
-            Assert.InRange(counter.Value, perHolder == calls ? calls : calls - (StaleReferences * perHolder), calls);
+            AsyncCallsEvidence hung = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<AsyncCallsEvidence>());
+            Assert.InRange(hung.Count, perHolder == calls ? calls : calls - (StaleReferences * perHolder), calls);
+            AssertCalls(hung, method);
 
             // A template of its own for each kind of wait, and for one call.
-            string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
-            string template = counter.Value == 1 ? $"{{0}} of {{1}} waits forever: it awaits {what}." : $"{{0}} of {{1}} wait forever: each awaits {what}.";
+            string count = hung.Count.ToString("N0", CultureInfo.InvariantCulture);
+            string template = hung.Count == 1 ? $"{{0}} of {{1}} waits forever: it awaits {what}." : $"{{0}} of {{1}} wait forever: each awaits {what}.";
             Assert.Equal(template, finding.Message.Template);
-            Assert.Equal([counter.Value == 1 ? "1 call" : $"{count} calls", method], finding.Message.Arguments.Select(static a => a.Text));
+            Assert.Equal([hung.Count == 1 ? "1 call" : $"{count} calls", method], finding.Message.Arguments.Select(static a => a.Text));
             Assert.Equal(
-                counter.Value == 1 ? $"1 call of {method} that waits forever for {what}" : $"{count} calls of {method} that wait forever for {what}",
-                counter.Title);
+                hung.Count == 1 ? $"1 call of {method} that waits forever for {what}" : $"{count} calls of {method} that wait forever for {what}",
+                hung.Title);
 
             // The chain of references starts at the list that keeps the calls in flight and ends at the task one waits for.
             ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
@@ -120,6 +121,17 @@ public sealed class AsyncHangRuleTests
             Assert.Contains(path.Steps, s => s.Type.Contains($"+<{method[(method.LastIndexOf('.') + 1)..]}>d__", StringComparison.Ordinal));
             Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", path.Steps[^1].Type);
         }
+    }
+
+    // The calls are listed by address, at most the first 100, each by the box of its state machine and the task it awaits.
+    private static void AssertCalls(AsyncCallsEvidence evidence, string method)
+    {
+        Assert.Equal(method, evidence.Method);
+        Assert.Equal(Math.Min(evidence.Count, AsyncCallsEvidence.MaxCalls), evidence.Calls.Count);
+        Assert.Equal(evidence.Calls.OrderBy(static c => Convert.ToUInt64(c.Call.Address, 16)), evidence.Calls);
+        string machine = $"+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
+        Assert.All(evidence.Calls, c => Assert.Contains(machine, c.Call.Type, StringComparison.Ordinal));
+        Assert.All(evidence.Calls, static c => Assert.Matches(@"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$", c.Awaits.Type));
     }
 
     // Calls that all await one completion source that only a static field holds: code that reads the field can still
@@ -133,13 +145,14 @@ public sealed class AsyncHangRuleTests
         Assert.Equal(
             $"Code that reads {field} can still complete the TaskCompletionSource, as for a gate that opens when startup ends; the dump cannot show whether any will.",
             finding.Doubt);
-        CounterEvidence counter = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>(), c => c.Name == "async-calls-on-static-sources");
-        Assert.Equal(calls, counter.Value);
+        AsyncCallsEvidence waiting = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<AsyncCallsEvidence>());
+        Assert.Equal(calls, waiting.Count);
         Assert.InRange(calls, AsyncHangRule.MinCallsOnStaticSource, int.MaxValue);
-        string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
+        AssertCalls(waiting, method);
+        string count = waiting.Count.ToString("N0", CultureInfo.InvariantCulture);
         Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}, such as {{2}}.", finding.Message.Template);
         Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
-        Assert.Equal($"{count} calls of {method} that await {what}", counter.Title);
+        Assert.Equal($"{count} calls of {method} that await {what}", waiting.Title);
 
         // The chain of references starts at the static field and ends at the task the calls await.
         ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>());
@@ -158,13 +171,14 @@ public sealed class AsyncHangRuleTests
         Assert.Equal([Subject.Method(method), Subject.Field(field)], finding.Subjects);
         Assert.Empty(finding.NotChecked);
         Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
-        CounterEvidence counter = Assert.Single(evidence.OfType<CounterEvidence>(), c => c.Name == "async-calls-on-unheld-locks");
-        Assert.Equal(calls, counter.Value);
+        AsyncCallsEvidence waits = Assert.Single(evidence.OfType<AsyncCallsEvidence>());
+        Assert.Equal(calls, waits.Count);
         Assert.InRange(calls, AsyncHangRule.MinCallsOnUnheldLock, int.MaxValue);
-        string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
+        AssertCalls(waits, method);
+        string count = waits.Count.ToString("N0", CultureInfo.InvariantCulture);
         Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}.", finding.Message.Template);
         Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
-        Assert.Equal($"{count} calls of {method} that await {what.Replace("{2}", field, StringComparison.Ordinal)}", counter.Title);
+        Assert.Equal($"{count} calls of {method} that await {what.Replace("{2}", field, StringComparison.Ordinal)}", waits.Title);
 
         // The chain of references starts at the static field of the lock's owner and goes through the field to the first
         // wait in the lock's list.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Breakable } from '../report/Breakable';
 import { Button, Input, Label, SearchField } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { ObjectListReport, TypeReport } from '../host/protocol';
@@ -83,7 +84,12 @@ function Types() {
             <Answered answer={answer} query={query} doing="Counting the live objects by type: this walks the heap">
                 {(report) => <TypeTable report={report} busy={current.status === 'running'} onMore={setTop} />}
             </Answered>
-            {expert && <Sos commands={['dumpheap -stat']} />}
+            {expert && (
+                <Sos
+                    commands={['dumpheap -stat -live']}
+                    note="SOS’s -live does not follow thread-static fields, and DumpMiner does: objects that only a thread-static field keeps alive are counted here and not there, so SOS can show fewer live objects. Without -live it also counts dead objects and free space."
+                />
+            )}
         </section>
     );
 }
@@ -96,7 +102,8 @@ function TypeTable({ report, busy, onMore }: { report: TypeReport; busy: boolean
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
             {heap !== null && (
                 <p>
-                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}.
+                    The heap holds <b>{bytes(heap.liveBytes)}</b> in {plural(heap.liveObjects, 'live object')} of {plural(heap.typeCount, 'type')}: the objects
+                    the program can still reach, without dead ones and free space.
                 </p>
             )}
             {heap !== null && heap.unscannedThreadStacks > 0 && (
@@ -158,13 +165,23 @@ function Objects({ type, skip }: { type: string; skip: number }) {
         <section aria-labelledby="objects">
             <Crumbs place={{ kind: 'objects', type, skip }} type={type} />
             <h2 id="objects" tabIndex={-1}>
-                <span className="mono">{shortName(type)}</span> objects
+                <span className="mono">
+                    <Breakable text={shortName(type)} />
+                </span>{' '}
+                objects
             </h2>
             <TypeFacts type={type} />
             <Answered answer={answer} query={query} doing={`Finding the ${shortName(type)} objects: this walks the heap`}>
-                {(report) => <ObjectTable type={type} report={report} />}
+                {(report) => (
+                    <>
+                        <ObjectTable type={type} report={report} />
+                        {/* By method table: -type matches part of a name, and a generic name's spaces split it into several arguments. */}
+                        {expert && report.objects !== null && report.objects.methodTables.length > 0 && (
+                            <Sos commands={report.objects.methodTables.map((mt) => `dumpheap -mt ${mt} -live`)} />
+                        )}
+                    </>
+                )}
             </Answered>
-            {expert && <Sos commands={[`dumpheap -type ${type}`]} />}
         </section>
     );
 }
@@ -211,7 +228,12 @@ function ObjectTable({ type, report }: { type: string; report: ObjectListReport 
                                         <tr key={item.address}>
                                             <th scope="row">
                                                 <ObjectLink address={item.address} />
-                                                {item.type !== type && <span className="small mute mono"> {shortName(item.type)}</span>}
+                                                {item.type !== type && (
+                                                    <span className="small mute mono">
+                                                        {' '}
+                                                        <Breakable text={shortName(item.type)} />
+                                                    </span>
+                                                )}
                                             </th>
                                             <td className="num">{bytes(item.size)}</td>
                                             <td>{generationText(item.generation)}</td>

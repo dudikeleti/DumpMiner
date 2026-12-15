@@ -586,7 +586,7 @@ public sealed class ThreadActivityTests
         Assert.True(ThreadActivity.SleepsOnlyForever([Op(0, "ldc.i4", "5"), Op(5, "call", call), Op(10, "ldc.i4.m1"), Op(11, "call", SleepForMilliseconds), Op(16, "ret")]));
     }
 
-    private static ILInstruction Op(int offset, string opCode, string? operand = null) => new(offset, opCode, operand, Token: null);
+    private static ILInstruction Op(int offset, string opCode, string? operand = null) => new(offset, opCode, operand, Token: null, Bytes: "00");
 
     private static FrameDescription Core(string type, string method) => new(type, method, InCoreLibrary: true);
 

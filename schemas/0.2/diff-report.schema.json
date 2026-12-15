@@ -457,8 +457,12 @@
           "description": "Number of types whose live count or bytes changed between the compared dumps.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of those types, in the order of items, before the first one listed; at most total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether items holds fewer than total types.",
+          "description": "Whether changed types follow those listed: skip and the number of items add up to less than total.",
           "type": "boolean"
         },
         "items": {
@@ -564,6 +568,7 @@
       },
       "required": [
         "total",
+        "skip",
         "truncated",
         "items"
       ]
@@ -583,8 +588,12 @@
           "description": "Number of owners whose retained count or bytes changed between the compared dumps.",
           "type": "integer"
         },
+        "skip": {
+          "description": "Number of those owners, in the order of items, before the first one listed; at most total.",
+          "type": "integer"
+        },
         "truncated": {
-          "description": "Whether items holds fewer than total owners.",
+          "description": "Whether changed owners follow those listed: skip and the number of items add up to less than total.",
           "type": "boolean"
         },
         "items": {
@@ -599,7 +608,7 @@
                 "type": "string"
               },
               "parent": {
-                "description": "The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it did not change or the list was cut.",
+                "description": "The signature of the owner one step up; null for an owner a root holds directly. The parent is not listed when it did not change, or when it is on another page of the list or past its end; its signature names it on every page.",
                 "type": [
                   "string",
                   "null"
@@ -777,6 +786,7 @@
       "required": [
         "signatureVersion",
         "total",
+        "skip",
         "truncated",
         "items"
       ]
