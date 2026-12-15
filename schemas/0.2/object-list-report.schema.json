@@ -507,6 +507,13 @@
               "generation"
             ]
           }
+        },
+        "methodTables": {
+          "description": "The method tables of the listed type, as SOS's dumpheap -mt takes them, lowest first: one for each module or load context that defines a type of that name and has live objects of it. Empty when every type is listed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -514,7 +521,8 @@
         "bytes",
         "skip",
         "truncated",
-        "items"
+        "items",
+        "methodTables"
       ]
     },
     "timing": {

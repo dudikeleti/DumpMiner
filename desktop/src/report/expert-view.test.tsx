@@ -35,9 +35,32 @@ describe('the expert view', () => {
         expect(markup).not.toContain('The same in SOS');
     });
 
-    it('adds addresses, OS thread IDs, signatures and the same view in SOS, but not the check IDs', () => {
+    it('adds addresses, OS thread IDs, signatures, the same view in SOS, check and finding IDs, and each finding as the report stores it', () => {
         setExpert(true);
-        expect(renderToStaticMarkup(<Report report={report} catalog={catalog} />)).not.toContain('confidence · ');
+        const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
+        expect(markup).toContain('high confidence · <span class="mono">DM9001</span> · finding <span class="mono">F1</span>');
+        expect(markup).toContain('<li>Rule DM9005<span class="mute mono"> DM9005</span></li>');
+        // The JSON the command-line tool writes for the finding and its evidence, the same names and numbers.
+        const stored = /<pre class="stored-json small"[^>]*>([^<]*)<\/pre>/.exec(markup)?.[1] ?? '';
+        const parsed = JSON.parse(
+            stored
+                .replace(/&quot;/g, '"')
+                .replace(/&#x27;/g, "'")
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>')
+                .replace(/&amp;/g, '&'),
+        ) as {
+            finding: { id: string };
+            evidence: Record<string, unknown>;
+        };
+        const first = report.findings.find((f) => f.id === parsed.finding.id);
+        expect(parsed.finding).toEqual(first);
+        const cited = (first?.evidenceIds ?? []).filter((id) => id in report.evidence);
+        expect(cited.length).toBeGreaterThan(0);
+        expect(Object.keys(parsed.evidence)).toEqual(cited);
+        for (const id of cited) {
+            expect(parsed.evidence[id]).toEqual(report.evidence[id]);
+        }
         expect(body('E6')).toContain('<code>pe 0x7f5000</code>');
         expect(body('E3')).toContain('<code>gcroot 0x7f4000</code>');
         expect(body('E3')).toContain('fedcba9876543210');
@@ -48,13 +71,14 @@ describe('the expert view', () => {
         expect(body('E5')).toContain('<code>eeheap -gc</code>');
     });
 
-    it('leaves the check IDs to their own setting, which shows them beside each check, with the expert view off too', () => {
+    it('shows the check IDs, with the expert view off, when their own setting is on', () => {
         setShowCheckIds(true);
         const markup = renderToStaticMarkup(<Report report={report} catalog={catalog} />);
         expect(markup).toContain('high confidence · <span class="mono">DM9001</span>');
         expect(markup).toContain('<li>Rule DM9005<span class="mute mono"> DM9005</span></li>');
         expect(markup).toContain('<b>Rule DM9003</b><span class="small mute mono"> DM9003</span>');
         expect(markup).not.toContain('The same in SOS');
+        expect(markup).not.toContain('stored-json');
     });
 
     it('shows every frame, also those outside the program', () => {

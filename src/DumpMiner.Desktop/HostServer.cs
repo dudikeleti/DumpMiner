@@ -286,7 +286,7 @@ public sealed class HostServer : IAsyncDisposable
         }
         catch (EngineException ex)
         {
-            return Error(id, ex.Error.Code == ErrorCode.InvalidArguments ? JsonRpc.InvalidParams : EngineProtocol.RequestFailed, ex.Error.Message, ex.Error);
+            return Error(id, ex.Error.Code == ErrorCode.InvalidArguments ? JsonRpc.InvalidParams : EngineProtocol.RequestFailed, ex.Error.Message, WithLog(ex.Error));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -300,9 +300,25 @@ public sealed class HostServer : IAsyncDisposable
         catch (Exception ex) when (ex is not (IOException or ObjectDisposedException))
         {
             _settings.Log($"The {method} request failed: {ex}");
-            return Failure(id, ErrorCode.InternalError, $"DumpMiner failed unexpectedly: {ex.GetType().Name}: {ex.Message}", "Please report it at https://github.com/dudikeleti/DumpMiner/issues.");
+            return Failure(id, ErrorCode.InternalError, $"DumpMiner failed unexpectedly: {ex.GetType().Name}: {ex.Message}", ReportHint);
         }
     }
+
+    /// <summary>Where to report a bug in DumpMiner, and the log to attach when the shell keeps one.</summary>
+    private string ReportHint => _settings.LogFile is { } log
+        ? $"Please report it at https://github.com/dudikeleti/DumpMiner/issues, and attach {log}."
+        : "Please report it at https://github.com/dudikeleti/DumpMiner/issues.";
+
+    /// <summary>
+    /// An engine's error with the shell's log named where the person needs it: a bug to report, or an engine that ended,
+    /// whose last lines are in the log.
+    /// </summary>
+    private ErrorDetail WithLog(ErrorDetail error) => (error.Code, _settings.LogFile) switch
+    {
+        (ErrorCode.InternalError, not null) => error with { Hint = ReportHint },
+        (ErrorCode.EngineCrashed, { } log) => error with { Hint = $"{error.Hint} What the engine wrote before it ended is in {log}." },
+        _ => error,
+    };
 
     private Func<Task> Result<T>(JsonElement id, T result, JsonTypeInfo<T> type) => () => _rpc.WriteResultAsync(id, result, type);
 

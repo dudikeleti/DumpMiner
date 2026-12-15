@@ -203,6 +203,41 @@ describe('AskSession', () => {
         });
     });
 
+    it('counts as read by the model only the results of a request it answered', async () => {
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        const opening = (id: string) => ({ observationId: id, origin: 'opening' as const, tool: 'analyze_dump', arguments: {}, reason: null });
+
+        // The first request fails: DumpMiner read the opening results, and none reached the model.
+        session.ask('Why?', null, ollama, EVERYTHING);
+        calls[0]?.progress(progress({ calling: opening('O1') }));
+        calls[0]?.progress(progress({ calling: opening('O2') }));
+        calls[0]?.progress(progress({ asking: 1 }));
+        calls[0]?.reject(new HostError('ask', -32000, 'The request to http://127.0.0.1:9/ failed: Connection refused', null));
+        await tick();
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'failed', sent: 2, reached: 0 });
+
+        // The model answers the first request with a call of its own, and the second request fails.
+        session.ask('Why again?', null, ollama, EVERYTHING);
+        calls[1]?.progress(progress({ calling: opening('O1') }));
+        calls[1]?.progress(progress({ asking: 1 }));
+        calls[1]?.progress(
+            progress({ calling: { observationId: 'O2', origin: 'model', tool: 'get_finding', arguments: { findingId: 'F1' }, reason: 'To see it.' } }),
+        );
+        calls[1]?.progress(progress({ asking: 2 }));
+        calls[1]?.reject(new HostError('ask', -32000, 'Timed out.', null));
+        await tick();
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'failed', sent: 2, reached: 1 });
+
+        // An answer read everything.
+        session.ask('And now?', null, ollama, EVERYTHING);
+        calls[2]?.progress(progress({ calling: opening('O1') }));
+        calls[2]?.progress(progress({ asking: 1 }));
+        calls[2]?.resolve(answered('And now?'));
+        await tick();
+        expect(session.state.exchanges[0]).toMatchObject({ phase: 'done', reached: 1 });
+    });
+
     it('shows what a first question to the internet would send, sends nothing until asked, and only the latest preview', async () => {
         const { client, calls } = host();
         const session = new AskSession(client, 'h-1');
@@ -355,13 +390,13 @@ describe('The Ask AI panel', () => {
         const session = new AskSession(client, 'h-1');
         const shown = render(session);
         let text = shown.text;
-        expect(text).toContain(`About the object at ${OBJECT} the whole dump`);
+        expect(text).toContain(`Your next question is about the object at ${OBJECT} the whole dump`);
         expect(text).toContain('Why is this object still alive?');
         expect(text).toContain('Asks qwen3.5:9b, in Ollama on this machine. Nothing leaves this machine.');
         expect(shown.markup).not.toContain('New conversation');
 
         text = render(session, { tab: 'report' }).text;
-        expect(text).toContain('About the whole dump . To ask about an object');
+        expect(text).toContain('Your next question is about the whole dump . To ask about an object');
         expect(text).toContain('What is wrong with this process?');
 
         session.ask('Why is this object still alive?', place, { provider: 'ollama' }, EVERYTHING);
@@ -374,6 +409,25 @@ describe('The Ask AI panel', () => {
         setAiSettings({ place: 'openai', model: 'gpt-test' });
         text = render(session).text;
         expect(text).toContain('Asks gpt-test, at api.openai.com, a service on the internet. Starts a new conversation, because the AI settings changed.');
+    });
+
+    it('says how many results reached the model after a failed request, the way to the settings, and that AI help is experimental', async () => {
+        setAiSettings({ on: true, place: 'ollama', model: '' });
+        const { client, calls } = host();
+        const session = new AskSession(client, 'h-1');
+        session.ask('Why?', null, ollama, EVERYTHING);
+        calls[0]?.progress(progress({ calling: { observationId: 'O1', origin: 'opening', tool: 'analyze_dump', arguments: {}, reason: null } }));
+        calls[0]?.progress(progress({ asking: 1 }));
+        calls[0]?.reject(new HostError('ask', -32000, 'The request to http://127.0.0.1:9/ failed: Connection refused', null));
+        await tick();
+        const { text, markup } = render(session);
+        expect(text).toContain('What DumpMiner read: 1 result, none of which reached the model');
+        expect(text).not.toContain('What the model read');
+        expect(markup).toContain('aria-label="What DumpMiner read"');
+        expect(text).toContain('The request to http://127.0.0.1:9/ failed: Connection refused');
+        expect(text).toContain('AI help settings');
+        expect(text).toContain('Experimental');
+        expect(text).toContain('qwen3.5:9b named the problem in 24 of 25 dumps');
     });
 
     it('shows the answer first, links what it mentions, groups the statements and keeps the rejected ones apart, as text', async () => {

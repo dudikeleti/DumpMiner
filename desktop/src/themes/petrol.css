@@ -19,22 +19,23 @@
     --tone-rule: oklch(0.325 0.038 222);
     --tone-edge: oklch(0.57 0.035 220);
     --tone-other: oklch(0.46 0.035 220);
+    --tone-ramp: oklch(0.505 0.075 200);
     --tone-chart-1: oklch(0.82 0.097 197);
     --tone-chart-2: oklch(0.81 0.091 95);
     --tone-chart-3: oklch(0.69 0.091 157);
     --tone-chart-4: oklch(0.75 0.1 344);
     --tone-chart-5: oklch(0.63 0.088 66);
     --tone-chart-6: oklch(0.63 0.059 241);
-    --tone-ink: oklch(0.935 0.024 210);
-    --tone-quiet: oklch(0.76 0.04 215);
+    --tone-ink: oklch(0.925 0.045 210);
+    --tone-quiet: oklch(0.77 0.05 215);
     --tone-faint: oklch(0.56 0.03 220);
     --tone-claim: oklch(0.8 0.1 274);
     --tone-claim-hover: oklch(0.86 0.06 274);
     --tone-claim-pressed: oklch(0.74 0.11 274);
-    --tone-claim-wash: oklch(0.29 0.045 272);
+    --tone-claim-wash: oklch(0.285 0.07 278);
     --tone-selection: oklch(0.39 0.07 274);
     --tone-cause: oklch(0.74 0.16 36);
-    --tone-cause-wash: oklch(0.29 0.06 34);
+    --tone-cause-wash: oklch(0.27 0.095 34);
     --tone-mark: oklch(0.34 0.05 100);
     --tone-mark-line: oklch(0.85 0.14 100);
     --tone-ok: oklch(0.81 0.12 160);
@@ -76,6 +77,8 @@
     --ok: var(--tone-ok);
     --warn: var(--tone-warn);
     --warn-wash: var(--tone-warn-wash);
+    --error: var(--tone-ink);
+    --error-wash: var(--tone-sunken);
 
     --focus-ring: var(--tone-claim);
     --selection-bg: var(--tone-selection);
@@ -102,12 +105,12 @@
     --viz-cat-6: var(--tone-chart-6);
     --viz-cat-6-label: var(--tone-page);
     --viz-other: var(--tone-other);
-    --viz-ramp-1: color-mix(in oklab, var(--tone-claim) 20%, var(--tone-page));
-    --viz-ramp-2: color-mix(in oklab, var(--tone-claim) 28%, var(--tone-page));
-    --viz-ramp-3: color-mix(in oklab, var(--tone-claim) 36%, var(--tone-page));
-    --viz-ramp-4: color-mix(in oklab, var(--tone-claim) 44%, var(--tone-page));
-    --viz-ramp-5: color-mix(in oklab, var(--tone-claim) 52%, var(--tone-page));
-    --viz-ramp-edge: color-mix(in oklab, var(--tone-claim) 60%, var(--tone-page));
+    --viz-ramp-1: color-mix(in oklab, var(--tone-ramp) 37%, var(--tone-page));
+    --viz-ramp-2: color-mix(in oklab, var(--tone-ramp) 53%, var(--tone-page));
+    --viz-ramp-3: color-mix(in oklab, var(--tone-ramp) 69%, var(--tone-page));
+    --viz-ramp-4: color-mix(in oklab, var(--tone-ramp) 84%, var(--tone-page));
+    --viz-ramp-5: var(--tone-ramp);
+    --viz-ramp-edge: var(--tone-ramp);
     --viz-grid: var(--tone-rule);
     --viz-axis: var(--tone-quiet);
 }

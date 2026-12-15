@@ -311,6 +311,33 @@ public sealed partial class HostProtocolTests
         Assert.True(ended, "The engine still ran 10 seconds after its host was killed.");
     }
 
+    [Fact]
+    public async Task An_engine_that_ended_names_the_log_the_shell_keeps()
+    {
+        const string Log = "/logs/host-2026-12-15T17-30-05.000Z-1.log";
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?>
+        {
+            [EngineProtocol.CrashOnVariable] = EngineProtocol.Open,
+            [HostProtocol.ShellLogVariable] = Log,
+        });
+
+        JsonElement error = await host.ErrorAsync("open", new { path = typeof(HostProtocolTests).Assembly.Location });
+
+        Assert.Equal("engine-crashed", error.GetProperty("data").GetProperty("code").GetString());
+        Assert.EndsWith($" What the engine wrote before it ended is in {Log}.", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_shell_an_engine_that_ended_names_no_log()
+    {
+        await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.CrashOnVariable] = EngineProtocol.Open });
+
+        JsonElement error = await host.ErrorAsync("open", new { path = typeof(HostProtocolTests).Assembly.Location });
+
+        Assert.Equal("engine-crashed", error.GetProperty("data").GetProperty("code").GetString());
+        Assert.DoesNotContain("What the engine wrote", error.GetProperty("data").GetProperty("hint").GetString(), StringComparison.Ordinal);
+    }
+
     [GeneratedRegex(@"\(process (\d+)\)")]
     private static partial Regex EngineProcessId();
 
