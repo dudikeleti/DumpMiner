@@ -14,9 +14,10 @@ namespace DumpMiner.Native;
 /// <remarks>
 /// <para>
 /// Native code is unwound from every point where its registers are known: the registers the dump saved for the
-/// thread, and those the runtime recorded at each of its transition frames, where managed code returns to native
-/// code. Each run of native frames ends where unwinding reaches managed code, which the runtime's walk lists, or at
-/// the stack's first frame.
+/// thread, those the runtime recorded at each of its transition frames, where managed code returns to native code,
+/// and those of the native caller of the outermost managed frame, where the module that holds the frame's precompiled
+/// code has its unwind information. Each run of native frames ends where unwinding reaches managed code, which the
+/// runtime's walk lists, or at the stack's first frame.
 /// </para>
 /// <para>
 /// Frames are ordered by stack address, innermost first; the runtime's frames keep their order. Where unwinding cannot
@@ -67,6 +68,19 @@ internal static class NativeStack
                 {
                     starts.Add((registers, NativeFrameSource.RuntimeFrame, i));
                 }
+            }
+        }
+
+        // The outermost frame the runtime lists, when managed, was called by native code the runtime kept no record of.
+        // A method precompiled into a module has unwind information there, which finds that caller.
+        if (frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= buffer.Length
+            && modules.Find(outermost.InstructionPointer) is { Unwind: { } precompiled })
+        {
+            X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(outermost.Context));
+            registers.RipIsExact = starts is [{ Source: NativeFrameSource.ThreadContext, Registers: var thread }, ..] && thread.Rip == registers.Rip && thread.StackPointer == registers.StackPointer;
+            if (precompiled.Unwind(registers, stack) is { Caller: { Rip: not 0 } caller } step && caller.StackPointer > registers.StackPointer && !IsManaged(caller.Rip))
+            {
+                starts.Add((caller, step.Source, frames.Count - 1));
             }
         }
 
