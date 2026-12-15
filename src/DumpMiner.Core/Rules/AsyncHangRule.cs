@@ -584,14 +584,19 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     private static LockCheck CheckLock(RuleContext context, ClrHeap heap, Call call, ClrInstanceField field)
     {
         ClrType? machine = call.StateMachine != 0 ? heap.GetObjectType(call.StateMachine) : heap.GetObjectType(call.Address)?.GetFieldByName("StateMachine")?.Type;
-        if (context.Session is not { } session || machine?.Methods.FirstOrDefault(static m => m.Name == "MoveNext") is not { } moveNext)
+        if (context.Session is not { } session || machine is null)
         {
             return new LockCheck(call.Method, null, Releases: null, FileSource: null);
         }
 
-        return MethodBodyReader.Read(session, moveNext).IL is { MetadataSource: not null } il
-            ? new LockCheck(call.Method, moveNext, SemaphoreWaiters.ReleasesField(il.Instructions, field.ContainingType.Name ?? "", field.Name ?? ""), MethodBodyReader.ReadOutsideTheDump(il))
-            : new LockCheck(call.Method, moveNext, Releases: null, FileSource: null);
+        // ClrMD lists no method whose native code it cannot describe, as when a heap dump lacks the code's GC information;
+        // the module's metadata still defines MoveNext, and its IL needs no native code.
+        MethodIL? il = machine.Methods.FirstOrDefault(static m => m.Name == "MoveNext") is { } moveNext
+            ? MethodBodyReader.Read(session, moveNext).IL
+            : MethodBodyReader.ReadDefined(session, machine, "MoveNext")?.IL;
+        return il is { MetadataSource: not null }
+            ? new LockCheck(call.Method, machine.Module, SemaphoreWaiters.ReleasesField(il.Instructions, field.ContainingType.Name ?? "", field.Name ?? ""), MethodBodyReader.ReadOutsideTheDump(il))
+            : new LockCheck(call.Method, machine.Module, Releases: null, FileSource: null);
     }
 
     /// <summary>The calls of each method that wait for unheld locks of one field, the method with the most calls first, at most <see cref="MaxFindings"/>.</summary>
@@ -1147,11 +1152,11 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         string[] outsideIds =
         [
             .. locks.SelectMany(static l => l.Checks)
-                .Where(c => c is { FileSource: not null, Code: not null } && c.Method == group.Method)
+                .Where(c => c is { FileSource: not null, Module: not null } && c.Method == group.Method)
                 .DistinctBy(static c => c.Method)
                 .Select(c => context.AddEvidence(new CounterEvidence
                 {
-                    Title = $"The code of {c.Method}, which shows that it releases {group.Field} as a lock, was read from the same build of {SleepEvidence.FileName(c.Code!)} "
+                    Title = $"The code of {c.Method}, which shows that it releases {group.Field} as a lock, was read from the same build of {SleepEvidence.FileName(c.Module!)} "
                         + $"{SleepEvidence.Where(c.FileSource!.Value)}: the dump lacks it",
                     Name = "lock-code-read-outside-the-dump",
                     Value = group.Calls.Count,
@@ -1289,7 +1294,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// Whether the code of a method whose calls wait for a lock releases it through the field that holds it; null when
     /// neither the dump nor this machine has the code. Also where the code was read outside the dump, if it was.
     /// </summary>
-    private sealed record LockCheck(string Method, ClrMethod? Code, bool? Releases, ModuleFileSource? FileSource);
+    private sealed record LockCheck(string Method, ClrModule? Module, bool? Releases, ModuleFileSource? FileSource);
 
     /// <summary>The calls of one method that wait for unheld locks of one field.</summary>
     private sealed record LockGroup(string Method, string Field, List<(Call Call, PendingWait Wait, UnheldLock Lock)> Calls);

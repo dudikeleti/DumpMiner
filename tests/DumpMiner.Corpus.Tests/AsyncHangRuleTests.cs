@@ -275,6 +275,43 @@ public sealed class AsyncHangRuleTests
         }
     }
 
+    // ClrMD lists no method whose native code it cannot describe: a heap dump of .NET 10 on Windows lacks the GC
+    // information of code compiled without optimizations, so the class state machine of a debug build has no MoveNext
+    // among its methods there. The module's metadata defines it, with the same IL, which shows how the lock is used.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_state_machine_s_MoveNext_is_read_from_metadata_as_the_runtime_lists_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        string[] groups =
+        [
+            .. Groups(corpusCase).Where(g => corpusCase.Facts[$"{g}StateMachines"]?.GetValue<string>() == "class" && corpusCase.Facts[$"{g}Waits"]?.GetValue<string>() == "unheld-lock"),
+        ];
+        if (groups.Length == 0)
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrType[] types = [.. session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable)];
+        foreach (string group in groups)
+        {
+            string method = corpusCase.Facts[$"{group}Method"]!.GetValue<string>();
+            string prefix = $"{method[..method.LastIndexOf('.')]}+<{method[(method.LastIndexOf('.') + 1)..]}>d__";
+            ClrType machine = Assert.Single(types, t => t.Name?.StartsWith(prefix, StringComparison.Ordinal) == true);
+            MethodIL defined = Assert.IsType<MethodIL>(MethodBodyReader.ReadDefined(session, machine, "MoveNext")?.IL);
+            Assert.NotNull(defined.MetadataSource);
+            if (machine.Methods.FirstOrDefault(static m => m.Name == "MoveNext") is { } listed)
+            {
+                Assert.Equal(Assert.IsType<MethodIL>(MethodBodyReader.Read(session, listed).IL).Instructions, defined.Instructions);
+            }
+
+            string field = corpusCase.Facts[$"{group}Field"]!.GetValue<string>();
+            Assert.True(SemaphoreWaiters.ReleasesField(defined.Instructions, field[..field.LastIndexOf('.')], field[(field.LastIndexOf('.') + 1)..]));
+            Assert.Null(MethodBodyReader.ReadDefined(session, machine, "NoSuchMethod"));
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Waits_that_something_else_can_end_are_ruled_out(string id)
