@@ -30,6 +30,18 @@ public sealed class HeapCoverageTests
     }
 
     [Fact]
+    public void Probing_stops_where_its_budget_ends_and_counts_the_rest_as_missing()
+    {
+        // A damaged dump can describe a segment of exabytes.
+        ReadMemory read = Pages(0x10, 0x11, 0x12, 0x13);
+        (ulong, ulong)[] objects = [(0x10 * Page, 0x8000_0000_0000_0000), (0x9000_0000_0000_0000, 0x9000_0000_0001_0000)];
+
+        var missing = HeapCoverage.MissingByProbing(read, objects, CancellationToken.None, new ProbeBudget(3));
+
+        Assert.Equal([(0x13 * Page, 0x8000_0000_0000_0000), (0x9000_0000_0000_0000, 0x9000_0000_0001_0000)], missing);
+    }
+
+    [Fact]
     public void Overlapping_regions_are_counted_once()
     {
         ReadMemory read = Pages(0x10, 0x11, 0x12, 0x13);

@@ -391,8 +391,10 @@ public sealed class EngineServer : IDisposable
         {
             session = DumpSession.Open(request.Path, options, cancellationToken);
         }
-        catch (ArgumentException ex) when (ex is not ArgumentNullException)
+        catch (ArgumentException ex) when (ex is not ArgumentNullException && DumpSession.ClrMDFailure(ex) is null)
         {
+            // A bad path; the same exception from ClrMD, such as for two entries of a damaged core's auxiliary vector
+            // with one type, is a dump that cannot be read.
             throw new JsonRpcParamsException(ex.Message);
         }
 
@@ -589,7 +591,7 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -615,7 +617,7 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, DecompileReport.TargetHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -636,7 +638,7 @@ public sealed class EngineServer : IDisposable
         {
             throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? RuntimeReport.TypeHint));
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
@@ -648,7 +650,7 @@ public sealed class EngineServer : IDisposable
         {
             return WhatIsReport.Read(SessionOrFail(), request.Value, cancellationToken);
         }
-        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException))
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
         }
