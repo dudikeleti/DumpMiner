@@ -162,7 +162,7 @@
               },
               {
                 "const": "native-code",
-                "description": "A method's native code."
+                "description": "A method's native code, or a stub the runtime keeps for the method, such as its precode."
               },
               {
                 "const": "module-image",
@@ -728,7 +728,10 @@
             "description": "Its values in order, each as hexadecimal digits, two for each byte, without 0x, as a debugger prints them (little-endian values read as numbers); null for a value the dump does not hold all of.",
             "type": "array",
             "items": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "text": {
