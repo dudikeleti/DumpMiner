@@ -85,8 +85,8 @@ public sealed partial class SosAgreementTests
 
         // dumpobj of this SOS crashes on .NET 10 dumps of Linux (a segmentation fault); dumpmt does not.
         bool dumpObj = runtime.Version is { } version && Version.Parse(version).Major >= 11;
-        // So does dumpheap -live on some whose stacks run a method the dump lacks the data of, such as a compiled lambda
-        // of ASP.NET Core, though not on one of a compiled regular expression: it is left out on every such dump.
+        // So does dumpheap -live on some whose stacks run a method the dump lacks the data of, such as a compiled lambda of
+        // ASP.NET Core: it is left out on every such dump.
         bool live = dumpObj || !RunsUnreadMethodOnLinux(dump);
         string[] commands =
         [
@@ -272,8 +272,7 @@ public sealed partial class SosAgreementTests
                 string where = $"Thread {thread.ManagedThreadId}, frame {frame.Index} {frame.Name}";
                 if (frame.VariablesNote is FrameVariablesNote.VariablesNotRead)
                 {
-                    // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's, nor
-                    // those of a frame whose method the dump lacks the data of.
+                    // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's.
                     Assert.Equal((null, null), (frame.Arguments, frame.Locals));
                     continue;
                 }
@@ -721,13 +720,6 @@ public sealed partial class SosAgreementTests
 
     private static string[] Sos(string sos, string dump, string runtimeDirectory, string[] commands)
     {
-        Assert.True(TrySos(sos, dump, runtimeDirectory, commands, out string[] outputs, out string? failure), failure);
-        return outputs;
-    }
-
-    // False when dotnet-dump dies of a segmentation fault, as SOS does on some dumps; failure says how it ended.
-    private static bool TrySos(string sos, string dump, string runtimeDirectory, string[] commands, out string[] outputs, out string? failure)
-    {
         // Quoted: on Windows the runtime is under C:\Program Files, and dotnet-dump splits a command at spaces.
         string separator = $"setclrpath \"{runtimeDirectory}\"";
         var start = new ProcessStartInfo(sos) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
@@ -740,24 +732,14 @@ public sealed partial class SosAgreementTests
         Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         string output = process.StandardOutput.ReadToEnd();
         Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), "dotnet-dump did not finish in 5 minutes.");
-        failure = process.ExitCode == 0 ? null : $"dotnet-dump exited with {process.ExitCode}: {error.Result}\n{output}";
-        if (process.ExitCode == SegmentationFault)
-        {
-            outputs = [];
-            return false;
-        }
+        Assert.True(process.ExitCode == 0, $"dotnet-dump exited with {process.ExitCode}: {error.Result}\n{output}");
 
-        Assert.True(failure is null, failure);
         string marker = $"Set load path for DAC/DBI to '{runtimeDirectory}'";
         string[] parts = output.ReplaceLineEndings("\n").Split(marker);
         // The text before the first marker, then one part per command and the empty one after the last.
         Assert.True(parts.Length == commands.Length + 2, $"dotnet-dump printed {parts.Length - 2} of {commands.Length} outputs:\n{output}");
-        outputs = parts[1..^1];
-        return true;
+        return parts[1..^1];
     }
-
-    // 128 + SIGSEGV, as a shell reports a process that a segmentation fault ended.
-    private const int SegmentationFault = 139;
 
     // SOS writes a generic type's arguments as `1[[System.Int32, System.Private.CoreLib]], ClrMD as <System.Int32>: both
     // are dropped. A '<' after a letter, digit or '_' opens ClrMD's arguments; any other starts a compiler-generated name,

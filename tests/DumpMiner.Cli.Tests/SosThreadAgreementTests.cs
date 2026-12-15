@@ -126,20 +126,17 @@ public sealed partial class SosAgreementTests
             .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        // It also crashes on a dump of .NET 10 where a thread runs a dynamic method, such as a compiled regular expression's
+        // code, which no module defines: after the handles, as it walks the stacks.
+        Assert.SkipWhen(
+            id.EndsWith(".net10.0", StringComparison.Ordinal) && stacks.Any(s => s.Frames!.Items.Any(static f => f is { Kind: FrameKind.Managed, Module: null })),
+            $"gcroot crashes SOS on {id}: a thread runs a dynamic method on .NET 10.");
         string[] objects = [.. stacks
             .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Distinct(StringComparer.Ordinal).Take(2))
             .Distinct(StringComparer.Ordinal)
             .Take(MaxStackHeldObjects)];
         Assert.SkipWhen(objects.Length == 0, $"No frame of {id} holds an object.");
-        // gcroot crashes SOS too, as dumpheap -live does, on some .NET 10 dumps of Linux whose stacks run a method the dump
-        // lacks the data of, such as a compiled lambda of ASP.NET Core; it does not on others, such as a compiled regular
-        // expression's.
-        if (!TrySos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")], out string[] outputs, out string? failure))
-        {
-            Assert.SkipWhen(RunsUnreadMethodOnLinux(dump), $"gcroot crashes SOS on {id}, whose stacks run a method the dump lacks the data of.");
-            Assert.Fail(failure);
-        }
-
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")]);
 
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
         ClrHeap heap = session.Runtime.Heap;

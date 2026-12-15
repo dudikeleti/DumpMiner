@@ -630,7 +630,7 @@
             "type": "string"
           },
           "owner": {
-            "description": "For a local queue, the worker that owns it; null for the other queues, and when no thread names the queue.",
+            "description": "For a local queue, the worker that owns it; null for the other queues, and when no live thread owns the queue.",
             "type": [
               "object",
               "null"
@@ -650,6 +650,13 @@
               "osThreadId"
             ]
           },
+          "exitedOwner": {
+            "description": "For a local queue whose worker has exited, the worker's managed ID: the runtime keeps the queue in its list until the finalizer of the worker's thread-local state runs, which moves the queue's items to the high priority queue. Null otherwise.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "count": {
             "description": "The work items it holds.",
             "type": "integer"
@@ -660,6 +667,7 @@
           "index",
           "address",
           "owner",
+          "exitedOwner",
           "count"
         ]
       }
@@ -852,6 +860,13 @@
                   "osThreadId"
                 ]
               },
+              "exitedOwner": {
+                "description": "For a local queue whose worker has exited, the worker's managed ID; null otherwise.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "address": {
                 "description": "Address of the work item; null when its slot was still being filled when the dump was written.",
                 "type": [
@@ -994,6 +1009,7 @@
               "queue",
               "queueIndex",
               "owner",
+              "exitedOwner",
               "address",
               "type",
               "kind",

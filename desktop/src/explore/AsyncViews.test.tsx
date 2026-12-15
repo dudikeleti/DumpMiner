@@ -120,6 +120,22 @@ describe('the thread pool', () => {
         expect(shown).toContain('threadpool -wi');
     });
 
+    it('names the worker that made a local queue after it exited, as the runtime keeps the queue listed until it finalizes the worker’s state', async () => {
+        const golden = goldenThreadPool as unknown as ThreadPoolReport;
+        const exited: ThreadPoolReport = {
+            ...golden,
+            queues: golden.queues?.map((q) => (q.kind === 'local' ? { ...q, owner: null, exitedOwner: 9 } : q)) ?? null,
+            workItems:
+                golden.workItems === null
+                    ? null
+                    : { ...golden.workItems, items: golden.workItems.items.map((i) => (i.queue === 'local' ? { ...i, owner: null, exitedOwner: 9 } : i)) },
+        };
+        const { render } = await explorer([ask.threadpool()], { ...GOLDEN, threadPool: exited });
+        expect(textOf(render(<ThreadsLists view="pool" skip={0} />))).toContain('the own queue of thread 9, which has exited');
+        setExpert(true);
+        expect(textOf(render(<ThreadsLists view="pool" skip={0} />))).toContain('[Local 0]0x7f16a9c131209 (exited)');
+    });
+
     it('says when every worker is busy while work waits', () => {
         const report = goldenThreadPool as unknown as ThreadPoolReport;
         const busy = { ...report, counters: report.counters === null ? null : { ...report.counters, workersRunning: 3, workersIdle: 0 } };

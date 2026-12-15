@@ -231,7 +231,7 @@ public sealed record StackReport
             RootsNote = walk.RootsNote,
             VariablesNote = variablesNote,
             NativeFramesNote = nativeFramesNote,
-            ThreadDetails = table.Row(thread, frames.Select(f => FrameName(session.Dac, f)), thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
+            ThreadDetails = table.Row(thread, [.. frames.Select(f => ClrMapping.Frame(f) ?? new Frame { Kind = FrameKind.Managed, Name = FrameName(session.Dac, f), InstructionPointer = Hex.Address(f.InstructionPointer) })], outermostRead: true, thread.IsAlive ? ThreadStacks.SignatureOf(thread) : null),
             ThreadNote = null,
         };
     }

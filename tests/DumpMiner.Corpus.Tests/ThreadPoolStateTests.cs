@@ -75,11 +75,44 @@ public sealed class ThreadPoolStateTests
         Assert.All(workers, w => Assert.Equal(".NET TP Worker", w.Name));
         Assert.Equal(".NET TP Gate", Assert.Single(state.Threads, t => t.Role == ThreadPoolThreadRole.Gate).Name);
 
-        // A worker makes its local queue the first time it runs a work item.
+        // A worker makes its local queue the first time it runs a work item. A worker that exits leaves its queue listed
+        // until the finalizer of its thread-local state runs; that state, found here by a walk of the whole heap, names the
+        // thread that made the queue.
         WorkQueue[] local = [.. state.Queues!.Queues.Where(q => q.Kind == WorkQueueKind.Local)];
-        Assert.All(local, q => Assert.Contains(workers, w => w.Thread.Address == q.Owner?.Address));
-        Assert.Equal(local.Length, local.Select(q => q.Owner!.Address).Distinct().Count());
+        Dictionary<ulong, int>? makers = local.Any(q => q.Owner is null) ? QueueMakers(dump.Runtime) : null;
+        Assert.All(local, q =>
+        {
+            if (q.Owner is { } owner)
+            {
+                Assert.Contains(workers, w => w.Thread.Address == owner.Address);
+                Assert.Null(q.ExitedOwner);
+                return;
+            }
+
+            Assert.True(makers!.TryGetValue(q.Queue.Address, out int maker), $"No thread-local state of the pool holds the queue at {q.Queue.Address:x}.");
+            Assert.Equal(maker, q.ExitedOwner);
+            Assert.DoesNotContain(dump.Runtime.Threads, t => t.IsAlive && t.ManagedThreadId == maker);
+        });
+        Assert.Equal(local.Length, local.Select(q => (q.Owner?.Address, q.ExitedOwner)).Distinct().Count());
         Assert.Equal(local.Select((_, i) => i), local.Select(q => q.Index));
+    }
+
+    // The managed ID of the thread that made each local queue, by the queue's address, from every object of the pool's
+    // thread-local state on the heap.
+    private static Dictionary<ulong, int> QueueMakers(ClrRuntime runtime)
+    {
+        Dictionary<ulong, int> makers = [];
+        foreach (ClrObject state in runtime.Heap.EnumerateObjects().Where(o => o.Type?.Name == "System.Threading.ThreadPoolWorkQueueThreadLocals"))
+        {
+            ClrObject queue = state.ReadObjectField("workStealingQueue");
+            ClrObject thread = state.ReadObjectField("currentThread");
+            if (!queue.IsNull && !thread.IsNull)
+            {
+                makers.Add(queue.Address, thread.ReadField<int>("_managedThreadId"));
+            }
+        }
+
+        return makers;
     }
 
     [Theory]

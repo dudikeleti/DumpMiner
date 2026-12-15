@@ -71,10 +71,22 @@ public sealed partial class SosAgreementTests
         Assert.All(rows.Where(r => r.Groups["callback"].Value.Length > 0), r => Assert.Equal(r.Groups["callback"].Value, callbacks[Parse(r.Groups["timer"].Value)]));
     }
 
+    // The flags of a task's state that dumpasync names in its row, lowest bit first, as SOS's DescribeTaskFlags does: it
+    // leaves out the others, so a task that waits to be completed shows none.
+    private static readonly (int Bit, string Name)[] SosTaskStates =
+    [
+        (0x10000, "Started"), (0x20000, "DelegateInvoked"), (0x40000, "Disposed"), (0x80000, "ExceptionObservedByParent"),
+        (0x100000, "CancellationAcknowledged"), (0x200000, "Faulted"), (0x400000, "Canceled"), (0x800000, "WaitingOnChildren"),
+        (0x1000000, "RanToCompletion"), (0x4000000, "CompletionReserved"),
+    ];
+
+    private static string SosTaskFlags(int? flags) => string.Join('|', SosTaskStates.Where(s => (flags & s.Bit) is not (0 or null)).Select(static s => s.Name));
+
     // dumpasync --tasks: "STACK n", then a row per frame, indented two spaces a level: address, method table, the state
-    // machine's state in parentheses ("( )" for another task, "()" for an object that is not one), the type, and for a
-    // task that runs a delegate its method in braces. A chain that starts at a state machine box first shows what it
-    // awaits: "<< Awaiting: address method-table type >>", which indents the frames one level more.
+    // machine's state in parentheses (the flags of another task, "( )" when it has none of them, "()" for an object that
+    // is not one), the type, and for a task that runs a delegate its method in braces. A chain that starts at a state
+    // machine box first shows what it awaits: "<< Awaiting: address method-table type >>", which indents the frames one
+    // level more.
     private static void AssertSameChains(AsyncReport calls, string output)
     {
         List<(ulong Address, ulong MethodTable)?> awaiting = [];
@@ -107,7 +119,7 @@ public sealed partial class SosAgreementTests
         {
             Assert.Equal(
                 stacks[i],
-                chains[i].Frames.Select(f => (f.Depth, Address(f.Address), Address(f.MethodTable), f.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskState(f.Flags), f.StateMachineType ?? f.Type)));
+                chains[i].Frames.Select(f => (f.Depth, Address(f.Address), Address(f.MethodTable), f.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskFlags(f.StateFlags), f.StateMachineType ?? f.Type)));
             if (awaiting[i] is { } awaited)
             {
                 AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chains[i].Frames[0].Awaiter);
@@ -115,11 +127,6 @@ public sealed partial class SosAgreementTests
             }
         }
     }
-
-    // A task that runs no state machine SOS describes by the bits of its state that say how far it got, as
-    // "Started|DelegateInvoked"; by none when it has none of them, as a task that waits to be activated.
-    private static string SosTaskState(IReadOnlyList<TaskStateBit> flags) =>
-        string.Join('|', flags.Where(static b => b is >= TaskStateBit.Started and <= TaskStateBit.RanToCompletion or TaskStateBit.CompletionReserved));
 
     [GeneratedRegex(@"^\[Global[^\]]*\]\s+(?<address>[0-9a-fA-F]+)\s+(?<type>\S+)", RegexOptions.Multiline)]
     private static partial Regex SosWorkItem();

@@ -1066,7 +1066,10 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 without the heap, and .NET Framework, whose queues this version does not read,
 list the counters and threads only, with status `partial`. SOS's `threadpool -wi`
 prints every item as `[Global]`; DumpMiner names the queue that holds it, and
-the worker that owns a local queue.
+the worker that owns a local queue. A worker that exited leaves its local queue
+listed until the finalizer of its thread-local state moves the queue's items to
+the high priority queue; such a queue has no owner, and `exitedOwner` gives the
+managed ID of the worker that made it.
 
 ### `timers <dump>`
 
