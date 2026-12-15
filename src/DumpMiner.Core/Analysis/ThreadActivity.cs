@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Text;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -64,6 +65,45 @@ internal sealed record ThreadActivity(
 
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
+
+    /// <summary>
+    /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
+    /// the IL of its caller passes <c>Timeout.Infinite</c> or <c>Timeout.InfiniteTimeSpan</c>, so only
+    /// <c>Thread.Interrupt</c> can wake it. False when the dump lacks the caller's IL.
+    /// </summary>
+    public bool SleepsForever(ReadMemory read) =>
+        Blocking == Blocking.Sleep && Caller is { } caller && MethodBodyReader.InstructionsInDump(read, caller) is { } il && SleepsOnlyForever(il);
+
+    /// <summary>Whether <paramref name="il"/> calls <c>Thread.Sleep</c>, each time with an infinite timeout.</summary>
+    internal static bool SleepsOnlyForever(IReadOnlyList<ILInstruction> il)
+    {
+        const string Sleep = "System.Threading.Thread::Sleep(";
+        int sleeps = 0;
+        for (int i = 0; i < il.Count; i++)
+        {
+            if (il[i] is not { OpCode: "call", Operand: { } target } || target.IndexOf(Sleep, StringComparison.Ordinal) is not (var at and >= 0)
+                || at > 0 && target[at - 1] is not (']' or ' '))
+            {
+                continue;
+            }
+
+            if (i == 0 || !PassesInfiniteTimeout(il[i - 1]))
+            {
+                return false;
+            }
+
+            sleeps++;
+        }
+
+        return sleeps > 0;
+    }
+
+    private static bool PassesInfiniteTimeout(ILInstruction argument) => argument switch
+    {
+        { OpCode: "ldc.i4.m1" } or { OpCode: "ldc.i4.s" or "ldc.i4", Operand: "-1" } => true,
+        { OpCode: "ldsfld", Operand: { } field } => field.EndsWith("System.Threading.Timeout::InfiniteTimeSpan", StringComparison.Ordinal),
+        _ => false,
+    };
 
     /// <summary>
     /// The stack memory from the blocking call to the end of the calling frame, [<paramref name="start"/>,

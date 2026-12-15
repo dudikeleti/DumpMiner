@@ -5,6 +5,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -85,7 +86,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "reported. Only calls that are still referenced count. Task.WhenAny, WaitAsync and a cancellation token end "
             + "a wait on their own, and Task.Delay(Timeout.Infinite) waits forever by design, so these are not reported. "
             + $"When {MinCallsOnStaticSource} or more calls await one TaskCompletionSource that only static fields of the "
-            + "program can reach, and no thread, handle, timer or call that can resume references it, they are reported "
+            + "program can reach, and no thread that can run again, handle, timer or call that can resume references it, "
+            + "they are reported "
             + "with low confidence: they wait forever unless code reads such a field and completes it, which a dump cannot "
             + $"show. One finding per method and kind of task it waits for, at most {MaxFindings} findings.",
         MessageFormat = CompletionSourceCalls,
@@ -193,7 +195,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// The waits for a completion source that at least <see cref="MinCallsOnStaticSource"/> calls of the program await,
     /// and that code can still complete only through the program's own static fields: marked again without them as
     /// roots, and without the stacks of threads that run no code of the program, nothing reaches their tasks. A thread
-    /// that runs code of the program, a handle, a timer, a work item, an event of .NET, such as
+    /// that runs code of the program, unless it sleeps for good, a handle, a timer, a work item, an event of .NET, such as
     /// <c>AppDomain.ProcessExit</c>, or a call that can resume, would reach them through a root of its own.
     /// </summary>
     private static List<PendingWait> OnlyStaticFieldsReach(RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, CancellationToken cancellationToken)
@@ -210,12 +212,16 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         // A thread that runs no code of the program, such as an idle thread-pool thread, cannot complete the source until
         // it is given work, which reaches it through a root of its own; a stale word on its stack would hide every call.
+        // Nor can a thread that sleeps for good, whatever its frames hold, as a program's main thread does in
+        // Thread.Sleep(Timeout.Infinite) under the frame that started the calls.
+        ReadMemory read = context.Runtime.DataTarget.DataReader.Read;
         HashSet<string> idleStacks =
         [
             .. context.Stacks.Groups
                 .Where(static g => g.FrameCount == g.Frames.Count && !g.Frames.Any(static f => f.Kind == FrameKind.Managed && ClrTasks.IsProgramMethod(f.Name)))
                 .SelectMany(static g => g.Threads)
                 .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId)),
+            .. context.Stacks.Activities.Where(a => a.SleepsForever(read)).Select(static a => HeapGraph.StackRootName(a.Thread.ManagedThreadId)),
         ];
         HashSet<ulong> unreached = [.. WaitsThatCanEnd(context.Runtime, heap, waits, Skip, cancellationToken).Hung.Select(static w => w.Task.Address)];
         return [.. candidates.Where(w => unreached.Contains(w.Task.Address))];

@@ -108,6 +108,21 @@ internal static class MethodBodyReader
         return (Describe(body, address, file.Source, metadata, method), null);
     }
 
+    /// <summary>
+    /// The IL instructions of <paramref name="method"/> as the dump holds them, with tokens named from its module's
+    /// metadata in the dump, or as tokens where the dump lacks it; null when the dump lacks the method's IL.
+    /// </summary>
+    internal static IReadOnlyList<ILInstruction>? InstructionsInDump(ReadMemory read, ClrMethod method)
+    {
+        if (method.GetILInfo() is not { Address: not 0 } info || ReadFromDump(read, info) is not { } bytes || Parse(bytes) is not { } body)
+        {
+            return null;
+        }
+
+        using MetadataReaderProvider? metadata = ModuleSources.MetadataInDump(read, method.Type.Module);
+        return ILDecoder.Decode(body.IL, new ILNames(metadata?.GetMetadataReader(), method.MetadataToken));
+    }
+
     /// <summary>Why the module's metadata gives a method no IL; null when it gives the method IL.</summary>
     internal static string? WhyNoIL(MethodDefinition definition)
     {

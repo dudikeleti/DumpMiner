@@ -770,6 +770,47 @@ internal static class WarehouseOpening
     }
 }
 
+/// <summary>
+/// Opens the loading bay once a safety inspection passes, which a thread that holds the completion source checks every
+/// second: each unload waits for the bay. The thread sleeps, but for a second at a time, so it can still open the bay.
+/// </summary>
+internal static class SafetyInspection
+{
+    private static readonly TaskCompletionSource Opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly ManualResetEventSlim Checking = new();
+    private static readonly ManualResetEventSlim Passed = new();
+
+    public static readonly List<Task> Waiting = [];
+
+    /// <summary>The thread that checks the inspection and opens the bay.</summary>
+    public static Thread? Inspector { get; private set; }
+
+    public static void Start()
+    {
+        Inspector = new Thread(() => OpenWhenPassed(Opened))
+        {
+            IsBackground = true,
+            Name = "Safety inspector",
+        };
+        Inspector.Start();
+        Checking.Wait();
+    }
+
+    public static async Task UnloadAsync() => await Opened.Task.ConfigureAwait(false);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void OpenWhenPassed(TaskCompletionSource opened)
+    {
+        Checking.Set();
+        while (!Passed.IsSet)
+        {
+            Thread.Sleep(1000);
+        }
+
+        opened.TrySetResult();
+    }
+}
+
 /// <summary>Holds stock until a release that a timer makes in an hour: each pick waits for the release.</summary>
 internal static class StockRelease
 {

@@ -208,14 +208,16 @@ internal sealed class AsyncHangScenario : Scenario
         Relay.Start(Waits);
         PackingStation.Start(Waits);
 
-        // Gates that static fields hold, which code that runs can still open: a thread that holds one, a timer and a
-        // handler of AppDomain.ProcessExit.
+        // Gates that static fields hold, which code that runs can still open: a thread that holds one, a thread that
+        // holds one and sleeps a second at a time, a timer and a handler of AppDomain.ProcessExit.
         WarehouseOpening.Start();
+        SafetyInspection.Start();
         StockRelease.Schedule();
         ExitFlush.Start();
         for (int i = 0; i < Waits; i++)
         {
             WarehouseOpening.Waiting.Add(WarehouseOpening.TakeOrderAsync());
+            SafetyInspection.Waiting.Add(SafetyInspection.UnloadAsync());
             StockRelease.Waiting.Add(StockRelease.PickAsync());
             ExitFlush.Waiting.Add(ExitFlush.FlushAsync());
         }
@@ -278,6 +280,7 @@ internal sealed class AsyncHangScenario : Scenario
         JsonArray gatesIn =
         [
             WaitingIn(typeof(WarehouseOpening)),
+            WaitingIn(typeof(SafetyInspection)),
             WaitingIn(typeof(StockRelease)),
             WaitingIn(typeof(ExitFlush)),
         ];
@@ -296,6 +299,10 @@ internal sealed class AsyncHangScenario : Scenario
 
             // Calls that share one completion source of a static field each, which something else can complete.
             ["gatesIn"] = gatesIn,
+
+            // A thread that holds a gate's source and sleeps, but only for a second at a time.
+            ["inspectorThread"] = SafetyInspection.Inspector!.ManagedThreadId,
+            ["inspectorGate"] = "DumpMiner.Corpus.Scenarios.Fulfillment.SafetyInspection.Opened",
             ["manifests"] = ManifestExports,
             ["manifestsIn"] = WaitingIn(typeof(Manifests)),
             ["abandonedType"] = typeof(CourierCall).FullName,
