@@ -1,6 +1,6 @@
 # 0019. The desktop page is React with React Aria Components, typed from the schemas
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-10
 - Builds on: [0017](0017-desktop-shell-tauri-with-dotnet-host.md), a Tauri
   shell over a .NET host, and [0018](0018-desktop-host-protocol.md), the host
