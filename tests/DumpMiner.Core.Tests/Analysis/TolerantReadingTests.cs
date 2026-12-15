@@ -23,8 +23,7 @@ public sealed class TolerantReadingTests
         nameof(DumpMiner.Memory.MemoryCategory), nameof(DumpMiner.Memory.MemoryMapKind), nameof(MetadataTypeKind), nameof(MethodBodyFormat), nameof(MethodCompilation), nameof(MethodFoundBy), nameof(ModelProvider),
         nameof(DumpMiner.Modules.ModuleFileSource), nameof(NativeCodeMaker), nameof(NotCheckedReason), nameof(DumpMiner.Diff.NotComparedReason), nameof(ObjectGeneration), nameof(ObjectValueKind), nameof(OutcomeReason),
         nameof(PlaceKind), nameof(ProgramAssemblySource), nameof(ReferenceKind), nameof(RejectionCode), nameof(RerunOutcome), nameof(RootKind), nameof(RuntimeDomainKind), nameof(RuntimeKind), nameof(RuntimeOpenError),
-        nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(SubjectKind), nameof(TaskStateBit), nameof(ThreadPoolKind),
-        nameof(ThreadPoolThreadRole), nameof(TimerKind), nameof(TimerListKind), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember), nameof(WorkItemKind), nameof(WorkQueueKind),
+        nameof(SandboxKind), nameof(SavedContent), nameof(SegmentKind), nameof(SlotCode), nameof(SourceNote), nameof(StackRootsNote), nameof(StackThreadNote), nameof(SubjectKind), nameof(TaskStateBit), nameof(ThreadApartment), nameof(ThreadGcMode), nameof(ThreadPoolKind), nameof(ThreadPoolThreadRole), nameof(ThreadRole), nameof(ThreadStateBit), nameof(TimerKind), nameof(TimerListKind), nameof(DumpMiner.Diff.Trend), nameof(WhatIsKind), nameof(WhatIsLinkRole), nameof(WhatIsMember), nameof(WorkItemKind), nameof(WorkQueueKind),
     ];
 
     private static IEnumerable<Type> ContractEnums => typeof(AnalysisReport).Assembly.GetTypes()

@@ -34,7 +34,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '15';
+export const PROTOCOL_VERSION = '16';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -75,6 +75,8 @@ export type GCHandle = NonNullable<HandleReport['handles']>['items'][number];
 export type Finalizable = NonNullable<FinalizerQueueReport['objects']>['items'][number];
 export type HeapSegment = SegmentReport['segments'][number];
 export type ThreadGroup = ThreadReport['groups'][number];
+export type ThreadDetails = ThreadReport['threadList'][number];
+export type ThreadRole = ThreadDetails['roles'][number];
 export type ThreadFrame = ThreadGroup['frames'][number];
 export type StackFrame = NonNullable<StackReport['frames']>['items'][number];
 export type StackRoot = NonNullable<StackFrame['roots']>[number];
@@ -84,6 +86,7 @@ export type HeldLock = LockReport['locks'][number];
 export type ObjectField = NonNullable<ObjectReport['fields']>[number];
 export type ArrayElement = NonNullable<ObjectReport['elements']>['items'][number];
 export type RootPath = NonNullable<RootPathReport['roots']>['items'][number];
+export type StackRootSlot = NonNullable<RootPath['stackSlots']>[number];
 export type LoadedModule = ModuleReport['modules'][number];
 export type Statement = Explanation['statements'][number];
 export type TypeChange = DiffReport['types']['items'][number];
@@ -197,8 +200,10 @@ export interface MethodParams {
 /** Parameters of the engine's `stack` method on an open dump. */
 export interface StackParams {
     handle: string;
-    /** The thread's managed ID. */
-    thread: number;
+    /** The thread's managed ID; give it or `osThread`. */
+    thread?: number;
+    /** Instead of `thread`, the thread's operating system ID. */
+    osThread?: number;
     skip?: number;
     /** How many frames to list after `skip`; 0 for all. */
     top?: number;

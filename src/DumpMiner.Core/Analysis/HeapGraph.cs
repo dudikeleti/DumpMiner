@@ -64,6 +64,7 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
     private readonly List<ClrThread> _unscannedThreads = [];
+    private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
     private readonly Dictionary<ulong, HeapRetention> _retained = [];
@@ -162,6 +163,9 @@ internal sealed class HeapGraph
     /// they hold is missed, and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
+
+    /// <summary>The thread of each stack root scanned, by the root's name.</summary>
+    internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
 
     /// <summary>Threads the runtime still lists as live that had exited when the dump was written.</summary>
     internal int ExitedThreads { get; private set; }
@@ -1040,6 +1044,7 @@ internal sealed class HeapGraph
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
                 string rootName = StackRootName(thread.ManagedThreadId);
+                _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
                 foreach (ulong register in registers)
                 {

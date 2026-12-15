@@ -57,10 +57,42 @@ public sealed class ThreadsCommandTests
         Assert.Equal(CliApp.Success, exitCode);
         Assert.StartsWith("# Threads of dump.dmp", markdown, StringComparison.Ordinal);
         Assert.Contains($"- Live managed threads: {report.Threads}, in {report.Groups.Count} groups with identical stacks", markdown, StringComparison.Ordinal);
-        // Titles are escaped, which MarkdownThreadWriterTests covers; signatures are hex digits.
-        Assert.Equal(report.Groups.Count, markdown.ReplaceLineEndings("\n").Split('\n').Count(line => line.StartsWith("## ", StringComparison.Ordinal)));
+        // The thread table, then the groups. Titles are escaped, which MarkdownThreadWriterTests covers; signatures
+        // are hex digits.
+        Assert.Equal(["## Thread table", .. report.Groups.Select(g => $"## {g.Title}")], markdown.ReplaceLineEndings("\n").Split('\n').Where(line => line.StartsWith("## ", StringComparison.Ordinal)));
+        Assert.All(report.ThreadList, t => Assert.Contains($"| 0x{t.OSThreadId:x} |", markdown, StringComparison.Ordinal));
         Assert.All(report.Groups, g => Assert.Contains($"Stack signature `{g.StackSignature}`.", markdown, StringComparison.Ordinal));
         Assert.Contains("   at System.Threading.Monitor", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("deadlock.net11.0")]
+    [InlineData("sync-over-async.net10.0")]
+    public void The_thread_table_has_a_row_for_each_thread_of_the_runtime_and_each_other_thread_of_the_dump(string corpusCase)
+    {
+        ThreadReport report = Threads(CorpusDump(corpusCase));
+
+        // Each live thread of a group has its row, with the group's stack signature.
+        ThreadDetails[] known = [.. report.ThreadList.Where(t => t.ManagedThreadId is not null)];
+        Dictionary<int, ThreadDetails> rows = known.Where(t => t.IsAlive).ToDictionary(t => t.ManagedThreadId!.Value);
+        Assert.All(report.Groups, g => Assert.All(g.Threads, t =>
+            Assert.Equal((t.OSThreadId, g.StackSignature), (rows[t.ManagedThreadId].OSThreadId, rows[t.ManagedThreadId].StackSignature))));
+        Assert.All(known, t => Assert.NotNull(t.Address));
+
+        // A thread the runtime does not know has only what the dump tells of it, after the runtime's.
+        ThreadDetails[] others = [.. report.ThreadList.SkipWhile(t => t.ManagedThreadId is not null)];
+        Assert.NotEmpty(others);
+        Assert.All(others, t => Assert.Equal((null, null, null, null, null), (t.ManagedThreadId, t.Address, t.State, t.StackSignature, t.CurrentException)));
+        Assert.All(others, t => Assert.NotNull(t.DebuggerIndex));
+        // No OS thread has two rows; an ended thread can have none.
+        uint[] osThreads = [.. report.ThreadList.Select(t => t.OSThreadId).Where(id => id != 0)];
+        Assert.Equal(osThreads.Length, osThreads.Distinct().Count());
+
+        // One main thread and one finalizer; the pool's workers are named and flagged as such.
+        Assert.Single(report.ThreadList, t => t.Roles.Contains(ThreadRole.Main));
+        Assert.Single(report.ThreadList, t => t.Roles.Contains(ThreadRole.Finalizer));
+        Assert.All(report.ThreadList.Where(t => t.Name == ".NET TP Worker"), t => Assert.Equal([ThreadRole.ThreadPoolWorker], t.Roles));
+        Assert.All(report.ThreadList.Where(t => t.Roles.Contains(ThreadRole.ThreadPoolWorker)), t => Assert.Contains(ThreadStateBit.ThreadPoolWorker, t.StateFlags!));
     }
 
     [Fact]

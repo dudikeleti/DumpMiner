@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
@@ -246,11 +247,25 @@ public sealed record ThreadList
     /// <summary>Number of live managed threads in all groups.</summary>
     public required int Threads { get; init; }
 
-    /// <summary>Where this page is in the whole list of groups.</summary>
+    /// <summary>What this result lists: <c>groups</c> or <c>table</c>, as asked.</summary>
+    public required string View { get; init; }
+
+    /// <summary>Where this page is in the whole list of groups, or of the table's rows.</summary>
     public required Page Page { get; init; }
 
-    /// <summary>The groups on this page, most threads first. A group's stack signature is also in the evidence of <c>analyze_dump</c>.</summary>
+    /// <summary>
+    /// The groups on this page, most threads first; empty in the table view. A group's stack signature is also in the
+    /// evidence of <c>analyze_dump</c>.
+    /// </summary>
     public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
+
+    /// <summary>
+    /// The rows of the thread table on this page, as SOS's <c>clrthreads</c> lists threads: those the runtime knows,
+    /// running or ended, then the OS threads it does not; null in the groups view. A thread's name is withheld unless
+    /// the user started the server with --include-object-contents.
+    /// </summary>
+    [JsonPropertyName("threadList")]
+    public required IReadOnlyList<ThreadDetails>? Rows { get; init; }
 
     /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
     public required Redactions Redactions { get; init; }
@@ -987,8 +1002,17 @@ public sealed record StackView
     /// <summary>Why the stack was not read; null when it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
-    /// <summary>The thread; null when the stack was not read.</summary>
+    /// <summary>The thread; null when the stack was not read, and for an OS thread the runtime has no record of (<c>threadNote</c>).</summary>
     public required StackThread? Thread { get; init; }
+
+    /// <summary>
+    /// The thread's row of the thread table, as <c>list_threads</c> with view table gives it; null when the stack was not
+    /// read. Its name is withheld unless the user started the server with --include-object-contents.
+    /// </summary>
+    public required ThreadDetails? ThreadDetails { get; init; }
+
+    /// <summary>Why a thread was found but no frames are listed: <c>no-runtime-thread</c>, an OS thread the runtime has no record of; null otherwise.</summary>
+    public required StackThreadNote? ThreadNote { get; init; }
 
     /// <summary>Where this page is in the thread's frames; null when the stack was not read.</summary>
     public required Page? Page { get; init; }

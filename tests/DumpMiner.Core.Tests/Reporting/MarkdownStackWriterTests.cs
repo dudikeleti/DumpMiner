@@ -18,9 +18,13 @@ public sealed class MarkdownStackWriterTests
         Assert.Contains("- Thread: running, native thread object 0x55c41f503050, stack bounds not recorded in the dump", markdown, StringComparison.Ordinal);
         Assert.Contains("- Current exception: 0x7f3a29c0d210 (System.InvalidOperationException)", markdown, StringComparison.Ordinal);
         Assert.Contains("14 frames, innermost first, 1 to 3 shown.", markdown, StringComparison.Ordinal);
-        Assert.Contains("| 1 | [InlinedCallFrame] | 0x7f3a24ffd838 |  |  |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| 2 | Shop.Banking.Account.Transfer (Shop.dll) | 0x7f3a24ffdbd0 | IL_002a | /src/Shop/Banking/Account.cs:28 |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| 3 | System.Threading.Thread.StartCallback (System.Private.CoreLib.dll) | 0x7f3a24ffdd70 | no IL map | IL offset unknown |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 1 | [InlinedCallFrame] | 0x7f3a24ffd838 |  |  |  |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 2 | Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32) (Shop.dll) | 0x7f3a24ffdbd0 | 0x7f3a3a2071c8 | IL_002a | /src/Shop/Banking/Account.cs:28 |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 3 | System.Threading.Thread.StartCallback() (System.Private.CoreLib.dll) | 0x7f3a24ffdd70 | 0x7f3a39a1c3e0 | no IL map | IL offset unknown |", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Name: Checkout-1", markdown, StringComparison.Ordinal);
+        Assert.Contains("- State: 0x2021220 (legal to join, background, clr owns, fully initialized, interruptible)", markdown, StringComparison.Ordinal);
+        Assert.Contains("- GC mode: cooperative; lock count -1; apartment none; background", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Debugger index: 9", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -120,11 +124,42 @@ public sealed class MarkdownStackWriterTests
     [Fact]
     public void A_stack_that_was_not_read_says_why()
     {
-        string markdown = Write(Golden() with { Status = AnalysisStatus.Failed, ReasonCode = OutcomeReason.NoRuntime, Thread = null, Frames = null });
+        string markdown = Write(Golden() with { Status = AnalysisStatus.Failed, ReasonCode = OutcomeReason.NoRuntime, Thread = null, Frames = null, ThreadDetails = null });
 
         Assert.Contains("# Stack in shop.dmp", markdown, StringComparison.Ordinal);
         Assert.Contains("- Status: failed, no runtime", markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("frames", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_os_thread_the_runtime_does_not_know_gives_its_row_and_says_why_it_has_no_frames()
+    {
+        StackReport golden = Golden();
+        ThreadDetails native = golden.ThreadDetails! with
+        {
+            ManagedThreadId = null,
+            OSThreadId = 0x6cf,
+            DebuggerIndex = 1,
+            Address = null,
+            Name = null,
+            State = null,
+            StateFlags = null,
+            GcMode = null,
+            LockCount = null,
+            Apartment = null,
+            IsBackground = null,
+            CurrentException = null,
+            AllocationContext = null,
+            Domain = null,
+            StackSignature = null,
+        };
+
+        string markdown = Write(golden with { Thread = null, Frames = new StackFrames(0, 0, Truncated: false, []), ThreadDetails = native, ThreadNote = StackThreadNote.NoRuntimeThread });
+
+        Assert.Contains("# Stack of OS thread 0x6cf", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Debugger index: 1", markdown, StringComparison.Ordinal);
+        Assert.Contains("The runtime has no record of this thread, so it never ran .NET code", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("frames, innermost first", markdown, StringComparison.Ordinal);
     }
 
     // The golden sample: an ended frame, a frame with a line and two roots, and a frame the runtime maps no IL to.

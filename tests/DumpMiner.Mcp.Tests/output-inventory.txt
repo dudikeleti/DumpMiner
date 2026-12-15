@@ -639,6 +639,7 @@ RetainedView.status                      generated
 RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
+RootPath.stackSlotsNote                  generated
 RootPathView.handle                      generated
 RootPathView.live                        generated
 RootPathView.reasonCode                  generated
@@ -748,6 +749,11 @@ StackRoot.interior                       dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name
+StackRootSlot.frame                      dump-name
+StackRootSlot.frameIndex                 generated
+StackRootSlot.instructionPointer         dump-name
+StackRootSlot.length                     generated
+StackRootSlot.stackPointer               dump-name
 StackThread.address                      dump-name
 StackThread.isAlive                      dump-name
 StackThread.isFinalizer                  dump-name
@@ -761,6 +767,7 @@ StackView.reasonCode                     generated
 StackView.rootsNote                      generated
 StackView.schemaVersion                  generated
 StackView.status                         generated
+StackView.threadNote                     generated
 StackView.variablesNote                  generated-text
 StaticField.name                         dump-name
 StaticField.token                        dump-name
@@ -783,6 +790,25 @@ Subject.kind                             generated
 TextComparison.firstDifference           generated        # an index, never the text
 TextComparison.leftLength                dump-name
 TextComparison.rightLength               dump-name
+ThreadAllocationContext.end              dump-name
+ThreadAllocationContext.start            dump-name
+ThreadDetails.address                    dump-name
+ThreadDetails.apartment                  dump-name
+ThreadDetails.debuggerIndex              dump-name
+ThreadDetails.domain                     dump-name
+ThreadDetails.gcMode                     dump-name
+ThreadDetails.isAlive                    dump-name
+ThreadDetails.isBackground               dump-name
+ThreadDetails.lockCount                  dump-name
+ThreadDetails.managedThreadId            dump-name
+ThreadDetails.name                       dump-contents    # the Thread object's _name string, withheld like dump-contents
+ThreadDetails.osThreadId                 dump-name
+ThreadDetails.roles                      generated        # from the runtime's flags, the thread's name and the methods its stack starts in
+ThreadDetails.stackBase                  dump-name
+ThreadDetails.stackLimit                 dump-name
+ThreadDetails.stackSignature             generated
+ThreadDetails.state                      dump-name
+ThreadDetails.stateFlags                 dump-name
 ThreadFrame.ilOffset                     dump-name
 ThreadFrame.ilOffsetNote                 generated
 ThreadFrame.index                        generated
@@ -801,6 +827,7 @@ ThreadList.reasonCode                    generated
 ThreadList.schemaVersion                 generated
 ThreadList.status                        generated
 ThreadList.threads                       generated
+ThreadList.view                          generated
 ThreadPoolCountersView.cpuUtilization    dump-name
 ThreadPoolCountersView.kind              generated
 ThreadPoolCountersView.maxThreads        dump-name

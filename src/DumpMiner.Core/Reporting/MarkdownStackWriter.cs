@@ -18,9 +18,12 @@ public static class MarkdownStackWriter
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(writer);
 
-        writer.WriteLine(report.Thread is { } thread
-            ? string.Create(Invariant, $"# Stack of thread {thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})")
-            : $"# Stack in {Escape(Path.GetFileName(report.Dump.Path))}");
+        writer.WriteLine((report.Thread, report.ThreadDetails) switch
+        {
+            ({ } thread, _) => string.Create(Invariant, $"# Stack of thread {thread.ManagedThreadId} (OS 0x{thread.OSThreadId:x})"),
+            (null, { } os) => string.Create(Invariant, $"# Stack of OS thread 0x{os.OSThreadId:x}"),
+            _ => $"# Stack in {Escape(Path.GetFileName(report.Dump.Path))}",
+        });
         writer.WriteLine();
         writer.WriteLine($"- Dump: {Escape(report.Dump.Path)} ({report.Dump.OS}, {report.Dump.Architecture})");
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
@@ -47,7 +50,20 @@ public static class MarkdownStackWriter
             }
         }
 
-        if (report.Frames is not { } frames)
+        if (report.ThreadDetails is { } details)
+        {
+            WriteDetails(details, writer);
+        }
+
+        if (report.ThreadNote is { } threadNote)
+        {
+            writer.WriteLine();
+            writer.WriteLine(threadNote == StackThreadNote.NoRuntimeThread
+                ? "The runtime has no record of this thread, so it never ran .NET code: it is a thread the runtime started for itself or one of native code, and its frames are native ones, which a native debugger lists."
+                : $"No frames are listed: {Words(threadNote)}.");
+        }
+
+        if (report.Frames is not { } frames || report.ThreadNote is not null)
         {
             WriteFooter(report, writer);
             return;
@@ -61,14 +77,15 @@ public static class MarkdownStackWriter
         if (frames.Items.Count > 0)
         {
             writer.WriteLine();
-            writer.WriteLine("| # | Frame | Stack pointer | IL offset | Source |");
-            writer.WriteLine("| ---: | --- | --- | --- | --- |");
+            writer.WriteLine("| # | Frame | Stack pointer | MethodDesc | IL offset | Source |");
+            writer.WriteLine("| ---: | --- | --- | --- | --- | --- |");
             foreach (ThreadFrame frame in frames.Items)
             {
+                // The signature tells overloads apart, such as Monitor.Enter(System.Object) and Monitor.Enter(System.Object, Boolean ByRef).
                 string name = frame.Kind == FrameKind.Runtime
                     ? $"[{Escape(frame.Name)}]"
-                    : $"{Escape(frame.Name)}{(frame.Module is { } module ? $" ({Escape(module)})" : string.Empty)}";
-                writer.WriteLine(string.Create(Invariant, $"| {frame.Index:N0} | {name} | {frame.StackPointer} | {IlText(frame)} | {SourceText(frame)} |"));
+                    : $"{Escape(frame.Method?.Signature ?? frame.Name)}{(frame.Module is { } module ? $" ({Escape(module)})" : string.Empty)}";
+                writer.WriteLine(string.Create(Invariant, $"| {frame.Index:N0} | {name} | {frame.StackPointer} | {frame.Method?.MethodDesc} | {IlText(frame)} | {SourceText(frame)} |"));
             }
         }
 
@@ -101,6 +118,34 @@ public static class MarkdownStackWriter
 
         WriteVariables(report, frames, writer);
         WriteFooter(report, writer);
+    }
+
+    // The thread's row of the thread table, beyond what the thread line says.
+    private static void WriteDetails(ThreadDetails details, TextWriter writer)
+    {
+        if (details.Name is { } name)
+        {
+            writer.WriteLine($"- Name: {Escape(name)}");
+        }
+
+        writer.WriteLine($"- Roles: {(details.Roles.Count == 0 ? "none known" : string.Join(", ", details.Roles.Select(r => Words(r))))}");
+        if (details.State is { } state)
+        {
+            string flags = details.StateFlags is { Count: > 0 } set ? $" ({string.Join(", ", set.Select(f => Words(f)))})" : string.Empty;
+            writer.WriteLine($"- State: {state}{flags}");
+        }
+
+        if (details.GcMode is { } mode)
+        {
+            writer.WriteLine(string.Create(Invariant, $"- GC mode: {Words(mode)}; lock count {details.LockCount}; apartment {(details.Apartment is { } apartment ? Words(apartment) : "not known")}; {(details.IsBackground == true ? "background" : "foreground")}"));
+        }
+
+        if (details.AllocationContext is { } context)
+        {
+            writer.WriteLine($"- GC alloc context: {context.Start}:{context.End}");
+        }
+
+        writer.WriteLine(string.Create(Invariant, $"- Debugger index: {(details.DebuggerIndex is { } index ? index.ToString(Invariant) : "none, the dump records no OS thread for it")}"));
     }
 
     private static void WriteVariables(StackReport report, StackFrames frames, TextWriter writer)
@@ -226,7 +271,7 @@ public static class MarkdownStackWriter
     };
 
     // "0x7f12 (Shop.Order) in slot 0x7ffe10 (rbp-0x90), pinned".
-    private static string RootText(StackRoot root)
+    internal static string RootText(StackRoot root)
     {
         string target = root.Target is { } obj ? $"{obj.Address} ({Escape(obj.Type)})" : "not a valid object";
         string where = (root.Slot, root.Register) switch
