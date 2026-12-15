@@ -194,7 +194,7 @@ internal sealed class ExportTable
         }
 
         if (strings is not { } stringTable || symbolTable is not { } symbolsAddress || stringSize is 0 or > 1 << 26
-            || (hash is { } h ? HashCount(module, h) : gnuHash is { } g ? GnuHashCount(module, g) : null) is not { } count || count is 0 or > MaxSymbols)
+            || (hash is { } h ? HashCount(module, h) : gnuHash is { } g ? GnuHashCount(module, g) : null) is not { } count || count is <= 0 or > MaxSymbols)
         {
             return null;
         }
@@ -254,7 +254,7 @@ internal sealed class ExportTable
         uint bucketCount = BinaryPrimitives.ReadUInt32LittleEndian(header);
         uint symbolOffset = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
         uint bloomSize = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
-        if (bucketCount is 0 or > MaxSymbols || bloomSize > MaxSymbols)
+        if (bucketCount is 0 or > MaxSymbols || bloomSize > MaxSymbols || symbolOffset > MaxSymbols)
         {
             return null;
         }
@@ -275,6 +275,11 @@ internal sealed class ExportTable
         if (last < symbolOffset)
         {
             return (int)symbolOffset;
+        }
+
+        if (last > MaxSymbols)
+        {
+            return null;
         }
 
         ulong chains = buckets + (bucketCount * 4UL);

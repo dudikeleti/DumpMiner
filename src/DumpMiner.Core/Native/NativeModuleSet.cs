@@ -13,12 +13,17 @@ internal sealed class NativeModuleSet : IDisposable
     private readonly ulong[] _bases;
 
     public NativeModuleSet(DataTarget target, SymbolStoreFileLocator files)
+        : this(target.EnumerateModules(), target.DataReader, info => Open(info, files))
     {
-        IDataReader memory = target.DataReader;
-        _modules = [.. target.EnumerateModules()
+    }
+
+    /// <summary>The modules <paramref name="modules"/> names, read from <paramref name="memory"/>, or where it lacks pages, from the file <paramref name="findFile"/> finds.</summary>
+    public NativeModuleSet(IEnumerable<ModuleInfo> modules, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile)
+    {
+        _modules = [.. modules
             .Where(m => m.ImageSize > 0)
             .OrderBy(m => m.ImageBase)
-            .Select(m => new NativeModule(m, memory, info => Open(info, files)))];
+            .Select(m => new NativeModule(m, memory, findFile))];
         _bases = [.. _modules.Select(m => m.Base)];
     }
 
