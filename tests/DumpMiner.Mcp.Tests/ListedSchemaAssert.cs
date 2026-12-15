@@ -1,0 +1,69 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json;
+using DumpMiner.Analysis;
+
+namespace DumpMiner.Tests.Mcp;
+
+/// <summary>Checks a tool's listed output schema against the published schema of its result.</summary>
+internal static class ListedSchemaAssert
+{
+    // The listed schema is the published one without the keywords that describe it: it accepts the same documents.
+    // Its own title and description stay, and name the published file.
+    public static void Equivalent(PublishedSchema schema, JsonElement listed)
+    {
+        using var published = JsonDocument.Parse(schema.Open());
+        JsonElement root = published.RootElement;
+        Assert.Equal(root.GetProperty("title").GetString(), listed.GetProperty("title").GetString());
+        Assert.Contains(root.GetProperty("$id").GetString()!, listed.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.False(listed.TryGetProperty("$id", out _), schema.Name);
+        AssertSameExceptDescriptions(root, listed, $"{schema.Name}#", isRoot: true);
+    }
+
+    private static void AssertSameExceptDescriptions(JsonElement published, JsonElement listed, string path, bool isRoot = false)
+    {
+        string[] descriptive = ["title", "description", "examples", "$comment"];
+        string[] namedSchemas = ["properties", "patternProperties", "$defs", "dependentSchemas"];
+        string[] schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"];
+        string[] schemas = ["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties"];
+        if (published.ValueKind != JsonValueKind.Object)
+        {
+            Assert.True(JsonElement.DeepEquals(published, listed), path);
+            return;
+        }
+
+        string[] kept = [.. published.EnumerateObject().Select(p => p.Name).Where(n => !descriptive.Contains(n) && !(isRoot && n == "$id"))];
+        string[] listedNames = [.. listed.EnumerateObject().Select(p => p.Name).Where(n => !(isRoot && n is "title" or "description"))];
+        Assert.Equal(kept.Order(), listedNames.Order());
+        foreach (string keyword in kept)
+        {
+            JsonElement from = published.GetProperty(keyword);
+            JsonElement to = listed.GetProperty(keyword);
+            if (namedSchemas.Contains(keyword))
+            {
+                Assert.Equal(from.EnumerateObject().Select(p => p.Name), to.EnumerateObject().Select(p => p.Name));
+                foreach (JsonProperty named in from.EnumerateObject())
+                {
+                    AssertSameExceptDescriptions(named.Value, to.GetProperty(named.Name), $"{path}/{keyword}/{named.Name}");
+                }
+            }
+            else if (schemaLists.Contains(keyword))
+            {
+                Assert.Equal(from.GetArrayLength(), to.GetArrayLength());
+                for (int i = 0; i < from.GetArrayLength(); i++)
+                {
+                    AssertSameExceptDescriptions(from[i], to[i], $"{path}/{keyword}/{i}");
+                }
+            }
+            else if (schemas.Contains(keyword))
+            {
+                AssertSameExceptDescriptions(from, to, $"{path}/{keyword}");
+            }
+            else
+            {
+                Assert.True(JsonElement.DeepEquals(from, to), $"{path}/{keyword}");
+            }
+        }
+    }
+}

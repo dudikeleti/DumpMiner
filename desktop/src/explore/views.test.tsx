@@ -64,6 +64,7 @@ import {
     objectPlace,
     runtimeTypePlace,
     threadPlace,
+    tokenPlace,
     typePlace,
     whatIfPlace,
     type Place,
@@ -74,7 +75,9 @@ import { ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
 import { programWords, sandboxWords } from './reproduce-words';
 import { cutProblem } from './WhatIfView';
-import { blocksAt, callBefore, CodeView, csharpPieces, ilCallIn, ilLabel, ilOperandClass, mappingAt, withParts } from './CodeView';
+import { callBefore, CodeView, csharpPieces, ilCallIn, mappingAt, withParts } from './CodeView';
+import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } from './il';
+import { ilOperandClass } from './ILView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 
@@ -149,7 +152,11 @@ describe('ThreadsView', () => {
         expect(markup).toContain('data-lock="0x7f3a2c01e0a8" data-waiters="5" data-holder="4"');
         expect(textOf(markup)).toContain('A red loop is a deadlock.');
         expect(markup).not.toContain('<table');
-        expect(markup).toContain('aria-label="Show the locks as"');
+        // The switch's name is shown before it, and is what names the group of buttons.
+        const named = /role="radiogroup"[^>]*aria-labelledby="([^"]+)"[^>]*><span class="view-switch-label" id="([^"]+)">Show the locks as<\/span>/.exec(
+            markup,
+        );
+        expect(named?.[1]).toBe(named?.[2]);
         expect(render(<ThreadsView thread={null} locksTable />)).not.toContain('data-graph');
     });
 
@@ -179,7 +186,7 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={5} />);
         const shown = textOf(markup);
         expect(shown).toContain('Thread 5’s own stack');
-        expect(shown).toContain('Thread 5 (OS thread 0x5f6). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).toContain('Thread 5. It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
         expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
         expect(shown).toContain('1 frame outside your code');
@@ -200,7 +207,9 @@ describe('ThreadsView', () => {
         );
         expect(shown).toContain('25LocalsV_0Banking.Account0x7f3a29c0b088 Banking.AccountV_1System.Booleantrue');
         expect(shown).toContain('stateBanking.TransferState1 Debited');
-        expect(shown).toContain('startedAtSystem.DateTime_dateData = 5249301628419072000');
+        // A DateTime reads as its date; the field it keeps it in is for Expert.
+        expect(shown).toContain('startedAtSystem.DateTime2021-07-11 00:43:19.1684096 UTC');
+        expect(shown).not.toContain('_dateData');
         expect(shown).toContain('feeSystem.Decimalnot kept hereNot kept here: optimized code keeps a variable only while it still needs it.');
         expect(shown).toContain('V_0 and V_1 have no name: the compiler made them for itself, and the PDB names only the source’s variables.');
         expect(shown).not.toContain('Where it lives');
@@ -287,8 +296,10 @@ describe('ThreadsView', () => {
         expect(shown).toContain(
             'Generic.KeyValuePair<System.String, System.Int32>its fields are not read: the dump does not describe its type, as for a generic struct',
         );
-        expect(shown).toContain('thisSystem.DateTimethe struct at 0x7f3a24ffdc40_dateData = 5249301628419072000');
+        expect(shown).toContain('thisSystem.DateTimethe struct at 0x7f3a24ffdc40, 2021-07-11 00:43:19.1684096 UTC');
         expect(shown).toContain('a struct with no fields');
+        setExpert(true);
+        expect(text(<ThreadsView thread={5} />)).toContain('the struct at 0x7f3a24ffdc40, 2021-07-11 00:43:19.1684096 UTC_dateData = 5249301628419072000');
     });
 
     it('names the locks a frame keeps alive: the one the thread holds and the one it waits for', async () => {
@@ -380,9 +391,7 @@ describe('ThreadsView', () => {
         } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
-        expect(shown).toContain(
-            'Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.',
-        );
+        expect(shown).toContain('Thread 5, the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.');
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
@@ -404,6 +413,19 @@ describe('ThreadsView', () => {
         expect(shown).not.toContain('0 frames');
     });
 
+    it('says when a thread runs no managed code, whose stack words are not references', async () => {
+        const stack = {
+            ...goldenStack,
+            thread: { ...goldenStack.thread, managedThreadId: 5 },
+            rootsNote: 'no-managed-code',
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain('This thread runs no managed code, so the garbage collector finds no references on its stack.');
+        expect(shown).not.toContain('Keeps alive');
+    });
+
     it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
         const { text } = await explorer([ask.threads(), ask.locks()]);
         expect(text(<ThreadsView thread={null} />)).not.toContain('clrstack');
@@ -415,11 +437,13 @@ describe('ThreadsView', () => {
         expect(shown).toContain('syncblk');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
         const { render } = await explorer([ask.threads(), ask.locks()]);
-        const m = render(<ThreadsView thread={null} />);
-        console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
         );
+        // A thread's own stack names its OS thread only here.
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        const own = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        expect(own.text(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6). It is throwing');
     });
 
     it('says what it is reading while the host works, and why it cannot read once the host stopped', async () => {
@@ -439,9 +463,11 @@ describe('HeapView', () => {
     it('counts the heap and lists the types with the most bytes first, each a link to its objects', async () => {
         const { render } = await explorer([ask.types(100, '')]);
         const markup = render(<HeapView place={{ kind: 'types' }} />);
-        expect(textOf(markup)).toContain('The heap holds 126.5 KiB in 888 live objects of 282 types.');
+        expect(textOf(markup)).toContain(
+            'The heap holds 126.5 KiB in 888 live objects of 282 types: the objects the program can still reach, without dead ones and free space.',
+        );
         expect(textOf(markup)).toContain('The 3 with the most bytes, of 282.');
-        expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.String</span>');
+        expect(markup).toContain('<span class="go mono" data-rac="" tabindex="0" data-react-aria-pressable="true" role="link">System.<wbr/>String</span>');
         expect(textOf(markup)).toContain('System.String24051.0 KiB');
         expect(textOf(markup)).toContain('Show 100 types');
     });
@@ -454,6 +480,19 @@ describe('HeapView', () => {
         expect(textOf(markup)).toContain('Objects 1 to 3 of 96');
     });
 
+    it('gives SOS commands that run and count what the view counts, in the expert view', async () => {
+        const { render } = await explorer([ask.types(100, ''), ask.objects('Shop.CacheEntry', 0)]);
+        expect(textOf(render(<HeapView place={{ kind: 'types' }} />))).not.toContain('dumpheap');
+        setExpert(true);
+        const types = textOf(render(<HeapView place={{ kind: 'types' }} />));
+        expect(types).toContain('dumpheap -stat -live');
+        expect(types).toContain('SOS’s -live does not follow thread-static fields');
+        // By method table: a name with spaces, as a generic one has, would split into several arguments.
+        const objects = textOf(render(<HeapView place={{ kind: 'objects', type: 'Shop.CacheEntry', skip: 0 }} />));
+        expect(objects).toContain('dumpheap -mt 0x7f3a1d4c8a10 -live');
+        expect(objects).not.toContain('dumpheap -type');
+    });
+
     it("shows an object's fields, each reference a link, and waits to be asked before it searches for roots", async () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088')]);
         const markup = render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
@@ -461,9 +500,109 @@ describe('HeapView', () => {
         expect(text).toContain('PriceWidget at 0x7f3a29c0b088');
         expect(text).toContain('_buffer');
         expect(text).toContain('0x7f3a29c0b0b0 System.Byte[]');
-        expect(text).toContain('LastPrice._flagsSystem.Int320');
+        // A decimal reads as one value; its fields, as the runtime keeps them, are for Expert.
+        expect(text).toContain('LastPriceSystem.Decimal0');
+        expect(text).not.toContain('LastPrice._flags');
         expect(text).toContain('Find what keeps it alive');
         expect(text).not.toContain('One root reaches it');
+    });
+
+    it('sets struct elements in one table, a column for each field, and in the expert view lists each struct as it is stored', async () => {
+        const element = (index: number, address: string) => ({
+            index,
+            kind: 'struct',
+            value: null,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: [
+                {
+                    name: 'Value',
+                    declaringType: null,
+                    type: null,
+                    offset: 0,
+                    token: '0x04000001',
+                    kind: 'reference',
+                    value: null,
+                    enumMember: null,
+                    address,
+                    objectType: 'System.EventHandler<System.Decimal>',
+                },
+            ],
+        });
+        const decimal = (index: number, lo: string) => ({
+            index,
+            kind: 'struct',
+            value: null,
+            enumMember: null,
+            address: null,
+            objectType: null,
+            fields: [
+                {
+                    name: '_flags',
+                    declaringType: null,
+                    type: 'System.Int32',
+                    offset: 0,
+                    token: null,
+                    kind: 'value',
+                    value: '131072',
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+                {
+                    name: '_hi32',
+                    declaringType: null,
+                    type: 'System.UInt32',
+                    offset: 4,
+                    token: null,
+                    kind: 'value',
+                    value: '0',
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+                {
+                    name: '_lo64',
+                    declaringType: null,
+                    type: 'System.UInt64',
+                    offset: 8,
+                    token: null,
+                    kind: 'value',
+                    value: lo,
+                    enumMember: null,
+                    address: null,
+                    objectType: null,
+                },
+            ],
+        });
+        const array = (elementType: string, items: unknown[]) => ({
+            ...goldenObject,
+            target: { address: '0x7fa0d6020080', type: `${elementType}[]`, size: 1024, generation: 'large' },
+            fields: null,
+            elements: { length: items.length, elementType, truncated: false, items },
+        });
+        const place = { kind: 'object', address: '0x7fa0d6020080', elementOffset: 0 } as const;
+        const wrappers = await explorer([ask.object('0x7fa0d6020080')], {
+            ...GOLDEN,
+            object: array('System.Delegate+Wrapper', [element(0, '0x7fa0d5c0c0c8'), element(1, '0x7fa0d5c0d158')]),
+        });
+        const plain = wrappers.render(<HeapView place={place} />);
+        expect(textOf(plain)).toContain('IndexValue00x7fa0d5c0c0c8 System.EventHandler<System.Decimal>10x7fa0d5c0d158 System.EventHandler<System.Decimal>');
+        expect(textOf(plain)).not.toContain('a struct, its fields follow');
+        expect(plain.match(/<table/g)).toHaveLength(1);
+        setExpert(true);
+        const expert = wrappers.text(<HeapView place={place} />);
+        expect(expert).toContain('0a struct, its fields followFieldOffsetDeclared typeValueValue0x0reference0x7fa0d5c0c0c8');
+        setExpert(false);
+
+        const decimals = await explorer([ask.object('0x7fa0d6020080')], {
+            ...GOLDEN,
+            object: array('System.Decimal', [decimal(0, '150'), decimal(1, '2500')]),
+        });
+        expect(decimals.text(<HeapView place={place} />)).toContain('IndexValue01.50125.00');
+        setExpert(true);
+        expect(decimals.text(<HeapView place={place} />)).toContain('01.50 System.DecimalFieldOffsetDeclared typeValue_flags0x0System.Int32131072');
     });
 
     it('says what the graph does not show before the roots are searched', async () => {
@@ -529,6 +668,9 @@ describe('HeapView', () => {
         expect(expert).toContain('dumpmt -md 0x7f3a3a206e18');
         expect(expert).toContain('syncblk 3');
         expect(expert).toContain('_buffer0x8');
+        expect(expert).toContain(
+            'LastPrice0x10System.Decimal0LastPrice._flags0x10System.Int320LastPrice._hi320x14System.UInt320LastPrice._lo640x18System.UInt640',
+        );
     });
 
     it('waits to be asked before it measures what an object keeps alive, then names the object that holds it', async () => {
@@ -1012,6 +1154,7 @@ describe('the palette', () => {
                 { kind: 'method-table', methodTable: '0x7f10' },
                 { kind: 'metadata-token', member: 'type', module: 'Shop.dll', token: '0x02000004' },
                 { kind: 'metadata-token', member: 'field', module: 'Shop.dll', token: '0x04000001', type: 'Shop.Cache' },
+                { kind: 'metadata-token', member: 'standalone-signature', module: 'Shop.dll', token: '0x11000002' },
                 { kind: 'module-image', module: 'libc.so.6' },
                 { kind: 'stack', thread: 7 },
                 { kind: 'free' },
@@ -1022,15 +1165,84 @@ describe('the palette', () => {
             objectPlace('0x7f00'),
             runtimeTypePlace('0x7f10'),
             metadataPlace('Shop.dll!0x02000004'),
-            metadataPlace('Shop.dll!Shop.Cache'),
+            tokenPlace('Shop.dll!0x04000001'),
+            tokenPlace('Shop.dll!0x11000002'),
             { tab: 'modules', module: 'libc.so.6' },
             threadPlace(7),
             heapListPlace('segments'),
         ]);
         const nothing = whatIsItems({ ...structuredClone(goldenWhatIs), value: '0x10', meanings: [] } as never, go);
-        expect(nothing.map((i) => i.label)).toEqual([
-            'Nothing of the dump is at 0x10: no object, method table, method, code, module, stack, GC handle or loader heap is at it.',
+        expect(nothing.map((i) => [i.label, i.group])).toEqual([
+            ['Nothing of the dump is at 0x10: no object, method table, method, code, module, stack, GC handle or loader heap is at it.', 'Not in the dump'],
         ]);
+    });
+});
+
+describe('TokenView', () => {
+    const meaning = goldenWhatIs.meanings[0];
+    const report = (value: string, meanings: Record<string, unknown>[], notes: string[] = []) =>
+        ({
+            ...structuredClone(goldenWhatIs),
+            value,
+            notes,
+            meanings: meanings.map((m) => ({ ...meaning, kind: 'metadata-token', method: null, module: 'Shop.dll', ...m })),
+        }) as never;
+
+    it('says what a token names: its signature, locals, string or reference, and in the expert view the bytes', async () => {
+        const locals = report('Shop.dll!0x11000002', [
+            {
+                token: '0x11000002',
+                member: 'standalone-signature',
+                description: 'The signature of the local variables of 2 methods.',
+                signature: '.locals (class Shop.Cart V_0, int32& pinned V_1)',
+                blob: '070212081d1008',
+                locals: [
+                    { index: 0, type: 'class Shop.Cart', pinned: false, byRef: false, bytes: '1208' },
+                    { index: 1, type: 'int32&', pinned: true, byRef: true, bytes: '1d1008' },
+                ],
+            },
+        ]);
+        let { text } = await explorer([ask.whatis('Shop.dll!0x11000002')], { ...GOLDEN, whatis: locals });
+        let shown = text(<ModulesView module={null} token="Shop.dll!0x11000002" />);
+        expect(shown).toContain('All modules › Shop.dllThe metadata token 0x11000002A standalone signatureThe signature of the local variables of 2 methods.');
+        expect(shown).toContain('.locals ([0] class Shop.Cart V_0,[1] int32& pinned V_1)');
+        expect(shown).not.toContain('07 02 12 08');
+        setExpert(true);
+        shown = text(<ModulesView module={null} token="Shop.dll!0x11000002" />);
+        expect(shown).toContain('[0] class Shop.Cart V_0, // 12 08');
+        expect(shown).toContain('The signature as the metadata stores it: 07 02 12 08 1d 10 08');
+        setExpert(false);
+
+        const reference = report('Shop.dll!0x0a000012', [
+            {
+                token: '0x0a000012',
+                member: 'member-reference',
+                description: 'A reference to a method of System.Threading.Monitor, in System.Threading.',
+                signature: 'void [System.Threading]System.Threading.Monitor::Exit(object)',
+                links: [
+                    { role: 'definition', value: 'System.Private.CoreLib.dll!0x06001234', name: 'System.Threading.Monitor.Exit(Object)' },
+                    { role: 'forwarded-by', value: 'System.Threading.dll!0x27000010', name: 'System.Threading.Monitor' },
+                ],
+            },
+        ]);
+        ({ text } = await explorer([ask.whatis('Shop.dll!0x0a000012')], { ...GOLDEN, whatis: reference }));
+        shown = text(<ModulesView module={null} token="Shop.dll!0x0a000012" />);
+        expect(shown).toContain('A member reference');
+        expect(shown).toContain('void [System.Threading]System.Threading.Monitor::Exit(object)');
+        expect(shown).toContain('Defined asSystem.Threading.Monitor.Exit(Object)Forwarded bySystem.Threading.Monitor');
+
+        const literal = report('Shop.dll!0x70000001', [
+            { token: '0x70000001', member: 'user-string', description: 'A string literal of 6 characters.', text: 'prices' },
+        ]);
+        ({ text } = await explorer([ask.whatis('Shop.dll!0x70000001')], { ...GOLDEN, whatis: literal }));
+        expect(text(<ModulesView module={null} token="Shop.dll!0x70000001" />)).toContain('A string literalA string literal of 6 characters.prices');
+
+        const none = report('Shop.dll!0x11000099', [], ['Shop.dll has no 0x11000099: no metadata row of its table is at that number.']);
+        ({ text } = await explorer([ask.whatis('Shop.dll!0x11000099')], { ...GOLDEN, whatis: none }));
+        expect(text(<ModulesView module={null} token="Shop.dll!0x11000099" />)).toContain(
+            'Shop.dll has no 0x11000099: no metadata row of its table is at that number.',
+        );
+        expect(describePlace(tokenPlace('Shop.dll!0x11000002'))).toBe('the metadata token Shop.dll!0x11000002');
     });
 });
 
@@ -1166,9 +1378,9 @@ describe('CodeView', () => {
         session.kept.set('code.show', 'il');
         const markup = render(<CodeView target={frame} />);
         expect(markup).toContain(
-            '<tr class="here"><th scope="row" class="mono"><span class="code-punct">IL_0019</span><span class="tag">The frame</span></th>',
+            '<tr class="here" data-offset="25"><th scope="row" class="mono"><span class="code-punct">IL_0019</span><span class="tag">The frame</span></th>',
         );
-        const il = (opCode: string, operand: string | null, token: string | null = null) => ({ offset: 0, opCode, operand, token });
+        const il = (opCode: string, operand: string | null, token: string | null = null) => ({ offset: 0, opCode, operand, token, bytes: '00' });
         expect(ilOperandClass(il('ldstr', '"prices"', '0x70000001'))).toBe('code-string');
         expect(ilOperandClass(il('ldc.i4.s', '-3'))).toBe('code-number');
         expect(ilOperandClass(il('ldc.r8', '1.5'))).toBe('code-number');
@@ -1194,8 +1406,38 @@ describe('CodeView', () => {
         expect(shown).toContain(
             'At the frame, the method holds the lock on V_0 (Banking.Account, a copy of argument 0), taken at IL_0007, and is taking the lock on V_2 (Banking.Account, a copy of argument 1).',
         );
-        expect(shown).toContain('V_0 class DumpMiner.Corpus.Scenarios.Banking.Account');
-        expect(shown).toContain('IL_0019The framecall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)try 1, try 2');
+        expect(shown).toContain(
+            'As the standalone signature 0x110000d1 declares them:.locals init ([0] class DumpMiner.Corpus.Scenarios.Banking.Account V_0,[1] bool V_1,',
+        );
+        // The protected blocks open and close in the listing, as IL assembly writes them.
+        expect(shown).toContain('IL_0003stloc.1.try {IL_0004ldloc.0');
+        expect(shown).toContain('IL_0015stloc.3.try {IL_0016ldloc.2');
+        expect(shown).toContain('IL_0019The framecall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)IL_001e');
+        expect(shown).toContain('}  // end .tryfinally {IL_004cldloc.3');
+        expect(shown).toContain('}  // end handler}  // end .tryfinally {IL_0056ldloc.1');
+        expect(shown).toContain('IL_005fendfinally}  // end handlerIL_0060ret');
+        expect(shown).not.toContain('Method body header');
+    });
+
+    it('shows the method body and its clauses as stored, and links each token, in the expert view', async () => {
+        const { session, text, render } = await explorer([ask.method(frame)]);
+        session.kept.set('code.show', 'il');
+        setExpert(true);
+        const shown = text(<CodeView target={frame} />);
+        expect(shown).toContain('Method body headerFormatFat, 12 bytes: 1b 30 03 00 61 00 00 00 d1 00 00 11');
+        expect(shown).toContain('Flags0x001b: FatFormat (0x3), MoreSects (0x8), InitLocals (0x10)Size0x0003: 12 bytes of header');
+        expect(shown).toContain('MaxStack0x0003CodeSize0x00000061: 97 bytes of ILLocalVarSigTok0x110000d1');
+        expect(shown).toContain('As the method body stores them, in the small form, 12 bytes each, after the code and aligned to 4 bytes:');
+        expect(shown).toContain('finally 10x00020x00160x360x004c0x0a0x0000000002 00 16 00 36 4c 00 0a 00 00 00 00');
+        expect(shown).toContain('The signature as the metadata stores it: 07 04 12 83 54 02 12 83 54 02');
+        expect(shown).toContain('[0] class DumpMiner.Corpus.Scenarios.Banking.Account V_0, // 12 83 54');
+        const markup = render(<CodeView target={frame} />);
+        expect(markup).toMatch(/LocalVarSigTok<\/dt><dd><span class="go mono"[^>]*role="link">0x110000d1</);
+        expect(markup).toMatch(/<th scope="col">Offset<\/th><th scope="col">Bytes<\/th><th scope="col">Instruction<\/th><th scope="col">Token<\/th>/);
+        expect(shown).toContain('IL_0019The frame28 1d 02 00 0acall void [System.Threading]System.Threading.Monitor::Enter(object, bool&)0x0a00021d');
+        expect(markup).toMatch(
+            /Monitor::<wbr\/>Exit\(<wbr\/>object\)<\/span><\/span><\/td><td class="mono small"><span class="go mono"[^>]*role="link">0x0a00021e</,
+        );
     });
 
     it('opens a method on its IL when there is no C# to read, until the user picks a tab', async () => {
@@ -1223,10 +1465,91 @@ describe('CodeView', () => {
         expect(shown).toContain('tier 0, the quick first compilation0x7f49ac0c44f0411 bytesthe runtime calls this version now; the frame runs this version');
         expect(shown).toContain('Prolog0x7f49ac0c44f00x7f49ac0c452048 bytes');
         expect(shown).toContain(
-            'finally 1: protects the code from 0x7f49ac0c4554 up to 0x7f49ac0c45c0; its finally block runs from 0x7f49ac0c4650 up to 0x7f49ac0c4668.The frame is in its protected code',
+            'finally 1: protects the code from 0x7f49ac0c4554 up to 0x7f49ac0c45c0; its finally block runs from 0x7f49ac0c4650 up to 0x7f49ac0c4668. Compiled from the IL’s finally 1.The frame is in its protected code',
         );
         expect(shown).toContain('The GC information is at 0x7f49ac4b2e18');
         expect(shown).toContain('The local variables, with their types and their signature’s token, are in the IL tab.');
+    });
+
+    it('says a fault compiled from an IL finally runs it for an exception only', async () => {
+        const copied = structuredClone(method);
+        const first = copied.nativeExceptionClauses?.[0];
+        expect(first?.ilClause).toBe(0);
+        expect(copied.il?.exceptionClauses[0]?.kind).toBe('finally');
+        if (first !== undefined) {
+            first.kind = 'fault';
+        }
+
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: copied });
+        session.kept.set('code.show', 'jit');
+        expect(text(<CodeView target={frame} />)).toContain(
+            'Compiled from the IL’s finally 1. The JIT compiler copied that finally into every way out of the protected code, so this clause runs it for an exception only.',
+        );
+    });
+
+    it('draws the blocks of the clauses as IL assembly does, and reads the stored header and clauses', () => {
+        const il = method.il;
+        expect(il).not.toBeNull();
+        const clauses = il?.exceptionClauses ?? [];
+        const blocks = ilBlocks(clauses);
+        expect(blocks.map((b) => [b.kind, b.start, b.end, b.clauses])).toEqual([
+            ['try', 4, 86, [1]],
+            ['try', 22, 76, [0]],
+            ['handler', 76, 86, [0]],
+            ['handler', 86, 96, [1]],
+        ]);
+        const lines = ilLines(il?.instructions ?? [], blocks);
+        const words = lines.map(
+            (l) => `${'  '.repeat(l.depth)}${l.kind === 'instruction' ? ilLabel(l.instruction.offset) : l.kind === 'open' ? l.block.open : l.block.close}`,
+        );
+        expect(words.slice(0, 6)).toEqual(['IL_0000', 'IL_0001', 'IL_0002', 'IL_0003', '.try {', '  IL_0004']);
+        expect(words).toContain('  .try {');
+        expect(words).toContain('    IL_0019');
+        expect(words.slice(-9, -6)).toEqual(['}  // end .try', 'finally {', '  IL_0056']);
+        expect(words.slice(-3)).toEqual(['  IL_005f', '}  // end handler', 'IL_0060']);
+        // A listing cut short leaves open the blocks that go on past it.
+        expect(ilLines(il?.instructions ?? [], blocks, 10).filter((l) => l.kind === 'close')).toHaveLength(0);
+
+        // Two catches of one protected block share it; a filter opens its own block before its handler.
+        const clause = (kind: 'catch' | 'filter', handlerOffset: number, filterOffset: number | null = null) => ({
+            flags: kind === 'catch' ? 0 : 1,
+            classToken: kind === 'catch' ? '0x01000001' : null,
+            fat: false,
+            bytes: '',
+            kind,
+            tryOffset: 0,
+            tryLength: 10,
+            handlerOffset,
+            handlerLength: 5,
+            catchType: kind === 'catch' ? '[System.Runtime]System.Exception' : null,
+            filterOffset,
+        });
+        expect(ilBlocks([clause('catch', 10), clause('filter', 20, 15)]).map((b) => [b.open, b.start, b.end, b.clauses])).toEqual([
+            ['.try {', 0, 10, [0, 1]],
+            ['catch [System.Runtime]System.Exception {', 10, 15, [0]],
+            ['filter {', 15, 20, [1]],
+            ['{  // handler', 20, 25, [1]],
+        ]);
+
+        const header = il?.header ?? { format: 'tiny', bytes: '56', flags: null };
+        expect(headerFields(header).map((f) => `${f.name} ${storedHex(f)}`)).toEqual([
+            'Flags 0x001b',
+            'Size 0x0003',
+            'MaxStack 0x0003',
+            'CodeSize 0x00000061',
+            'LocalVarSigTok 0x110000d1',
+        ]);
+        expect(headerFields({ format: 'tiny', bytes: '56', flags: null }).map((f) => `${f.name} ${storedHex(f)}`)).toEqual(['Flags 0x2', 'CodeSize 0x15']);
+        expect(clauseFields(clauses[0] ?? clause('catch', 0)).map(storedHex)).toEqual(['0x0002', '0x0016', '0x36', '0x004c', '0x0a', '0x00000000']);
+        const fat = { ...clause('catch', 10), fat: true, bytes: '000000000000000010000000100000000500000001000001' };
+        expect(clauseFields(fat).map((f) => `${f.name} ${storedHex(f)}`)).toEqual([
+            'Flags 0x00000000',
+            'TryOffset 0x00000000',
+            'TryLength 0x00000010',
+            'HandlerOffset 0x00000010',
+            'HandlerLength 0x00000005',
+            'ClassToken 0x01000001',
+        ]);
     });
 
     it('names a prolog or epilog of a handler by its handler', () => {
@@ -1303,10 +1626,6 @@ describe('CodeView', () => {
         expect(mappingAt(method.ilToNative, '0x7f49ac0c44f0')?.kind).toBe('prolog');
         expect(mappingAt(method.ilToNative, frame)?.ilOffset).toBe(30);
         expect(mappingAt(method.ilToNative, '0x1')).toBeUndefined();
-        const clauses = method.il?.exceptionClauses ?? [];
-        expect(blocksAt(clauses, 0)).toBe('');
-        expect(blocksAt(clauses, 30)).toBe('try 1, try 2');
-        expect(blocksAt(clauses, 86)).toBe('finally 2');
         expect(ilLabel(255)).toBe('IL_00ff');
         expect(callBefore(method.disassembly?.instructions ?? [], frame)?.address).toBe('0x7f49ac0c455c');
         expect(callBefore(method.disassembly?.instructions ?? [], '0x7f49ac0c455c')).toBeUndefined();
@@ -1346,6 +1665,7 @@ describe('MetadataView', () => {
                 attributes: [attribute],
                 layout: { kind: 'auto', packing: 0, size: 0 },
                 methodTable: '0x7f49ac7f6e90',
+                members: { total: 4, skip: 0, truncated: false },
                 fields: [{ token: '0x04000020', name: '_gate', declaration: 'private readonly object _gate', constant: null, offset: null, attributes: [] }],
                 methods: [
                     {
@@ -1479,6 +1799,12 @@ describe('RuntimeView', () => {
         );
         expect(shown).toContain('All of them3132.0 KiB16.0 KiB');
         expect(shown).toContain("The JIT compiler's codeKindHeapsSizeIn the dumpCode heap: the JIT compiler's code1256.0 KiB96.0 KiB");
+
+        // Folded in the plain view, which is for anyone; open in the expert view.
+        const { render } = await explorer([ask.runtime()], { ...GOLDEN, runtime: report });
+        expect(render(<Domains />)).toContain('<details><summary>Show the domains and their loader heaps</summary>');
+        setExpert(true);
+        expect(render(<Domains />)).not.toContain('<details><summary>Show the domains');
     });
 
     it('offers to compare an object with the objects opened, those of its type first, and with the other objects of its type', async () => {

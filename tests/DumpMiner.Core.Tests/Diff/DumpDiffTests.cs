@@ -156,6 +156,10 @@ public sealed class DumpDiffTests
             DumpDiff.Compare([Census(1), Census(1)], new DiffOptions { MinBytes = minBytes, MinCount = minCount, Top = top }, Stopwatch.GetTimestamp()));
 
     [Fact]
+    public void A_negative_skip_is_rejected() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => DumpDiff.Compare([Census(1), Census(1)], new DiffOptions { Skip = -1 }, Stopwatch.GetTimestamp()));
+
+    [Fact]
     public void Comparing_censuses_needs_two_of_them_and_no_null()
     {
         Assert.Throws<ArgumentException>(() => DumpDiff.Compare([Census(1)], null, Stopwatch.GetTimestamp()));
@@ -269,6 +273,46 @@ public sealed class DumpDiffTests
         Assert.Equal(2, report.Owners.Total);
         Assert.True(report.Owners.Truncated);
         Assert.EndsWith("the static field App.Cache.Items kept more and more objects alive over the 2 dumps compared: 1.0 MiB and 10 objects more. The chain, each holding the next: App.Cache. Two dumps cannot tell growth from warm-up; compare a third dump taken later.", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Skip_pages_the_types_and_the_owners_and_an_owner_names_its_parent_on_another_page()
+    {
+        HeapCensus[] censuses =
+        [
+            Owned(Census(1, (Widget, 1000, 1 * MiB), (Bytes, 1000, 1 * MiB), (CacheType, 1, 10)), Top(2001, 2 * MiB), Child(2000, 2 * MiB), (BytesOwner, Leaf(1000, 1 * MiB))),
+            Owned(Census(1, (Widget, 2000, 2 * MiB), (Bytes, 2000, 2 * MiB), (CacheType, 1, 20)), Top(4001, 4 * MiB), Child(4000, 4 * MiB), (BytesOwner, Leaf(2000, 2 * MiB))),
+            Owned(Census(1, (Widget, 3000, 3 * MiB), (Bytes, 3000, 3 * MiB), (CacheType, 1, 30)), Top(6001, 6 * MiB), Child(6000, 6 * MiB), (BytesOwner, Leaf(3000, 3 * MiB))),
+        ];
+        DiffReport all = Build(new DiffOptions { Top = 0 }, censuses);
+
+        DiffReport first = Build(new DiffOptions { Top = 2 }, censuses);
+        DiffReport rest = Build(new DiffOptions { Skip = 2, Top = 2 }, censuses);
+        DiffReport past = Build(new DiffOptions { Skip = 5, Top = 2 }, censuses);
+
+        Assert.Equal((3, 3), (all.Types.Total, all.Owners!.Total));
+        Assert.Equal([TopOwner, ChildOwner, BytesOwner], all.Owners.Items.Select(o => o.Signature));
+        Assert.All([first, rest, past], page => Assert.Equal((all.Verdict, 3, 3), (page.Verdict, page.Types.Total, page.Owners!.Total)));
+        Assert.Equal((0, 2, 3), (first.Types.Skip, rest.Types.Skip, past.Types.Skip));
+        Assert.Equal((0, 2, 3), (first.Owners!.Skip, rest.Owners!.Skip, past.Owners!.Skip));
+        Assert.Equal((true, false, false), (first.Types.Truncated, rest.Types.Truncated, past.Types.Truncated));
+        Assert.Equal((true, false, false), (first.Owners.Truncated, rest.Owners.Truncated, past.Owners.Truncated));
+        Assert.Equal(all.Types.Items.Select(t => t.Type), [.. first.Types.Items.Select(t => t.Type), .. rest.Types.Items.Select(t => t.Type)]);
+        Assert.Empty(past.Types.Items);
+        Assert.Empty(past.Owners.Items);
+
+        // The byte arrays' owner is alone on the second page, and names its parent, which is on the first, by signature.
+        OwnerChange bytes = Assert.Single(rest.Owners.Items);
+        Assert.Equal((BytesOwner, ChildOwner), (bytes.Signature, bytes.Parent));
+        Assert.Equal(ChildOwner, first.Owners.Items[1].Signature);
+
+        // The later page says where it starts, and an owner whose parent is not on it shows its whole chain.
+        using var writer = new StringWriter();
+        MarkdownDiffWriter.Write(rest, writer);
+        string text = writer.ToString().ReplaceLineEndings("\n");
+        Assert.Contains("## Types that changed (3 to 3 of 3)\n", text, StringComparison.Ordinal);
+        Assert.Contains("## Owners that changed (3 to 3 of 3)\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- **growing** 1.0 MiB → 2.0 MiB → 3.0 MiB (2.0 MiB, 2,000 objects): static field App.Cache.Items > App.Cache > ", text, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { useExpert } from '../app/expert';
-import type { FrameVariable, StackFrame } from '../host/protocol';
+import type { FrameVariable, ObjectField, StackFrame } from '../host/protocol';
 import { plural, shortName } from '../report/format';
 import { Value } from './ObjectView';
+import { Breakable } from '../report/Breakable';
+import { fieldRows, knownElement } from './known-structs';
 
 const FRAME_NOTES: Record<NonNullable<StackFrame['variablesNote']>, string> = {
     'not-walked': 'Its arguments and locals are not read: the runtime’s data access library, which reads them, walked no frame here.',
@@ -125,7 +127,9 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
                                 <th scope="row" className="mono">
                                     {variable.name ?? <span className="mute">{group.unnamed(variable)}</span>}
                                 </th>
-                                <td className="mono">{variable.type === null ? <span className="mute">not known</span> : shortName(variable.type)}</td>
+                                <td className="mono">
+                                    {variable.type === null ? <span className="mute">not known</span> : <Breakable text={shortName(variable.type)} />}
+                                </td>
                                 <td>
                                     <VariableValue variable={variable} />
                                 </td>
@@ -169,6 +173,7 @@ function VariableValue({ variable }: { variable: FrameVariable }) {
 }
 
 function StructValue({ variable }: { variable: FrameVariable }) {
+    const expert = useExpert();
     // For the this of a struct's method, value is the address of the struct it refers to.
     const at =
         variable.value === null ? null : (
@@ -201,16 +206,44 @@ function StructValue({ variable }: { variable: FrameVariable }) {
         );
     }
 
+    // A struct of the base library, such as a decimal, reads as one value; Expert also lists its fields as stored.
+    const known = knownElement(variable.fields);
     return (
         <>
             {at}
-            <ul className="plain struct-fields" aria-label="Its fields">
-                {variable.fields.map((field) => (
-                    <li key={`${field.declaringType ?? ''}.${field.name}`}>
-                        <span className="mono">{field.name}</span> = <Value item={field} quote />
-                    </li>
-                ))}
-            </ul>
+            {known !== null && (
+                <>
+                    {at !== null && ', '}
+                    <span className="mono">{known.value}</span>
+                </>
+            )}
+            {(known === null || expert) && <StructFields fields={variable.fields} />}
         </>
+    );
+}
+
+function StructFields({ fields }: { fields: readonly ObjectField[] }) {
+    const expert = useExpert();
+    return (
+        <ul className="plain struct-fields" aria-label="Its fields">
+            {fieldRows(fields).flatMap((row) =>
+                row.kind === 'field'
+                    ? [<FieldItem key={`${row.field.declaringType ?? ''}.${row.field.name}`} field={row.field} />]
+                    : [
+                          <li key={row.struct.name}>
+                              <span className="mono">{row.struct.name}</span> = <span className="mono">{row.struct.value}</span>
+                          </li>,
+                          ...(expert ? row.struct.parts.map((part) => <FieldItem key={part.name} field={part} />) : []),
+                      ],
+            )}
+        </ul>
+    );
+}
+
+function FieldItem({ field }: { field: ObjectField }) {
+    return (
+        <li>
+            <span className="mono">{field.name}</span> = <Value item={field} quote />
+        </li>
     );
 }

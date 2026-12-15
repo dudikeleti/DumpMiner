@@ -51,7 +51,7 @@ public sealed record WhatIsReport
 
     /// <summary>Where to find a value to give, for messages.</summary>
     public const string ValueHint =
-        "Give an address as 0x and up to 16 hexadecimal digits, a metadata token as 0x and 8 hexadecimal digits (0x02… for a type, 0x04… for a field, 0x06… for a method), or a token after a module's file name, as App.dll!0x06000002.";
+        "Give an address as 0x and up to 16 hexadecimal digits, a metadata token as 0x and 8 hexadecimal digits (its table in the first two, as 0x06… for a method), or a token after a module's file name, as App.dll!0x06000002.";
 
     /// <summary>The most modules a token is looked up in, listed first those of the program.</summary>
     public const int MaxTokenMeanings = 50;
@@ -94,16 +94,9 @@ public sealed record WhatIsReport
             meanings.AddRange(AtAddress(runtime, number));
         }
 
-        if (TokenKind(number) is { } kind)
+        if (TokenKind(number) is not null)
         {
-            if (kind is HandleKind.TypeDefinition or HandleKind.FieldDefinition or HandleKind.MethodDefinition)
-            {
-                meanings.AddRange(ByToken(session, runtime, (int)number, moduleName, value, notes, cancellationToken));
-            }
-            else
-            {
-                notes.Add($"{ILNames.Token((int)number)} has the form of a metadata token of the table {kind}; whatis names the definitions only: types (0x02…), fields (0x04…) and methods (0x06…).");
-            }
+            meanings.AddRange(ByToken(session, runtime, (int)number, moduleName, value, notes, cancellationToken));
         }
         else if (moduleName is not null)
         {
@@ -134,11 +127,7 @@ public sealed record WhatIsReport
         }
 
         var kind = (HandleKind)(byte)(value >> 24);
-        return kind is HandleKind.TypeReference or HandleKind.TypeDefinition or HandleKind.FieldDefinition or HandleKind.MethodDefinition
-            or HandleKind.MemberReference or HandleKind.StandaloneSignature or HandleKind.TypeSpecification or HandleKind.MethodSpecification
-            or HandleKind.UserString
-            ? kind
-            : null;
+        return TokenLookup.Names(kind) ? kind : null;
     }
 
     private static IEnumerable<WhatIsMeaning> AtAddress(ClrRuntime runtime, ulong address)
@@ -458,28 +447,36 @@ public sealed record WhatIsReport
         string? entry = session.Summary.EntryAssembly;
         List<WhatIsMeaning> found = [];
         int unread = 0;
+        int more = 0;
+        using var lookup = new TokenLookup(session, runtime);
         foreach (ClrModule module in modules.OrderBy(m => Rank(m, entry)).ThenBy(static m => CodeTarget.FileName(m), StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (new ModuleSources(session, module).Metadata() is not { } metadata)
+            if (lookup.Reader(module) is not { } reader)
             {
                 unread++;
-                continue;
             }
-
-            using (metadata.Provider)
+            else if (found.Count == MaxTokenMeanings)
             {
-                if (Definition(runtime, module, metadata.Provider.GetMetadataReader(), token) is { } meaning)
-                {
-                    found.Add(meaning);
-                }
+                // Past the meanings listed, only how many more modules have the token is counted.
+                more += TokenLookup.Has(reader, token) ? 1 : 0;
+            }
+            else if (lookup.Meaning(module, reader, token) is { } meaning)
+            {
+                found.Add(meaning);
             }
         }
 
-        if (found.Count > MaxTokenMeanings)
+        if (more > 0)
         {
-            notes.Add(string.Create(CultureInfo.InvariantCulture, $"{found.Count} modules define {ILNames.Token(token)}; the first {MaxTokenMeanings} are listed, the program's own first. Give the module, as Module.dll!{ILNames.Token(token)}, for another."));
-            found.RemoveRange(MaxTokenMeanings, found.Count - MaxTokenMeanings);
+            notes.Add(string.Create(CultureInfo.InvariantCulture, $"{found.Count + more} modules have {ILNames.Token(token)}; the first {MaxTokenMeanings} are listed, the program's own first. Give the module, as Module.dll!{ILNames.Token(token)}, for another."));
+        }
+
+        if (found.Count == 0 && unread < modules.Length)
+        {
+            notes.Add(moduleName is null
+                ? $"No module of the dump has {ILNames.Token(token)}: no metadata row{((token >> 24) == (int)HandleKind.UserString ? " or string" : string.Empty)} of its table is at that number."
+                : $"{moduleName} has no {ILNames.Token(token)}: no metadata row{((token >> 24) == (int)HandleKind.UserString ? " or string" : string.Empty)} of its table is at that number.");
         }
 
         if (unread > 0)
@@ -495,71 +492,6 @@ public sealed record WhatIsReport
         entry is not null && string.Equals(DumpAssemblies.NameOf(module), entry, StringComparison.OrdinalIgnoreCase) ? 0
         : module.Name is { } path && path.Contains("Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase) ? 2
         : 1;
-
-    private static WhatIsMeaning? Definition(ClrRuntime runtime, ClrModule module, MetadataReader reader, int token)
-    {
-        EntityHandle handle = MetadataTokens.EntityHandle(token);
-        int row = MetadataTokens.GetRowNumber(handle);
-        string file = CodeTarget.FileName(module);
-        string text = ILNames.Token(token);
-        switch (handle.Kind)
-        {
-            case HandleKind.TypeDefinition when row <= reader.TypeDefinitions.Count:
-                {
-                    string name = CodeTarget.FullName(reader, (TypeDefinitionHandle)handle);
-                    ulong methodTable = module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(m => m.Token == token).MethodTable;
-                    return new WhatIsMeaning
-                    {
-                        Kind = WhatIsKind.MetadataToken,
-                        Description = $"In {file}, the type {name}{(methodTable == 0 ? ", which the runtime had not loaded" : string.Empty)}.",
-                        Module = file,
-                        Token = text,
-                        Member = WhatIsMember.Type,
-                        Name = name,
-                        Type = name,
-                        MethodTable = methodTable == 0 ? null : Hex.Address(methodTable),
-                    };
-                }
-
-            case HandleKind.MethodDefinition when row <= reader.MethodDefinitions.Count:
-                {
-                    MethodDefinition definition = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
-                    string name = $"{CodeTarget.FullName(reader, definition.GetDeclaringType())}.{reader.GetString(definition.Name)}";
-                    MethodRef? loaded = CodeTarget.Loaded(runtime, module, MetadataTokens.GetToken(definition.GetDeclaringType()), token) is { } method ? ClrMapping.Method(method) : null;
-                    return new WhatIsMeaning
-                    {
-                        Kind = WhatIsKind.MetadataToken,
-                        Description = $"In {file}, the method {loaded?.Signature ?? name}{(loaded is null ? ", whose type the runtime had not loaded" : string.Empty)}.",
-                        Module = file,
-                        Token = text,
-                        Member = WhatIsMember.Method,
-                        Name = name,
-                        Method = loaded,
-                    };
-                }
-
-            case HandleKind.FieldDefinition when row <= reader.FieldDefinitions.Count:
-                {
-                    FieldDefinition definition = reader.GetFieldDefinition((FieldDefinitionHandle)handle);
-                    string type = CodeTarget.FullName(reader, definition.GetDeclaringType());
-                    string name = $"{type}.{reader.GetString(definition.Name)}";
-                    return new WhatIsMeaning
-                    {
-                        Kind = WhatIsKind.MetadataToken,
-                        Description = $"In {file}, the field {name}.",
-                        Module = file,
-                        Token = text,
-                        Member = WhatIsMember.Field,
-                        Name = name,
-                        Type = type,
-                        Field = reader.GetString(definition.Name),
-                    };
-                }
-
-            default:
-                return null;
-        }
-    }
 }
 
 /// <summary>One thing a value is in the dump. Only the properties of its kind are set.</summary>
@@ -613,11 +545,88 @@ public sealed record WhatIsMeaning
     /// <summary>The metadata token.</summary>
     public string? Token { get; init; }
 
-    /// <summary>What the token names.</summary>
+    /// <summary>What the token names: the table it is of.</summary>
     public WhatIsMember? Member { get; init; }
 
-    /// <summary>The full name of what the token names: <c>Namespace.Type</c>, or <c>Namespace.Type.Member</c>.</summary>
+    /// <summary>
+    /// The full name of what the token names: <c>Namespace.Type</c>, or <c>Namespace.Type.Member</c>; for a signature, a
+    /// type specification or a method instantiation, as IL assembly writes it; for an assembly reference, the assembly's
+    /// full name; for a string literal, the token.
+    /// </summary>
     public string? Name { get; init; }
+
+    /// <summary>
+    /// The signature as IL assembly writes it: of a method, field, member reference, method instantiation or property; the
+    /// type of a type specification, parameter or event's handlers; the local variables (<c>.locals (…)</c>) or the call
+    /// site a standalone signature declares.
+    /// </summary>
+    public string? Signature { get; init; }
+
+    /// <summary>The signature's bytes as the metadata stores them, in hexadecimal.</summary>
+    public string? Blob { get; init; }
+
+    /// <summary>The local variables a standalone signature declares, each with its part of the signature's bytes.</summary>
+    public IReadOnlyList<LocalVariable>? Locals { get; init; }
+
+    /// <summary>The text of a string literal (<c>0x70…</c>), its first 10,000 characters.</summary>
+    public string? Text { get; init; }
+
+    /// <summary>
+    /// What else of the metadata the token leads to, each a value <c>whatis</c> takes: the definition a reference names in
+    /// the module that defines it, the assemblies that forward it there, the type a member is declared in, a property's
+    /// accessors. Set for metadata tokens only.
+    /// </summary>
+    public IReadOnlyList<WhatIsLink>? Links { get; init; }
+}
+
+/// <summary>Something a metadata token leads to.</summary>
+/// <param name="Role">How the token leads to it.</param>
+/// <param name="Value">It, as <c>whatis</c> takes it: a module's file name, <c>!</c> and a token.</param>
+/// <param name="Name">Its name: a type's or member's full name, IL assembly's text, or an assembly's name.</param>
+public sealed record WhatIsLink(WhatIsLinkRole Role, string Value, string Name);
+
+/// <summary>How a metadata token leads to another. New roles may be added.</summary>
+[JsonConverter(typeof(KebabCaseEnumConverter<WhatIsLinkRole>))]
+public enum WhatIsLinkRole
+{
+    /// <summary>A value this version does not know, read from a document of a later version. Never written.</summary>
+    Unknown = -1,
+
+    /// <summary>The definition a reference, an instantiation or a forwarded type names, in the module that defines it.</summary>
+    Definition,
+
+    /// <summary>A forwarder on the way to the definition: an assembly's exported type that sends the type to another assembly.</summary>
+    ForwardedBy,
+
+    /// <summary>
+    /// Where a reference points in its own module: the assembly or module reference a type reference names, the type
+    /// reference a nested one is inside, the type or module a member reference belongs to, a generic type instantiated.
+    /// </summary>
+    Scope,
+
+    /// <summary>The type a member, a nested type, a property or an event is declared in.</summary>
+    DeclaringType,
+
+    /// <summary>The method a parameter belongs to, or the generic method an instantiation instantiates.</summary>
+    Method,
+
+    /// <summary>The type of an event's handlers.</summary>
+    Type,
+
+    /// <summary>A property's get accessor.</summary>
+    Getter,
+
+    /// <summary>A property's set accessor.</summary>
+    Setter,
+
+    /// <summary>An event's add accessor.</summary>
+    Adder,
+
+    /// <summary>An event's remove accessor.</summary>
+    Remover,
+
+    /// <summary>An event's raise method.</summary>
+    Raiser,
 }
 
 /// <summary>What a value is in the dump. New kinds may be added; show an unknown kind by its description.</summary>
@@ -688,4 +697,40 @@ public enum WhatIsMember
 
     /// <summary>A method definition (0x06…).</summary>
     Method,
+
+    /// <summary>A reference to a type of another assembly or module (0x01…).</summary>
+    TypeReference,
+
+    /// <summary>A type made of others, such as a generic instantiation or an array (0x1b…).</summary>
+    TypeSpecification,
+
+    /// <summary>A reference to a method or field of another type, assembly or instantiation (0x0a…).</summary>
+    MemberReference,
+
+    /// <summary>An instantiation of a generic method (0x2b…).</summary>
+    MethodSpecification,
+
+    /// <summary>A signature of local variables or of a call site (0x11…).</summary>
+    StandaloneSignature,
+
+    /// <summary>A string literal, as <c>ldstr</c> loads it (0x70…).</summary>
+    UserString,
+
+    /// <summary>A method's parameter or return value (0x08…).</summary>
+    Parameter,
+
+    /// <summary>A property (0x17…).</summary>
+    Property,
+
+    /// <summary>An event (0x14…).</summary>
+    Event,
+
+    /// <summary>A reference to another module, as P/Invoke names a native library (0x1a…).</summary>
+    ModuleReference,
+
+    /// <summary>A reference to another assembly (0x23…).</summary>
+    AssemblyReference,
+
+    /// <summary>A type the assembly exports from another file or forwards to another assembly (0x27…).</summary>
+    ExportedType,
 }

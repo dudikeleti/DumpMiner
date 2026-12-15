@@ -1,118 +1,323 @@
-# DumpMiner
+<p align="center">
+  <img src="desktop/src-tauri/icons-source/icon.svg" alt="" width="88">
+</p>
 
-DumpMiner turns a .NET memory dump into an explained diagnosis: what went wrong,
-the evidence that shows it, and what to check next.
+<h1 align="center">DumpMiner</h1>
 
-> [!IMPORTANT]
-> **DumpMiner 2.0 is a pre-release.** The command-line tool, the MCP server and
-> the desktop app work when built from source, but no release has been
-> published yet, and the JSON formats may still change until version 1.0
-> ([ADR 0015](docs/adr/0015-contract-1-0.md)).
-> The previous WPF application (1.x) is preserved on the
-> [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf) branch and the
-> [`v1-wpf`](https://github.com/dudikeleti/DumpMiner/releases/tag/v1-wpf) tag.
+<p align="center">
+  <b>Find out why a .NET process crashed, hung or ran out of memory, from its dump.</b><br>
+  A verdict you can check: every claim links to the threads, stacks and objects in the dump behind it.
+</p>
 
-## Why
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#supported-dumps">Supported dumps</a> ·
+  <a href="#for-ai-agents">For AI agents</a> ·
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-A crash or memory dump usually holds the answer, but reading it takes debugger
-expertise: knowing which SOS or WinDbg commands to run, in which order, and how to
-interpret the output. Most tools show the data. Few say what it means, how sure
-they are, or what was ruled out.
+> [!NOTE]
+> **DumpMiner 2.0 is in release candidates.** Installers come with each release
+> on the [Releases page](https://github.com/dudikeleti/DumpMiner/releases); until
+> the first one is published, [build from source](#building-from-source). The
+> JSON formats are at version 0.x and can still change before 1.0
+> ([ADR 0015](docs/adr/0015-contract-1-0.md)). Version 1.x, the WPF app, is kept
+> on the [`legacy/wpf`](https://github.com/dudikeleti/DumpMiner/tree/legacy/wpf)
+> branch and the [`v1-wpf`](https://github.com/dudikeleti/DumpMiner/tree/v1-wpf) tag.
 
-DumpMiner 2.0 is being rebuilt around that gap, for developers who rarely open a
-dump as much as for those who do it every week.
+## Why DumpMiner
 
-## What 2.0 is designed to do
+A dump usually holds the answer, but reading it takes debugger expertise: which
+SOS or WinDbg commands to run, in which order, and what their output means. Most
+tools show the data. DumpMiner says what it means, how sure it is, and what it
+ruled out.
 
-- **Explain, with evidence.** Deterministic analysis rules with stable IDs
-  (`DM0001`, `DM0002`, ...) report findings with a severity, a confidence level and
-  links to the evidence behind them: threads, stacks, objects, GC roots.
-- **Show what was ruled out.** Checks that ran and found nothing are reported as
-  clearly as findings, so a clean result is still informative.
-- **Compare dumps.** Show what grew between two dumps and which references keep it
-  alive.
-- **Meet you where you work.** A command-line tool, an
-  [MCP](https://modelcontextprotocol.io) server for AI assistants, and a desktop app.
-- **Use AI as an optional layer.** Bring any model, local or hosted. Answers must
-  cite evidence produced by the engine, and you can see exactly what was sent.
-- **Cover the .NET estate.** .NET (Core) dumps from Windows, Linux and macOS, and
-  .NET Framework dumps on Windows.
+- **Deterministic rules decide.** Each [rule](docs/rules/README.md) has a stable
+  ID (`DM0003`) and reports a finding with its part in the failure (cause,
+  mechanism, symptom), a severity, a confidence and the evidence behind it. Each
+  rule's page says what to do and when the rule can be wrong.
+- **A clean result is informative.** Every rule reports its outcome, including the
+  problems it ruled out and why. A rule that cannot decide, because the dump lacks
+  what it reads, says so instead of reporting the problem absent.
+- **AI is optional and checked.** A language model can explain the verdict or
+  investigate further with DumpMiner's own tools. Every statement it makes is
+  checked against the results it cites, and it never changes the verdict.
+- **Local first.** DumpMiner never uploads a dump. A model on your machine is the
+  default AI, and the app shows what a hosted model would receive before it sends
+  anything.
+- **Built for agents as much as for people.** Every reporting command writes
+  versioned JSON, and an [MCP](https://modelcontextprotocol.io) server gives AI
+  agents the same analysis with privacy defaults.
 
-## Principles
+## What it finds
 
-- **Local-first.** Dumps contain secrets and personal data. DumpMiner never uploads
-  them. AI integrations receive metadata only by default, with redaction, and a
-  local model is the default.
-- **Deterministic before generative.** Every finding comes from a rule that can be
-  tested and reproduced. Models explain findings; they do not invent them.
-- **Measured accuracy.** Rules and AI answers are evaluated against a corpus of
-  generated dumps whose root cause is known, and the results are published.
+| Kind | Problems ([rules](docs/rules/README.md)) |
+|---|---|
+| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)), exception in flight ([DM0001](docs/rules/DM0001.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
+| Hangs | Deadlock ([DM0003](docs/rules/DM0003.md)), lock contention ([DM0004](docs/rules/DM0004.md)), sync over async, UI threads included ([DM0006](docs/rules/DM0006.md)), thread-pool starvation ([DM0007](docs/rules/DM0007.md)), async calls that wait forever ([DM0010](docs/rules/DM0010.md)), blocked finalizer ([DM0005](docs/rules/DM0005.md)), excessive threads ([DM0008](docs/rules/DM0008.md)) |
+| Memory | Event subscribers kept alive only by the event ([DM0100](docs/rules/DM0100.md)), collection that only grows ([DM0101](docs/rules/DM0101.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)) |
 
-## What you can use today
+The rules find only the problems they know. For anything else, such as high CPU,
+the explorer below shows what the dump holds, without a verdict.
 
-The command-line tool, `dumpminer`, runs without prompts, so scripts, CI jobs and
-AI agents can call it as well as people. The
-[command-line documentation](docs/cli.md) lists every command, option, exit
+## What else it does
+
+**Explore the dump.** The desktop app, the command-line tool and the MCP server
+read what a debugger reads, without its commands:
+
+- **Threads**: every thread's stack, grouped by identical stacks, with the
+  program's own frames marked; one thread's frames with their IL offsets, source
+  lines where symbols allow, arguments and locals with their values, and the
+  objects each frame keeps alive. Locks are drawn as
+  a graph of who waits for whom, with a deadlock as a red loop.
+- **Heap**: live objects by type; an object's fields, elements or text, its
+  header, which thread holds its lock, and the methods a delegate calls; the roots
+  that keep it alive, what freeing it would free, and a graph of its references.
+  Also two objects compared field by field, the exceptions on the heap, the
+  finalizer queue, GC handles and heap segments.
+- **Code**: any method on a stack as decompiled C#, as IL with its exception
+  handlers and locals, and as native code grouped by the IL it came from, with the
+  frame's instruction marked; and what the runtime kept of the compiled code: each
+  tiered version, prologs and epilogs, where its GC information is, and its
+  exception handlers as compiled.
+- **Modules**: the loaded assemblies and native modules, saved back as files; an
+  assembly's references, types and members; and what the runtime keeps of loaded
+  types: application domains, loader heaps, and a type's method table, slots and
+  static fields with their values.
+- **Go to anything**: <kbd>Ctrl</kbd> <kbd>K</kbd> opens a view, a thread, a type
+  or a module, and tells what a pasted address or metadata token is: an object or
+  a field inside one, a method table, a method descriptor, native code, a stack, a
+  GC handle.
+
+**Find where memory goes.** The process's committed memory, each byte counted
+once: managed heap, runtime, thread stacks, modules, mapped files, and native
+memory nothing else accounts for ([details](docs/memory.md)). What keeps the heap alive, by root and
+owner, from a dominator tree ([details](docs/retained-report.md)). What a fix
+would free before you make it ([details](docs/whatif-report.md)).
+
+**Compare dumps.** Given dumps of one process taken minutes apart, which types
+grew and which chains of owners keep the growth alive ([details](docs/diff.md)).
+
+**Rerun a crash.** The program's own frames of the dump's exception run again in a
+sandbox, with the arguments and state the dump holds, to show which frame throws
+it again, and whether a fixed build still does. On Linux and Windows; on macOS the
+frames are read but not run ([details](docs/cli.md#reproduce-dump)).
+
+**Ask AI.** Off until you turn it on. Ask about the dump or whatever is on screen;
+the model calls DumpMiner's tools, shows each call, and answers with statements
+grouped as facts, conclusions and suggestions, each linked to the results it rests
+on and rejected when they do not hold. Models: [Ollama](https://ollama.com) on
+your machine (the default), OpenAI, or a local server with an OpenAI-compatible
+API such as LM Studio, vLLM or llama.cpp. The command-line tool can also use any
+other OpenAI-compatible service ([details](docs/ai.md)).
+
+## Install
+
+### Desktop app
+
+Download the installer for your system from the
+[latest release](https://github.com/dudikeleti/DumpMiner/releases).
+
+| System | Installer | Before the first start |
+|---|---|---|
+| Windows x64 | `.exe`, installs for the current user without administrator rights | Not code-signed yet: SmartScreen asks you to confirm. |
+| macOS, Apple silicon | `.dmg` | Not notarized: allow the app once in System Settings > Privacy & Security. |
+| Linux x64 | `.deb` or `.rpm` | None. |
+
+Each release lists `SHA256SUMS`, and each file can be checked with
+`gh attestation verify <file> --repo dudikeleti/DumpMiner`. The app becomes one
+of the programs that can open `.dmp` files (core dumps on Linux) without taking
+over the default. It updates only when you choose "Check for updates"; it never
+checks by itself.
+
+### Command-line tool and MCP server
+
+The app includes the command-line tool, `dumpminer`. It is not added to your
+`PATH`; it is at:
+
+| System | Path |
+|---|---|
+| Windows | `%LOCALAPPDATA%\DumpMiner\host\dumpminer.exe` |
+| macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
+| Linux | `/usr/lib/DumpMiner/host/dumpminer` |
+
+It is not on NuGet yet. To install it as a .NET tool from a clone of this
+repository, with the SDK in [`global.json`](global.json):
+
+```shell
+dotnet pack src/DumpMiner.Cli --configuration Release --output artifacts/packages
+dotnet tool install --global DumpMiner.Cli --add-source artifacts/packages --prerelease
+```
+
+## Quick start
+
+**In the app**: open a dump with the file dialog, by dropping it on the window,
+or with "Open with" from your file manager. The checks that read thread stacks
+run first, so a first verdict comes before the heap checks end. Underlined words
+open their evidence; the Memory, Compare, Threads, Heap, Modules and Code tabs
+explore the dump. The Expert view adds addresses, OS thread IDs, every frame, and the SOS
+commands that show the same evidence in dotnet-dump or WinDbg.
+
+**On the command line**: every command runs without prompts.
+
+```shell
+dumpminer analyze app.dmp                          # the verdict, findings and evidence, as Markdown
+dumpminer analyze app.dmp --json                   # the same report as JSON
+dumpminer analyze app.dmp --format sarif -o app.sarif
+dumpminer threads app.dmp                          # every thread's stack, grouped
+dumpminer memory app.dmp                           # where the process's memory goes
+dumpminer retained app.dmp                         # what keeps the heap alive, by owner
+dumpminer diff app-1.dmp app-2.dmp app-3.dmp       # what grew between dumps, and what holds it
+dumpminer investigate app.dmp -q "Why does checkout hang?"   # a model investigates with DumpMiner's tools
+```
+
+The [command-line documentation](docs/cli.md) lists every command, option, exit
 code and output format.
 
-| Task | Commands |
+## Supported dumps
+
+| Dump of a process on | Format | Take it with | Open it on |
+|---|---|---|---|
+| Windows | Minidump (`.dmp`) | `dotnet-dump collect`, `procdump -ma` | Windows |
+| Linux | ELF core | `dotnet-dump collect`, `createdump` | Linux |
+| macOS | Mach-O core | `dotnet-dump collect`, `createdump` | macOS |
+
+To have .NET write a dump when the process crashes, set
+`DOTNET_DbgEnableMiniDump=1` and `DOTNET_DbgMiniDumpType=2` (a heap dump) in its
+environment.
+
+Runtimes:
+
+- **.NET 10 and .NET 11** are tested: every scenario of the
+  [labelled corpus](corpus/README.md) is captured on both, and CI checks the rules
+  against it on Linux, Windows and macOS.
+- **.NET Framework 4.8** is supported on Windows and tested on a subset: deadlocks,
+  the large object heap and Windows Forms and WPF UI threads. Some rules do not
+  apply to it; the [rule pages](docs/rules/README.md) say which.
+- **Earlier .NET versions** are not in the corpus. DumpMiner reads runtimes
+  through [ClrMD](https://github.com/microsoft/clrmd), which may open them, but
+  results there are untested.
+
+Limits worth knowing before you start:
+
+- **A dump opens on the system it was taken on.** DumpMiner reads the runtime in a
+  dump with that runtime's data access component (DAC), built for the system
+  DumpMiner runs on: open a Linux dump on Linux, in a container or a VM if need be.
+  It finds the DAC on the machine or downloads it from Microsoft's symbol server,
+  with no setup in most cases ([Opening dumps](docs/dump-access.md)).
+- **Architecture.** The installers are x64 for Windows and Linux and Apple silicon
+  for macOS. A dump of a process of another architecture, such as a 32-bit one,
+  usually needs a DumpMiner built for that architecture.
+- **Take dumps with the heap.** A mini or triage dump holds thread stacks but no
+  objects. Rules that need objects then report *inconclusive*, never *ruled out*,
+  and the heap views have nothing to show.
+- **Not yet.** Native code analysis, `.gcdump` files, and WinDbg and LLDB
+  extensions are on the [roadmap](docs/roadmap.md). Native code is disassembled for
+  x64 and x86 only.
+
+## For AI agents
+
+DumpMiner treats agents as first-class users:
+
+- **MCP server.** `dumpminer mcp` serves 32 tools over standard input and output:
+  open a dump, analyze it, read each finding's evidence, and explore threads,
+  locks, objects, roots, code, memory and dump comparisons
+  ([tools and setup](docs/mcp.md)). In Claude Code:
+
+  ```shell
+  claude mcp add --transport stdio dumpminer -- dumpminer mcp
+  ```
+
+  Other clients take the same command in their JSON configuration:
+  `{ "command": "dumpminer", "args": ["mcp"] }`.
+- **Privacy by default.** Results leave out file paths, exception messages and
+  object contents unless the person who starts the server allows them. No tool
+  writes files, other than downloads into the symbol cache, or runs code from a
+  dump unless the server was started with the option that allows it.
+- **Contracts.** Every result is JSON with a `schemaVersion` and a published
+  [JSON Schema](schemas); errors carry a stable code. Paged results give their
+  total and a cursor for the next page, and most results suggest the calls that
+  usually come next. Without MCP, every reporting command of the command-line
+  tool writes the same JSON with `--json`.
+- **Instructions.** [AGENTS.md](AGENTS.md) tells an agent how to diagnose a dump
+  and how to work on this repository, and the [`dumpminer` skill](skills/dumpminer/SKILL.md)
+  describes the workflow.
+
+## Privacy and security
+
+Dumps hold secrets and personal data, and they are untrusted input.
+
+- DumpMiner never uploads a dump. It downloads only what it needs to read one:
+  the runtime's DAC, and the runtime's own files that a dump lacks, requested by
+  file name, timestamp and size, so your program's module names never leave the
+  machine. With `--offline` it uses only the machine and its cache.
+- Downloaded files are verified before they enter the cache and every time they
+  are used ([ADR 0013](docs/adr/0013-download-dacs-into-a-verified-cache.md)).
+- The app and the MCP server read each dump in an engine process of its own, and
+  so does `analyze`: a damaged dump that crashes or hangs the runtime's reader
+  ends only that process.
+- AI help sends the report and the results of the tools the model calls, never
+  the dump. For a hosted model, exception messages, file paths and object contents
+  stay out unless you include them, and the app shows exactly what the first
+  question will send before it sends anything.
+
+Never attach a dump to an issue or a pull request. Report vulnerabilities as
+[SECURITY.md](SECURITY.md) describes.
+
+## How accuracy is measured
+
+Claims about accuracy need a ground truth. The
+[corpus generator](corpus/README.md) runs small programs that each produce one
+known problem, or a trap built to look like one, dumps them, and labels each dump
+with the findings a correct analysis must report. `dumpminer eval` scores the
+rules against those labels, with precision, recall and their confidence
+intervals. On every change to the engine, CI generates the corpus on Linux,
+Windows and macOS and fails when a rule misses a labelled finding or reports one
+that no label allows; it also checks that the MCP server and the desktop app
+report what the command-line tool reports on every dump.
+`dumpminer eval-investigate` scores a model's investigations the same way,
+including with the rules of each case's problem held out
+([details](docs/investigate.md#measuring-investigations)).
+
+## Documentation
+
+| | |
 |---|---|
-| Diagnose a dump | `analyze` runs the [rules](docs/rules/README.md) and writes the verdict, the findings and their evidence as Markdown, JSON or SARIF. `rules` lists the rules. |
-| Open a dump | `info` shows the dump's system and .NET runtimes and finds a matching DAC, on this machine or from a symbol server ([Opening dumps](docs/dump-access.md)). |
-| Look inside | `threads` (every thread's stack, grouped), `locks` (who holds and who waits), `types` (live objects by type), `objects` (the objects of one type), `object` (one object's fields, elements or text), `roots` (why an object is alive), `modules` (list the modules, and write them back as files: [Extracting modules](docs/modules.md)). |
-| Rerun a crash | `reproduce` runs the program's own frames of a dump's exception again in a sandbox (Linux), with the arguments and state the dump holds, and tells whether they throw it again, and whether a fixed build still does ([details](docs/cli.md#reproduce-dump)). |
-| Find where memory goes | `memory` (the whole process, each byte counted once: [Memory composition](docs/memory.md)), `retained` (what keeps the heap alive, by root and owner: [details](docs/retained-report.md)), `whatif` (what removing some references would free: [details](docs/whatif-report.md)), `diff` (what grew between dumps of one process: [Comparing dumps](docs/diff.md)). |
-| Use AI, optionally | `explain` has a language model, local by default, explain the report; statements the evidence does not support are shown as rejected ([details](docs/ai.md)). `investigate` lets a model investigate with DumpMiner's own tools and lowers a diagnosis their results do not hold ([details](docs/investigate.md)). `mcp` serves the same analysis to AI agents over the Model Context Protocol ([details](docs/mcp.md)). |
-| Measure accuracy | `eval` and `eval-investigate` score the rules and a model's investigations on a labelled dump corpus. `schema` writes the JSON Schema of each output. |
-
-The [desktop app](docs/desktop.md) is for Windows, macOS and Linux. Open a dump,
-watch the rules run, and read the verdict; the words in it that cite evidence
-open that evidence. A Memory tab shows where the process's memory goes and what keeps the
-heap alive, a Compare tab finds what grows across dumps of one process, an
-Expert view adds rule IDs, addresses, full stacks and the matching SOS commands,
-and an optional Ask AI panel answers questions about the dump or the view on
-screen, with each statement checked against what DumpMiner's tools read.
-
-[AGENTS.md](AGENTS.md) tells AI agents how to diagnose a dump with DumpMiner and
-how to work on this repository.
-
-## Roadmap
-
-| Phase | Scope | Status |
-|---|---|---|
-| P0 | Repository foundations, CI, generator for a labelled dump corpus | Done |
-| P1 | Analysis engine, command-line tool, first rules | Done |
-| P2 | MCP server, retained-size (dominator) analysis, dump comparison | Done |
-| P3 | Investigation agent | In progress |
-| P4 | Desktop app | In progress |
-| P5 | Native code analysis, `.gcdump` support, WinDbg and LLDB extensions | Planned |
-
-The [roadmap](docs/roadmap.md) has the detail for each phase, and the
-[architecture decision records](docs/adr/README.md) explain the choices behind it.
+| [Command-line tool](docs/cli.md) | Every command, option, exit code and output format. |
+| [Analysis rules](docs/rules/README.md) | What each rule detects, what to do, and when it can be wrong. |
+| [The analysis report](docs/analysis-report.md) | The JSON format every front end reads, and its versioning rules. |
+| [Serving AI agents over MCP](docs/mcp.md) | Setup, tools, results and privacy options. |
+| [Explanations](docs/ai.md) and [investigations](docs/investigate.md) by a language model | Providers, what is sent, how statements are checked. |
+| [The desktop app](docs/desktop.md) | What it shows, its processes, installers and updates. |
+| [Opening dumps](docs/dump-access.md) | DAC lookup, symbol servers, offline use, errors. |
+| [Memory](docs/memory.md), [retained size](docs/retained-report.md), [what if](docs/whatif-report.md), [comparing dumps](docs/diff.md) | Where memory goes and what keeps it. |
+| [Roadmap](docs/roadmap.md) and [decisions](docs/adr/README.md) | What comes next, and why things are the way they are. |
 
 ## Building from source
 
-Requirements: the .NET 11 SDK (the exact version is pinned in
-[`global.json`](global.json)).
+Requirements: the .NET SDK pinned in [`global.json`](global.json) (.NET 11).
 
 ```shell
 dotnet build
 dotnet test
-dotnet run --project src/DumpMiner.Cli -- analyze path/to/dump
+dotnet run --project src/DumpMiner.Cli -- analyze path/to/app.dmp
 ```
 
-To generate the labelled dump corpus used by the tests, see
-[corpus/README.md](corpus/README.md). Building and running the desktop app, and
-its installers, are described in [The desktop app](docs/desktop.md#building-and-running-the-app).
+Tests that need dumps read a corpus that you generate as
+[corpus/README.md](corpus/README.md) describes. The desktop app also needs
+Node.js 22 and Rust; [The desktop app](docs/desktop.md#building-and-running-the-app)
+describes how to run it and build its installers.
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-**Never attach a memory dump to an issue or pull request:** see
-[SECURITY.md](SECURITY.md) for why and for how to report vulnerabilities.
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Commits are signed off under the Developer Certificate of Origin. This project
+follows a [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-DumpMiner 2.0 is licensed under the [Apache License 2.0](LICENSE).
-Versions up to and including 1.x were released under the MIT License.
-The DumpMiner name is covered by the [trademark policy](TRADEMARKS.md).
+DumpMiner 2.0 is licensed under the [Apache License 2.0](LICENSE); see also
+[NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.md). Versions up to
+and including 1.x were released under the MIT License. The DumpMiner name is
+covered by the [trademark policy](TRADEMARKS.md).
