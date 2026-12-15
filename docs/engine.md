@@ -95,7 +95,14 @@ rules are `cancelled` with `time-limit`. The command-line tool and the MCP serve
 both use it.
 
 A host matches each response to its request by `id`, and must not rely on their
-order. The engine serves one request at a time, in the order they arrive.
+order. The engine serves one request at a time, in the order they arrive. A
+host can open the same dump in a second engine for the methods that read no more
+than the stacks stage of an analysis (`EngineProtocol.QuickMethods`: `modules`,
+`threads`, `locks`, `sync-blocks`, `out-of-memory`, `stack`, `handles`,
+`finalizer`, `segments`, `threadpool`, `timers`, `object` without `retained`,
+`compare-objects`, `method`, `decompile`, `metadata`, `runtime`, `whatis`,
+`read-memory`), as the MCP server and the desktop host do while the first engine
+runs a long request.
 
 ## Shared walks
 
