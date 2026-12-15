@@ -373,7 +373,7 @@ whose `protocolVersion` is not the one the page was built for.
 
 | Method | Parameters | Result |
 |---|---|---|
-| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`15`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
+| `initialize` | none | `hostVersion` (the DumpMiner build), `protocolVersion` (`20`), `schemaVersion` of the documents it returns, and the `methods` it serves. |
 | `rules` | none | The [rule catalog](../schemas/0.2/rule-catalog.schema.json) of `dumpminer rules --json`. |
 | `open` | `path`: the full path of the dump on this machine | `handle`, which names the dump in later requests, and `info`, the [dump information](../schemas/0.2/dump-info.schema.json) of `dumpminer info --json`. Opening a dump that is open returns its handle. The host finds the dump's DAC as `dumpminer analyze` does, with the options it was started with; the page cannot name a DAC, because a DAC is native code that the engine loads. |
 | `analyze` | `handle`, and optionally `rules` (IDs), `maxCost` (`stacks` or `heap`), `timeLimitSeconds` | The [analysis report](analysis-report.md). It is partial when the analysis was cancelled, ran out of time, or its engine crashed. Rules stopped by `$/cancelRequest` have the outcome `cancelled`; rules cut off by the time limit or a crash also say why in `reasonCode` (`time-limit` or `engine-crashed`). |
@@ -557,7 +557,7 @@ not limited, and so is progress everywhere.
 ```console
 $ dumpminer host
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"15","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime"]}}
+{"jsonrpc":"2.0","id":1,"result":{"hostVersion":"2.0.0-dev+...","protocolVersion":"20","schemaVersion":"0.2","methods":["initialize","rules","open","analyze","diff","explain","ask","models","pullModel","saveModules","saveObject","dumpsBeside","dumpsIn","reproduce","close","modules","threads","locks","types","objects","handles","finalizer","segments","exceptions","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","runtime"]}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"path":"/dumps/app.dmp"}}
 {"jsonrpc":"2.0","id":2,"result":{"handle":"k2xq-1","info":{"schemaVersion":"0.2","dump":{...}}}}
 ```
