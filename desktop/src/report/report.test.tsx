@@ -103,7 +103,7 @@ describe('Report', () => {
 
         const clean = verdictOf(
             'no-findings',
-            'No known problem was found. Ruled out 15 of 18 problems; 3 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.',
+            'No known problem was found. Ruled out 16 of 19 problems; 3 not checked. Only the problems the rules look for were checked, so this does not show that the process is healthy.',
         );
         expect(clean).not.toContain('class="kind');
         const text = textOf(clean);

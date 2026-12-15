@@ -56,7 +56,7 @@ public static partial class Redaction
     {
         ArgumentNullException.ThrowIfNull(message);
         int end = message.IndexOf(": ", StringComparison.Ordinal);
-        return end < 0 ? "(message withheld)" : $"{message[..end]}: (message withheld)";
+        return end < 0 ? MessagePlaceholder : $"{message[..end]}: {MessagePlaceholder}";
     }
 
     /// <summary>

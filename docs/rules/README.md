@@ -16,6 +16,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0008](DM0008.md) | Excessive threads | `excessive-threads` | stacks | none |
 | [DM0009](DM0009.md) | Unobserved task exception | `unobserved-task-exception` | heap | objects |
 | [DM0010](DM0010.md) | Async hang | `async-hang` | heap | objects |
+| [DM0013](DM0013.md) | Fatal error | `fatal-error` | stacks | none |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |

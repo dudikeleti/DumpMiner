@@ -4,6 +4,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -15,7 +16,7 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>Checks the rules that read thread stacks against the labels and facts of every corpus dump.</summary>
 public sealed class ThreadRuleTests
 {
-    private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007"];
+    private static readonly HashSet<string> ThreadRules = ["DM0002", "DM0003", "DM0004", "DM0005", "DM0006", "DM0007", "DM0013"];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -154,6 +155,119 @@ public sealed class ThreadRuleTests
         var findings = Assert.IsType<Detected>(result.Value).Findings;
         Assert.All(findings, finding => Assert.Contains(crashes, label => label.IsMatchedBy(finding)));
         Assert.All(crashes, label => Assert.Contains(findings, label.IsMatchedBy));
+
+        // Without a record the exception may still have been caught, so the sentence does not say that it ended the process.
+        Assert.All(findings, finding => Assert.Equal("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.", finding.Message.Template));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_fatal_error_is_reported_with_what_ended_the_process_and_not_as_an_exception(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "fatal-error")
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(
+            corpusCase.DumpPath,
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001", "DM0002", "DM0013" } },
+            TestContext.Current.CancellationToken);
+
+        JsonObject facts = corpusCase.Facts;
+        int thread = facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        bool linux = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux";
+        Finding finding = Assert.Single(report.Findings);
+        Assert.Equal("DM0013", finding.RuleId);
+        Assert.Equal([finding.Id], report.Verdict.FindingIds);
+        Assert.Contains(AnalysisSubject.Thread(thread), finding.Subjects);
+        List<Evidence> cited = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+        FatalErrorEvidence fatal = Assert.Single(cited.OfType<FatalErrorEvidence>());
+        Assert.Equal(thread, fatal.Thread?.ManagedThreadId);
+        switch (corpusCase.Scenario)
+        {
+            case "stack-overflow":
+                Assert.Equal(FatalErrorKind.StackOverflow, fatal.Error);
+                if (linux)
+                {
+                    Assert.Equal([.. facts["recursion"]!.AsArray().Select(m => m!.GetValue<string>())], fatal.Recursion);
+                    Assert.Matches(@"^Thread \d+ ended the process with a stack overflow: .+ called each other in a cycle until the stack ran out, at least [\d,]+ frames deep\.$", finding.Message.Text);
+                }
+
+                break;
+            case "fail-fast":
+                Assert.Equal(FatalErrorKind.FailFast, fatal.Error);
+                Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
+                Assert.Equal(facts["message"]!.GetValue<string>(), fatal.Message);
+                Assert.Contains(AnalysisSubject.Method(facts["caller"]!.GetValue<string>()), finding.Subjects);
+                Assert.Contains(AnalysisSubject.Type(facts["innerExceptionType"]!.GetValue<string>()), finding.Subjects);
+                Assert.Equal("Thread {0} ended the process: {1} called Environment.FailFast with the message \"{2}\" and the exception {3}.", finding.Message.Template);
+                break;
+            default:
+                Assert.Equal(FatalErrorKind.NativeCrash, fatal.Error);
+                Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
+                Assert.Equal(facts["nativeMethod"]!.GetValue<string>(), fatal.NativeMethod?.Name);
+                Assert.Contains(AnalysisSubject.Method(facts["caller"]!.GetValue<string>()), finding.Subjects);
+                break;
+        }
+
+        // A Linux core records the signal of the thread; the dumps the runtime writes on Windows record no crash.
+        if (linux)
+        {
+            Assert.Equal(Confidence.High, finding.Confidence);
+            Assert.Equal(facts["signal"]?.GetValue<int>() ?? 6, Assert.Single(cited.OfType<CrashEvidence>()).Signal);
+        }
+        else
+        {
+            Assert.Equal(Confidence.Medium, finding.Confidence);
+            Assert.Empty(cited.OfType<CrashEvidence>());
+        }
+
+        RuleRun unhandled = report.Rules.Single(r => r.RuleId == "DM0002");
+        Assert.Equal(RuleOutcome.RuledOut, unhandled.Outcome);
+        Assert.Contains("not with an exception that code threw", unhandled.Message, StringComparison.Ordinal);
+        Assert.Equal(RuleOutcome.RuledOut, report.Rules.Single(r => r.RuleId == "DM0001").Outcome);
+    }
+
+    // Only Linux dumps carry a crash record, so the path that Windows and macOS rely on is run on every OS.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Without_a_crash_record_the_runtimes_own_exception_finds_a_stack_overflow_and_a_fail_fast(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Problem != "fatal-error")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken);
+
+        IReadOnlyList<FatalError> found = FatalErrors.Find(CrashRecord.Unknown, state.Stacks, state.ExceptionOf, TestContext.Current.CancellationToken);
+
+        int thread = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        switch (corpusCase.Scenario)
+        {
+            case "stack-overflow" or "fail-fast":
+                FatalError error = Assert.Single(found);
+                Assert.Equal(corpusCase.Scenario == "fail-fast" ? FatalErrorKind.FailFast : FatalErrorKind.StackOverflow, error.Kind);
+                Assert.Equal(thread, error.Activity?.Thread.ManagedThreadId);
+                Assert.False(error.Recorded);
+                break;
+            default:
+                // The runtime makes no exception for a crash in native code on Linux, so only the record shows it there.
+                if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
+                {
+                    Assert.Empty(found);
+                }
+                else
+                {
+                    Assert.Equal(FatalErrorKind.NativeCrash, Assert.Single(found).Kind);
+                }
+
+                break;
+        }
     }
 
     [Theory]
@@ -361,7 +475,8 @@ public sealed class ThreadRuleTests
             return;
         }
 
-        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash";
+        // A fatal error ends the process without dispatching an exception, so nothing is marked.
+        bool crash = corpusCase.Labels["dump"]!["trigger"]!.GetValue<string>() == "crash" && corpusCase.Problem != "fatal-error";
         Assert.NotNull(exceptions);
         Assert.Equal(crash ? 1 : 0, exceptions.Values.Count(e => e.Unhandled));
         if (crash)

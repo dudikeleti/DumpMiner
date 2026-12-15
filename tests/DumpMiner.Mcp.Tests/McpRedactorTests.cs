@@ -5,6 +5,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Mcp;
 using DumpMiner.Modules;
+using DumpMiner.Tests.Analysis;
 
 namespace DumpMiner.Tests.Mcp;
 
@@ -66,6 +67,28 @@ public sealed class McpRedactorTests
         Assert.Equal("Order 42 for jane@example.com failed", evidence.Exception.Message);
         Assert.Equal("/home/jane/dumps/crash.dmp", redactor.Dump(dump).Path);
         Assert.Equal(new Redactions { Paths = false, ExceptionMessages = 0, Frames = 0, ObjectContents = 0 }, redactor.Redactions);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_message_given_to_FailFast_is_withheld_from_the_finding_the_verdict_and_the_evidence(bool include)
+    {
+        AnalysisReport report = SampleReport.WithFailFast();
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: include);
+
+        Finding finding = redactor.Finding(report.Findings[^1], report);
+        Verdict verdict = redactor.Verdict(report);
+        var evidence = Assert.IsType<FatalErrorEvidence>(redactor.Evidence(report.Evidence["E9"], maxFrames: 2));
+
+        string shown = include ? SampleReport.FailFastMessage : "(message withheld)";
+        string sentence = $"Thread 4 ended the process: Shop.Ledger.Post called Environment.FailFast with the message \"{shown}\".";
+        Assert.Equal(sentence, finding.Message.Text);
+        Assert.Equal(shown, finding.Message.Arguments[2].Text);
+        Assert.Equal(sentence, verdict.Text);
+        Assert.Equal(include ? SampleReport.FailFastMessage : null, evidence.Message);
+        Assert.Equal("Shop.Ledger.Post", evidence.Caller?.Name);
+        Assert.Equal(include ? 0 : 3, redactor.Redactions.ExceptionMessages);
     }
 
     [Fact]

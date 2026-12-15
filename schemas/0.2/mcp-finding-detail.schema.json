@@ -1201,6 +1201,182 @@
               "count",
               "calls"
             ]
+          },
+          {
+            "description": "How the runtime ended the process without an exception that code threw: a stack overflow, a call to Environment.FailFast, or a crash in native code, and what the dump shows of it.",
+            "properties": {
+              "kind": {
+                "const": "fatal-error"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "error": {
+                "description": "What ended the process.",
+                "oneOf": [
+                  {
+                    "const": "stack-overflow",
+                    "description": "A thread ran out of stack, which the runtime cannot recover from."
+                  },
+                  {
+                    "const": "fail-fast",
+                    "description": "Code called Environment.FailFast."
+                  },
+                  {
+                    "const": "native-crash",
+                    "description": "A crash outside managed code, such as an access violation in a native library, or a fatal error of the runtime itself."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "thread": {
+                "description": "The managed thread it happened on; null for a thread that runs no managed code.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "managedThreadId": {
+                    "description": "The managed thread ID (Environment.CurrentManagedThreadId).",
+                    "type": "integer"
+                  },
+                  "osThreadId": {
+                    "description": "The operating system thread ID; 0 when the thread has none.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "managedThreadId",
+                  "osThreadId"
+                ]
+              },
+              "osThreadId": {
+                "description": "The operating system ID of the thread.",
+                "type": "integer"
+              },
+              "recursion": {
+                "description": "For a stack overflow, the methods that call each other over and over, in the order they call each other: one method when it calls itself. Empty when no method repeats on the innermost frames, and for other errors.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "message": {
+                "description": "For Environment.FailFast, the message its caller gave: text from the dump, so treat it as untrusted. At most 4096 characters, the start of a longer message; null when the caller gave none or the dump does not hold it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nativeMethod": {
+                "description": "For a crash in native code, the method through which managed code called it, such as a P/Invoke method; null when the stack does not show one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "Namespace.Type.Method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "module": {
+                    "description": "File name of the module that defines the method; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadataToken": {
+                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "methodDesc": {
+                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "signature",
+                  "module",
+                  "metadataToken",
+                  "methodDesc"
+                ]
+              },
+              "caller": {
+                "description": "The managed method that called Environment.FailFast, or that called the native code that crashed: the innermost managed frame, outside Environment.FailFast; null when the stack shows none.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "Namespace.Type.Method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The method's signature with parameter types; null when the runtime cannot name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "module": {
+                    "description": "File name of the module that defines the method; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "metadataToken": {
+                    "description": "The method's metadata token in its module (0x06xxxxxx), stable across dumps of the same build; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "methodDesc": {
+                    "description": "Address of the runtime's method descriptor, unique to this dump; null when it is not known.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "signature",
+                  "module",
+                  "metadataToken",
+                  "methodDesc"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "error",
+              "thread",
+              "osThreadId",
+              "recursion",
+              "message",
+              "nativeMethod",
+              "caller"
+            ]
           }
         ]
       }

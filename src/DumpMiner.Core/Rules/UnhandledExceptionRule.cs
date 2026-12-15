@@ -6,12 +6,18 @@ using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
+using static DumpMiner.Analysis.CrashText;
 
 namespace DumpMiner.Rules;
 
 /// <summary>DM0002: an unhandled managed exception ended the process.</summary>
 internal sealed class UnhandledExceptionRule : IRule
 {
+    // At medium confidence the exception may still have been caught, so the sentence says what the rule saw, not that the
+    // process ended.
+    private static readonly CompositeFormat WrittenFor = CompositeFormat.Parse("The dump was written for an exception on thread {0}, which was throwing {1} in {2}.");
+    private static readonly CompositeFormat StoppedAtThrow = CompositeFormat.Parse("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.");
+
     public RuleDescriptor Descriptor { get; } = new()
     {
         Id = "DM0002",
@@ -28,6 +34,7 @@ internal sealed class UnhandledExceptionRule : IRule
             + "confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on "
             + "Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
         MessageFormat = CompositeFormat.Parse("Thread {0} ended the process with an unhandled {1} thrown in {2}."),
+        OtherMessageFormats = [WrittenFor, StoppedAtThrow],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -46,6 +53,14 @@ internal sealed class UnhandledExceptionRule : IRule
         if (crash.Kind == CrashRecordKind.Unknown)
         {
             return FromStacks(context, cancellationToken);
+        }
+
+        if (context.FatalErrors is [{ Crash: { } recorded } fatal, ..])
+        {
+            return new RuledOut($"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, which ended the process with {fatal.What}, not with an exception that code threw.")
+            {
+                EvidenceIds = [context.AddEvidence(recorded), context.AddEvidence(fatal.Evidence)],
+            };
         }
 
         ClrThread? thread = context.Runtime.Threads.FirstOrDefault(t => t.IsAlive && t.OSThreadId == crash.OSThreadId);
@@ -125,14 +140,17 @@ internal sealed class UnhandledExceptionRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsAtThrow(activity) && MayBeUnhandled(context, activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
+            if (IsAtThrow(activity) && MayBeUnhandled(context, activity.Thread) && !context.EndedByFatalError(activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
             {
                 findings.Add(Report(context, activity.Thread, exception, Confidence.Medium, crashId: null));
             }
         }
 
-        return findings.Count > 0
-            ? new Detected(findings)
+        return findings.Count > 0 ? new Detected(findings)
+            : context.FatalErrors is [{ Activity: { } ended } fatal, ..] ? new RuledOut(string.Create(CultureInfo.InvariantCulture, $"Thread {ended.Thread.ManagedThreadId} ended the process with {fatal.What}, not with an exception that code threw, and no thread is stopped at the throw of an exception."))
+            {
+                EvidenceIds = [context.AddEvidence(fatal.Evidence)],
+            }
             : new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
     }
 
@@ -208,28 +226,9 @@ internal sealed class UnhandledExceptionRule : IRule
             ],
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
+            messageFormat: confidence == Confidence.High ? null : crashId is null ? StoppedAtThrow : WrittenFor,
             doubt: confidence == Confidence.High
                 ? null
                 : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
     }
-
-    private static string Describe(CrashRecord crash) => crash.Kind == CrashRecordKind.Signal
-        ? string.Create(CultureInfo.InvariantCulture, $"signal {crash.Code}{SignalName(crash.Code)}")
-        : $"exception {ExceptionCode(crash.Code)}";
-
-    // The signals that end a process and have the same number on Linux and macOS; the runtime raises SIGABRT for an
-    // unhandled exception.
-    private static string SignalName(uint signal) => signal switch
-    {
-        4 => " (SIGILL, an illegal instruction)",
-        6 => " (SIGABRT, an abort)",
-        8 => " (SIGFPE, an arithmetic error)",
-        11 => " (SIGSEGV, an access to memory it may not touch)",
-        _ => string.Empty,
-    };
-
-    // In hex, as the thread views and debuggers show OS thread IDs.
-    private static string OSThread(uint id) => string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{id:x}");
-
-    private static string ExceptionCode(uint code) => string.Create(CultureInfo.InvariantCulture, $"0x{code:x8}");
 }

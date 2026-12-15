@@ -200,6 +200,7 @@ the title.
 | `gc-state` | Server or workstation GC, the number of heaps, and the size of each generation. |
 | `activity` | The `System.Diagnostics.Activity` current on a thread: `traceId`, `spanId`, `parentSpanId` (null when not known, as for an activity that starts its trace), `operationName` (as the program set it, so untrusted, at most 256 characters; for an ASP.NET Core request it is `Microsoft.AspNetCore.Hosting.HttpRequestIn`), `startTime` (when the activity started, in UTC, with offset `+00:00`; null when not known), and the `thread`. |
 | `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, and `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11). |
+| `fatal-error` | How the runtime ended the process without an exception that code threw: `error` (`stack-overflow`, `fail-fast` or `native-crash`), the `thread` (null for a thread that runs no managed code) and its `osThreadId`, `recursion` (for a stack overflow, the methods that called each other, in the order they call each other; one method when it called itself), `message` (the message given to `Environment.FailFast`: text the program wrote, so untrusted, at most 4,096 characters; null when there is none or the dump does not hold it), `nativeMethod` (the method through which managed code called the native code that crashed, such as a P/Invoke method) and `caller` (the managed method that called `Environment.FailFast` or the native code). |
 
 ## Rule outcomes
 
@@ -374,6 +375,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   (`source`) and how it was checked (`verification`). See
   [dump access](dump-access.md).
 - Evidence kind `crash`.
+- Evidence kind `fatal-error`, which DM0013 cites for a process that the runtime
+  ended without an exception that code threw, with problem `fatal-error`.
 - Evidence kind `async-calls`, which DM0010 cites for the calls it reports, in
   place of a `counter`.
 - Subject kind `trace` and evidence kind `activity`: the distributed traces a

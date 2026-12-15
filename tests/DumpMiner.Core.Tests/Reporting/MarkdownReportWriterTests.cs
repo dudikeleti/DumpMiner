@@ -54,6 +54,28 @@ public sealed class MarkdownReportWriterTests
     }
 
     [Fact]
+    public void A_fatal_error_shows_what_ended_the_process_and_the_message_as_code()
+    {
+        AnalysisReport sample = SampleReport.WithFailFast();
+        var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = fatal with { Message = "Out of *balance*", NativeMethod = new MethodRef { Name = "Shop.Native.Memset" }, Recursion = ["Shop.Menu.Trail", "Shop.Menu.Prefix"] },
+            },
+        };
+
+        string markdown = Write(report);
+
+        Assert.Contains("Error: fail fast, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
+        Assert.Contains("Cycle of calls: Shop.Menu.Trail -\\> Shop.Menu.Prefix.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Caller: Shop.Ledger.Post.", markdown, StringComparison.Ordinal);
+        Assert.Contains("Native method: Shop.Native.Memset.", markdown, StringComparison.Ordinal);
+        Assert.Contains("```text\nMessage: Out of *balance*\n```", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_activity_shows_what_is_not_known()
     {
         AnalysisReport sample = SampleReport.Create();

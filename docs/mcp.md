@@ -191,6 +191,9 @@ rules as [`explain`](ai.md#what-is-sent):
   `--include-exception-messages`. The
   exception's type stays. A rule that failed because the engine crashed
   (`reasonCode` `engine-crashed`) keeps its message, which is DumpMiner's own text.
+  The message given to `Environment.FailFast` is withheld the same way: from its
+  `fatal-error` evidence, and from the finding and the verdict that quote it,
+  where it reads `(message withheld)`.
 - The text of strings and the elements of arrays of numbers, characters and
   Booleans that `get_object` reads, the string literals of the IL that
   `get_method` reads, and the string literals and the text of interpolated

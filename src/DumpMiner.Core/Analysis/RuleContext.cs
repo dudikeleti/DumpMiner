@@ -66,6 +66,19 @@ public sealed class RuleContext
     internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);
 
     /// <summary>
+    /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call
+    /// to <c>Environment.FailFast</c> or a crash in native code. Found on first use and shared by all rules, so their
+    /// evidence has one ID.
+    /// </summary>
+    internal IReadOnlyList<FatalError> FatalErrors => _state.FatalErrors;
+
+    /// <summary>
+    /// Whether a fatal error of the runtime ended the process on <paramref name="thread"/>, so the exception it holds,
+    /// if any, is the runtime's own record of the error rather than one that code threw.
+    /// </summary>
+    internal bool EndedByFatalError(ClrThread thread) => FatalErrors.Any(f => f.Activity?.Thread.Address == thread.Address);
+
+    /// <summary>
     /// The live objects of the managed heap, found on first use by following references from the GC roots, and
     /// shared by all rules. Building it reads the whole live heap, so only rules of cost <see cref="RuleCost.Heap"/>
     /// should use it.
