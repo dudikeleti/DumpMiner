@@ -194,7 +194,10 @@ out most, set wholly in Atkinson Hyperlegible Next, whose I, l and 1, and O and
 that each is known by itself on any screen. Text is IBM Plex Sans in the other three, code is always IBM
 Plex Mono, and every font comes with the app. In every theme the same color
 means the same thing: a blue of the theme's own what can be pressed, vermilion the cause, and a
-yellow mark the names an AI answer cites, apart from a warning's colors. Charts
+yellow mark the names an AI answer cites, apart from a warning's colors.
+DumpMiner's own failures, such as a request that failed or a path that is not
+a dump, are drawn in ink with a mark before the words, never in vermilion,
+which is kept for what the dump shows. Charts
 take six colors of the theme's own, none near cobalt or vermilion, which stay
 apart for readers who see red and green, or blue and yellow, alike. Code
 takes few colors, each set by the theme and none near cobalt, vermilion or the AI's yellow:
