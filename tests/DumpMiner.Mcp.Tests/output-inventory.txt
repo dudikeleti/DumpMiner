@@ -29,8 +29,48 @@ ArrayElement.value                       dump-name        # the elements of arra
 ArrayElements.elementType                dump-name
 ArrayElements.length                     dump-name
 ArrayElements.truncated                  generated
+AsyncAwaiter.address                     dump-name
+AsyncAwaiter.field                       dump-name
+AsyncAwaiter.methodTable                 dump-name
+AsyncAwaiter.type                        dump-name
 AsyncCallsEvidence.count                 generated
 AsyncCallsEvidence.method                dump-name
+AsyncChain.frameCount                    generated
+AsyncChain.number                        generated
+AsyncChain.rooted                        generated
+AsyncCounts.chains                       generated
+AsyncCounts.live                         generated
+AsyncCounts.runtimeAsyncContinuations    generated
+AsyncCounts.runtimeAsyncTasks            generated
+AsyncCounts.stateMachines                generated
+AsyncCounts.taskOnlyChains               generated
+AsyncCounts.tasks                        generated
+AsyncFrame.address                       dump-name
+AsyncFrame.depth                         generated
+AsyncFrame.flags                         generated
+AsyncFrame.kind                          generated
+AsyncFrame.live                          generated
+AsyncFrame.method                        dump-name
+AsyncFrame.methodTable                   dump-name
+AsyncFrame.otherFlags                    dump-name        # bits of the task's state flags that no flag names
+AsyncFrame.repeated                      generated
+AsyncFrame.state                         dump-name        # the state machine's <>1__state
+AsyncFrame.stateFlags                    dump-name
+AsyncFrame.stateMachineType              dump-name
+AsyncFrame.status                        generated
+AsyncFrame.suspendedMethods              dump-name        # a count of continuation objects read from the dump
+AsyncFrame.type                          dump-name
+AsyncListView.handle                     generated
+AsyncListView.notes                      generated-text
+AsyncListView.reasonCode                 generated
+AsyncListView.schemaVersion              generated
+AsyncListView.status                     generated
+AsyncMethodGroup.count                   generated
+AsyncMethodGroup.live                    generated
+AsyncMethodGroup.method                  dump-name
+AsyncMethodGroup.stateMachineType        dump-name
+AsyncStateCount.count                    generated
+AsyncStateCount.state                    dump-name
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 CallTarget.address                       dump-name
@@ -60,6 +100,12 @@ ComparedObject.generation                generated
 ComparedObject.methodTable               dump-name
 ComparedObject.size                      dump-name
 ComparedObject.type                      dump-name
+CompletionPortView.currentLimit          dump-name
+CompletionPortView.free                  dump-name
+CompletionPortView.maxFree               dump-name
+CompletionPortView.maxLimit              dump-name
+CompletionPortView.minLimit              dump-name
+CompletionPortView.total                 dump-name
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
 CounterEvidence.value                    generated
@@ -279,6 +325,9 @@ ILToNative.end                           dump-name
 ILToNative.ilOffset                      dump-name
 ILToNative.kind                          generated
 ILToNative.start                         dump-name
+LegacyWorkRequestView.context            dump-name
+LegacyWorkRequestView.function           dump-name
+LegacyWorkRequestView.isTimerCallback    generated
 LiveHeapTotals.liveBytes                 generated
 LiveHeapTotals.liveObjects               generated
 LiveHeapTotals.typeCount                 generated
@@ -326,6 +375,25 @@ MemoryCategoryNode.count                 generated
 MemoryCategoryNode.freeBytes             generated
 MemoryCategoryNode.missingBytes          generated
 MemoryCategoryNode.writtenBytes          generated
+MemoryGap.description                    generated-text
+MemoryGap.length                         generated
+MemoryGap.reason                         generated
+MemoryGap.start                          generated
+MemoryReadView.address                   generated        # the address the caller gave
+MemoryReadView.handle                    generated
+MemoryReadView.heldBytes                 generated
+MemoryReadView.length                    generated
+MemoryReadView.notes                     generated-text
+MemoryReadView.reasonCode                generated
+MemoryReadView.schemaVersion             generated
+MemoryReadView.status                    generated
+MemoryReadView.unit                      generated
+MemoryReadView.unitSize                  generated
+MemoryRow.address                        generated
+MemoryRow.text                           dump-contents    # the bytes as ASCII; withheld unless --include-object-contents
+MemoryRow.values                         dump-contents    # withheld unless --include-object-contents, but for pointers that something of the dump is at
+MemorySymbol.label                       generated-text
+MemorySymbol.value                       dump-name        # a pointer that something of the dump is at
 MemoryTotals.committedBytes              generated
 MemoryTotals.privateBytes                generated
 MemoryTotals.reservedBytes               generated
@@ -563,6 +631,12 @@ ProcessMemoryCounters.workingSetBytes    dump-name
 ProgramAssembly.name                     dump-name
 ProgramAssembly.path                     path
 ProgramAssembly.source                   generated
+QueuedWorkItemView.address               dump-name
+QueuedWorkItemView.delegate              dump-name
+QueuedWorkItemView.kind                  generated
+QueuedWorkItemView.queue                 generated
+QueuedWorkItemView.queueIndex            dump-name
+QueuedWorkItemView.type                  dump-name
 Redactions.exceptionMessages             generated
 Redactions.frames                        generated
 Redactions.objectContents                generated
@@ -632,6 +706,7 @@ RetainedView.status                      generated
 RootPath.length                          generated
 RootPath.omittedAfter                    generated
 RootPath.signature                       generated
+RootPath.stackSlotsNote                  generated
 RootPathView.handle                      generated
 RootPathView.live                        generated
 RootPathView.reasonCode                  generated
@@ -715,6 +790,13 @@ SandboxInfo.otherProcesses               generated
 SandboxInfo.realClock                    generated
 SandboxInfo.timeLimitSeconds             generated
 SandboxInfo.unavailable                  generated-text
+SavedMemory.bytes                        generated
+SavedMemory.filledBytes                  generated
+SavedMemory.path                         path             # the file written; its name unless --include-paths
+SavedMemoryView.address                  generated        # the address the caller gave
+SavedMemoryView.handle                   generated
+SavedMemoryView.length                   generated
+SavedMemoryView.schemaVersion            generated
 SavedObject.bytes                        generated
 SavedObject.content                      generated
 SavedObject.path                         path             # the file written; its name unless --include-paths
@@ -741,6 +823,11 @@ StackRoot.interior                       dump-name
 StackRoot.pinned                         dump-name
 StackRoot.register                       dump-name
 StackRoot.slot                           dump-name
+StackRootSlot.frame                      dump-name
+StackRootSlot.frameIndex                 generated
+StackRootSlot.instructionPointer         dump-name
+StackRootSlot.length                     generated
+StackRootSlot.stackPointer               dump-name
 StackThread.address                      dump-name
 StackThread.isAlive                      dump-name
 StackThread.isFinalizer                  dump-name
@@ -754,6 +841,7 @@ StackView.reasonCode                     generated
 StackView.rootsNote                      generated
 StackView.schemaVersion                  generated
 StackView.status                         generated
+StackView.threadNote                     generated
 StackView.variablesNote                  generated-text
 StaticField.name                         dump-name
 StaticField.token                        dump-name
@@ -816,6 +904,25 @@ SyncBlockOwner.threadObject              dump-name
 TextComparison.firstDifference           generated        # an index, never the text
 TextComparison.leftLength                dump-name
 TextComparison.rightLength               dump-name
+ThreadAllocationContext.end              dump-name
+ThreadAllocationContext.start            dump-name
+ThreadDetails.address                    dump-name
+ThreadDetails.apartment                  dump-name
+ThreadDetails.debuggerIndex              dump-name
+ThreadDetails.domain                     dump-name
+ThreadDetails.gcMode                     dump-name
+ThreadDetails.isAlive                    dump-name
+ThreadDetails.isBackground               dump-name
+ThreadDetails.lockCount                  dump-name
+ThreadDetails.managedThreadId            dump-name
+ThreadDetails.name                       dump-contents    # the Thread object's _name string, withheld like dump-contents
+ThreadDetails.osThreadId                 dump-name
+ThreadDetails.roles                      generated        # from the runtime's flags, the thread's name and the methods its stack starts in
+ThreadDetails.stackBase                  dump-name
+ThreadDetails.stackLimit                 dump-name
+ThreadDetails.stackSignature             generated
+ThreadDetails.state                      dump-name
+ThreadDetails.stateFlags                 dump-name
 ThreadFrame.ilOffset                     dump-name
 ThreadFrame.ilOffsetNote                 generated
 ThreadFrame.index                        generated
@@ -834,8 +941,49 @@ ThreadList.reasonCode                    generated
 ThreadList.schemaVersion                 generated
 ThreadList.status                        generated
 ThreadList.threads                       generated
+ThreadList.view                          generated
+ThreadPoolCountersView.cpuUtilization    dump-name
+ThreadPoolCountersView.kind              generated
+ThreadPoolCountersView.maxThreads        dump-name
+ThreadPoolCountersView.minThreads        dump-name
+ThreadPoolCountersView.windowsThreads    dump-name
+ThreadPoolCountersView.workersIdle       dump-name
+ThreadPoolCountersView.workersRetired    dump-name
+ThreadPoolCountersView.workersRunning    dump-name
+ThreadPoolCountersView.workersTotal      generated
+ThreadPoolThreadView.name                dump-name        # the name of the thread's Thread object, such as .NET TP Worker; pool threads carry the runtime's names
+ThreadPoolThreadView.role                generated
+ThreadPoolView.handle                    generated
+ThreadPoolView.notes                     generated-text
+ThreadPoolView.queuedWorkItems           generated
+ThreadPoolView.reasonCode                generated
+ThreadPoolView.schemaVersion             generated
+ThreadPoolView.status                    generated
 ThreadRef.managedThreadId                dump-name
 ThreadRef.osThreadId                     dump-name
+TimerGroup.count                         generated
+TimerGroup.kind                          generated
+TimerGroup.period                        dump-name
+TimerGroup.periodic                      generated
+TimerListView.count                      generated
+TimerListView.handle                     generated
+TimerListView.notes                      generated-text
+TimerListView.periodic                   generated
+TimerListView.reasonCode                 generated
+TimerListView.schemaVersion              generated
+TimerListView.status                     generated
+TimerQueueView.address                   dump-name
+TimerQueueView.index                     dump-name
+TimerQueueView.longTimers                generated
+TimerQueueView.shortTimers               generated
+TimerView.address                        dump-name
+TimerView.delegate                       dump-name
+TimerView.dueTime                        dump-name
+TimerView.kind                           generated
+TimerView.list                           generated
+TimerView.period                         dump-name
+TimerView.queue                          dump-name
+TimerView.startTicks                     dump-name
 TypeChange.bytes                         generated
 TypeChange.bytesDelta                    generated
 TypeChange.bytesTrend                    generated
@@ -888,3 +1036,10 @@ WhatIsView.reasonCode                    generated
 WhatIsView.schemaVersion                 generated
 WhatIsView.status                        generated
 WhatIsView.value                         generated        # the value the caller gave
+WorkItemGroup.count                      generated
+WorkItemGroup.itemType                   dump-name
+WorkItemGroup.kind                       generated
+WorkQueueView.address                    dump-name
+WorkQueueView.count                      generated
+WorkQueueView.index                      dump-name
+WorkQueueView.kind                       generated

@@ -3,6 +3,7 @@ import {
     describePlace,
     filterOf,
     heapListPlace,
+    memoryPlace,
     Navigation,
     objectPlace,
     objectsPlace,
@@ -114,6 +115,7 @@ describe('describePlace', () => {
         expect(describePlace(objectPlace('0x7f3a29c0b088'))).toBe('the object at 0x7f3a29c0b088');
         expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
         expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
+        expect(describePlace(memoryPlace('0x7FFD5E3A1F80', 'pointers'))).toBe('the memory at 0x7ffd5e3a1f80');
     });
 });
 

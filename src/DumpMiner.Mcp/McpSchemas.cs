@@ -65,6 +65,12 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.WhatIsView"/>, the result of <c>what_is</c>.</summary>
     public static PublishedSchema WhatIsView { get; } = new("mcp-whatis-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP what_is result", typeof(WhatIsView));
 
+    /// <summary>The schema of <see cref="Mcp.MemoryReadView"/>, the result of <c>read_memory</c>.</summary>
+    public static PublishedSchema MemoryReadView { get; } = new("mcp-memory-read-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP read_memory result", typeof(MemoryReadView));
+
+    /// <summary>The schema of <see cref="Mcp.SavedMemoryView"/>, the result of <c>save_memory</c>.</summary>
+    public static PublishedSchema SavedMemoryView { get; } = new("mcp-saved-memory", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP save_memory result", typeof(SavedMemoryView));
+
     /// <summary>The schema of <see cref="Mcp.StringListView"/>, the result of <c>list_strings</c>.</summary>
     public static PublishedSchema StringListView { get; } = new("mcp-string-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_strings result", typeof(StringListView));
 
@@ -79,6 +85,15 @@ public static class McpSchemas
 
     /// <summary>The schema of <see cref="Mcp.SegmentListView"/>, the result of <c>list_segments</c>.</summary>
     public static PublishedSchema SegmentListView { get; } = new("mcp-segment-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_segments result", typeof(SegmentListView));
+
+    /// <summary>The schema of <see cref="Mcp.ThreadPoolView"/>, the result of <c>get_threadpool</c>.</summary>
+    public static PublishedSchema ThreadPoolView { get; } = new("mcp-threadpool-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_threadpool result", typeof(ThreadPoolView));
+
+    /// <summary>The schema of <see cref="Mcp.TimerListView"/>, the result of <c>list_timers</c>.</summary>
+    public static PublishedSchema TimerListView { get; } = new("mcp-timer-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_timers result", typeof(TimerListView));
+
+    /// <summary>The schema of <see cref="Mcp.AsyncListView"/>, the result of <c>list_async</c>.</summary>
+    public static PublishedSchema AsyncListView { get; } = new("mcp-async-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_async result", typeof(AsyncListView));
 
     /// <summary>The schema of <see cref="Mcp.ExceptionListView"/>, the result of <c>list_exceptions</c>.</summary>
     public static PublishedSchema ExceptionListView { get; } = new("mcp-exception-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_exceptions result", typeof(ExceptionListView));
@@ -114,5 +129,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, ExceptionListView, ObjectView, SavedObjectView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, MemoryReadView, ExceptionListView, ThreadPoolView, TimerListView, AsyncListView, ObjectView, SavedObjectView, SavedMemoryView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
 }

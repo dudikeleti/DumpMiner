@@ -262,12 +262,55 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 
 ### `threads <dump>`
 
-Shows what every live managed thread was doing, also where no rule found a
-problem: the threads grouped by identical stack, most threads first, each group
-with its stack, innermost frame first. A group is the `thread-group` evidence
-that rules cite in the [analysis report](analysis-report.md#evidence), with the
-same `stackSignature`, which is the same for the same stack in another dump of
-the same code.
+Shows every thread of the dump and what every live managed thread was doing,
+also where no rule found a problem.
+
+First a table of the threads, as SOS's `clrthreads` lists them (`threadList` in
+JSON): one row for each thread the runtime knows, also those that ended and wait
+for their `Thread` object to be collected, in the runtime's order, then one row
+for each operating system thread of the dump that the runtime has no record of,
+in the dump's order, such as the threads of native libraries. A row has:
+
+- `debuggerIndex`, the thread's number in the dump, which SOS's `threads` and
+  the `DBG` column of `clrthreads` show (`XXXX` there, null here, for a thread
+  that ended); `managedThreadId`, null for an OS thread the runtime does not
+  know; `osThreadId`; and `address`, the runtime's own thread object (SOS's
+  `ThreadOBJ`).
+- `name`, the `Name` the program or the runtime gave the thread, such as
+  `.NET TP Worker`.
+- `roles`, what the thread is for, from a closed list: `main` (the thread that
+  ran `Main`), `finalizer`, `gc` (a background GC thread), `thread-pool-worker`,
+  `thread-pool-io` (an I/O completion thread), `thread-pool-gate`,
+  `thread-pool-wait`, `thread-pool-io-poller`, `timer` and `socket-engine`. They
+  come from the runtime's flags (the finalizer, the GC's threads, and the thread
+  pool's worker and completion port flags, which `clrthreads` tags as
+  `(Finalizer)`, `(GC)`, `(Threadpool Worker)` and
+  `(Threadpool Completion Port)`), from the names the runtime gives its threads
+  (`.NET TP Gate`, `.NET Timer`, `.NET Sockets`), and from the method a thread's
+  stack starts in, such as `TimerQueue.TimerThread`. The gate thread carries the
+  worker flag; it is `thread-pool-gate` only. On Linux the main thread is the
+  one whose ID is the process's. A thread none of these name has no role.
+- `state`, the runtime's state word as `clrthreads` prints it, and `stateFlags`,
+  its bits by name as SOS's `threadstate` lists them; `gcMode` (`cooperative`
+  while the thread runs managed code, `preemptive` otherwise); `lockCount`, the
+  monitors the thread holds as the runtime counts them, `-1` where it does not
+  count them, as .NET 10 and 11 do not even for a thread that holds monitors
+  ([`locks`](#locks-dump) lists who holds what); `apartment`; `isBackground`; `isAlive`.
+- `currentException`, the exception the thread is throwing or handling;
+  `stackBase` and `stackLimit` where the dump records them; `allocationContext`,
+  the range the thread allocates small objects into, null when it has none;
+  `domain`; and `stackSignature`, the signature of the thread's group.
+
+Then the live managed threads grouped by identical stack, most threads first,
+each group with its stack, innermost frame first. A group is the `thread-group`
+evidence that rules cite in the [analysis report](analysis-report.md#evidence),
+with the same `stackSignature`, which is the same for the same stack in another
+dump of the same code.
+
+The corpus tests check the table against SOS `clrthreads`, `threads` and
+`threadstate` on every corpus dump: the counts above the table, and for each
+thread its index, IDs, thread object, state word and its bit names, GC mode,
+allocation context, domain, lock count, apartment, exception and tags.
 
 | Option | Meaning |
 |---|---|
@@ -282,11 +325,16 @@ read but another runtime in the dump could not be opened.
 
 ### `stack <dump> --thread <id>`
 
-Shows one thread's stack, innermost frame first: for each frame its method, the
-module, the stack pointer and instruction pointer, where the frame stands in its
-method's IL and source, its arguments and local variables with their values
-there, and the objects the frame keeps alive. Take the thread's managed ID from
-`threads`, `locks` or a finding.
+Shows one thread's stack, innermost frame first: for each frame its method with
+its signature and method descriptor, the module, the stack pointer and
+instruction pointer, where the frame stands in its method's IL and source, its
+arguments and local variables with their values there, and the objects the frame
+keeps alive. Take the thread's managed ID from `threads`, `locks` or a finding,
+or name the thread by its operating system ID with `--os-thread`, as `threads`,
+native debuggers and crash reports give it. The report starts with the thread's
+row of the thread table (`threadDetails`), as [`threads`](#threads-dump) lists
+it. An OS thread the runtime has no record of never ran .NET code: the report has
+its row, no frames, `thread` null and `threadNote` `no-runtime-thread`.
 
 - The IL offset is the runtime's own map from native code to IL, asked of the
   runtime's data access library for the frame's instruction, as SOS and debuggers
@@ -355,6 +403,7 @@ the dump holds no registers for, the report lists no frames and `rootsNote` is
 
 ```sh
 dumpminer stack app.dmp --thread 7
+dumpminer stack app.dmp --os-thread 0x1e58
 ```
 
 The corpus tests check every thread of every corpus dump against SOS
@@ -370,7 +419,8 @@ value.
 
 | Option | Meaning |
 |---|---|
-| `--thread`, `-t <id>` | The thread's managed ID. Required. |
+| `--thread`, `-t <id>` | The thread's managed ID. Give it or `--os-thread`. |
+| `--os-thread <id>` | Instead of `--thread`, the thread's operating system ID: `0x` and hexadecimal digits, or decimal digits. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`stack-report.schema.json`](../schemas/0.2/stack-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -750,7 +800,7 @@ sentence (`description`) and what the other commands take to read more of it:
 | `free`, `heap-segment` | Free space of the GC heap, or a heap segment outside every object. |
 | `method-table` | A type's method table, which `runtime --type` reads. |
 | `method-desc` | A method's descriptor, which `method` and `decompile` take. |
-| `native-code` | A method's native code, with the offset from its start, or its cold part. |
+| `native-code` | A method's native code, with the offset from its start, or its cold part; or a stub the runtime keeps for the method, such as its precode, with no offset. |
 | `module-image` | The image of a .NET or native module, with the offset from its base. |
 | `runtime-module`, `domain`, `thread` | The runtime's record of a module, an application domain or a thread. |
 | `stack` | A thread's stack. |
@@ -790,6 +840,66 @@ with a `failed` report, when no runtime could be opened (`no-runtime`), and 2
 with `invalid-arguments` when the value is neither an address nor a token, or
 names a module the dump does not have. A value nothing of the dump is at gives
 a report with no meanings.
+
+A value is named as a method table only when it is in one of the runtime's
+loader heaps, and as a method descriptor only when the method table its chunk
+names is one; the descriptor of a dynamic method (`DynamicMethod`, a compiled
+LINQ expression) is not named, since the runtime may have freed it. Reading
+anything else as one of the runtime's records can crash its data access
+library, as it crashes SOS's `dumpmt` and `dumpmd`.
+
+### `read <dump> <address>`
+
+Shows a range of the process's memory, as WinDbg's `db`, `dw`, `dd`, `dq` and
+`dps` print it: rows of values, each row's bytes as ASCII, or one pointer a row
+with what it points to. Every pointer that something of the dump is at is named
+as `whatis` names it, once, in `symbols`: an object or a field inside one, a
+method table or descriptor, a method's native code with the offset into it, a
+module's image, a thread's stack, a GC handle or a loader heap. `meanings` says
+what the first address is.
+
+A byte the dump does not hold is never shown as zero: its value is `null`, its
+ASCII `?`, and the Markdown shows `??`. `unreadable` lists each such part of the
+range with why (`reason`):
+
+| `reason` | Why the dump does not hold the bytes |
+|---|---|
+| `not-saved` | The process had memory here, such as a module's image or a mapped file, but the dump did not save it. A heap dump keeps only the parts of module images that the runtime's data access library reads; the module's file holds the rest. |
+| `not-mapped` | The process had no memory here, or had only reserved the addresses. |
+| `not-described` | The dump holds no bytes here and describes no memory of the process here, so whether the process had any is not known. |
+
+| Option | Meaning |
+|---|---|
+| `--length <n>` | Bytes to read, from 1 to 65,536 (64 KiB), rounded up to whole values of `--unit`. Default: 128. |
+| `--unit bytes\|words\|dwords\|qwords\|pointers` | Show the bytes as bytes with ASCII (`db`), 2-byte words (`dw`), 4-byte double words (`dd`), 8-byte quad words (`dq`), or pointers of the process's size, one a row with what each points to (`dps`). Default: `bytes`. |
+| `--save <file>` | Also write the bytes read to this new file, exactly as the process held them. A file is never replaced. |
+| `--fill-unreadable` | With `--save`, write zeros for the bytes the dump does not hold; `saved.filledBytes` counts them. Without it, a range the dump does not hold whole is not saved. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`memory-read-report.schema.json`](../schemas/0.2/memory-read-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The bytes are read
+without a runtime; only naming them needs one, so the exit code is 1, with a
+`partial` report and `no-runtime`, when no runtime could be opened. It is 2
+with `invalid-arguments` for an address or length out of range, and for a
+range to save that the dump does not hold whole without `--fill-unreadable`;
+and 2 with `output-not-writable` when the `--save` file exists or cannot be
+written.
+
+#### Where DumpMiner and SOS differ
+
+The CLI tests compare the values with SOS's `db`, `dw`, `dd`, `dq` and `dp`, as
+`dotnet-dump analyze` prints them, on every corpus dump, and each method a
+pointer is named after with `ip2md`, and each module image with `lm`:
+
+- SOS reads the pages of a module's image that a dump lacks from the module's
+  file on disk; DumpMiner reports them as `not-saved`, since the file may not
+  be the one the process loaded.
+- `dotnet-dump` has no `dps`: `dp` prints the pointers without names.
+- On Linux a .NET module is mapped twice: once as its file, which `lm` lists,
+  and once as the runtime lays it out to run, which `modules` lists and where
+  ready-to-run code returns to. A pointer into either is named after the
+  module.
 
 ### `exceptions <dump>`
 
@@ -832,6 +942,108 @@ expected:
   DumpMiner and garbage to SOS.
 - An instruction pointer of an exception's stack can be one byte lower than
   `pe` prints, as said above.
+
+### `threadpool <dump>`
+
+Shows the thread pool, as SOS's `threadpool -wi` prints it: the runtime's
+counters (workers total, running and idle, the minimum and maximum number of
+workers, and the processor use the pool last measured), the pool's threads with
+what each does (`worker`, `gate`, `wait`, `io-completion`, `io-poller`), its
+queues (high priority, global, low priority, assignable, and each worker's local
+queue with the worker that owns it), every queued work item grouped by the
+method it will run, and one page of the items in queue order. Each item comes
+with its address, type, queue, what it runs (`callback`: a delegate it calls,
+`task`, `async-method`: an async method's state machine box resumed by its
+`MoveNext`, `continuation`, or `work-item`: its own `Execute`), the method, the
+delegate, the object it runs on and the state it passes. A method that was never
+called before the dump, such as a fresh `IThreadPoolWorkItem.Execute`, is found
+among its type's slots, as SOS's `dumpmt -md` lists them.
+
+| Option | Meaning |
+|---|---|
+| `--queue <queue>` | List only the work items of this queue: `high-priority`, `global`, `low-priority`, `assignable`, `local`. |
+| `--callback <method>` | List only the work items that will run this method, as `Namespace.Type.Method`, as the report names it. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`threadpool-report.schema.json`](../schemas/0.2/threadpool-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many work items; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many work items first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. The counters are null when the pool never started a thread (SOS:
+"Failed to obtain ThreadPool data."). The queues are objects on the heap: a dump
+without the heap, and .NET Framework, whose queues this version does not read,
+list the counters and threads only, with status `partial`. SOS's `threadpool -wi`
+prints every item as `[Global]`; DumpMiner names the queue that holds it, and
+the worker that owns a local queue.
+
+### `timers <dump>`
+
+Shows the timers in the runtime's timer queues that have not been disposed, as
+SOS's `timerinfo` prints them: every runtime timer (`TimerQueueTimer`) with its
+queue and list (`short-timers`, `long-timers`; SOS: `(S)`, `(L)`), when it fires
+(`dueTime`, milliseconds from when it was last set, as SOS prints it after `@`),
+how often (`period`; null for a timer that fires once, SOS: `every ------ ms`),
+the method it calls, the delegate, its target and its state, and what it is: a
+`System.Threading.Timer` (`timer`), a `System.Timers.Timer` (`timers-timer`, with
+the handlers of its `Elapsed` event), a `PeriodicTimer`, a `Task.Delay`, or a
+`CancellationTokenSource` timeout (`cancel-after`). All timers are grouped by
+kind and method, a `System.Timers.Timer` by its first `Elapsed` handler, with the
+period they share.
+
+| Option | Meaning |
+|---|---|
+| `--kind <kind>` | List only timers of this kind: `timer`, `timers-timer`, `periodic-timer`, `task-delay`, `cancel-after`. |
+| `--callback <method>` | List only the timers that call this method, as the report names it. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`timer-report.schema.json`](../schemas/0.2/timer-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many timers; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many timers first. Default: 0. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. SOS names a timer's callback only when it runs on an object; DumpMiner
+names static ones too.
+
+### `async <dump>`
+
+Shows the async calls of a dump, as SOS's `dumpasync` prints them: every task on
+the heap that has not completed, joined into chains, each from a task that
+continues no other to the tasks that continue it, and on to the outermost call.
+Each frame comes with its address, method table and type; for an async method's
+state machine box, the state machine type and its `<>1__state` (SOS: the number
+in parentheses), the awaiter it is suspended at (SOS: `<< Awaiting: >>`) and
+what that holds; for every task, its status and state flags decoded
+(`m_stateFlags`), and whether a root reaches it. A chain also ends at a thread
+that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
+(`blocking-wait`, with the thread that waits), and, on .NET 11, at the
+continuation through which a runtime-async call awaits it
+(`runtime-async-continuation`, with the call's task and the number of methods
+waiting in it; this version does not name those methods). A task that several
+frames continue, such as the task of `Task.WhenAll`, is listed under each, as
+SOS lists it, with `repeated` after its first listing. Chains are numbered as
+`dumpasync --tasks` numbers them, by the address of the task they start at, and
+listed with the most frames first. Every async method with calls in progress is
+counted by state. The first call walks the heap and marks what roots reach.
+
+| Option | Meaning |
+|---|---|
+| `--method <method>` | List only chains with a call of this async method, as `Namespace.Type.Method`. |
+| `--address <address>` | List only the chain with the task or box at this address. |
+| `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
+| `--garbage` | List only chains that no root reaches, which nothing can resume. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/0.2/async-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many chains; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many chains first. Default: 0. |
+| `--frames <n>` | List at most this many frames of each chain; 0 lists all. Default: 100. |
+
+It takes the same DAC and symbol options as `analyze`, and exits like
+`retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
+SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
+analyze` prints them, on every corpus dump of .NET: the same counters and work
+items, the same timers, and the same chains, frame by frame.
 
 ### `reproduce <dump>`
 
@@ -1106,7 +1318,8 @@ Shows one managed method of the dump:
   code compiled apart (`duplicate`): a handler compiled as a funclet, or a
   `finally` copied into the protected code. `ilClause` names the IL clause a
   native clause was compiled from, by its index, when the IL-to-native map shows
-  it.
+  it; a `fault` can come from a `finally` that the compiler copied into every way
+  out of its protected code, and kept for an exception only.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in
@@ -1265,6 +1478,29 @@ and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
 each.
+
+A thread's stack names its `thread` and lists, in `stackSlots`, each stack slot
+or register of the thread's frames that holds the object or an object that leads
+to it, as SOS's `gcroot` lists them, each of which `gcroot` counts as a root: the
+frame's index on the thread's [stack](#stack-dump---thread-id), its method with
+its signature, its stack pointer, the slot with the register and offset it is
+addressed from (`rbp-0x30`) or the register, the object it holds, and `length`,
+the objects on a shortest chain from that object to this one, both counted. The
+stack's own chain is the shortest of them. The slots are the references the
+runtime reports for the frames. The heap walk scans every word of a stack, so it
+can find that a stack reaches the object only through a word no frame reports,
+such as a stale one; that stack then lists no slots. When the
+frames' references were not read, `stackSlotsNote` says why, as `rootsNote` of
+`stack` does.
+
+The corpus tests check the slots against SOS `gcroot` for objects the frames of
+each corpus dump hold: every slot `gcroot` lists is listed, with a chain no
+longer, and the slots that hold the object itself are the same. `gcroot` does
+not walk again what an earlier root's walk went through, so it can leave out a
+slot whose chain joins one it listed, and it shows the first chain it finds. Two
+kinds of slot it lists are not compared: a chain through the runtime's array of
+static fields, which here is the static field's root, and a ref into an object
+or onto the stack, which the heap walk does not take for a reference.
 
 The address is where the object starts, as for [`object`](#object-dump-address).
 An object that no root reaches is not live (`live` false): it is garbage, which
@@ -1426,12 +1662,12 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`, `string-report`, `sync-block-report`, `heap-verification-report`, `out-of-memory-report`,
+`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`, `string-report`, `sync-block-report`, `heap-verification-report`, `out-of-memory-report`, `memory-read-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`, `mcp-string-list`, `mcp-sync-block-list`, `mcp-heap-verification`, `mcp-out-of-memory`,
-`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-memory-read-view`, `mcp-saved-memory`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 

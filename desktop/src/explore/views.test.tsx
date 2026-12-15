@@ -26,6 +26,7 @@ import goldenStrings from '../../../tests/golden/0.2/string-report.json';
 import goldenSyncBlocks from '../../../tests/golden/0.2/sync-block-report.json';
 import goldenVerification from '../../../tests/golden/0.2/heap-verification-report.json';
 import goldenOutOfMemory from '../../../tests/golden/0.2/out-of-memory-report.json';
+import goldenMemoryRead from '../../../tests/golden/0.2/memory-read-report.json';
 import { setExpert } from '../app/expert';
 import { plural, shortName } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
@@ -64,6 +65,7 @@ import {
     describePlace,
     filterOf,
     heapListPlace,
+    memoryPlace,
     metadataPlace,
     moduleOf,
     objectPlace,
@@ -74,7 +76,7 @@ import {
     whatIfPlace,
     type Place,
 } from './places';
-import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, whereWords } from './StackView';
+import { calleeOf, foldWords, heldWords, mapNotes, rootsNoteWords, sourceNotes, Stack, whereWords } from './StackView';
 import { frameVariablesNoteWords, unnamedArgumentWords, unnamedWords, whereItLives } from './FrameVariables';
 import { lockCommands, ThreadsView } from './ThreadsView';
 import { Reproduction } from './ReproduceView';
@@ -85,6 +87,7 @@ import { clauseFields, headerFields, ilBlocks, ilLabel, ilLines, storedHex } fro
 import { ilOperandClass } from './ILView';
 import { partsOf } from './JitView';
 import { memberCounts, methodCodeTarget } from './MetadataView';
+import { addressAt, MEMORY_RANGE } from './MemoryView';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -123,6 +126,7 @@ const GOLDEN: Record<string, unknown> = {
     syncBlocks: goldenSyncBlocks,
     verifyHeap: goldenVerification,
     outOfMemory: goldenOutOfMemory,
+    readMemory: goldenMemoryRead,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -182,8 +186,15 @@ describe('ThreadsView', () => {
         const { render } = await explorer([ask.threads(), ask.locks()]);
         const markup = render(<ThreadsView thread={null} />);
         expect(textOf(markup)).toContain('5 live .NET threads, in 3 groups: the threads of a group have the same stack.');
+        expect(textOf(markup)).toContain(
+            'The process had 3 other threads as well, which never ran .NET code: the runtime has no record of them, so they have no .NET stack.',
+        );
         expect(markup.match(/<details open="">/g)).toHaveLength(3);
-        expect(textOf(markup)).toContain('Threads 4, 5 · press an ID for that thread’s own stack');
+        // What each thread is for and its name, once: a role all threads of a group share tags the group.
+        expect(textOf(markup)).toContain('Threads 4 · “Transfer-1”, 5 · “Transfer-2” · press an ID for that thread’s own stack');
+        expect(textOf(markup)).toContain('Threads 2 · finalizer, 3 · press an ID');
+        expect(markup).toContain('<span class="tag role">main thread</span>');
+        expect(markup).not.toContain('<table');
         expect(textOf(markup)).toContain(
             '2 threads in Ledger.Transfer, in a call to Monitor.Enter In the deadlockThe innermost frame is in .NET’s own code: System.Threading.WaitSubsystem+ThreadWaitInfo.Wait.',
         );
@@ -204,8 +215,9 @@ describe('ThreadsView', () => {
         const markup = render(<ThreadsView thread={5} />);
         const shown = textOf(markup);
         expect(shown).toContain('Thread 5’s own stack');
-        expect(shown).toContain('Thread 5 (OS thread 0x5f6). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
-        expect(shown).toContain('Shop.Banking.Account.Transfer Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
+        expect(shown).toContain('Thread 5 (OS thread 0x5f6, named “Checkout-1”). It is throwing or handling System.InvalidOperationException 0x7f3a29c0d210.');
+        expect(shown).not.toContain('ThreadOBJ');
+        expect(shown).toContain('Shop.Banking.Account.Transfer(Account, Int32) Shop.dllAt IL_002a, line 28 of /src/Shop/Banking/Account.cs.');
         expect(shown).toContain('Keeps alive Banking.Account 0x7f3a29c0b088Keeps alive Banking.Account 0x7f3a29c0c100');
         expect(shown).toContain('1 frame outside your code');
         expect(shown).toContain('The first 3 frames of 14. Show all 14 frames');
@@ -389,7 +401,8 @@ describe('ThreadsView', () => {
             pinned: false,
         };
         const twice = [root, { ...root, slot: '0x7f3a24ffdc08', register: 'rbp-0x28', interior: true }];
-        expect(heldWords(twice, true)).toBe('in rbp-0x30 and rbp-0x28, pointing inside it, as a ref or a span does');
+        expect(heldWords(twice, true)).toBe('in rbp-0x30 (0x7f3a24ffdc00) and rbp-0x28 (0x7f3a24ffdc08), pointing inside it, as a ref or a span does');
+        expect(heldWords([{ ...root, register: null }], true)).toBe('in slot 0x7f3a24ffdc00');
         expect(heldWords(twice, false)).toBe('pointing inside it, as a ref or a span does');
         expect(heldWords([root], false)).toBe('');
         expect(heldWords([{ ...root, slot: null, register: null, pinned: true }], true)).toBe('in register not named, pinned, as fixed does');
@@ -400,14 +413,16 @@ describe('ThreadsView', () => {
         const stack = {
             ...goldenStack,
             thread: { ...goldenStack.thread, managedThreadId: 5, isAlive: false, isFinalizer: true },
+            threadDetails: { ...goldenStack.threadDetails, name: null, roles: ['finalizer'] },
             rootsNote: 'exception-dispatch',
             frames: { ...goldenStack.frames, items: goldenStack.frames.items.map((f) => ({ ...f, roots: null })) },
         } as StackReport;
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
-        expect(shown).toContain(
-            'Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended when the dump was written; its ID was not yet reused.',
-        );
+        expect(shown).toContain('Thread 5 (OS thread 0x5f6) · finalizer. It had ended when the dump was written; its ID was not yet reused.');
+        // Without the thread's row, the runtime's flags still name the finalizer.
+        const { text: older } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: { ...stack, threadDetails: null } });
+        expect(older(<ThreadsView thread={5} />)).toContain('Thread 5 (OS thread 0x5f6), the thread that runs finalizers. It had ended');
         expect(shown).toContain('The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier');
         expect(shown).not.toContain('Keeps alive');
         expect(rootsNoteWords('from-a-newer-engine')).toBe('The objects the frames keep alive are not read.');
@@ -429,8 +444,8 @@ describe('ThreadsView', () => {
         expect(shown).not.toContain('0 frames');
     });
 
-    it('adds OS thread IDs, stack signatures and SOS in the expert view', async () => {
-        const { text } = await explorer([ask.threads(), ask.locks()]);
+    it('adds OS thread IDs, stack signatures, the thread table and SOS in the expert view', async () => {
+        const { text, render } = await explorer([ask.threads(), ask.locks()]);
         expect(text(<ThreadsView thread={null} />)).not.toContain('clrstack');
         setExpert(true);
         const shown = text(<ThreadsView thread={null} />);
@@ -438,12 +453,50 @@ describe('ThreadsView', () => {
         expect(shown).toMatch(/Stack signature \w+: an ID made from the names of this stack's methods, not from addresses\./);
         expect(shown).toContain('clrstack -all');
         expect(shown).toContain('syncblk');
+        // Every thread in a table, as clrthreads lists them, sorted by a column's header.
+        expect(shown).toContain(
+            '6 threads the runtime knows, 1 of them ended and waiting for their Thread object to be collected, and 3 operating system threads',
+        );
+        expect(shown).toContain('A lock count of −1 means this runtime does not count the monitors a thread holds');
+        expect(shown).toContain('clrthreadsthreads');
+        const table = render(<ThreadsView thread={null} />);
+        expect(table).toContain('aria-label="Every thread, as clrthreads lists them" tabindex="0"');
+        expect(table.match(/<th scope="col" aria-sort="none">/g)).toHaveLength(10);
+        expect(table.match(/<tr( class="mute")?><td class="num">/g)).toHaveLength(goldenThreads.threadList.length);
+        expect(textOf(table)).toContain('no .NET thread');
+        expect(textOf(table)).toContain('legal-to-join, background, clr-owns');
         // The boxes of the wait-for graph name each thread's OS thread too, as syncblk does.
-        const { render } = await explorer([ask.threads(), ask.locks()]);
         const m = render(<ThreadsView thread={null} />);
         console.log('DBG', m.slice(m.indexOf('node wait'), m.indexOf('node wait') + 500));
         expect(render(<ThreadsView thread={null} />)).toMatch(
             /class="node wait[^"]*"[^>]*><span class="node-title thread-title"[^>]*><span class="go"[^>]*>Thread \d+<\/span><span class="os mute mono"> · OS 0x[0-9a-f]+</,
+        );
+    });
+
+    it('shows what the runtime records of a thread, each frame’s signature and method descriptor, in the expert view', async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } } as StackReport;
+        setExpert(true);
+        const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const shown = text(<ThreadsView thread={5} />);
+        expect(shown).toContain(
+            'DBG9ThreadOBJ0x55c41f503050State0x2021220 legal-to-join, background, clr-owns, fully-initialized, interruptibleGC modecooperative: it runs .NET code, which a garbage collection waits forLock count−1, not counted by the runtimeGC alloc context0x7f3a2a013060:0x7f3a2a015010',
+        );
+        expect(shown).toContain('clrthreadsthreadstate 0x2021220');
+        expect(shown).toContain('Shop.Banking.Account.Transfer(Shop.Banking.Account, Int32) Shop.dll');
+        expect(shown).toContain('MethodDesc 0x7f3a3a2071c8');
+    });
+
+    it('says why an OS thread the runtime has no record of has no stack', async () => {
+        const report = {
+            ...goldenStack,
+            thread: null,
+            threadNote: 'no-runtime-thread',
+            threadDetails: { ...goldenStack.threadDetails, managedThreadId: null, osThreadId: 0x6d2, address: null, name: null, state: null, stateFlags: null },
+            frames: { ...goldenStack.frames, total: 0, truncated: false, items: [] },
+        } as StackReport;
+        const { text } = await explorer([]);
+        expect(text(<Stack report={report} onAll={vi.fn()} />)).toBe(
+            'OS thread 0x6d2. The runtime has no record of this thread, so it never ran .NET code and has no .NET stack: it is a thread of native code, such as one the runtime or a native library started.',
         );
     });
 
@@ -621,6 +674,7 @@ describe('HeapView', () => {
         expect(text).toContain('LastPrice._flagsSystem.Int320');
         expect(text).toContain('Find what keeps it alive');
         expect(text).not.toContain('One root reaches it');
+        expect(markup).toMatch(/role="link"[^>]*>Raw bytes</);
     });
 
     it('says what the graph does not show before the roots are searched', async () => {
@@ -658,7 +712,12 @@ describe('HeapView', () => {
         const { render } = await explorer([ask.object('0x7f3a29c0b088'), ask.roots('0x7f3a29c0b088')]);
         const text = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
         expect(text).toContain(
-            'One root reaches it: a root is where the garbage collector starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain of references from the root to it:',
+            '2 roots reach it: a root is where the garbage collector starts, such as a static field, a thread’s local variable or a GC handle, and what it references stays alive. For each, the shortest chain of references from the root to it: a thread’s stack counts as one root, with the slots of its frames that lead to it listed under it, where SOS’s gcroot counts each slot as a root.',
+        );
+        // A thread's stack, with each reference of its frames that leads to the object.
+        expect(text).toContain('the local variables of thread 4 · 2 objects on the chain');
+        expect(text).toContain(
+            '1 reference in its frames holds it or what leads to it:Frame 3, Shop.Pricing.PriceFeed.Publish(Decimal): an object 1 reference away from it, System.EventHandler<System.Decimal>',
         );
         expect(text).toContain('static field Shop.Pricing.PriceFeed.PriceChanged, which lives as long as the program');
         expect(text).toContain(
@@ -883,6 +942,73 @@ describe('HeapView', () => {
         expect(text(<HeapView place={{ kind: 'segments' }} />)).toMatch(/The (server|workstation) garbage collector, with \d+ heaps?/);
     });
 
+    it('says in one line what a range of memory is and how much of it the dump holds, and keeps the grid for the expert', async () => {
+        const place = { kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'pointers' } as const;
+        const { render } = await explorer([ask['read-memory'](place.address, MEMORY_RANGE, place.unit)]);
+        const plain = render(<HeapView place={place} />);
+        expect(textOf(plain)).toContain('Memory at 0x7ffd5e3a1f80');
+        expect(textOf(plain)).toContain('On the stack of thread 1 (OS thread 0x5c1), among its frames. The dump holds 24 bytes of these 32 bytes.');
+        expect(plain).toMatch(/role="link"[^>]*>On the stack of thread 1/);
+        expect(plain).not.toContain('<table');
+        expect(textOf(plain)).not.toContain('Previous 256 bytes');
+        // A range with bytes the dump lacks is saved only with zeros asked for in their place.
+        expect(textOf(plain)).toContain('Write zeros for the 8 bytes the dump does not hold');
+
+        setExpert(true);
+        const expert = render(<HeapView place={place} />);
+        const shown = textOf(expert);
+        expect(expert).toContain('role="region" aria-label="The memory at 0x7ffd5e3a1f80" tabindex="0"');
+        expect(shown).toContain('AddressValuePoints to');
+        expect(shown).toContain(
+            '0x7ffd5e3a1f8000007f49ac7f7960method descriptor of DumpMiner.Corpus.Scenarios.Banking.Ledger.Transfer(Account, Account, Barrier)',
+        );
+        expect(shown).toContain('0x7ffd5e3a1f8800007f3a2c4e1000System.Byte[]');
+        expect(expert).toMatch(/role="link"[^>]*>System.<wbr\/>Byte\[\]</);
+        expect(shown).toContain('0x7ffd5e3a1f98????????????????');
+        expect(shown).toContain('Not in the dump0x7ffd5e3a1f98, 8 bytes: The dump holds no bytes here and describes no memory of the process here');
+        expect(shown).toContain('Pointers, each with what it points to (dps)');
+        expect(shown).toContain('The same in dotnet-dump analyze:dp -c 4 0x7ffd5e3a1f80');
+        expect(shown).toContain('Previous 256 bytesNext 256 bytes');
+    });
+
+    it("leads from a frame's stack pointer and its variables' stack addresses to the memory there, as pointers", async () => {
+        const stack = { ...goldenStack, thread: { ...goldenStack.thread, managedThreadId: 5 } };
+        setExpert(true);
+        const { render } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
+        const markup = render(<ThreadsView thread={5} />);
+        expect(markup).toMatch(/sp <(a|span)[^>]*role="link"[^>]*>0x[0-9a-f]+</);
+        expect(markup).toMatch(/<td class="mono"><(a|span)[^>]*role="link"[^>]*>0x7f3a24ffdc08</);
+    });
+
+    it('shows bytes, words and the rest with the bytes as ASCII, and moves a range at a time within the address space', async () => {
+        const bytesRead = {
+            ...goldenMemoryRead,
+            unit: 'bytes',
+            unitSize: 1,
+            heldBytes: 32,
+            symbols: null,
+            unreadable: [],
+            rows: [
+                { address: '0x7ffd5e3a1f80', values: ['4d', '5a', '90', '00'], text: 'MZ..' },
+                { address: '0x7ffd5e3a1f90', values: ['41', null], text: 'A?' },
+            ],
+        };
+        setExpert(true);
+        const { text } = await explorer([ask['read-memory']('0x7ffd5e3a1f80', MEMORY_RANGE, 'bytes')], { ...GOLDEN, readMemory: bytesRead });
+        const shown = text(<HeapView place={{ kind: 'memory', address: '0x7ffd5e3a1f80', unit: 'bytes' }} />);
+        expect(shown).toContain('AddressValuesASCII');
+        expect(shown).toContain('0x7ffd5e3a1f804d 5a 90 00MZ..');
+        expect(shown).toContain('0x7ffd5e3a1f9041 ??A?');
+        expect(shown).toContain('db -c 32 0x7ffd5e3a1f80');
+        expect(shown).not.toContain('Write zeros');
+        expect([addressAt('0x100', -256), addressAt('0x10', -256), addressAt('0xfffffffffffffe00', 256), addressAt('0xffffffffffffff01', 256)]).toEqual([
+            '0x0',
+            null,
+            '0xffffffffffffff00',
+            null,
+        ]);
+    });
+
     it('measures what a fix would free, and names what each cut matched', async () => {
         const cuts = ['owner:092af16a80b750c4'];
         const { render } = await explorer([ask.whatif(cuts)]);
@@ -1046,8 +1172,11 @@ describe('ExploreLeads', () => {
     it('points at every view of the dump', async () => {
         const { render } = await explorer([]);
         const markup = render(<ExploreLeads />);
-        expect(markup.match(/class="go"/g)).toHaveLength(5);
+        expect(markup.match(/class="go"/g)).toHaveLength(8);
         expect(textOf(markup)).toContain("Every thread's stack, and the locks threads wait for.");
+        expect(textOf(markup)).toContain(
+            "The async calls in progress, which no thread's stack shows, the work that waits for the thread pool, and the timers.",
+        );
         expect(textOf(markup)).toContain('What grows over time, which one dump cannot show: compare this dump with later dumps of the same process.');
     });
 });
@@ -1083,7 +1212,7 @@ describe('the palette', () => {
     it('offers its views, and once the user types, the threads, types and modules read so far', async () => {
         const go = vi.fn<(place: Place) => void>();
         const { session } = await explorer([ask.threads(), ask.types(100, ''), ask.modules()]);
-        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View', 'View']);
+        expect(exploreItems(session, go).map((i) => i.group)).toEqual(['View', 'View', 'View', 'View', 'View', 'View', 'View', 'View']);
         expect(queryItems(session, ' ', go)).toEqual([]);
         const items = [...exploreItems(session, go), ...queryItems(session, 's', go)];
         expect(items.map((i) => i.label)).toEqual(
@@ -1141,6 +1270,7 @@ describe('the palette', () => {
         expect(queryItems(session, '0x7f49ac7f7960', go).map((i) => i.label)).toEqual([
             'Open the object at 0x7f49ac7f7960',
             'Open the method whose code is at 0x7f49ac7f7960',
+            'Read the memory at 0x7f49ac7f7960',
             'Finding what 0x7f49ac7f7960 is…',
         ]);
         expect(queryItems(session, 'App.dll!0x06000002', go).map((i) => i.label)).toEqual([
@@ -1163,9 +1293,10 @@ describe('the palette', () => {
                 '0x7f49ac7f7960: In a high frequency loader heap of the application domain 1 (clrhost), where the runtime keeps its data of the types and methods it loaded.',
                 'Runtime',
             ],
+            ['Read the memory at 0x7f49ac7f7960', 'Memory'],
         ]);
         items.forEach((item) => item.run());
-        expect(go.mock.calls.map(([place]) => place)).toEqual([codePlace('0x7f49ac7f7960'), { tab: 'modules', module: null }]);
+        expect(go.mock.calls.map(([place]) => place)).toEqual([codePlace('0x7f49ac7f7960'), { tab: 'modules', module: null }, memoryPlace('0x7f49ac7f7960')]);
 
         // Each kind goes to its view; a value nothing of the dump is at says so.
         const meaning = goldenWhatIs.meanings[0];
@@ -1198,6 +1329,7 @@ describe('the palette', () => {
         const nothing = whatIsItems({ ...structuredClone(goldenWhatIs), value: '0x10', meanings: [] } as never, go);
         expect(nothing.map((i) => [i.label, i.group])).toEqual([
             ['Nothing of the dump is at 0x10: no object, method table, method, code, module, stack, GC handle or loader heap is at it.', 'Not in the dump'],
+            ['Read the memory at 0x10', 'Memory'],
         ]);
     });
 });
@@ -1493,6 +1625,22 @@ describe('CodeView', () => {
         );
         expect(shown).toContain('The GC information is at 0x7f49ac4b2e18');
         expect(shown).toContain('The local variables, with their types and their signature’s token, are in the IL tab.');
+    });
+
+    it('says a fault compiled from an IL finally runs it for an exception only', async () => {
+        const copied = structuredClone(method);
+        const first = copied.nativeExceptionClauses?.[0];
+        expect(first?.ilClause).toBe(0);
+        expect(copied.il?.exceptionClauses[0]?.kind).toBe('finally');
+        if (first !== undefined) {
+            first.kind = 'fault';
+        }
+
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: copied });
+        session.kept.set('code.show', 'jit');
+        expect(text(<CodeView target={frame} />)).toContain(
+            'Compiled from the IL’s finally 1. The JIT compiler copied that finally into every way out of the protected code, so this clause runs it for an exception only.',
+        );
     });
 
     it('draws the blocks of the clauses as IL assembly does, and reads the stored header and clauses', () => {

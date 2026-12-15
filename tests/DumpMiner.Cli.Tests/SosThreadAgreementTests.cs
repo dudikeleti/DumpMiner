@@ -1,0 +1,269 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Cli;
+
+/// <summary>
+/// The thread table of <c>threads</c> is what SOS's <c>clrthreads</c>, <c>threads</c> and <c>threadstate</c> print, and
+/// the stack slots of an object's stack roots are those SOS's <c>gcroot</c> lists, for each corpus dump of .NET.
+/// </summary>
+public sealed partial class SosAgreementTests
+{
+    // gcroot for this many objects that the frames of a dump hold, at most.
+    private const int MaxStackHeldObjects = 8;
+
+    // The names threadstate prints for the bits of a thread's state word.
+    private static readonly Dictionary<ThreadStateBit, string> SosStateNames = new()
+    {
+        [ThreadStateBit.AbortRequested] = "Thread Abort Requested",
+        [ThreadStateBit.GcSuspendPending] = "GC Suspend Pending",
+        [ThreadStateBit.UserSuspendPending] = "User Suspend Pending",
+        [ThreadStateBit.DebugSuspendPending] = "Debug Suspend Pending",
+        [ThreadStateBit.GcOnTransitions] = "GC On Transitions",
+        [ThreadStateBit.LegalToJoin] = "Legal to Join",
+        [ThreadStateBit.YieldRequested] = "Yield Requested",
+        [ThreadStateBit.Hijacked] = "Hijacked by the GC",
+        [ThreadStateBit.BlockingGcForStackOverflow] = "Blocking GC for Stack Overflow",
+        [ThreadStateBit.Background] = "Background",
+        [ThreadStateBit.Unstarted] = "Unstarted",
+        [ThreadStateBit.Dead] = "Dead",
+        [ThreadStateBit.ClrOwns] = "CLR Owns",
+        [ThreadStateBit.CoInitialized] = "CoInitialized",
+        [ThreadStateBit.InSta] = "In Single Threaded Apartment",
+        [ThreadStateBit.InMta] = "In Multi Threaded Apartment",
+        [ThreadStateBit.ReportedDead] = "Reported Dead",
+        [ThreadStateBit.FullyInitialized] = "Fully initialized",
+        [ThreadStateBit.TaskReset] = "Task Reset",
+        [ThreadStateBit.SyncSuspended] = "Sync Suspended",
+        [ThreadStateBit.DebugWillSync] = "Debug Will Sync",
+        [ThreadStateBit.StackCrawlNeeded] = "Stack Crawl Needed",
+        [ThreadStateBit.SuspendUnstarted] = "Suspend Unstarted",
+        [ThreadStateBit.Aborted] = "Aborted",
+        [ThreadStateBit.ThreadPoolWorker] = "Thread Pool Worker Thread",
+        [ThreadStateBit.Interruptible] = "Interruptible",
+        [ThreadStateBit.Interrupted] = "Interrupted",
+        [ThreadStateBit.CompletionPort] = "Completion Port Thread",
+        [ThreadStateBit.AbortInitiated] = "Abort Initiated",
+        [ThreadStateBit.Finalized] = "Finalized",
+        [ThreadStateBit.FailedToStart] = "Failed to Start",
+        [ThreadStateBit.Detached] = "Detached",
+    };
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_thread_table_is_what_clrthreads_prints(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        ThreadReport report = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump, "--offline");
+        ThreadDetails[] runtime = [.. report.ThreadList.Where(t => t.ManagedThreadId is not null)];
+        string[] states = [.. runtime.Select(t => t.State!).Distinct(StringComparer.Ordinal)];
+        string[] outputs = Sos(sos, dump, runtimeDirectory, ["clrthreads", "threads", .. states.Select(s => $"threadstate {s}")]);
+
+        // The counts above the table.
+        Assert.Equal(runtime.Length, SosCount(outputs[0], "ThreadCount"));
+        Assert.Equal(runtime.Count(t => t.IsBackground == true), SosCount(outputs[0], "BackgroundThread"));
+        Assert.Equal(runtime.Count(t => !t.IsAlive), SosCount(outputs[0], "DeadThread"));
+
+        // One row per thread of the runtime, in its order.
+        Match[] rows = [.. ClrThreadsRow().Matches(outputs[0]).Cast<Match>()];
+        Assert.Equal(rows.Select(r => int.Parse(r.Groups["id"].Value, CultureInfo.InvariantCulture)), runtime.Select(t => t.ManagedThreadId!.Value));
+        foreach ((Match row, ThreadDetails thread) in rows.Zip(runtime))
+        {
+            string rest = row.Groups["rest"].Value;
+            string at = $"{id}, thread {thread.ManagedThreadId}";
+            Assert.True(row.Groups["dbg"].Value == (thread.DebuggerIndex?.ToString(CultureInfo.InvariantCulture) ?? "XXXX"), $"{at}: DBG {row.Groups["dbg"].Value}, debuggerIndex {thread.DebuggerIndex}");
+            Assert.Equal(Parse(row.Groups["osid"].Value), thread.OSThreadId);
+            Assert.Equal(Parse(row.Groups["obj"].Value), Address(thread.Address!));
+            Assert.Equal(Parse(row.Groups["state"].Value), Address(thread.State!));
+            Assert.Equal(row.Groups["mode"].Value, thread.GcMode == ThreadGcMode.Cooperative ? "Cooperative" : "Preemptive");
+            Assert.Equal(
+                (Parse(row.Groups["start"].Value), Parse(row.Groups["end"].Value)),
+                thread.AllocationContext is { } context ? (Address(context.Start), Address(context.End)) : (0UL, 0UL));
+            Assert.Equal(Parse(row.Groups["domain"].Value), thread.Domain is { } domain ? Address(domain) : 0);
+            Assert.Equal(int.Parse(row.Groups["lock"].Value, CultureInfo.InvariantCulture), thread.LockCount);
+            Assert.Equal(row.Groups["apt"].Value, thread.Apartment switch { ThreadApartment.Sta => "STA", ThreadApartment.Mta => "MTA", _ => "Ukn" });
+
+            // The exception column: the exception, then a tag for the finalizer, the pool's threads and the GC's.
+            Match exception = SosException().Match(SosTag().Replace(rest, string.Empty).Trim());
+            Assert.True(
+                exception.Success ? thread.CurrentException is { } current && current.Type == exception.Groups["type"].Value && Address(current.Address) == Parse(exception.Groups["address"].Value) : thread.CurrentException is null,
+                $"{at}: SOS printed '{rest}', DumpMiner read {thread.CurrentException}.");
+            Assert.Equal(rest.Contains("(Finalizer)", StringComparison.Ordinal), thread.Roles.Contains(ThreadRole.Finalizer));
+            Assert.Equal(rest.Contains("(Threadpool Worker)", StringComparison.Ordinal), thread.StateFlags!.Contains(ThreadStateBit.ThreadPoolWorker));
+            Assert.Equal(rest.Contains("(Threadpool Completion Port)", StringComparison.Ordinal), thread.StateFlags!.Contains(ThreadStateBit.CompletionPort));
+            Assert.Equal(rest.Contains("(GC)", StringComparison.Ordinal), thread.Roles.Contains(ThreadRole.Gc));
+        }
+
+        // The dump's OS threads, numbered as threads numbers them: each one the runtime does not know has a row too.
+        Dictionary<uint, int> osThreads = OSThreadRow().Matches(outputs[1]).ToDictionary(m => (uint)Parse(m.Groups["os"].Value), m => int.Parse(m.Groups["index"].Value, CultureInfo.InvariantCulture));
+        Assert.Equal(
+            osThreads.OrderBy(t => t.Value).Select(t => (t.Key, (int?)t.Value)),
+            report.ThreadList.Where(t => t.DebuggerIndex is not null).OrderBy(t => t.DebuggerIndex).Select(t => (t.OSThreadId, t.DebuggerIndex)));
+        Assert.All(report.ThreadList.Where(t => t.ManagedThreadId is null), t => Assert.DoesNotContain(t.OSThreadId, runtime.Select(r => r.OSThreadId)));
+
+        // The bits of each state word, by the names threadstate prints.
+        foreach ((string state, string output) in states.Zip(outputs[2..]))
+        {
+            string[] names = [.. output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)];
+            ThreadStateBit[] bits = [.. runtime.First(t => t.State == state).StateFlags!];
+            Assert.Equal(names, bits.Select(b => SosStateNames[b]));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Stack_roots_are_the_slots_gcroot_lists(string id)
+    {
+        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, TestContext.Current.CancellationToken);
+        StackReport[] stacks = [.. session.Runtime!.Threads.Where(t => t.IsAlive && t.OSThreadId != 0)
+            .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
+        // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
+        Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
+        string[] objects = [.. stacks
+            .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Distinct(StringComparer.Ordinal).Take(2))
+            .Distinct(StringComparer.Ordinal)
+            .Take(MaxStackHeldObjects)];
+        Assert.SkipWhen(objects.Length == 0, $"No frame of {id} holds an object.");
+        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")]);
+
+        using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime.Heap;
+        IDataReader memory = session.Runtime.DataTarget.DataReader;
+        ulong[] staticSlots = StaticFieldSlots(session.Runtime);
+        HashSet<(uint, ulong, string)> interior = [.. stacks.SelectMany(s => s.Frames!.Items.SelectMany(f => (f.Roots ?? [])
+            .Where(r => r.Interior)
+            .Select(r => (s.Thread!.OSThreadId, Address(f.StackPointer), SosLocation(r)))))];
+        foreach ((string address, string output) in objects.Zip(outputs))
+        {
+            RootPathReport roots = index.Find(Address(address), new RootPathOptions { MaxPaths = 0 }, TestContext.Current.CancellationToken);
+            Dictionary<(uint Thread, ulong StackPointer, string Where), int> mine = roots.Roots!.Items
+                .Where(p => p.StackSlots is not null)
+                .SelectMany(p => p.StackSlots!.Select(s => (Key: (p.Thread!.OSThreadId, Address(s.StackPointer), SosLocation(s.Root)), s.Length)))
+                .Where(s => !interior.Contains(s.Key))
+                .GroupBy(s => s.Key, s => s.Length)
+                .ToDictionary(g => g.Key, g => g.Min());
+
+            // Three kinds of slot gcroot lists are not stack roots to DumpMiner. A slot whose chain runs through the
+            // runtime's array of static fields: DumpMiner counts the static field as the root of what it holds. A ref
+            // to a location on the stack, such as the this of a struct's method: the frame that owns the location
+            // reports it. And a ref into an object, such as to a static field's place in that array: the heap walk
+            // takes a word of a stack for a reference only where an object starts, so such a slot is compared on
+            // neither side.
+            var listed = GcRootStackSlots(output)
+                .Where(s => !s.Chain[..^1].Any(o => IsStaticStorage(heap, staticSlots, o)))
+                .Where(s => s.Slot is not { } slot || !memory.ReadPointer(slot, out ulong value) || heap.GetSegmentByAddress(value) is not null)
+                .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)))
+                .ToArray();
+            string message = $"{id}, gcroot {address}: SOS listed\n{string.Join('\n', listed.Select(s => (s.Thread, s.StackPointer, s.Where, s.Chain.Count)).Order())}\nDumpMiner listed\n{string.Join('\n', mine.Select(m => (m.Key.Thread, m.Key.StackPointer, m.Key.Where, m.Value)).Order())}\n{output}";
+
+            // gcroot does not walk again the objects an earlier root's walk went through, so it can leave out a slot
+            // whose chain joins one it already listed, and it shows the first chain it finds, which can be longer than
+            // the shortest. Every slot it lists is listed here, with a chain no longer than gcroot's; every slot that
+            // holds the object itself is listed by both.
+            Assert.True(listed.All(s => mine.TryGetValue((s.Thread, s.StackPointer, s.Where), out int length) && length <= s.Chain.Count), message);
+            Assert.True(
+                listed.Where(s => s.Chain.Count == 1).Select(s => (s.Thread, s.StackPointer, s.Where)).Order().SequenceEqual(mine.Where(m => m.Value == 1).Select(m => m.Key).Order()),
+                message);
+        }
+    }
+
+    // The addresses of the static fields that hold objects, in order; the runtime keeps them in arrays on the heap.
+    private static ulong[] StaticFieldSlots(ClrRuntime runtime) =>
+        [.. runtime.AppDomains.SelectMany(domain => domain.Modules.SelectMany(module => module.EnumerateTypeDefToMethodTableMap()
+                .Select(t => runtime.GetTypeByMethodTable(t.MethodTable))
+                .OfType<ClrType>()
+                .SelectMany(type => type.StaticFields.Where(f => f.IsObjectReference).Select(f => f.GetAddress(domain)))))
+            .Where(a => a != 0)
+            .Distinct()
+            .Order()];
+
+    private static bool IsStaticStorage(ClrHeap heap, ulong[] staticSlots, ulong address)
+    {
+        ClrObject obj = heap.GetObject(address);
+        if (!obj.IsValid)
+        {
+            return false;
+        }
+
+        int index = Array.BinarySearch(staticSlots, address);
+        index = index < 0 ? ~index : index;
+        return index < staticSlots.Length && staticSlots[index] < address + obj.Size;
+    }
+
+    // gcroot: "Thread 6d5:", then each frame "    7f1eee119a50 7f2ba92b8b52 Method(...)", each slot under it
+    // "        rbp-30: 00007f1eee119ab0" or a register alone, "        rbx:", and the chain "          -> 7f1f0dc12310     Type".
+    private static List<(uint Thread, ulong StackPointer, string Where, ulong? Slot, List<ulong> Chain)> GcRootStackSlots(string output)
+    {
+        List<(uint, ulong, string, ulong?, List<ulong>)> slots = [];
+        uint? thread = null;
+        ulong stackPointer = 0;
+        foreach (string line in output.Split('\n'))
+        {
+            if (GcRootThread().Match(line) is { Success: true } threadLine)
+            {
+                thread = (uint)Parse(threadLine.Groups["os"].Value);
+            }
+            else if (thread is not null && GcRootFrame().Match(line) is { Success: true } frame)
+            {
+                stackPointer = Parse(frame.Groups["sp"].Value);
+            }
+            else if (thread is not null && GcRootSlot().Match(line) is { Success: true } slot)
+            {
+                slots.Add((thread.Value, stackPointer, slot.Groups["where"].Value, slot.Groups["slot"].Success ? Parse(slot.Groups["slot"].Value) : null, []));
+            }
+            else if (thread is not null && GcRootChain().Match(line) is { Success: true } link && slots.Count > 0)
+            {
+                slots[^1].Item5.Add(Parse(link.Groups["object"].Value));
+            }
+            else if (line.Length > 0 && !char.IsWhiteSpace(line[0]))
+            {
+                // Another kind of root, such as "HandleTable:", ends the thread's.
+                thread = null;
+            }
+        }
+
+        return slots;
+    }
+
+    // gcroot names a slot by its register and offset without 0x, "rbp-30", a register alone, or the slot's address.
+    private static string SosLocation(StackRoot root) =>
+        root.Register?.Replace("0x", string.Empty, StringComparison.Ordinal) ?? Address(root.Slot!).ToString("x", CultureInfo.InvariantCulture);
+
+    private static int SosCount(string output, string label) =>
+        int.Parse(Regex.Match(output, $@"^{label}:\s+(\d+)", RegexOptions.Multiline).Groups[1].Value, CultureInfo.InvariantCulture);
+
+    // clrthreads: DBG (XXXX for a thread the dump has no OS thread for), ID, OSID, ThreadOBJ, State, GC Mode, GC Alloc
+    // Context, Domain, Lock Count, Apt, then the exception and the tags.
+    [GeneratedRegex(@"^\s*(?<dbg>\d+|XXXX)\s+(?<id>\d+)\s+(?<osid>[0-9a-fA-F]+)\s+(?<obj>[0-9A-Fa-f]{16})\s+(?<state>[0-9a-fA-F]+)\s+(?<mode>Preemptive|Cooperative)\s+(?<start>[0-9A-Fa-f]{16}):(?<end>[0-9A-Fa-f]{16})\s+(?<domain>[0-9A-Fa-f]{16})\s+(?<lock>-?\d+)\s+(?<apt>\w+) ?(?<rest>.*)$", RegexOptions.Multiline)]
+    private static partial Regex ClrThreadsRow();
+
+    // clrthreads' exception column: "System.NullReferenceException 00007fce61c0d440", with the tags before or after it.
+    [GeneratedRegex(@"^(?<type>\S+) (?<address>[0-9a-fA-F]{16})")]
+    private static partial Regex SosException();
+
+    [GeneratedRegex(@"\([^)]*\)")]
+    private static partial Regex SosTag();
+
+    // threads: "*0 0x06CE (1742)", the current thread starred.
+    [GeneratedRegex(@"^\s*\*?(?<index>\d+) 0x(?<os>[0-9A-Fa-f]+) \(\d+\)", RegexOptions.Multiline)]
+    private static partial Regex OSThreadRow();
+
+    [GeneratedRegex(@"^Thread (?<os>[0-9a-fA-F]+):$")]
+    private static partial Regex GcRootThread();
+
+    [GeneratedRegex(@"^ {4}(?<sp>[0-9a-fA-F]+) (?<ip>[0-9a-fA-F]+) ")]
+    private static partial Regex GcRootFrame();
+
+    [GeneratedRegex(@"^ {8}(?<where>[^\s:]+):( (?<slot>[0-9a-fA-F]+))?$")]
+    private static partial Regex GcRootSlot();
+
+    [GeneratedRegex(@"^\s+-> (?<object>[0-9a-fA-F]+)\s")]
+    private static partial Regex GcRootChain();
+}

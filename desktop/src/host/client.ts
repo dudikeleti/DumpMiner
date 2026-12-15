@@ -26,12 +26,19 @@ import {
     type Investigation,
     type LockReport,
     type MemoryParams,
+    type MemoryReadReport,
     type MemoryReport,
     type MetadataParams,
     type MetadataReport,
     type RuntimeParams,
     type RuntimeReport,
     type WhatIsParams,
+    type ThreadPoolParams,
+    type ThreadPoolReport,
+    type TimersParams,
+    type TimerReport,
+    type AsyncParams,
+    type AsyncReport,
     type WhatIsReport,
     type MethodParams,
     type MethodReport,
@@ -56,9 +63,11 @@ import {
     type RootsParams,
     type RuleCatalog,
     type SaveModulesParams,
+    type SaveMemoryParams,
     type SaveObjectParams,
     type DumpFolder,
     type SegmentReport,
+    type ReadMemoryParams,
     type ReproduceParams,
     type ReproduceReport,
     type StackParams,
@@ -328,6 +337,11 @@ export class HostClient {
         return this.#request<WhatIsReport>(Methods.whatis, params, signal).result;
     }
 
+    /** A range of the open dump's memory, with what its pointers point to and the bytes the dump does not hold. */
+    readMemory(params: ReadMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.readMemory, params, signal).result;
+    }
+
     /** The open dump's GC handles, every one counted by kind. */
     handles(params: HandlesParams, signal?: AbortSignal): Promise<HandleReport> {
         return this.#request<HandleReport>(Methods.handles, params, signal).result;
@@ -368,6 +382,18 @@ export class HostClient {
         return this.#request<ExceptionListReport>(Methods.exceptions, params, signal).result;
     }
 
+    threadPool(params: ThreadPoolParams, signal?: AbortSignal): Promise<ThreadPoolReport> {
+        return this.#request<ThreadPoolReport>(Methods.threadPool, params, signal).result;
+    }
+
+    timers(params: TimersParams, signal?: AbortSignal): Promise<TimerReport> {
+        return this.#request<TimerReport>(Methods.timers, params, signal).result;
+    }
+
+    asyncCalls(params: AsyncParams, signal?: AbortSignal): Promise<AsyncReport> {
+        return this.#request<AsyncReport>(Methods.async, params, signal).result;
+    }
+
     compareObjects(params: CompareObjectsParams, signal?: AbortSignal): Promise<ObjectComparison> {
         return this.#request<ObjectComparison>(Methods.compareObjects, params, signal).result;
     }
@@ -380,6 +406,11 @@ export class HostClient {
     /** Writes one object into a new file, in a folder for the dump inside the one the user chose. */
     saveObject(params: SaveObjectParams, signal?: AbortSignal): Promise<ObjectReport> {
         return this.#request<ObjectReport>(Methods.saveObject, params, signal).result;
+    }
+
+    /** Writes a range of memory into a new file, in the dump's folder of saved objects inside the one the user chose. */
+    saveMemory(params: SaveMemoryParams, signal?: AbortSignal): Promise<MemoryReadReport> {
+        return this.#request<MemoryReadReport>(Methods.saveMemory, params, signal).result;
     }
 
     /** The other dumps in the folder of an open dump, so the page offers them instead of asking for paths. */

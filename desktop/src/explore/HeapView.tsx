@@ -12,14 +12,15 @@ import { Crumbs, generationText, HeapFilterFields, HeapTallyTable, LIVENESS_WORD
 import { HeapCheckList, OutOfMemoryList, StringsList, SyncBlocksList } from './HeapHealth';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
 import { ObjectLink, PlaceLink } from './links';
+import { MemoryView } from './MemoryView';
 import { ObjectView } from './ObjectView';
 import { filterOf, objectsPlace, PART_WORDS, typeCodePlace, type HeapPlace } from './places';
 import { WhatIfView } from './WhatIfView';
 
 /**
  * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, the
- * runtime's lists of exceptions, objects to finalize, GC handles and segments, and the heap's health: duplicate strings,
- * the sync block table, corruption and allocations that failed for lack of memory.
+ * runtime's lists of exceptions, objects to finalize, GC handles and segments, the heap's health: duplicate strings,
+ * the sync block table, corruption and allocations that failed for lack of memory, and the raw memory at an address.
  */
 export function HeapView({ place }: { place: HeapPlace }) {
     return (
@@ -37,6 +38,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
             {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
             {place.kind === 'out-of-memory' && <OutOfMemoryList />}
+            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} />}
         </div>
     );
 }

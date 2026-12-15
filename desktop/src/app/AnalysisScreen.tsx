@@ -16,6 +16,7 @@ import { CodeView } from '../explore/CodeView';
 import { describePlace, isTab, Navigation, type Place } from '../explore/places';
 import { exploreItems, lookUpQuery, queryItems } from '../explore/palette';
 import { ThreadsView } from '../explore/ThreadsView';
+import { ThreadsLists, ThreadsNav } from '../explore/AsyncViews';
 import '../explore/explore.css';
 import { evidenceTitle, hasBody, type OpenEvidence } from '../report/Evidence';
 import type { MemorySession } from '../memory/memory-session';
@@ -346,7 +347,13 @@ export function AnalysisScreen({
                                     )}
                                 </TabPanel>
                                 <TabPanel id="threads">
-                                    {place.tab === 'threads' && <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />}
+                                    {place.tab === 'threads' && <ThreadsNav current={place.view ?? null} />}
+                                    {place.tab === 'threads' &&
+                                        (place.view === undefined ? (
+                                            <ThreadsView thread={place.thread} locksTable={place.locks === 'table'} />
+                                        ) : (
+                                            <ThreadsLists view={place.view} skip={place.skip ?? 0} />
+                                        ))}
                                 </TabPanel>
                                 <TabPanel id="heap">{place.tab === 'heap' && <HeapView place={place.heap} />}</TabPanel>
                                 <TabPanel id="modules">

@@ -522,3 +522,26 @@ table.frame-variable-table thead th {
         outline-offset: -1px;
     }
 }
+
+/* What a thread is for: a quiet tag beside a group's headline, not a cause. */
+.tag.role {
+    color: var(--text);
+    background: var(--surface-sunken);
+    font-weight: var(--weight-medium);
+}
+
+/* The state word's bits under it, one per line where the column is narrow. */
+.thread-rows .state-flags {
+    display: block;
+    min-inline-size: 12rem;
+}
+
+.thread-rows th .sort {
+    font-weight: inherit;
+    white-space: nowrap;
+}
+
+/* A row of memory keeps its values on one line, as a debugger prints them; the grid scrolls inside its region. */
+table.memory-grid td.values {
+    white-space: pre;
+}

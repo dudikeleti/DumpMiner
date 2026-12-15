@@ -56,8 +56,13 @@ without claiming more than the evidence shows.
    each hold the lock the next one waits for are in a cycle; many waiters
    behind one owner that is busy are queued, not stuck. `list_sync_blocks`
    gives the whole sync block table, as SOS `syncblk -all`, monitors no thread
-   waits for included. To see one thread in
-   detail, call `get_stack(handle, thread)` with its managed ID: each frame's
+   waits for included. To tell which thread is
+   the finalizer, the thread pool's or a timer's, or to find a thread by the OS
+   ID a native debugger or crash report gives, call `list_threads(handle,
+   view: "table")`: every thread with its OS ID, roles and state, as SOS's
+   `clrthreads` lists them. To see one thread in
+   detail, call `get_stack(handle, thread)` with its managed ID, or
+   `get_stack(handle, osThread)` with its OS ID: each frame's
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
    `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
@@ -89,6 +94,11 @@ without claiming more than the evidence shows.
    every dump has them, never thrown. `get_out_of_memory` says which allocation
    each GC heap could not make, and why; `verify_heap` checks the heap for
    corruption, as SOS `verifyheap`.
+   `get_threadpool` shows the pool's workers and the work items waiting in its
+   queues with the method each will run: many waiting items while every worker
+   runs mean starvation; `list_timers` lists the timers with what they call and
+   how often; `list_async` lists the chains of async calls with each state
+   machine's state, what it awaits, and the threads that block on a task.
 7. To look inside an object that a finding, a path, `list_objects` or another
    object names, call `get_object(handle, address)`: its fields with their
    values and the objects they reference, an array's elements, or a string's
@@ -122,6 +132,14 @@ without claiming more than the evidence shows.
    what an address from a log or a native debugger is (an object or a field
    inside one, a method table, a method descriptor, native code, a module, a
    stack, a GC handle), or what a metadata token names in each module.
+   `read_memory(handle, address)` reads the memory there, as WinDbg's `db`,
+   `dd`, `dq` or with `unit` `pointers` `dps` prints it, each pointer named as
+   `what_is` names it: use it for a frame's stack slots from its
+   `stackPointer`, a pointer that is no object, or a native structure. A byte
+   the dump does not hold is `null`, never zero, and `unreadable` says why; the
+   values are withheld unless the user started the server with
+   `--include-object-contents`, but for pointers that something of the dump is
+   at.
    `compare_objects(handle, left, right)` says what sets two objects apart:
    two instances of a leaking type field by field, two arrays element by
    element, or two strings by length and first difference. Its `next` calls

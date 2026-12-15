@@ -1,11 +1,12 @@
-import type { Generation, Liveness } from '../host/protocol';
+import type { Generation, Liveness, MemoryUnit } from '../host/protocol';
 import { shortName } from '../report/format';
 import type { HeapFilter } from './explore-session';
 
 /**
- * Where in the heap view the user is: a type's objects, one object, what cutting references would free, or one of the
+ * Where in the heap view the user is: a type's objects, one object, what cutting references would free, one of the
  * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, the heap's segments, duplicate strings,
- * the sync block table, the check of the heap for corruption and the allocations that failed for lack of memory.
+ * the sync block table, the check of the heap for corruption and the allocations that failed for lack of memory, or a
+ * range of the process's memory.
  */
 export type HeapPlace =
     | { readonly kind: 'types' }
@@ -33,7 +34,9 @@ export type HeapPlace =
     /** `heldOnly` lists only the entries whose monitor a thread holds. */
     | { readonly kind: 'sync-blocks'; readonly skip: number; readonly heldOnly?: true }
     | { readonly kind: 'heap-check'; readonly skip: number }
-    | { readonly kind: 'out-of-memory' };
+    | { readonly kind: 'out-of-memory' }
+    /** The memory from an address on, shown as `unit`. */
+    | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit };
 
 /** The heap's lists, which the heap view leads to from each of them. */
 export type HeapList = Extract<
@@ -47,6 +50,17 @@ export const heapListPlace = (list: HeapList): Place => ({
     heap: list === 'types' || list === 'segments' || list === 'out-of-memory' ? { kind: list } : { kind: list, skip: 0 },
 });
 
+/** What the threads view shows besides the threads' stacks: the thread pool, the timers, and the chains of async calls. */
+export type ThreadsList = 'pool' | 'timers' | 'async';
+
+/** Where a list of the threads view starts: its first page, or the threads' stacks for null. */
+export const threadsListPlace = (list: ThreadsList | null, skip = 0): Place =>
+    list === null
+        ? { tab: 'threads', thread: null }
+        : skip === 0
+          ? { tab: 'threads', thread: null, view: list }
+          : { tab: 'threads', thread: null, view: list, skip };
+
 /**
  * A place in the views of one dump, which back and forward return to. Every address, type, thread and module the page
  * shows is a way to one of these.
@@ -57,8 +71,11 @@ export type Place =
     | { readonly tab: 'memory'; readonly owners?: 'list' }
     /** `changes` 'table' lists what grew rather than drawing it; `measure` 'bytes' draws the bytes rather than the number of objects. */
     | { readonly tab: 'compare'; readonly changes?: 'table'; readonly measure?: 'bytes' }
-    /** `locks` 'table' lists the locks threads wait for as a table rather than drawing them. */
-    | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table' }
+    /**
+     * `locks` 'table' lists the locks threads wait for as a table rather than drawing them. `view` shows, in place of the
+     * threads' stacks, the thread pool, the timers or the chains of async calls, from the item `skip`.
+     */
+    | { readonly tab: 'threads'; readonly thread: number | null; readonly locks?: 'table'; readonly view?: ThreadsList; readonly skip?: number }
     | { readonly tab: 'heap'; readonly heap: HeapPlace }
     /**
      * A module, or with `metadata`, what a module defines or one type's members, by the module's file name or
@@ -125,6 +142,12 @@ export const PART_WORDS: Readonly<Record<Generation, string>> = {
 };
 
 export const threadPlace = (thread: number): Place => ({ tab: 'threads', thread });
+
+/** The process's memory from an address on, as bytes unless another unit is given. */
+export const memoryPlace = (address: string, unit: MemoryUnit = 'bytes'): Place => ({
+    tab: 'heap',
+    heap: { kind: 'memory', address: address.toLowerCase(), unit },
+});
 
 export const whatIfPlace = (cuts: readonly string[]): Place => ({ tab: 'heap', heap: { kind: 'whatif', cuts } });
 
@@ -221,7 +244,15 @@ export function describePlace(place: Place): string {
         case 'compare':
             return 'the comparison';
         case 'threads':
-            return place.thread === null ? 'the threads' : `thread ${String(place.thread)}`;
+            return place.view === 'pool'
+                ? 'the thread pool'
+                : place.view === 'timers'
+                  ? 'the timers'
+                  : place.view === 'async'
+                    ? 'the async calls'
+                    : place.thread === null
+                      ? 'the threads'
+                      : `thread ${String(place.thread)}`;
         case 'modules':
             return place.token !== undefined
                 ? `the metadata token ${place.token}`
@@ -269,6 +300,8 @@ export function describePlace(place: Place): string {
                     return 'the check of the heap for corruption';
                 case 'out-of-memory':
                     return 'the allocations that failed for lack of memory';
+                case 'memory':
+                    return `the memory at ${place.heap.address}`;
             }
     }
 }

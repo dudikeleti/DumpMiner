@@ -49,7 +49,11 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(OutOfMemoryReport))]
 [JsonSerializable(typeof(RuntimeReport))]
 [JsonSerializable(typeof(WhatIsReport))]
+[JsonSerializable(typeof(MemoryReadReport))]
 [JsonSerializable(typeof(ExceptionListReport))]
+[JsonSerializable(typeof(ThreadPoolReport))]
+[JsonSerializable(typeof(TimerReport))]
+[JsonSerializable(typeof(AsyncReport))]
 [JsonSerializable(typeof(Investigation))]
 public sealed partial class AnalysisJsonContext : JsonSerializerContext
 {
