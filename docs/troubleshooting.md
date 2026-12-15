@@ -30,10 +30,12 @@ machine does not have the same runtime build installed. It reaches the server
 through .NET's default proxy: `HTTPS_PROXY` and `NO_PROXY` when they are set,
 otherwise the system's proxy settings on Windows and macOS.
 
-Without network, or with a symbol server of your own, use the command-line tool
-with `--offline` or `--symbol-server` as
+Without network, or with a symbol server of your own, choose it in the app
+under **Settings > Symbol server**: *Nothing from the network (offline)*, or
+your organization's server, then Microsoft's or alone. The command-line tool
+takes the same choice as `--offline` or `--symbol-server`, as
 [Machines without network access](dump-access.md#machines-without-network-access)
-describes. The app ships it next to its host:
+describes. The app ships the tool next to its host:
 
 | System | Command-line tool in the app |
 |---|---|
