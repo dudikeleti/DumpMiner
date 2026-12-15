@@ -38,7 +38,9 @@ without claiming more than the evidence shows.
    evidence before explaining it. Follow `links` to see which finding causes which.
 4. Read `rules`: `inconclusive`, `failed`, `skipped` and `cancelled` mean the
    problem was not ruled out, and a finding's `notChecked` lists what it did not
-   check. Say so instead of calling the process healthy. A rule's `reasonCode`
+   check. Say so instead of calling the process healthy. `get_evidence` reads
+   evidence items by ID, and `list_rules` says what each rule looks for and
+   how it decides, without a dump. A rule's `reasonCode`
    `time-limit` means the analysis ran out of time, and `engine-crashed` means
    the process that read the dump stopped, usually on a damaged dump; the rules
    that finished still count. Read and cite their findings first: a new
@@ -64,7 +66,9 @@ without claiming more than the evidence shows.
    source line (from the program's PDB, when the build left it on this
    machine), IL offset, and the objects the frame keeps alive, which
    `get_object` reads. `rootsNote` `exception-dispatch` means the roots of a
-   thread throwing on .NET 10 or earlier were not read, not that it holds none.
+   thread throwing on .NET 10 or earlier were not read, not that it holds none;
+   `no-managed-code` means the thread holds none, and an address on its stack
+   is left from earlier work.
 6. When the user asks what takes the memory, call `get_memory(handle)` first:
    where the process's memory goes among the managed heap, the runtime,
    thread stacks, images, mapped files and native memory that nothing accounts
@@ -112,7 +116,12 @@ without claiming more than the evidence shows.
    withheld the same way. `decompile(handle, target)` with the same address,
    or a type's full name, gives the C# the decompiler makes of it, which is
    easier to read than IL; check what it says against the IL before you rely
-   on a detail, and read its `notes`. `get_metadata(handle, target)` with a
+   on a detail, and read its `notes`. `list_modules(handle)` lists the
+   modules the process loaded. When the user started the server with
+   `--write-files-to`, `extract_modules(handle, names)` writes modules as
+   files, such as the program's own assemblies to decompile elsewhere, and
+   `save_object(handle, address)` writes one object, such as a byte array
+   that holds a file, to a file; tell the user the folder the result names. `get_metadata(handle, target)` with a
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
    which methods the runtime compiled. `get_runtime(handle, type)` with a
@@ -148,9 +157,20 @@ without claiming more than the evidence shows.
     call `diff_dumps(handles)` in the order they were written: a type or owner
     that grew in every interval is growth, one dump alone cannot show it. The
     server keeps only a few dumps open (4 unless started with
-    `--max-open-dumps`): opening more closes the earliest. Then call `what_if`
-    on the last dump with the growing owner's `owner:<signature>`.
-11. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
+    `--max-open-dumps`): opening another closes the one used least recently,
+    preferring one that is not busy, and its handle then fails with
+    `unknown-handle`. Then call `what_if` on the last dump with the growing
+    owner's `owner:<signature>`. Call `close_dump(handle)` on a dump you no
+    longer need.
+11. When the user started the server with `--allow-reproduce` and wants to
+    know whether an exception still happens, or whether a fix stops it, call
+    `reproduce_exception(handle)`: it runs the program's own frames of the
+    exception again in a sandbox, with the arguments and objects the dump
+    holds, and with `fixed` (a folder with the fixed build) also runs the
+    fixed code. This runs the program's code: ask the user before you call it.
+    An argument the result marks as guessed may be wrong, and a frame that
+    did not run says why.
+12. Use `next` in each result for the usual follow-up calls, and `page.nextCursor`
     for more items.
 
 ## Reading the result

@@ -21,6 +21,8 @@ internal sealed partial class CliApp
         format.AcceptOnlyFromAmong(Markdown, JsonFormat);
         var json = new Option<bool>("--json") { Description = "Same as --format json." };
         var output = new Option<FileInfo?>("--output", "-o") { Description = "Write the report to this file instead of standard output." };
+        var top = NonNegative("--top", "List at most this many locks; 0 lists all.", 0);
+        var skip = NonNegative("--skip", "Leave out this many locks first.", 0);
 
         var command = new Command("locks", "Show the locks that threads of a dump wait for: who holds each lock and which threads wait for it.")
         {
@@ -28,22 +30,28 @@ internal sealed partial class CliApp
             format,
             json,
             output,
+            top,
+            skip,
         };
         foreach (Option option in dumpOptions)
         {
             command.Options.Add(option);
         }
 
-        command.SetAction(parse => ReadDump(
-            parse.GetRequiredValue(dump),
-            parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
-            parse.GetValue(output),
-            openOptions(parse),
-            session => LockReport.Read(session, _cancellationToken),
-            Json.LockReport,
-            MarkdownLockWriter.Write,
-            report => report.Status,
-            "the locks were being read"));
+        command.SetAction(parse =>
+        {
+            var options = new LockOptions { Top = parse.GetValue(top), Skip = parse.GetValue(skip) };
+            return ReadDump(
+                parse.GetRequiredValue(dump),
+                parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat,
+                parse.GetValue(output),
+                openOptions(parse),
+                session => LockReport.Read(session, options, _cancellationToken),
+                Json.LockReport,
+                MarkdownLockWriter.Write,
+                report => report.Status,
+                "the locks were being read");
+        });
         return new FormattedCommand(command, json, format);
     }
 }

@@ -259,7 +259,7 @@ public sealed class EngineServer : IDisposable
                     await _rpc.WriteResultAsync(id, ReadThreads(cancellationToken), AnalysisJsonContext.Default.ThreadReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Locks:
-                    await _rpc.WriteResultAsync(id, ReadLocks(cancellationToken), AnalysisJsonContext.Default.LockReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ReadLocks(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.LockOptions), cancellationToken), AnalysisJsonContext.Default.LockReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Types:
                     await _rpc.WriteResultAsync(id, CountTypes(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.TypeOptions), cancellationToken), AnalysisJsonContext.Default.TypeReport).ConfigureAwait(false);
@@ -274,7 +274,7 @@ public sealed class EngineServer : IDisposable
                     await _rpc.WriteResultAsync(id, ListFinalizable(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.FinalizerQueueOptions), cancellationToken), AnalysisJsonContext.Default.FinalizerQueueReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Segments:
-                    await _rpc.WriteResultAsync(id, _segments ??= SegmentReport.Read(SessionOrFail()), AnalysisJsonContext.Default.SegmentReport).ConfigureAwait(false);
+                    await _rpc.WriteResultAsync(id, ReadSegments(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.SegmentOptions)), AnalysisJsonContext.Default.SegmentReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Exceptions:
                     await _rpc.WriteResultAsync(id, ListExceptions(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.ExceptionListOptions), cancellationToken), AnalysisJsonContext.Default.ExceptionListReport).ConfigureAwait(false);
@@ -447,13 +447,26 @@ public sealed class EngineServer : IDisposable
     private ThreadReport ReadThreads(CancellationToken cancellationToken) =>
         _threads ??= ThreadReport.Read(SessionOrFail(), cancellationToken);
 
-    private LockReport ReadLocks(CancellationToken cancellationToken) =>
-        _locks ??= LockReport.Read(SessionOrFail(), cancellationToken);
+    private LockReport ReadLocks(LockOptions options, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return (_locks ??= LockReport.ReadAll(SessionOrFail(), cancellationToken)).PageOf(options);
+    }
+
+    private SegmentReport ReadSegments(SegmentOptions options)
+    {
+        ThrowIfNegativePage(options.Skip, options.Top);
+        return (_segments ??= SegmentReport.ReadAll(SessionOrFail())).PageOf(options);
+    }
 
     // As with the threads, one walk of the heap serves every page and filter.
     private TypeReport CountTypes(TypeOptions options, CancellationToken cancellationToken)
     {
-        ThrowIfNegative(options.Top, options.MinBytes);
+        if (options.Skip < 0 || options.Top < 0 || options.MinBytes < 0)
+        {
+            throw new JsonRpcParamsException("skip, top and minBytes must be 0 or more.");
+        }
+
         return Heap().Types(options, cancellationToken);
     }
 
@@ -660,12 +673,20 @@ public sealed class EngineServer : IDisposable
 
     private MetadataReport ReadMetadata(MetadataRequest request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Target) || request.Skip < 0 || request.Top < 0)
+        if (string.IsNullOrWhiteSpace(request.Target) || request.Skip < 0 || request.Top < 0 || request.MemberSkip < 0 || request.MemberTop < 0)
         {
-            throw new JsonRpcParamsException("target must not be empty, and skip and top must be 0 or more.");
+            throw new JsonRpcParamsException("target must not be empty, and skip, top, memberSkip and memberTop must be 0 or more.");
         }
 
-        var options = new MetadataOptions { Name = request.Name, Skip = request.Skip, Top = request.Top, WithholdStrings = request.WithholdStrings };
+        var options = new MetadataOptions
+        {
+            Name = request.Name,
+            Skip = request.Skip,
+            Top = request.Top,
+            MemberSkip = request.MemberSkip,
+            MemberTop = request.MemberTop,
+            WithholdStrings = request.WithholdStrings,
+        };
         try
         {
             return MetadataReport.Read(SessionOrFail(), request.Target, options, cancellationToken);

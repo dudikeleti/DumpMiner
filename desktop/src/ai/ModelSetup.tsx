@@ -1,71 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Button, Label, ListBox, ListBoxItem, Popover, ProgressBar, Select, SelectValue } from 'react-aria-components';
 import type { HostClient } from '../host/client';
 import type { ListedModel, ModelList } from '../host/protocol';
+import { checkModelsAgain, useModelCheck } from './model-check';
 import { bytes } from '../report/format';
 import { startDownload, stopDownload, useDownload } from './download';
-import { useKeyChanges } from './key-window';
-import { DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_MODEL_SIZE, isLocalUrl, modelChoice, setAiSettings, type AiSettings } from './settings';
-
-/** What the host found for the chosen model place; null before it is asked. */
-export type Check =
-    { readonly phase: 'checking' } | { readonly phase: 'listed'; readonly list: ModelList } | { readonly phase: 'failed'; readonly message: string };
-
-/**
- * Asks the host what the chosen place has: whether it answers, whether the key it needs is set, and its models. Asks
- * again when the place or the address changes, or `attempt` does.
- */
-export function useModelCheck(client: HostClient | null, settings: AiSettings, attempt: number): Check | null {
-    const { provider, endpoint } = modelChoice(settings);
-    const askable = client !== null && settings.on && (settings.place !== 'local' || isLocalUrl(settings.endpoint.trim()));
-    const key = askable ? JSON.stringify([settings.place, endpoint ?? null, attempt]) : null;
-    const [result, setResult] = useState<{ key: string; check: Check } | null>(null);
-    useEffect(() => {
-        if (key === null || client === null) {
-            return;
-        }
-
-        const controller = new AbortController();
-        // An address is asked once the user stops typing it.
-        const timer = setTimeout(
-            () => {
-                client
-                    .models(
-                        { ...(provider !== undefined && { provider }), ...(settings.place === 'local' && endpoint !== undefined && { endpoint }) },
-                        controller.signal,
-                    )
-                    .then((list) => {
-                        setResult({ key, check: { phase: 'listed', list } });
-                    })
-                    .catch((error: unknown) => {
-                        if (!controller.signal.aborted) {
-                            setResult({ key, check: { phase: 'failed', message: error instanceof Error ? error.message : String(error) } });
-                        }
-                    });
-            },
-            settings.place === 'local' ? 500 : 0,
-        );
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [client, key, provider, endpoint, settings.place]);
-    if (key === null) {
-        return null;
-    }
-
-    return result?.key === key ? result.check : { phase: 'checking' };
-}
+import { DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_MODEL_SIZE, setAiSettings, type AiSettings } from './settings';
 
 /** The state of the chosen place, its models to choose from, and what to do when something is missing. */
 export function ModelSetup({ client, settings, onSetKey }: { client: HostClient | null; settings: AiSettings; onSetKey: (() => void) | null }) {
-    const [attempt, setAttempt] = useState(0);
-    // A key saved or removed in the key window is checked at once.
-    const keyChanges = useKeyChanges();
-    const check = useModelCheck(client, settings, attempt + keyChanges);
-    const again = () => {
-        setAttempt((n) => n + 1);
-    };
+    const check = useModelCheck(client, settings);
+    const again = checkModelsAgain;
 
     // With nothing chosen yet, the recommended model is, or else the first.
     useEffect(() => {
@@ -87,9 +32,12 @@ export function ModelSetup({ client, settings, onSetKey }: { client: HostClient 
     );
     if (check.phase === 'checking') {
         return (
-            <p className="setup status" role="status">
-                Checking {where(settings)}…
-            </p>
+            <div className="setup">
+                <p className="status" role="status">
+                    Checking {where(settings)}…
+                </p>
+                <ModelLine settings={settings} />
+            </div>
         );
     }
 
@@ -97,6 +45,7 @@ export function ModelSetup({ client, settings, onSetKey }: { client: HostClient 
         return (
             <div className="setup">
                 <p className="field-error">{check.message}</p>
+                <ModelLine settings={settings} />
                 {checkAgain}
             </div>
         );
@@ -105,13 +54,22 @@ export function ModelSetup({ client, settings, onSetKey }: { client: HostClient 
     const { list } = check;
     if (list.error !== null) {
         if (settings.place === 'openai' && !list.apiKeyFound) {
-            return <KeyMissing message={list.error.message} variable={list.apiKeyVariable ?? 'OPENAI_API_KEY'} onSetKey={onSetKey} onCheck={again} />;
+            return (
+                <KeyMissing
+                    message={list.error.message}
+                    variable={list.apiKeyVariable ?? 'OPENAI_API_KEY'}
+                    model={<ModelLine settings={settings} />}
+                    onSetKey={onSetKey}
+                    onCheck={again}
+                />
+            );
         }
 
         return (
             <div className="setup" role="status">
                 <p className="field-error">{list.error.message}</p>
                 {list.error.hint !== null && <p>{list.error.hint}</p>}
+                <ModelLine settings={settings} />
                 {list.apiKeySource !== null && <p className="small mute">{`Sent with ${list.apiKeySource}.`}</p>}
                 <div className="setup-actions">
                     {checkAgain}
@@ -168,6 +126,35 @@ export function ModelSetup({ client, settings, onSetKey }: { client: HostClient 
                 </Button>
             )}
         </div>
+    );
+}
+
+/**
+ * The model that would answer, while the place cannot list its models: the one chosen before, or the one DumpMiner
+ * uses when none is chosen, so that the model is never a guess.
+ */
+function ModelLine({ settings }: { settings: AiSettings }) {
+    const chosen = settings.model.trim();
+    const place = where(settings);
+    const listed =
+        settings.place === 'openai'
+            ? 'OpenAI lists its models once it accepts the key'
+            : `${place.charAt(0).toUpperCase()}${place.slice(1)} lists its models once it answers`;
+    return (
+        <p className="model-line">
+            <b>Model</b>:{' '}
+            {chosen !== '' ? (
+                <>
+                    <span className="mono">{chosen}</span>, chosen before. {listed}.
+                </>
+            ) : settings.place === 'ollama' ? (
+                <>
+                    <span className="mono">{DEFAULT_OLLAMA_MODEL}</span>, the one DumpMiner uses unless you choose another. {listed}.
+                </>
+            ) : (
+                <>none chosen yet. {listed}, to choose from.</>
+            )}
+        </p>
     );
 }
 
@@ -242,10 +229,23 @@ function OllamaDownload({ client, onDone }: { client: HostClient; onDone: () => 
 }
 
 /** No key: how to give one, in the app where it can, and through the environment everywhere. */
-function KeyMissing({ message, variable, onSetKey, onCheck }: { message: string; variable: string; onSetKey: (() => void) | null; onCheck: () => void }) {
+function KeyMissing({
+    message,
+    variable,
+    model,
+    onSetKey,
+    onCheck,
+}: {
+    message: string;
+    variable: string;
+    model: ReactNode;
+    onSetKey: (() => void) | null;
+    onCheck: () => void;
+}) {
     return (
         <div className="setup" role="status">
             <p className="field-error">{message}</p>
+            {model}
             <p>
                 Create one at platform.openai.com, under API keys.{' '}
                 {onSetKey !== null ? 'Then give it to DumpMiner, which keeps it in this system’s credential store.' : `Then set ${variable} to it.`}

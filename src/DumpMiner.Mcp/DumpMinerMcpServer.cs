@@ -40,12 +40,26 @@ public static class DumpMinerMcpServer
                 CallToolHandler = async (request, cancellationToken) =>
                 {
                     CallToolRequestParams call = request.Params ?? throw new McpProtocolException("A tool call needs parameters.", McpErrorCode.InvalidParams);
-                    Action<double, double?, string>? progress = call.ProgressToken is { } token
-                        ? (value, total, message) => _ = request.Server.NotifyProgressAsync(token, new ProgressNotificationValue { Progress = (float)value, Total = (float?)total, Message = message }, cancellationToken: CancellationToken.None)
-                        : null;
+                    // Progress goes out in the order the tool reports it, as MCP needs it to increase, and before the result.
+                    Lock order = new();
+                    Task sent = Task.CompletedTask;
+                    Action<double, double?, string>? progress = null;
+                    if (call.ProgressToken is { } token)
+                    {
+                        progress = (value, total, message) =>
+                        {
+                            var notification = new ProgressNotificationValue { Progress = (float)value, Total = (float?)total, Message = message };
+                            lock (order)
+                            {
+                                sent = NotifyAfterAsync(sent, request.Server, token, notification);
+                            }
+                        };
+                    }
+
                     JsonElement? arguments = call.Arguments is { } given ? JsonSerializer.SerializeToElement(given, McpJsonUtilities.DefaultOptions) : null;
                     ToolResult result = await tools.CallAsync(call.Name, arguments, progress, cancellationToken).ConfigureAwait(false)
                         ?? throw new McpProtocolException($"There is no tool {call.Name}.", McpErrorCode.InvalidParams);
+                    await sent.ConfigureAwait(false);
                     return new CallToolResult
                     {
                         Content = [new TextContentBlock { Text = result.Text }],
@@ -61,6 +75,19 @@ public static class DumpMinerMcpServer
         await server.RunAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // A notification the client cannot take any more does not fail the call.
+    private static async Task NotifyAfterAsync(Task previous, McpServer server, ProgressToken token, ProgressNotificationValue notification)
+    {
+        await previous.ConfigureAwait(false);
+        try
+        {
+            await server.NotifyProgressAsync(token, notification, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
+        {
+        }
+    }
+
     private static Tool ToProtocol(ToolDefinition tool) => new()
     {
         Name = tool.Name,
@@ -72,10 +99,11 @@ public static class DumpMinerMcpServer
         {
             Title = tool.Title,
             // Downloads into the symbol cache are a cache, not a change the user sees; extract_modules writes new files
-            // into a new folder and replaces none.
-            ReadOnlyHint = !tool.WritesFiles,
+            // into a new folder and replaces none. Running the dumped program's code is never read-only, whatever the
+            // sandbox keeps it from doing, so that a client asks before it lets an agent do it.
+            ReadOnlyHint = !tool.WritesFiles && !tool.RunsDumpCode,
             DestructiveHint = false,
-            IdempotentHint = !tool.WritesFiles,
+            IdempotentHint = !tool.WritesFiles && !tool.RunsDumpCode,
             OpenWorldHint = tool.OpenWorld,
         },
     };
