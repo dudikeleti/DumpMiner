@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ToggleButton, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { AiSettingsDialog } from '../ai/AiSettingsDialog';
 import { keyWindow } from '../ai/key-window';
+import { useAiState } from '../ai/model-check';
 import { showAiSettings, useAiSettings } from '../ai/settings';
 import { setExpert, useExpert } from './expert';
 import { SettingsDialog, showSettings } from './SettingsDialog';
@@ -27,6 +28,7 @@ export function App() {
     const [host, setHost] = useState<Host>({ kind: 'connecting' });
     const expert = useExpert();
     const ai = useAiSettings();
+    const aiNow = useAiState(ai, host.kind === 'ready' ? host.client : null);
     const [session, setSession] = useState<AnalysisSession | null>(null);
     const [attempt, setAttempt] = useState(0);
     // The session on screen, also for callbacks that outlive a render, such as a dump the system asks to open.
@@ -126,8 +128,11 @@ export function App() {
                     <Button className="react-aria-Button header-button" onPress={() => showSettings(true)}>
                         Settings
                     </Button>
-                    <Button className="react-aria-Button header-button" onPress={() => showAiSettings(true)}>
-                        AI help: {ai.on ? 'on' : 'off'}
+                    <Button
+                        className={`react-aria-Button header-button ai-${aiNow.ready ? 'ready' : ai.on ? 'unready' : 'off'}`}
+                        onPress={() => showAiSettings(true)}
+                    >
+                        AI help: {aiNow.label}
                     </Button>
                     <TooltipTrigger delay={400} closeDelay={0}>
                         <ToggleButton className="react-aria-ToggleButton expert-toggle" isSelected={expert} onChange={setExpert}>

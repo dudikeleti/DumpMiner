@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, ToggleButton, Tooltip, TooltipTrigger, type Key } from 'react-aria-components';
+import { useAiState } from '../ai/model-check';
 import { settingsProblem, showAiSettings, useAiSettings } from '../ai/settings';
 import type { InvestigationPlace, RuleCatalog, Verdict } from '../host/protocol';
 import { askWith, AskPanel } from '../ask/AskPanel';
@@ -161,6 +162,7 @@ export function AnalysisScreen({
     );
     const report = state.report;
     const ai = useAiSettings();
+    const aiNow = useAiState(ai);
     // Ask AI: questions about the dump or what the views show, once the analysis has ended.
     const ask = useMemo(() => (report === null ? null : session.ask()), [session, report]);
     const [askOpen, setAskOpen] = useState(false);
@@ -239,7 +241,7 @@ export function AnalysisScreen({
             group: 'Setting',
             run: () => setThemeChoice(choice),
         })),
-        { id: 'ai-settings', label: `AI help settings (${ai.on ? 'on' : 'off'})`, group: 'Setting', run: () => showAiSettings(true) },
+        { id: 'ai-settings', label: `AI help settings (${aiNow.label})`, group: 'Setting', run: () => showAiSettings(true) },
         ...(running ? [] : [{ id: 'open', label: 'Open another dump', group: 'Dump', run: onDone }]),
     ];
 

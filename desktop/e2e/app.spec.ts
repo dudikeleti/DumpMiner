@@ -945,6 +945,11 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText('Ollama does not answer at http://127.0.0.1:9/.');
         await expect(settings.getByRole('status')).toContainText('Install Ollama from ollama.com and start it, then check again.');
         await expect(settings.getByRole('button', { name: 'Check again' })).toBeVisible();
+        // The model that would answer is named while Ollama cannot list it, and the header does not say on.
+        await expect(settings.getByRole('status')).toContainText('Model: qwen3.5:9b, the one DumpMiner uses unless you choose another.');
+        await expect(settings).toContainText('Where the model runs');
+        await expect(settings).toContainText('Experimental');
+        await expect(page.getByRole('button', { name: 'AI help: not answering', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
 
         // The host's OPENAI_API_KEY is empty (playwright.config.ts), and the key window is the app's: a page in a browser
@@ -953,6 +958,7 @@ test.describe('on the corpus', () => {
         await expect(settings.getByRole('status')).toContainText("OPENAI_API_KEY is not set in DumpMiner's environment.");
         await expect(settings.getByRole('status')).toContainText('Then set OPENAI_API_KEY to it.');
         await expect(settings.locator('code').first()).toContainText('OPENAI_API_KEY');
+        await expect(page.getByRole('button', { name: 'AI help: no key', includeHidden: true })).toBeAttached();
         await expectAccessible(page);
     });
 

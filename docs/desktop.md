@@ -227,9 +227,17 @@ module stores them, each instruction's token, and the bytes of signatures. Evide
 closes.
 
 AI help, off until the user turns it on in the header, is a language model that
-answers questions about the dump in a panel, Ask AI. The rules still decide: the
+answers questions about the dump in a panel, Ask AI. It is experimental: the
+panel and the settings say so, with the
+[measured results](investigate.md#measured-results). The rules still decide: the
 verdict and the findings never change, and every statement of the model is
-checked against the results it cites. The model is Ollama on this machine by
+checked against the results it cites. The header says whether AI help can answer
+now: on, off, checking, not answering, no key or no model, from the same check
+of the chosen place that the settings show; the settings always name the model
+that would answer, also while the place cannot list its models, and the Ask AI
+panel says what is wrong before a question is asked, with a way to check again
+and to the settings. After a failed or stopped question, the panel says how many
+of the results DumpMiner read reached the model. The model is Ollama on this machine by
 default, OpenAI, or, under Advanced, another server on this machine with an
 OpenAI-compatible API (LM Studio, vLLM, llama.cpp). Another hosted service, or a
 server on another machine, is for the command-line tool, which can name the
