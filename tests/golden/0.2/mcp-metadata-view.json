@@ -41,6 +41,11 @@
       "size": 0
     },
     "methodTable": "0x7f3a80a1c450",
+    "members": {
+      "total": 9,
+      "skip": 0,
+      "truncated": true
+    },
     "fields": [
       {
         "token": "0x04000031",
