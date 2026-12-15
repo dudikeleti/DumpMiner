@@ -108,10 +108,14 @@ public sealed class EngineTests
 
         TypeReport all = await Types(engine, new TypeOptions { Top = 0 });
         TypeReport strings = await Types(engine, new TypeOptions { Top = 1, NameContains = "STRING" });
+        TypeReport page = await Types(engine, new TypeOptions { Skip = 2, Top = 3 });
         var negative = await Assert.ThrowsAsync<EngineException>(() => Types(engine, new TypeOptions { MinBytes = -1 }));
+        var negativeSkip = await Assert.ThrowsAsync<EngineException>(() => Types(engine, new TypeOptions { Skip = -1 }));
 
         Assert.Equal(ErrorCode.InvalidArguments, beforeOpen.Error.Code);
-        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (negative.Error.Code, negativeSkip.Error.Code));
+        Assert.Equal(all.Types!.Items.Skip(2).Take(3), page.Types!.Items);
+        Assert.Equal((all.Types.Total, 2, all.Types.Total > 5), (page.Types.Total, page.Types.Skip, page.Types.Truncated));
         Assert.Equal(all.Heap, strings.Heap);
         Assert.Equal(all.Timing, strings.Timing);
         Assert.Equal(all.Types!.Items.Where(t => t.Type.Contains("string", StringComparison.OrdinalIgnoreCase)).Take(1), strings.Types!.Items);
@@ -225,6 +229,7 @@ public sealed class EngineTests
     {
         string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
         const string Module = "DumpMiner.Corpus.dll";
+        const string Account = "DumpMiner.Corpus.Scenarios.Banking.Account";
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module }));
         await Open(engine, dump);
@@ -235,6 +240,9 @@ public sealed class EngineTests
         }
 
         MetadataReport actual = await Metadata(engine, new MetadataRequest { Target = Module, Name = "Banking", Skip = 1, Top = 1, WithholdStrings = true });
+        MetadataReport whole = await Metadata(engine, new MetadataRequest { Target = $"{Module}!{Account}" });
+        MetadataReport members = await Metadata(engine, new MetadataRequest { Target = $"{Module}!{Account}", MemberSkip = 2, MemberTop = 3 });
+        var negativeMembers = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = $"{Module}!{Account}", MemberTop = -1 }));
         var method = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "0x10" }));
         var noType = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType" }));
         var negative = await Assert.ThrowsAsync<EngineException>(() => Metadata(engine, new MetadataRequest { Target = Module, Skip = -1 }));
@@ -247,7 +255,49 @@ public sealed class EngineTests
         Assert.True(actual.WithheldStrings > 0);
         Assert.Equal(ErrorCode.InvalidArguments, method.Error.Code);
         Assert.Equal((ErrorCode.UnknownType, DecompileReport.TargetHint), (noType.Error.Code, noType.Error.Hint));
-        Assert.Equal(ErrorCode.InvalidArguments, negative.Error.Code);
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (negative.Error.Code, negativeMembers.Error.Code));
+
+        // A type's members are paged as one list, fields first; the type itself is the same on every page.
+        MetadataType all = whole.Type!;
+        MetadataType page = members.Type!;
+        string[] names = [.. all.Fields.Select(f => f.Name), .. all.Methods.Select(m => m.Name), .. all.Properties.Select(p => p.Name), .. all.Events.Select(e => e.Name), .. all.NestedTypes.Select(n => n.Name)];
+        Assert.Equal(new ListPage(names.Length, 0, false), all.Members);
+        Assert.Equal(new ListPage(names.Length, 2, names.Length > 5), page.Members);
+        Assert.Equal(names.Skip(2).Take(3), [.. page.Fields.Select(f => f.Name), .. page.Methods.Select(m => m.Name), .. page.Properties.Select(p => p.Name), .. page.Events.Select(e => e.Name), .. page.NestedTypes.Select(n => n.Name)]);
+        Assert.Equal((all.Token, all.MethodTable), (page.Token, page.MethodTable));
+    }
+
+    [Fact]
+    public async Task Locks_and_segments_are_read_once_and_listed_a_page_at_a_time_as_the_library_lists_them()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock-three-way.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        await Open(engine, dump);
+        LockReport expectedLocks;
+        SegmentReport expectedSegments;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expectedLocks = LockReport.Read(session, new LockOptions { Skip = 1, Top = 1 }, Cancellation);
+            expectedSegments = SegmentReport.Read(session, new SegmentOptions { Skip = 2, Top = 2 });
+        }
+
+        LockReport allLocks = await Locks(engine);
+        LockReport locks = await Locks(engine, new LockOptions { Skip = 1, Top = 1 });
+        SegmentReport allSegments = await Segments(engine, new SegmentOptions());
+        SegmentReport segments = await Segments(engine, new SegmentOptions { Skip = 2, Top = 2 });
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Locks(engine, new LockOptions { Top = -1 }));
+        var negativeSegments = await Assert.ThrowsAsync<EngineException>(() => Segments(engine, new SegmentOptions { Skip = -1 }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expectedLocks with { Tool = locks.Tool, Dump = locks.Dump }, AnalysisJsonContext.Default.LockReport),
+            JsonSerializer.Serialize(locks, AnalysisJsonContext.Default.LockReport));
+        Assert.Equal(
+            JsonSerializer.Serialize(expectedSegments with { Tool = segments.Tool, Dump = segments.Dump }, AnalysisJsonContext.Default.SegmentReport),
+            JsonSerializer.Serialize(segments, AnalysisJsonContext.Default.SegmentReport));
+        Assert.Equal((new ListPage(3, 0, false), new ListPage(3, 1, true)), (allLocks.Page, locks.Page));
+        Assert.Equal(allLocks.Locks[1].LockObject, Assert.Single(locks.Locks).LockObject);
+        Assert.Equal(allSegments.Segments.Skip(2).Take(2), segments.Segments);
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (negative.Error.Code, negativeSegments.Error.Code));
     }
 
     [Fact]
@@ -743,8 +793,11 @@ public sealed class EngineTests
     private static Task<ThreadReport> Threads(EngineClient engine) =>
         engine.RequestAsync(EngineProtocol.Threads, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.ThreadReport, null, Cancellation);
 
-    private static Task<LockReport> Locks(EngineClient engine) =>
-        engine.RequestAsync(EngineProtocol.Locks, new Empty(), EngineJsonContext.Default.Empty, AnalysisJsonContext.Default.LockReport, null, Cancellation);
+    private static Task<LockReport> Locks(EngineClient engine, LockOptions? options = null) =>
+        engine.RequestAsync(EngineProtocol.Locks, options ?? new LockOptions(), EngineJsonContext.Default.LockOptions, AnalysisJsonContext.Default.LockReport, null, Cancellation);
+
+    private static Task<SegmentReport> Segments(EngineClient engine, SegmentOptions options) =>
+        engine.RequestAsync(EngineProtocol.Segments, options, EngineJsonContext.Default.SegmentOptions, AnalysisJsonContext.Default.SegmentReport, null, Cancellation);
 
     private static Task<RetainedReport> Retained(EngineClient engine, RetainedOptions options) =>
         engine.RequestAsync(EngineProtocol.Retained, options, EngineJsonContext.Default.RetainedOptions, AnalysisJsonContext.Default.RetainedReport, null, Cancellation);

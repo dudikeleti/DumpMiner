@@ -38,6 +38,11 @@
   "status": "complete",
   "reasonCode": null,
   "waiting": 2,
+  "page": {
+    "total": 2,
+    "skip": 0,
+    "truncated": false
+  },
   "locks": [
     {
       "lockObject": {

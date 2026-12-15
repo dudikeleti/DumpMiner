@@ -109,7 +109,7 @@ has `error` (a message) and `errorCode`:
 | errorCode | Meaning | What to do |
 |---|---|---|
 | `cross-platform` | The dump comes from another operating system. | Open it on that OS, for example in a container or VM. |
-| `cross-architecture` | The dumped process has another architecture, and no DAC for it runs in this process. | Run a DumpMiner built for that architecture. |
+| `cross-architecture` | The dumped process has another architecture, and no DAC that runs in this process and reads it was found. | DumpMiner is published for x64 on Windows and Linux and for Arm64 on macOS. For a dump of another architecture, such as a 32-bit (x86) process, use dotnet-dump for that architecture, or a debugger of that architecture with SOS. |
 | `dac-not-found` | No DAC for this build on this machine or on the servers. | Pass it with `--dac`, or add the server that has it with `--symbol-server`. |
 | `dac-unavailable-offline` | Not on this machine or in the cache, and offline. | Run without `--offline`, or copy the file to the path in the notes. |
 | `dac-fetch-failed` | A server could not be reached or sent a file that failed verification, or a cached copy could not be trusted or replaced. | The notes say what failed; check the network or proxy, or the cache folder's permissions. |

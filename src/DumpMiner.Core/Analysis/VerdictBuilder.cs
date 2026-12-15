@@ -23,7 +23,8 @@ internal static class VerdictBuilder
     {
         string text = dump.Runtimes.FirstOrDefault(r => r.Error is not null) switch
         {
-            null => "The dump could not be analysed: it contains no .NET runtime.",
+            // NativeAOT compiles a .NET program to native code with a runtime of its own, which ClrMD cannot read.
+            null => "The dump could not be analysed: it holds no CoreCLR or .NET Framework runtime, the runtimes DumpMiner reads. A native program has none, and neither has a .NET program published with NativeAOT.",
             // Readers take an unanalysed dump for a damaged one; each text says what would let the analysis run instead.
             // Only DacNotFound names the dump as a possible cause, because a dump cut short is reported that way; where
             // the DAC was there to be had, the text says outright that the dump is not at fault.
@@ -35,13 +36,39 @@ internal static class VerdictBuilder
                 $"The dump was not analysed: {Dac}, could not be downloaded, or its downloaded copy could not be used. {NotTheDump} Opening it again once this machine can reach the symbol server, the site DumpMiner downloads the DAC from (it sends only the runtime's build ID), or on a machine with the same .NET build, can let DumpMiner analyse it.",
             { ErrorCode: RuntimeOpenError.DacSignatureRejected } => $"The dump was not analysed: {Dac}, failed the signature check, so DumpMiner did not load it. {NotTheDump}",
             { ErrorCode: RuntimeOpenError.CrossPlatform } => $"The dump was not analysed: it comes from another operating system, and {Dac}, runs only there. Analyse it on that operating system.",
-            { ErrorCode: RuntimeOpenError.CrossArchitecture } =>
-                $"The dump was not analysed: its process has another architecture, and {Dac}, cannot run in this process. Analyse it with a DumpMiner built for that architecture.",
+            { ErrorCode: RuntimeOpenError.CrossArchitecture } runtime => CrossArchitecture(dump, runtime.Kind),
             { ErrorCode: RuntimeOpenError.NoManagedHeap } =>
                 "The dump was not analysed: the .NET runtime in it has no managed heap that DumpMiner could read. Either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages its memory; if the process was already running .NET code, capture the dump again.",
             { Error: var error } => $"The dump could not be analysed: no .NET runtime in it could be opened ({error!.TrimEnd('.')}).",
         };
         return new Verdict { Kind = VerdictKind.NotAnalyzed, Text = text, FindingIds = [] };
+    }
+
+    // The systems and architectures DumpMiner is published for; each build reads the dumps of its own architecture.
+    private static readonly HashSet<(DumpOS, string)> Published = [(DumpOS.Windows, "X64"), (DumpOS.Linux, "X64"), (DumpOS.MacOS, "Arm64")];
+
+    private static string CrossArchitecture(DumpSummary dump, RuntimeKind kind)
+    {
+        string architecture = dump.Architecture switch
+        {
+            "X86" => "x86",
+            "X64" => "x64",
+            "Arm" => "32-bit Arm",
+            var other => other,
+        };
+        string system = dump.OS switch
+        {
+            DumpOS.Windows => "Windows",
+            DumpOS.Linux => "Linux",
+            DumpOS.MacOS => "macOS",
+            _ => "its operating system",
+        };
+        string instead = Published.Contains((dump.OS, dump.Architecture))
+            ? $"The DumpMiner for {system} on {architecture} can analyse it."
+            : kind == RuntimeKind.Framework
+                ? $"No DumpMiner is published for {system} on {architecture}, but a debugger that runs as {architecture}, such as WinDbg, can analyse it with the SOS extension."
+                : $"No DumpMiner is published for {system} on {architecture}, but Microsoft publishes dotnet-dump for {architecture}, which can analyse it where {architecture} programs run.";
+        return $"The dump was not analysed: its process ran as {architecture}, and DumpMiner reads the .NET runtime in it only with a DAC, a file of the .NET build that runs as DumpMiner itself does and reads {architecture}; none was found for this build. {NotTheDump} {instead}";
     }
 
     /// <summary>The verdict on <paramref name="dump"/>, whose first runtime that opened the rules analysed.</summary>
