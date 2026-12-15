@@ -1,17 +1,18 @@
+import type { HostSymbols } from './symbol-options';
 import type { Transport } from './transport';
 
 /**
  * The development and test relay (dev/host-relay.ts): lines from the host as server-sent events, lines to it by POST
  * with the token of the events stream, so that a line never reaches a host started for another page.
  */
-export function relayTransport(base = '/__dumpminer'): Transport {
+export function relayTransport(symbols: HostSymbols, base = '/__dumpminer'): Transport {
     let events: EventSource | null = null;
     let token = '';
     return {
         start(onLine, onClose) {
             events?.close();
             return new Promise((resolve, reject) => {
-                const stream = new EventSource(`${base}/events`);
+                const stream = new EventSource(`${base}/events?symbols=${encodeURIComponent(JSON.stringify(symbols))}`);
                 events = stream;
                 let started = false;
                 stream.addEventListener('ready', (event: MessageEvent<string>) => {

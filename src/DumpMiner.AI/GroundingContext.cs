@@ -29,6 +29,9 @@ internal sealed class GroundingContext : IGrounding
     /// <summary>Innermost frames sent per stack; enough to show where a thread is and what called it.</summary>
     internal const int FramesPerStack = 12;
 
+    /// <summary>The most hung calls of one method sent.</summary>
+    internal const int CallsPerEvidence = 5;
+
     // The content goes to a model, not into HTML, so "<", ">" and "+" in type names stay readable and cheap.
     private static readonly JsonSerializerOptions Compact = new(AnalysisJsonContext.Default.Options)
     {
@@ -47,6 +50,7 @@ internal sealed class GroundingContext : IGrounding
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
+            [typeof(AsyncCallsEvidence)] = static (e, _) => FirstCalls((AsyncCallsEvidence)e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
@@ -195,6 +199,9 @@ internal sealed class GroundingContext : IGrounding
         hidden.HideIn(root);
         return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
     }
+
+    /// <summary>Hung calls with only their first few listed: the count says how many there are, and each call looks alike.</summary>
+    private static JsonObject FirstCalls(AsyncCallsEvidence calls) => Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
 
     private static JsonObject Without(JsonObject node, string property)
     {

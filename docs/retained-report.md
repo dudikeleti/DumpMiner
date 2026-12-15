@@ -16,7 +16,12 @@ Only live objects count: those that a static field, a GC handle, the
 finalization queue or a thread's stack keeps alive, found by the same heap walk
 as the analysis rules. Thread stacks are scanned conservatively: every word of a
 stack that points at an object counts as a reference, so a stale stack slot can
-keep an object alive in the report that the GC would collect.
+keep an object alive in the report that the GC would collect, and make an object
+that one field owns look shared, so the field keeps less alive alone. The stack
+of a thread that runs no managed code, such as the background GC thread or a
+finalizer thread that waits for work, is not scanned: the garbage collector
+finds no references there, so every such word on it is left from earlier work
+([`stack`](cli.md#stack-dump---thread-id)).
 
 The heap becomes a graph: a virtual root, then one node per root (each static
 field per application domain and each GC handle is a root of its own; each

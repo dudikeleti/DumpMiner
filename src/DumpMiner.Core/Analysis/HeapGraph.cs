@@ -15,8 +15,9 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// The live objects of the managed heap, found once per analysis and shared by every heap rule. Objects are followed
 /// from static and thread-static fields, strong GC handles and the finalization queue, then from every register and
-/// stack word of a thread that holds the address of an object. For each live object it records whether more than one
-/// reference points to it, which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
+/// stack word that holds the address of an object, of each thread that can hold references (see
+/// <see cref="HoldsNoReferences"/>). For each live object it records whether more than one reference points to it,
+/// which proves what a single owner keeps alive. Not thread-safe: queries fill caches.
 /// </summary>
 internal sealed class HeapGraph
 {
@@ -50,6 +51,10 @@ internal sealed class HeapGraph
 
     private const int Unvisited = -1;
     private const int Done = int.MaxValue;
+
+    // The runtime frame at the base of the stack of every thread the runtime starts to run managed code, such as the
+    // finalizer thread. It reports no references.
+    private const string ThreadStartFrame = "DebuggerU2MCatchHandlerFrame";
 
     private readonly ClrHeap _heap;
     private readonly IDataReader _reader;
@@ -145,6 +150,9 @@ internal sealed class HeapGraph
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
 
+    /// <summary>The method tables of the collected types that the graph reached an object of; empty when it collects none.</summary>
+    internal IEnumerable<ulong> CollectedMethodTables => _collectedTypes?.Where(static t => t.Value).Select(static t => t.Key) ?? [];
+
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
     /// context, add up, and types without a name count as <see cref="UnknownType"/>.
@@ -204,6 +212,9 @@ internal sealed class HeapGraph
 
     /// <summary>True when the object is live: a root references it, directly or through other live objects.</summary>
     internal bool IsLive(ulong address) => _marks.IsReached(address);
+
+    /// <summary>The name of the type of the object at <paramref name="address"/>, or <see cref="UnknownType"/>.</summary>
+    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.Name ?? UnknownType;
 
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
@@ -997,11 +1008,13 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Counts references from the registers and stack of every thread, and follows the objects only they reference.
-    /// Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for words that hold the
-    /// address of an object, from the thread's stack pointer up to the end of its stack (see <see cref="StackEnd"/>), or,
-    /// where that is not known, up to the first page the dump lacks. A stale word can only make an object look shared or
-    /// live, never owned by one referrer.
+    /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
+    /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
+    /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A stale word, one that
+    /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
+    /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
+    /// such words, and is not scanned.
     /// </summary>
     private void AddStackRoots(ClrRuntime runtime, Stack<MarkFrame> pending)
     {
@@ -1034,12 +1047,18 @@ internal sealed class HeapGraph
         }
 
         CachedStackBounds? cachedBounds = FindCachedStackBounds(runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
+        int? protectedObjectsOffset = ProtectedObjectsOffset(runtime);
         byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * PageSize);
         HashSet<ulong> referenced = [];
         try
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
             {
+                if (HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                {
+                    continue;
+                }
+
                 string rootName = StackRootName(thread.ManagedThreadId);
                 referenced.Clear();
                 foreach (ulong register in registers)
@@ -1089,6 +1108,31 @@ internal sealed class HeapGraph
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    /// <summary>
+    /// True when the garbage collector finds no references on a thread's stack or in its registers, so a word there that
+    /// holds the address of an object is left from earlier work: the thread is in preemptive mode, in which it runs no
+    /// code that holds references, <paramref name="frames"/>, its stack, has no managed method and no runtime frame that
+    /// reports references, and the runtime's native code protects no object for it. Such are the garbage collector's
+    /// background thread and an idle finalizer or tiered compilation thread, which wait in the runtime's native code. The
+    /// collector reports a thread's references from its managed frames and runtime frames, as SOS's <c>gcroot</c> reads
+    /// them, and from the objects the runtime's native code protects in a chain of its own, which only .NET 11 publishes
+    /// where it starts (<paramref name="protectedObjectsOffset"/>, see <see cref="ProtectedObjectsOffset"/>). Where it is
+    /// not published, the chain is taken to be empty, as it is while such a thread waits for work.
+    /// </summary>
+    internal static bool HoldsNoReferences(ClrThread thread, IEnumerable<ClrStackFrame> frames, int? protectedObjectsOffset) =>
+        thread.GCMode == GCMode.Preemptive &&
+        frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Kind != ClrStackFrameKind.ManagedMethod && frame.Method is null) &&
+        (protectedObjectsOffset is not { } offset ||
+            (thread.Runtime.DataTarget.DataReader.ReadPointer(thread.Address + (ulong)offset, out ulong chain) && chain == 0));
+
+    /// <summary>
+    /// Where the runtime's native thread object points to the chain of objects its native code protects from the garbage
+    /// collector (<c>GCPROTECT</c>); null when the runtime does not publish it, as before .NET 11.
+    /// </summary>
+    internal static int? ProtectedObjectsOffset(ClrRuntime runtime) =>
+        RuntimeDataDescriptor.TryRead(runtime.DataTarget.DataReader, runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor &&
+        descriptor.TryGetOffset("Thread", "GCFrame", out int offset) ? offset : null;
 
     /// <summary>
     /// Where the stack of <paramref name="thread"/> ends above <paramref name="stackPointer"/>; 0 when not known. A

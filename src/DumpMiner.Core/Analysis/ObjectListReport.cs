@@ -76,7 +76,11 @@ public sealed record ObjectListReport
 /// <param name="Skip">Number of objects before <see cref="Items"/>, in this order; at most <see cref="Total"/>.</param>
 /// <param name="Truncated">Whether objects follow <see cref="Items"/>.</param>
 /// <param name="Items">The objects.</param>
-public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items);
+/// <param name="MethodTables">
+/// The method tables of the listed type, as SOS's <c>dumpheap -mt</c> takes them, lowest first: one for each module or
+/// load context that defines a type of that name and has live objects of it. Empty when every type is listed.
+/// </param>
+public sealed record LiveObjectList(long Total, long Bytes, int Skip, bool Truncated, IReadOnlyList<HeapObject> Items, IReadOnlyList<string> MethodTables);
 
 /// <summary>How long an object list took, in milliseconds.</summary>
 /// <param name="TotalMs">From opening the heap to the list of the type's live objects.</param>
@@ -134,12 +138,14 @@ public sealed class ObjectList : IDisposable
     // Null when the heap was not measured.
     private readonly ClrHeap? _heap;
     private readonly LargeArray<(ulong Address, ulong Size)> _objects;
+    private readonly string[] _methodTables;
     private readonly int _kept;
     private readonly long _total;
     private readonly long _bytes;
 
-    private ObjectList(DumpSummary dump, OutcomeReason? reason, string? type, long minBytes, ClrHeap? heap, ObjectCollector? objects, LiveHeapTotals? heapTotals, double totalMs)
+    private ObjectList(DumpSummary dump, OutcomeReason? reason, string? type, long minBytes, ClrHeap? heap, ObjectCollector? objects, string[] methodTables, LiveHeapTotals? heapTotals, double totalMs)
     {
+        _methodTables = methodTables;
         Dump = dump;
         Reason = reason;
         Type = type;
@@ -193,7 +199,7 @@ public sealed class ObjectList : IDisposable
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         if (RetainedAnalysis.Shortfall(session) is { } shortfall)
         {
-            return new(dump, shortfall, type, minBytes, null, null, null, RetainedAnalysis.Elapsed(start));
+            return new(dump, shortfall, type, minBytes, null, null, [], null, RetainedAnalysis.Elapsed(start));
         }
 
         // The same walk as the type report's census, so that the type's objects add up to its count and bytes there.
@@ -202,7 +208,8 @@ public sealed class ObjectList : IDisposable
         var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, collect, (ulong)minBytes, objects);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
-        return new(dump, null, type, minBytes, session.Runtime!.Heap, objects, live.Totals, RetainedAnalysis.Elapsed(start));
+        string[] methodTables = type is null ? [] : [.. graph.CollectedMethodTables.Order().Select(Hex.Address)];
+        return new(dump, null, type, minBytes, session.Runtime!.Heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>Whether this list holds the objects <paramref name="options"/> asks for.</summary>
@@ -239,7 +246,7 @@ public sealed class ObjectList : IDisposable
             Type = Type,
             MinBytes = MinBytes,
             Heap = HeapTotals,
-            Objects = _heap is null ? null : new LiveObjectList(_total, _bytes, skip, skip + count < _total, Describe(_heap, skip, count)),
+            Objects = _heap is null ? null : new LiveObjectList(_total, _bytes, skip, skip + count < _total, Describe(_heap, skip, count), _methodTables),
             Timing = new ObjectListTiming(TotalMs),
         };
     }

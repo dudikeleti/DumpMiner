@@ -1876,6 +1876,83 @@
                   "startTime",
                   "thread"
                 ]
+              },
+              {
+                "description": "Calls of an async method that wait for a task, each named by the object that holds it and the task it awaits.",
+                "properties": {
+                  "kind": {
+                    "const": "async-calls"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "method": {
+                    "description": "Namespace.Type.Method of the async method, the same name frames use.",
+                    "type": "string"
+                  },
+                  "count": {
+                    "description": "How many calls wait, which can be more than the calls listed.",
+                    "type": "integer"
+                  },
+                  "calls": {
+                    "description": "The calls by address, at most the first 100.",
+                    "type": "array",
+                    "items": {
+                      "description": "One call of an async method that waits for a task.",
+                      "type": "object",
+                      "properties": {
+                        "call": {
+                          "description": "The object that holds the call: the runtime's box of its state machine, or the state machine itself.",
+                          "type": "object",
+                          "properties": {
+                            "address": {
+                              "description": "The object's address.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "Full name of the object's type.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "address",
+                            "type"
+                          ]
+                        },
+                        "awaits": {
+                          "description": "The task the call awaits.",
+                          "type": "object",
+                          "properties": {
+                            "address": {
+                              "description": "The object's address.",
+                              "type": "string"
+                            },
+                            "type": {
+                              "description": "Full name of the object's type.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "address",
+                            "type"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "call",
+                        "awaits"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "method",
+                  "count",
+                  "calls"
+                ]
               }
             ]
           }

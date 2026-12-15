@@ -52,7 +52,8 @@
     "evidenceIds": [
       "E1",
       "E2",
-      "E7"
+      "E7",
+      "E8"
     ],
     "notChecked": []
   },
@@ -147,6 +148,34 @@
         "managedThreadId": 4,
         "osThreadId": 1234
       }
+    },
+    "E8": {
+      "kind": "async-calls",
+      "title": "2 calls of Shop.Checkout.PayAsync that wait forever for the task of a TaskCompletionSource that nothing but hung calls can reach",
+      "method": "Shop.Checkout.PayAsync",
+      "count": 2,
+      "calls": [
+        {
+          "call": {
+            "address": "0x7f7000",
+            "type": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>"
+          },
+          "awaits": {
+            "address": "0x7f8000",
+            "type": "System.Threading.Tasks.Task<System.Int32>"
+          }
+        },
+        {
+          "call": {
+            "address": "0x7f9000",
+            "type": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>"
+          },
+          "awaits": {
+            "address": "0x7f8000",
+            "type": "System.Threading.Tasks.Task<System.Int32>"
+          }
+        }
+      ]
     }
   },
   "links": [

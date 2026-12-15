@@ -2,6 +2,7 @@
 //! lines between them without reading them (docs/desktop.md). All of the app's logic is in the host and the page.
 
 mod host;
+mod host_log;
 mod keys;
 mod look;
 mod navigation;
@@ -10,7 +11,9 @@ mod opened;
 mod smoke;
 mod update;
 
-use host::{Host, HostEvent};
+use std::io::Write as _;
+
+use host::{Host, HostEvent, Symbols};
 use keys::{KeyState, Keys};
 use look::{Look, Looks};
 use opened::Opened;
@@ -19,12 +22,13 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use update::{Available, Pending, Progress};
 
-/// Starts a host for the page; the host's lines, and then its exit, arrive on `events`. A page that loads again gets
-/// a new host, and the previous one stops.
+/// Starts a host for the page, with the symbol servers its settings chose; the host's lines, and then its exit, arrive
+/// on `events`. A page that loads again, or that changes those settings, gets a new host, and the previous one stops.
 #[tauri::command]
-async fn host_start(app: AppHandle, host: State<'_, Host>, events: Channel<HostEvent>) -> Result<(), String> {
+async fn host_start(app: AppHandle, host: State<'_, Host>, events: Channel<HostEvent>, symbols: Option<Symbols>) -> Result<(), String> {
     let executable = host::executable(&app)?;
-    host.start(&executable, &host::options(), move |event| events.send(event).is_ok())
+    let args = host::options(&symbols.unwrap_or_default())?;
+    host.start(&executable, &args, move |event| events.send(event).is_ok())
 }
 
 /// Sends one line from the page to the host.
@@ -226,6 +230,22 @@ pub fn run() {
             let window = window.initialization_script(smoke::initialization_script());
             app.manage(looks);
             window.build()?;
+
+            // The app has no console, so what its host writes to standard error is kept in a log for bug reports.
+            let first_line = format!(
+                "DumpMiner {} on {} {}",
+                app.package_info().version,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+            let kept = app
+                .path()
+                .app_log_dir()
+                .map_err(|error| format!("The app's log folder is unknown: {error}"))
+                .and_then(|folder| app.state::<Host>().keep_log(&folder, &first_line));
+            if let Err(error) = kept {
+                let _ = writeln!(std::io::stderr(), "{error}");
+            }
 
             // Only installers update themselves: the release build's configuration names where releases come from
             // and the key that signs them (tauri.release.conf.json).
