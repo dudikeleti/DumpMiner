@@ -340,7 +340,7 @@ internal sealed class ThreadTable
     public ThreadDetails Row(ClrThread thread, IEnumerable<string> frames, string? stackSignature)
     {
         uint state = (uint)thread.State;
-        string? name = _objects.TryGetValue(thread.Address, out ClrObject obj) ? obj.ReadStringField("_name", MaxNameLength) : null;
+        string? name = _objects.TryGetValue(thread.Address, out ClrObject obj) ? NameOf(obj) : null;
         MemoryRange allocation = thread.AllocationContext;
         return new ThreadDetails
         {
@@ -366,6 +366,19 @@ internal sealed class ThreadTable
             Domain = thread.CurrentAppDomain is { Address: not 0 } domain ? Hex.Address(domain.Address) : null,
             StackSignature = stackSignature,
         };
+    }
+
+    // .NET names the field _name and .NET Framework m_Name. A dump can lack the metadata that types the field as a
+    // string, and the runtime then types it as any reference, so the object it refers to is checked instead.
+    private static string? NameOf(ClrObject thread)
+    {
+        if ((thread.Type?.GetFieldByName("_name") ?? thread.Type?.GetFieldByName("m_Name")) is not { IsObjectReference: true } field)
+        {
+            return null;
+        }
+
+        ClrObject name = field.ReadObject(thread.Address, interior: false);
+        return name is { IsValid: true, Type.IsString: true } ? name.AsString(MaxNameLength) : null;
     }
 
     /// <summary>The row of an operating system thread the runtime has no record of.</summary>
