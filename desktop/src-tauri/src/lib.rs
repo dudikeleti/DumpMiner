@@ -13,7 +13,7 @@ mod update;
 
 use std::io::Write as _;
 
-use host::{Host, HostEvent};
+use host::{Host, HostEvent, Symbols};
 use keys::{KeyState, Keys};
 use look::{Look, Looks};
 use opened::Opened;
@@ -22,12 +22,13 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use update::{Available, Pending, Progress};
 
-/// Starts a host for the page; the host's lines, and then its exit, arrive on `events`. A page that loads again gets
-/// a new host, and the previous one stops.
+/// Starts a host for the page, with the symbol servers its settings chose; the host's lines, and then its exit, arrive
+/// on `events`. A page that loads again, or that changes those settings, gets a new host, and the previous one stops.
 #[tauri::command]
-async fn host_start(app: AppHandle, host: State<'_, Host>, events: Channel<HostEvent>) -> Result<(), String> {
+async fn host_start(app: AppHandle, host: State<'_, Host>, events: Channel<HostEvent>, symbols: Option<Symbols>) -> Result<(), String> {
     let executable = host::executable(&app)?;
-    host.start(&executable, &host::options(), move |event| events.send(event).is_ok())
+    let args = host::options(&symbols.unwrap_or_default())?;
+    host.start(&executable, &args, move |event| events.send(event).is_ok())
 }
 
 /// Sends one line from the page to the host.

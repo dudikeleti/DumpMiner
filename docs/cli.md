@@ -432,7 +432,9 @@ lists it, such as `System.Byte[]`; objects of that name in several application
 domains or load contexts are listed together, and `(unknown type)` lists the
 objects whose type has no name. The objects of a type are the live objects
 `types` counts, so they add up to the type's count and bytes there. A name no
-live object has lists none. `--min-bytes 85000` lists the objects of the large
+live object has lists none. The report also gives the type's method tables, one
+for each module or load context that defines a type of that name, as SOS's
+`dumpheap -mt` takes them. `--min-bytes 85000` lists the objects of the large
 object heap and any other object of that size.
 
 | Option | Meaning |
@@ -598,12 +600,27 @@ sentence (`description`) and what the other commands take to read more of it:
 | `handle` | A GC handle, with the object it holds. |
 | `loader-heap` | A loader heap of the runtime, where it keeps its data of the types and methods it loaded. |
 
-A value of the form of a metadata token, `0x02…` for a type, `0x04…` for a
-field or `0x06…` for a method, is also looked up as a token (`metadata-token`)
-in every module whose metadata defines it, the program's own modules first and
-at most 50, with the type, field or method it names and its method table or
-method descriptor when the runtime loaded it. `App.dll!0x06000002` looks it up
-in that module only.
+A value of the form of a metadata token is also looked up as a token
+(`metadata-token`) in every module whose metadata has a row at it, the
+program's own modules first and at most 50; `App.dll!0x06000002` looks it up in
+that module only. `member` says which table the token is in, and the meaning
+gives what that row holds:
+
+| Token | `member` | What the meaning gives |
+|---|---|---|
+| `0x02…`, `0x04…`, `0x06…` | `type`, `field`, `method` | The definition, with its method table or method descriptor when the runtime loaded it. |
+| `0x01…` | `type-reference` | The type, its resolution scope, and in `links` its definition in the module that defines it, through each type forwarder on the way. |
+| `0x1b…` | `type-specification` | The type its signature builds, such as a generic instantiation, and the generic type's definition. |
+| `0x0a…` | `member-reference` | The field or method as the IL names it, and its definition. |
+| `0x2b…` | `method-specification` | The generic method's instantiation, and the method's definition. |
+| `0x11…` | `standalone-signature` | A local variables' signature decoded (`locals`, as IL assembly declares them), or a call site's. |
+| `0x70…` | `user-string` | The string literal (`text`), which `ldstr` loads; only at the start of a string. |
+| `0x08…`, `0x17…`, `0x14…` | `parameter`, `property`, `event` | The parameter, property or event, and the methods and types it links. |
+| `0x1a…`, `0x23…`, `0x27…` | `module-reference`, `assembly-reference`, `exported-type` | The module a P/Invoke imports from, the assembly referenced and whether the dump loaded it, or the type an assembly forwards. |
+
+A signature also comes as its bytes as the metadata stores them (`blob`, in
+hexadecimal), and `links` lead to what the row names, each as a value
+`whatis` takes. A token no row is at says so in `notes`.
 
 | Option | Meaning |
 |---|---|
@@ -908,6 +925,12 @@ Shows one managed method of the dump:
   and strings its instructions use, the maximum stack depth, whether locals start
   zeroed, the local variables with their types, and the exception handling
   clauses (catch, filter, finally, fault) with their protected and handler ranges;
+  in Markdown, the listing opens and closes each protected block, filter and
+  handler (`.try {`, `}  // end .try`) as `ildasm` does;
+- the method body as the module stores it: the header (`header`: tiny or fat,
+  its bytes and flags), each instruction's bytes, each clause's bytes, small or
+  fat, with its flags and class token, and the bytes of the local variables'
+  signature and of each local in it;
 - which native code each IL offset became, with the prolog, the epilogs and
   code for no IL offset marked, from the runtime's debug information;
 - its native code as x64 or x86 instructions in MASM syntax, each call or jump
@@ -924,7 +947,10 @@ Shows one managed method of the dump:
   code (`nativeExceptionClauses`). These clauses include those of methods the
   compiler inlined, which the method's own IL lacks, and copies of clauses for
   code compiled apart (`duplicate`): a handler compiled as a funclet, or a
-  `finally` copied into the protected code.
+  `finally` copied into the protected code. `ilClause` names the IL clause a
+  native clause was compiled from, by its index, when the IL-to-native map shows
+  it; a `fault` can come from a `finally` that the compiler copied into every way
+  out of its protected code, and kept for an exception only.
 
 The address is the method descriptor (`methodDesc` of a method reference) or any
 address in the method's native code, such as a frame's `instructionPointer` in

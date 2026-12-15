@@ -50,7 +50,7 @@ internal static class SampleReport
                     Arguments = [new() { Text = "4 and 5", EvidenceId = "E1" }, new() { Text = "Shop.Account", EvidenceId = "E2" }],
                 },
                 Subjects = [Subject.Thread(4), Subject.Thread(5), Subject.Type("Shop.Account"), Subject.HeapObject(0x7f1000), Subject.Method("Shop.Ledger.Transfer"), Subject.Trace("4bf92f3577b34da6a3ce929d0e0e4736")],
-                EvidenceIds = ["E1", "E2", "E7"],
+                EvidenceIds = ["E1", "E2", "E7", "E8"],
                 NotChecked = [],
             },
             new Finding
@@ -121,6 +121,25 @@ internal static class SampleReport
                 OperationName = "Microsoft.AspNetCore.Hosting.HttpRequestIn",
                 StartTime = new DateTimeOffset(2026, 12, 7, 5, 16, 51, TimeSpan.Zero).AddTicks(1_079_672),
                 Thread = Worker,
+            },
+            ["E8"] = new AsyncCallsEvidence
+            {
+                Title = "2 calls of Shop.Checkout.PayAsync that wait forever for the task of a TaskCompletionSource that nothing but hung calls can reach",
+                Method = "Shop.Checkout.PayAsync",
+                Count = 2,
+                Calls =
+                [
+                    new AsyncCall
+                    {
+                        Call = new ObjectRef { Address = "0x7f7000", Type = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>" },
+                        Awaits = new ObjectRef { Address = "0x7f8000", Type = "System.Threading.Tasks.Task<System.Int32>" },
+                    },
+                    new AsyncCall
+                    {
+                        Call = new ObjectRef { Address = "0x7f9000", Type = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+AsyncStateMachineBox<Shop.Checkout+<PayAsync>d__4>" },
+                        Awaits = new ObjectRef { Address = "0x7f8000", Type = "System.Threading.Tasks.Task<System.Int32>" },
+                    },
+                ],
             },
         },
         Rules =

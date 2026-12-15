@@ -39,6 +39,9 @@ updates:
       # typescript-eslint supports TypeScript below 6.1.
       - dependency-name: "typescript"
         versions: [">=6.1"]
+      # The type definitions follow the Node.js major release that builds the page (engines in package.json).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /desktop/src-tauri

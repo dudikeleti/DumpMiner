@@ -104,7 +104,7 @@ test.describe('Ask AI', () => {
             await page.getByRole('button', { name: 'Ask AI' }).click();
             const ask = panel(page);
             await expect(ask.getByRole('heading', { name: 'Ask AI' })).toBeFocused();
-            await expect(ask).toContainText('About the whole dump.');
+            await expect(ask).toContainText('Your next question is about the whole dump.');
             await expect(ask).toContainText(`Asks test-model, on the server at ${model.url}. Nothing leaves this machine.`);
             await expectAccessible(page);
             for (const width of WIDTHS) {
