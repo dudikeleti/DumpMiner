@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
@@ -50,6 +51,28 @@ public sealed class TypesCommandTests
     }
 
     [Fact]
+    public void The_types_come_a_page_at_a_time()
+    {
+        string dump = CorpusDump("dump.dmp");
+        LiveTypes all = Types(dump, "--top", "0").Types!;
+
+        LiveTypes first = Types(dump, "--top", "5").Types!;
+        LiveTypes rest = Types(dump, "--skip", "5", "--top", "0").Types!;
+        LiveTypes past = Types(dump, "--skip", all.Total.ToString(CultureInfo.InvariantCulture)).Types!;
+
+        Assert.True(all.Total > 5, $"{all.Total} types.");
+        Assert.Equal((all.Total, all.Total, all.Total), (first.Total, rest.Total, past.Total));
+        Assert.Equal((0, 5, all.Total), (first.Skip, rest.Skip, past.Skip));
+        Assert.Equal((true, false, false), (first.Truncated, rest.Truncated, past.Truncated));
+        Assert.Equal(all.Items, [.. first.Items, .. rest.Items]);
+        Assert.Empty(past.Items);
+
+        var (exitCode, markdown, _) = Run("types", dump, "--skip", "5", "--top", "3");
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"Types 6 to 8 of the {all.Total:N0}, largest first."), markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_markdown_report_is_a_table_of_the_largest_types()
     {
         var (exitCode, markdown, _) = Run("types", CorpusDump("dump.dmp"), "--top", "3");
@@ -76,6 +99,7 @@ public sealed class TypesCommandTests
     [Theory]
     [InlineData("--top", "-1")]
     [InlineData("--top", "abc")]
+    [InlineData("--skip", "-1")]
     [InlineData("--min-bytes", "-1")]
     [InlineData("--min-bytes", "9223372036854775808")]
     public void A_limit_that_is_not_a_whole_number_from_0_is_a_usage_error(string option, string value)

@@ -112,9 +112,16 @@ what is counted, the report and the limits.
 | `--json` | Same as `--format json` ([`diff-report.schema.json`](../schemas/0.2/diff-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. The file cannot be one of the dumps or the DAC. |
 | `--top <n>` | List at most this many changed types, and as many changed owners, growing ones first; `0` lists all. Default: 50. |
+| `--skip <n>` | Leave out this many changed types, and as many changed owners, first, each list in its own order. Default: 0. |
 | `--min-bytes <n>`, `--min-count <n>` | How much a type or an owner must gain over the series, its share in every interval, to count as growing. Defaults: 1048576 and 1000. |
 | `--no-owners` | Compare types only: skips measuring owners, a second pass over each heap. The report's `owners` is `null`. |
 | `--dac`, `--no-verify-dac-signature`, `--symbol-server`, `--symbol-cache`, `--offline` | As for `analyze`, for every dump. |
+
+`types.total` and `owners.total` count every changed type and owner, and
+`types.skip` and `owners.skip` echo `--skip`; `truncated` says whether more
+follow the page. The verdict weighs every changed type, whichever page is
+listed, and an owner names its parent by signature, whether or not the parent is
+on the page.
 
 Progress, one line per dump, goes to standard error. The exit code is 0 when
 every dump was compared and 1 when one could not be, such as a minidump, or when
@@ -395,6 +402,12 @@ rules cite as `lock-table` evidence in the [analysis report](analysis-report.md#
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`lock-report.schema.json`](../schemas/0.2/lock-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many locks; 0 lists all. Default: 0. |
+| `--skip <n>` | Leave out this many locks first. Default: 0. |
+
+`page.total` counts every lock, `page.skip` echoes `--skip` and `page.truncated`
+says whether more locks follow the page. `waiting` counts the threads waiting
+for any lock, and `unknownWaiters` lists all of them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
 `failed` report that lists no locks, when no runtime could be opened
@@ -417,8 +430,12 @@ load contexts add up.
 | `--json` | Same as `--format json` ([`type-report.schema.json`](../schemas/0.2/type-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 | `--top <n>` | List at most this many types; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the types first, most bytes first. Default: 0. |
 | `--min-bytes <n>` | List only types whose live objects take at least this many bytes. Default: 0. |
 | `--name <text>` | List only types whose full name contains this text, ignoring case. |
+
+`types.total` counts the types `--min-bytes` and `--name` keep, `types.skip`
+echoes `--skip` and `types.truncated` says whether more types follow the page.
 
 It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`.
@@ -520,6 +537,12 @@ the runtime's description of it, as SOS `eeheap -gc` names it.
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`segment-report.schema.json`](../schemas/0.2/segment-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many segments or regions; 0 lists all. Default: 0. |
+| `--skip <n>` | Leave out this many segments or regions first. Default: 0. |
+
+`page.total` counts every segment or region, `page.skip` echoes `--skip` and
+`page.truncated` says whether more follow the page; `kinds` adds up every one of
+them, whichever page is listed.
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
@@ -1071,14 +1094,20 @@ what the runtime did with it:
   with whether the process had loaded one of that name; and its types, in
   metadata order, each with its token, kind, declaration, base type, member
   counts, and the method table the runtime made for it, or null when it made
-  none. `--name` keeps the types whose full name contains a text, and `--top`
-  limits how many are listed (`types.total` counts them all);
+  none. `--name` keeps the types whose full name contains a text, and `--skip`
+  and `--top` select a page of them (`types.total` counts them all,
+  `types.skip` echoes `--skip` and `types.truncated` says whether more types
+  follow the page);
 - for a type, by its full name as `decompile` takes it, optionally after
   `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
   interfaces, attributes and layout, and each field (with its constant, or its
   offset when the layout is explicit), method (with its RVA, its method descriptor
   when the runtime made one, and whether it was compiled), property, event and
-  nested type, with its token, its declaration in C# and its attributes.
+  nested type, with its token, its declaration in C# and its attributes. The
+  members count as one list, the fields, methods, properties, events and nested
+  types in that order, of which `--skip` and `--top` select a page
+  (`members.total` counts them all, `members.skip` echoes `--skip` and
+  `members.truncated` says whether more members follow the page).
 
 Declarations and attribute arguments are written in C# by the same decompiler
 library as `decompile`, which reads the image and the assemblies it references
@@ -1088,7 +1117,8 @@ with `method`, or give its type.
 | Option | Meaning |
 |---|---|
 | `--name <text>` | List only the module's types whose full name contains this text, ignoring case. |
-| `--top <n>` | List at most this many of the module's types; 0 lists all. Default: 100. |
+| `--top <n>` | List at most this many of the module's types, or of the type's members; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many of the module's types, or of the type's members, first. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
