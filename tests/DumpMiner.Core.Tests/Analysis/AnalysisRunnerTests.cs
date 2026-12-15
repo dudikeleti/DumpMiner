@@ -422,8 +422,8 @@ public sealed class AnalysisRunnerTests
         Assert.Empty(report.Verdict.FindingIds);
         Assert.Equal(
             "Inconclusive. No known problem was found, but 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, "
-            + "so a heap walk can miss objects. Ruled out 1 of 2 problems. To check them, capture a dump that includes the heap, such as "
-            + "with dotnet-dump collect --type Full or procdump -ma.",
+            + "so a heap walk can miss objects. Ruled out 1 of 2 problems. To check them, take a full dump: dotnet-dump collect --type Full -p <pid>, "
+            + "or on Windows procdump -ma <pid> or Task Manager's Create dump file.",
             report.Verdict.Text);
     }
 
@@ -495,7 +495,7 @@ public sealed class AnalysisRunnerTests
         Assert.Equal((AnalysisStatus.Partial, VerdictKind.Diagnosed), (report.Status, report.Verdict.Kind));
         Assert.Equal(RuleOutcome.Inconclusive, report.Rules[1].Outcome);
         Assert.EndsWith(" 1 of 2 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss objects. "
-            + "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.", report.Verdict.Text, StringComparison.Ordinal);
+            + "To check them, take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file.", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Fact]

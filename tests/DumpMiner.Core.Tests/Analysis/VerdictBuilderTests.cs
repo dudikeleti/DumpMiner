@@ -185,7 +185,7 @@ public sealed class VerdictBuilderTests
         Assert.Equal(VerdictKind.Diagnosed, verdict.Kind);
         Assert.Equal(
             "Sentence F1. 2 of 3 problems could not be checked fully and may be present, because the dump does not hold the whole managed heap, so a heap walk can miss "
-            + "objects. To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+            + "objects. To check them, take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file.",
             verdict.Text);
     }
 

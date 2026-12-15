@@ -33,6 +33,12 @@ public enum HeapAccess
 /// <param name="Walkable">Whether a heap walk sees every object and every reference; null when unknown.</param>
 public sealed record HeapState(double? Coverage, bool? Walkable)
 {
+    /// <summary>
+    /// How to take a dump that holds the whole heap, as a clause that fits after "To check them," or "To measure it,".
+    /// Every surface gives this one instruction, word for word, the desktop app's open screen too.
+    /// </summary>
+    public const string FullDumpInstruction = "take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file";
+
     /// <summary>The heap state of <paramref name="runtime"/>.</summary>
     public static HeapState Of(RuntimeSummary runtime)
     {
@@ -72,8 +78,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     internal string? Remedy(OutcomeReason shortfall) => shortfall switch
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => "To check them, capture the dump again.",
-        OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump =>
-            "To check them, capture a dump that includes the heap, such as with dotnet-dump collect --type Full or procdump -ma.",
+        OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump => $"To check them, {FullDumpInstruction}.",
         _ => null,
     };
 
