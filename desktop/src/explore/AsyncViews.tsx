@@ -122,7 +122,7 @@ const ROLE: Readonly<Record<PoolRole, [one: string, many: string]>> = {
 };
 
 /** A queue of the pool in words, as SOS names it in Expert: `[Global]`, or a worker's local queue. */
-function queueName(kind: QueueKind, index: number | null, owner: { managedThreadId: number } | null, expert: boolean): ReactNode {
+function queueName(kind: QueueKind, index: number | null, owner: { managedThreadId: number } | null, exitedOwner: number | null, expert: boolean): ReactNode {
     if (expert) {
         const name = { 'high-priority': 'High priority', global: 'Global', 'low-priority': 'Low priority', assignable: 'Assignable', local: 'Local' }[kind];
         return `[${name}${index === null ? '' : ` ${String(index)}`}]`;
@@ -130,7 +130,11 @@ function queueName(kind: QueueKind, index: number | null, owner: { managedThread
 
     if (kind === 'local') {
         return owner === null ? (
-            'a worker’s own queue'
+            exitedOwner === null ? (
+                'a worker’s own queue'
+            ) : (
+                `the own queue of thread ${String(exitedOwner)}, which has exited`
+            )
         ) : (
             <>
                 the own queue of thread <ThreadLink id={owner.managedThreadId} />
@@ -237,12 +241,20 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                             {report.queues.map((queue) => (
                                 <tr key={queue.address}>
                                     <th scope="row" className="mono">
-                                        {queueName(queue.kind, queue.index, queue.owner, true)}
+                                        {queueName(queue.kind, queue.index, queue.owner, queue.exitedOwner, true)}
                                     </th>
                                     <td>
                                         <ObjectLink address={queue.address} />
                                     </td>
-                                    <td>{queue.owner === null ? <span className="mute">none</span> : <ThreadLink id={queue.owner.managedThreadId} />}</td>
+                                    <td>
+                                        {queue.owner !== null ? (
+                                            <ThreadLink id={queue.owner.managedThreadId} />
+                                        ) : queue.exitedOwner !== null ? (
+                                            `${String(queue.exitedOwner)} (exited)`
+                                        ) : (
+                                            <span className="mute">none</span>
+                                        )}
+                                    </td>
                                     <td className="num">{count(queue.count)}</td>
                                 </tr>
                             ))}
@@ -274,7 +286,7 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                         <tbody>
                             {workItems.items.map((item, i) => (
                                 <tr key={item.address ?? `item ${String(workItems.skip + i)}`}>
-                                    {expert && <td className="mono">{queueName(item.queue, item.queueIndex, item.owner, true)}</td>}
+                                    {expert && <td className="mono">{queueName(item.queue, item.queueIndex, item.owner, item.exitedOwner, true)}</td>}
                                     <th scope="row">
                                         {item.address === null ? (
                                             <span className="mute">being queued</span>
@@ -305,7 +317,7 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                                             </td>
                                         </>
                                     ) : (
-                                        <td>{queueName(item.queue, item.queueIndex, item.owner, false)}</td>
+                                        <td>{queueName(item.queue, item.queueIndex, item.owner, item.exitedOwner, false)}</td>
                                     )}
                                 </tr>
                             ))}
