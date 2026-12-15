@@ -33,11 +33,17 @@ public sealed partial class SosAgreementTests
 
         // A string from its header on, the main thread's stack from its innermost frame, and the start of a .NET module.
         string text = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--type", "System.String").Objects!.Items[0].Address;
-        string stackPointer = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--offline", "--thread", "1").Frames!.Items
+        ThreadDetails main = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump, "--offline").ThreadList.First(t => t.Roles.Contains(ThreadRole.Main));
+        string stackPointer = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--offline", "--thread", main.ManagedThreadId!.Value.ToString(CultureInfo.InvariantCulture)).Frames!.Items
             .First(f => Address(f.StackPointer) != 0).StackPointer;
+        string? stackBase = main.StackBase;
         DumpModule[] modules = [.. Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline").Modules];
         string module = modules.First(m => m.Name == "System.Private.CoreLib.dll").ImageBase;
         (string Address, int Length)[] ranges = [(Hex(Address(text) - 8), 72), (stackPointer, 4096), (module, 64)];
+
+        // The stack ends at its base where the dump records it (Windows), which can be closer to the innermost frame
+        // than the length read; the dump holds the stack up to there.
+        int[] held = [72, stackBase is null ? 4096 : (int)Math.Min(4096UL, Address(stackBase) - Address(stackPointer)), 64];
 
         MemoryReadReport[][] reports = [.. ranges.Select(r => SosUnits.Select(u => Read(AnalysisJsonContext.Default.MemoryReadReport, "read", dump, "--offline", r.Address, "--length", r.Length.ToString(CultureInfo.InvariantCulture), "--unit", AnalysisJsonContext.Wire(u.Unit))).ToArray())];
         MemorySymbol[] symbols = reports[1][^1].Symbols!.ToArray();
@@ -62,7 +68,7 @@ public sealed partial class SosAgreementTests
                 // images a heap dump leaves out, where read says the dump does not hold them.
                 Assert.Equal(printed.Where((_, i) => read[i].Value is not null), read.Where(v => v.Value is not null).Select(v => (v.Address, v.Value!)));
                 Assert.All(printed.Select((p, i) => (p.Value, Read: read[i].Value)).Where(p => p.Value.Contains('?', StringComparison.Ordinal)), p => Assert.Null(p.Read));
-                Assert.True(r == 2 || report.HeldBytes == report.Length, $"The dump holds only {report.HeldBytes} of {report.Length} bytes at {ranges[r].Address}.");
+                Assert.True(r == 2 || report.HeldBytes == held[r], $"The dump holds {report.HeldBytes} of {report.Length} bytes at {ranges[r].Address}, not {held[r]}.");
             }
         }
 

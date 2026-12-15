@@ -59,12 +59,14 @@ public sealed class ReadCommandTests : IDisposable
     public void A_frames_stack_names_its_slots_the_code_it_returns_to_and_the_modules_it_calls()
     {
         string dump = CorpusDump(Case);
-        StackReport stack = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--thread", "1");
+        // The main thread, which on Windows need not have managed ID 1.
+        int main = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump).ThreadList.First(t => t.Roles.Contains(ThreadRole.Main)).ManagedThreadId!.Value;
+        StackReport stack = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--thread", main.ToString(CultureInfo.InvariantCulture));
         ThreadFrame[] frames = [.. stack.Frames!.Items.Where(f => f.Kind == FrameKind.Managed && Address(f.StackPointer) != 0)];
         string top = frames[0].StackPointer;
 
         MemoryReadReport report = Read(AnalysisJsonContext.Default.MemoryReadReport, "read", dump, top, "--length", "1024", "--unit", "pointers");
-        Assert.Equal((report.Length, WhatIsKind.Stack, 1), (report.HeldBytes, report.Meanings[0].Kind, report.Meanings[0].Thread));
+        Assert.Equal((report.Length, WhatIsKind.Stack, main), (report.HeldBytes, report.Meanings[0].Kind, report.Meanings[0].Thread));
 
         // The return address of each caller frame within the range names the method the stack shows for it, as method
         // names the instruction.
@@ -83,8 +85,8 @@ public sealed class ReadCommandTests : IDisposable
 
         // A saved frame pointer is a slot of the thread's stack, after the stack pointer of its innermost frame.
         MemorySymbol slot = report.Symbols!.First(s => s.Meanings[0].Kind == WhatIsKind.Stack);
-        Assert.Equal(1, slot.Meanings[0].Thread);
-        Assert.StartsWith("stack of thread 1", slot.Label, StringComparison.Ordinal);
+        Assert.Equal(main, slot.Meanings[0].Thread);
+        Assert.StartsWith($"stack of thread {main}", slot.Label, StringComparison.Ordinal);
 
         // A return address into a native module, such as the runtime's, is an offset into its image; one into the
         // ahead-of-time compiled code of a .NET module is that too, as modules lists the module.

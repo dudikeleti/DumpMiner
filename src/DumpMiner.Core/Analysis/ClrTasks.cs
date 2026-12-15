@@ -156,42 +156,73 @@ internal static partial class ClrTasks
             : null;
 
     /// <summary>
-    /// The awaiter of the await that the state machine in a box is suspended at: the <c>&lt;&gt;u__N</c> field that holds
-    /// a task or value task source, which the compiler clears when the method resumes, so at most one holds one; null
-    /// when none does, as while it awaits <c>Task.Yield</c>.
+    /// The awaiter of the await that the state machine in a box is suspended at, chosen as SOS's <c>dumpasync</c> chooses
+    /// it: <c>&lt;&gt;u__1</c> while it awaits the first await or has a single awaiter field, else the first awaiter field
+    /// that is not all zeros, as the compiler clears an awaiter when the method resumes. Null while the method runs, once
+    /// it finished, and when no awaiter field is in use.
     /// </summary>
-    public static Awaiter? CurrentAwaiter(ClrObject box)
+    public static Awaiter? CurrentAwaiter(ClrObject box, int flags)
     {
-        if (StateMachineOf(box) is not { } machine)
+        if ((flags & Completed) != 0 || StateMachineOf(box) is not { } machine ||
+            machine.Type.GetFieldByName("<>1__state") is not { ElementType: ClrElementType.Int32 } stateField ||
+            stateField.Read<int>(machine.Address, machine.Interior) is not (>= 0 and var state))
         {
             return null;
         }
 
+        if (state == 0 || machine.Type.Fields.Count(f => f.Name is null || f.Name.StartsWith("<>u__", StringComparison.Ordinal)) == 1)
+        {
+            return machine.Type.GetFieldByName("<>u__1") is { } first ? AwaiterIn(machine, first) : null;
+        }
+
         foreach (ClrInstanceField field in machine.Type.Fields)
         {
-            if (field.Name?.StartsWith("<>u__", StringComparison.Ordinal) != true || field.Type is not { } type)
+            if (field.Name?.StartsWith("<>u__", StringComparison.Ordinal) == true && InUse(machine, field) && AwaiterIn(machine, field) is { } awaiter)
             {
-                continue;
-            }
-
-            if (field.IsObjectReference)
-            {
-                if (field.ReadObject(machine.Address, machine.Interior) is { IsValid: true, IsNull: false, Type: { } objectType } awaiter)
-                {
-                    return new Awaiter(field.Name, awaiter.Address, objectType, AwaitedBy(objectType, awaiter.Address, interior: false));
-                }
-
-                continue;
-            }
-
-            ulong address = field.GetAddress(machine.Address, machine.Interior);
-            if (type.IsValueType && AwaitedBy(type, address, interior: true) is { IsValid: true, IsNull: false } awaited)
-            {
-                return new Awaiter(field.Name, address, type, awaited);
+                return awaiter;
             }
         }
 
         return null;
+    }
+
+    private static bool InUse(StateMachine machine, ClrInstanceField field)
+    {
+        if (field.IsObjectReference)
+        {
+            return field.ReadObject(machine.Address, machine.Interior) is { IsNull: false };
+        }
+
+        if (field.Type is not { IsValueType: true } type || type.Heap.Runtime.DataTarget.DataReader is not { } reader)
+        {
+            return false;
+        }
+
+        byte[] bytes = new byte[Math.Max(0, type.StaticSize - (2 * reader.PointerSize))];
+        return reader.Read(field.GetAddress(machine.Address, machine.Interior), bytes) == bytes.Length && bytes.AsSpan().ContainsAnyExcept((byte)0);
+    }
+
+    private static Awaiter? AwaiterIn(StateMachine machine, ClrInstanceField field)
+    {
+        if (field.Name is not { } name)
+        {
+            return null;
+        }
+
+        if (field.IsObjectReference)
+        {
+            return field.ReadObject(machine.Address, machine.Interior) is { IsValid: true, IsNull: false, Type: { } objectType } awaiter
+                ? new Awaiter(name, awaiter.Address, objectType, AwaitedBy(objectType, awaiter.Address, interior: false))
+                : null;
+        }
+
+        if (field.Type is not { IsValueType: true } type)
+        {
+            return null;
+        }
+
+        ulong address = field.GetAddress(machine.Address, machine.Interior);
+        return new Awaiter(name, address, type, AwaitedBy(type, address, interior: true));
     }
 
     // TaskAwaiter and ConfiguredTaskAwaiter hold their task in m_task; ValueTaskAwaiter and ConfiguredValueTaskAwaiter hold
