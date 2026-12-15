@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.Json;
 using DumpMiner.Analysis;
 using DumpMiner.Cli;
@@ -37,6 +38,33 @@ public sealed class MetadataCommandTests
         Assert.Contains($"- Module: {Module} at {report.Module.ImageBase}, MVID {report.Module.Mvid}", markdown, StringComparison.Ordinal);
         Assert.Contains("## References", markdown, StringComparison.Ordinal);
         Assert.Contains("## Types", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_types_of_a_module_come_a_page_at_a_time()
+    {
+        string dump = CorpusDump(Case);
+        MetadataTypeList all = Types(dump, "--name", "scenarios.", "--top", "0");
+
+        MetadataTypeList first = Types(dump, "--name", "scenarios.", "--top", "3");
+        MetadataTypeList second = Types(dump, "--name", "scenarios.", "--skip", "3", "--top", "3");
+        MetadataTypeList past = Types(dump, "--name", "scenarios.", "--skip", all.Total.ToString(CultureInfo.InvariantCulture));
+
+        Assert.True(all.Total > 6, $"{all.Total} types match.");
+        Assert.Equal((all.Total, all.Total, all.Total), (first.Total, second.Total, past.Total));
+        Assert.Equal(all.Items.Take(6), [.. first.Items, .. second.Items]);
+        Assert.Empty(past.Items);
+    }
+
+    [Theory]
+    [InlineData("--top", "-1")]
+    [InlineData("--skip", "-1")]
+    public void A_negative_limit_is_a_usage_error(string option, string value)
+    {
+        var (exitCode, json, _) = Run("metadata", "missing.dmp", Module, option, value, "--json");
+
+        Assert.Equal(CliApp.UsageError, exitCode);
+        Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
     }
 
     [Fact]
@@ -78,6 +106,13 @@ public sealed class MetadataCommandTests
         ErrorDetail error = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.ErrorReport)!.Error;
         Assert.Equal(code, error.Code);
         Assert.Equal(code == ErrorCode.UnknownType ? DecompileReport.TargetHint : null, error.Hint);
+    }
+
+    private static MetadataTypeList Types(string dump, params string[] options)
+    {
+        var (exitCode, json, error) = Run(["metadata", dump, Module, .. options, "--json"]);
+        Assert.True(exitCode == CliApp.Success, error);
+        return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.MetadataReport)!.Types!;
     }
 
     // Records compare their lists by reference; the members are compared by their JSON.

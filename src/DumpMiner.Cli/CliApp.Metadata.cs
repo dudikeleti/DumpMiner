@@ -18,6 +18,7 @@ internal sealed partial class CliApp
             Description = "A module: its file name, such as App.dll. A type: its full name, as Namespace.Type, Outer+Inner for a nested type and Name`1 for a generic one, or its metadata token, optionally after Module.dll!.",
         };
         var top = NonNegative("--top", "List at most this many types of a module; 0 lists all.", MetadataReport.DefaultTop);
+        var skip = NonNegative("--skip", "Leave out this many of the module's types first.", 0);
         var name = new Option<string?>("--name") { Description = "List only the module's types whose full name contains this text, ignoring case." };
         var format = new Option<string>("--format")
         {
@@ -33,6 +34,7 @@ internal sealed partial class CliApp
             dump,
             target,
             top,
+            skip,
             name,
             format,
             json,
@@ -47,7 +49,7 @@ internal sealed partial class CliApp
         {
             bool asJson = parse.GetValue(json) || parse.GetRequiredValue(format) == JsonFormat;
             string text = parse.GetRequiredValue(target);
-            var options = new MetadataOptions { Top = parse.GetRequiredValue(top), Name = parse.GetValue(name) };
+            var options = new MetadataOptions { Top = parse.GetRequiredValue(top), Skip = parse.GetValue(skip), Name = parse.GetValue(name) };
             return ReadDump(
                 parse.GetRequiredValue(dump),
                 asJson,

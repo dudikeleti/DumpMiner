@@ -1045,8 +1045,8 @@ what the runtime did with it:
   with whether the process had loaded one of that name; and its types, in
   metadata order, each with its token, kind, declaration, base type, member
   counts, and the method table the runtime made for it, or null when it made
-  none. `--name` keeps the types whose full name contains a text, and `--top`
-  limits how many are listed (`types.total` counts them all);
+  none. `--name` keeps the types whose full name contains a text, and `--skip`
+  and `--top` select a page of them (`types.total` counts them all);
 - for a type, by its full name as `decompile` takes it, optionally after
   `App.dll!`, or by its token as `App.dll!0x02000011`: its declaration, base type,
   interfaces, attributes and layout, and each field (with its constant, or its
@@ -1063,6 +1063,7 @@ with `method`, or give its type.
 |---|---|
 | `--name <text>` | List only the module's types whose full name contains this text, ignoring case. |
 | `--top <n>` | List at most this many of the module's types; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many of the module's types first. Default: 0. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`metadata-report.schema.json`](../schemas/0.2/metadata-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
