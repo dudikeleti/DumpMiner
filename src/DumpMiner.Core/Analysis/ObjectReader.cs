@@ -183,16 +183,18 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         return new ArrayElement { Index = index, Kind = ObjectValueKind.Value, Value = value, EnumMember = member, Address = null, ObjectType = null, Fields = null };
     }
 
-    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth)
+    // declaredBy: for the fields of a struct held inline, the type that declares the field holding the struct, when the
+    // object has another field of its name.
+    private void AddFields(List<ObjectField> fields, List<int>? sizes, ClrType type, ulong address, bool interior, ulong start, string prefix, int depth, string? declaredBy = null)
     {
-        // A field can hide a base type's field of the same name; then both say which type declares them. A struct has
-        // no base type, so only an object's own fields can.
+        // A field can hide a base type's field of the same name; then both say which type declares them, and so do the
+        // fields of a struct either holds. A struct has no base type, so only an object's own fields can.
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
         foreach (ClrInstanceField field in type.Fields)
         {
             string fieldName = HeapGraph.FieldName(field.Name);
             string name = prefix + fieldName;
-            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : null;
+            string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.Name : declaredBy;
             ClrType? fieldType = field.Type;
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
@@ -211,7 +213,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 int listed = fields.Count;
                 if (fieldType is not null && depth < MaxStructDepth)
                 {
-                    AddFields(fields, sizes, fieldType, at, interior: true, start, name + ".", depth + 1);
+                    AddFields(fields, sizes, fieldType, at, interior: true, start, name + ".", depth + 1, declaringType);
                 }
 
                 // A struct nested too deep, of a type the dump does not describe, or without fields appears whole.
