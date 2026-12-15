@@ -296,10 +296,11 @@ internal sealed class SynchronizationContexts
         else if (ClrDelegates.IsDelegate(type))
         {
             // The action that resumes an async method: its boxed state machine on .NET, a runner on .NET Framework,
-            // wrapped while the task library traces it, as for an event listener or a debugger.
-            if (ClrDelegates.Target(obj) is { Type.Name: { } name } target &&
+            // wrapped while the task library traces it, as for an event listener or a debugger. On .NET 11 it can also
+            // be the task of a runtime-async call that awaits the method, as ASP.NET Core's own code awaits a controller's.
+            if (ClrDelegates.Target(obj) is { Type: { Name: { } name } targetType } target &&
                 (name.Contains("AsyncStateMachineBox<", StringComparison.Ordinal) || name.EndsWith("+MoveNextRunner", StringComparison.Ordinal) ||
-                    name == ContinuationWrapper))
+                    name == ContinuationWrapper || ClrTasks.IsTask(targetType)))
             {
                 yield return new(target, "_target");
             }

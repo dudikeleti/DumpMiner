@@ -498,6 +498,9 @@ public sealed class AsyncSnapshot
                 }
             }
 
+            // SOS prints the other objects at once, in the task's order, and walks the tasks after them, the last first;
+            // the walk pops the last added first.
+            ends.Reverse();
             next.AddRange(ends);
 
             if (next.Count > 0)

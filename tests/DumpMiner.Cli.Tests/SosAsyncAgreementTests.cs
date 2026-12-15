@@ -107,7 +107,7 @@ public sealed partial class SosAgreementTests
         {
             Assert.Equal(
                 stacks[i],
-                chains[i].Frames.Select(f => (f.Depth, Address(f.Address), Address(f.MethodTable), f.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", f.StateMachineType ?? f.Type)));
+                chains[i].Frames.Select(f => (f.Depth, Address(f.Address), Address(f.MethodTable), f.State?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? SosTaskState(f.Flags), f.StateMachineType ?? f.Type)));
             if (awaiting[i] is { } awaited)
             {
                 AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chains[i].Frames[0].Awaiter);
@@ -115,6 +115,11 @@ public sealed partial class SosAgreementTests
             }
         }
     }
+
+    // A task that runs no state machine SOS describes by the bits of its state that say how far it got, as
+    // "Started|DelegateInvoked"; by none when it has none of them, as a task that waits to be activated.
+    private static string SosTaskState(IReadOnlyList<TaskStateBit> flags) =>
+        string.Join('|', flags.Where(static b => b is >= TaskStateBit.Started and <= TaskStateBit.RanToCompletion or TaskStateBit.CompletionReserved));
 
     [GeneratedRegex(@"^\[Global[^\]]*\]\s+(?<address>[0-9a-fA-F]+)\s+(?<type>\S+)", RegexOptions.Multiline)]
     private static partial Regex SosWorkItem();
