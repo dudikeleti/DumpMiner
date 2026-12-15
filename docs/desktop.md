@@ -215,9 +215,15 @@ evidence, a setting, or a thread, type or module the explorer has read, and
 Enter goes there. An address or a metadata token typed or pasted there is
 looked up as `whatis` does once the typing stops: the palette says what it is
 (an object or a field inside one, a method table, a method descriptor, native
-code, a module, a thread's stack, a GC handle, a loader heap, or the type,
-field or method a token names in each module), and Enter opens the view that
-shows it. Evidence opened from it gives focus back to the dump's heading when it
+code, a module, a thread's stack, a GC handle, a loader heap, or what a token
+names in each module), and Enter opens the view that shows it: a method's code,
+a type's members, or for any other token what its row holds, a signature
+decoded or a string, with links to the definitions it names. In the IL of a
+method, the listing opens and closes each protected block and handler as IL
+assembly does, a clause's range in the list of handlers marks its blocks in the
+listing, and a handler of the native code leads to the IL clause it was
+compiled from. The expert view adds the method body's header and clauses as the
+module stores them, each instruction's token, and the bytes of signatures. Evidence opened from it gives focus back to the dump's heading when it
 closes.
 
 AI help, off until the user turns it on in the header, is a language model that

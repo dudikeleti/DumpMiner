@@ -196,6 +196,9 @@ internal sealed class HeapGraph
     /// <summary>True when the object is live: a root references it, directly or through other live objects.</summary>
     internal bool IsLive(ulong address) => _marks.IsReached(address);
 
+    /// <summary>The name of the type of the object at <paramref name="address"/>, or <see cref="UnknownType"/>.</summary>
+    internal string TypeOf(ulong address) => _heap.GetObjectType(address)?.Name ?? UnknownType;
+
     /// <summary>The root through which the marking first reached a live object of the large object heap; null for any other object.</summary>
     internal HeapRoot? LargeObjectOwner(ulong address) => _largeObjectOwners.GetValueOrDefault(address);
 

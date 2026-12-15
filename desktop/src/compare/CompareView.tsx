@@ -1,4 +1,5 @@
 import { open as chooseFiles } from '@tauri-apps/plugin-dialog';
+import { Breakable } from '../report/Breakable';
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExpert } from '../app/expert';
 import { Button, FieldError, Form, Input, Label, TextField } from 'react-aria-components';
@@ -458,7 +459,7 @@ function TypeName({ row }: { row: Change }) {
     const type = (row as TypeChange).type;
     return (
         <span className="mono" title={type}>
-            {shortName(type)}
+            <Breakable text={shortName(type)} />
         </span>
     );
 }
@@ -479,7 +480,7 @@ function ChainChartName({ row }: { row: Change }) {
                 <>
                     {' '}
                     <span className="mono" title={name}>
-                        {shortName(name)}
+                        <Breakable text={shortName(name)} />
                     </span>
                 </>
             )}
@@ -501,7 +502,10 @@ function ChainChartName({ row }: { row: Change }) {
                     {grew.map((type, index) => (
                         <span key={type.type}>
                             {index === 0 ? '' : index === grew.length - 1 ? ' and ' : ', '}
-                            <span className="mono">{shortName(type.type)}</span> {signed(type.countDelta, count)}
+                            <span className="mono">
+                                <Breakable text={shortName(type.type)} />
+                            </span>{' '}
+                            {signed(type.countDelta, count)}
                         </span>
                     ))}{' '}
                     objects.
@@ -530,7 +534,7 @@ function OwnerName({ row }: { row: Change }) {
                     <span className="small">{rootKind(owner.root.kind)}</span>{' '}
                     {name !== null && (
                         <span className="mono" title={name}>
-                            {shortName(name)}
+                            <Breakable text={shortName(name)} />
                         </span>
                     )}{' '}
                     →{' '}
@@ -539,7 +543,7 @@ function OwnerName({ row }: { row: Change }) {
             {owner.depth > 0 && last?.field !== null && last?.field !== undefined && <span className="mute mono">.{last.field} → </span>}
             {last !== undefined && (
                 <span className="mono" title={last.type}>
-                    {shortName(last.type)}
+                    <Breakable text={shortName(last.type)} />
                 </span>
             )}
             {gloss !== null && <span className="small mute">: {gloss}</span>}

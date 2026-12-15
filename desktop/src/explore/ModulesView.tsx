@@ -9,9 +9,11 @@ import { useAnswer, useExplorer, useKept } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
 import { MetadataView } from './MetadataView';
+import { TokenView } from './TokenView';
 import { metadataPlace } from './places';
 import { Domains, RuntimeTypeView } from './RuntimeView';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
+import { Breakable } from '../report/Breakable';
 
 /** Whether a module matches what the user typed, in its file name or its path, ignoring case. */
 export const moduleMatches = (module: LoadedModule, text: string): boolean => {
@@ -20,10 +22,28 @@ export const moduleMatches = (module: LoadedModule, text: string): boolean => {
 };
 
 /** The modules loaded in the dumped process: .NET assemblies and native libraries. */
-export function ModulesView({ module, metadata = null, runtime = null }: { module: string | null; metadata?: string | null; runtime?: string | null }) {
+export function ModulesView({
+    module,
+    metadata = null,
+    runtime = null,
+    token = null,
+}: {
+    module: string | null;
+    metadata?: string | null;
+    runtime?: string | null;
+    token?: string | null;
+}) {
     const explorer = useExplorer();
     const query = ask.modules();
     const answer = useAnswer(explorer?.session ?? null, query);
+    if (token !== null) {
+        return (
+            <div className="explore modules-view">
+                <TokenView value={token} />
+            </div>
+        );
+    }
+
     if (runtime !== null) {
         return (
             <div className="explore modules-view">
@@ -184,8 +204,12 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                     className={m.name === focus ? 'focused' : undefined}
                                 >
                                     <th scope="row">
-                                        <span className="mono">{m.name}</span>
-                                        <span className="small mute mono module-path">{m.path ?? 'no path: loaded from bytes'}</span>
+                                        <span className="mono">
+                                            <Breakable text={m.name} />
+                                        </span>
+                                        <span className="small mute mono module-path">
+                                            <Breakable text={m.path ?? 'no path: loaded from bytes'} />
+                                        </span>
                                         <span className="small module-actions">
                                             {m.inRuntimeList && <PlaceLink to={metadataPlace(m.name)}>Its types</PlaceLink>}
                                             <Button
@@ -349,7 +373,7 @@ function Saved({ extractions }: { extractions: readonly Extraction[] }) {
                         {extractions.map((e) => (
                             <tr key={e.module.imageBase}>
                                 <th scope="row" className="mono">
-                                    {e.module.name}
+                                    <Breakable text={e.module.name} />
                                 </th>
                                 <td>{e.source === null ? <span className="mute">not written</span> : SOURCE[e.source]}</td>
                                 <td>{caveats(e).join('; ') || <span className="mute">none</span>}</td>

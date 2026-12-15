@@ -84,7 +84,12 @@ const tempFolder = async (): Promise<string> => realpath(await mkdtemp(join(tmpd
 interface CliMethod {
     status: string;
     method: { name: string; signature: string; methodDesc: string | null } | null;
-    il: { instructions: unknown[]; exceptionClauses: unknown[]; locals: unknown[] } | null;
+    il: {
+        instructions: { offset: number }[];
+        exceptionClauses: { kind: string; tryOffset: number; tryLength: number; handlerOffset: number; handlerLength: number; filterOffset: number | null }[];
+        locals: unknown[];
+        localSignature: string | null;
+    } | null;
     disassembly: { instructions: { target: { method: { name: string; signature: string } | null } | null }[] } | null;
     ilToNative: { kind: string }[];
     codeHeader: { gcInfo: string } | null;
@@ -96,6 +101,7 @@ interface CliDecompile {
     status: string;
     code: string | null;
     links: { start: number; length: number; kind: string; target: string }[];
+    readOnThisMachine: { name: string }[];
 }
 
 interface CliMetadata {
@@ -267,6 +273,11 @@ test.describe('the explorer', () => {
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
             await expect(panel.locator('pre.code .code-def')).toHaveText(['Transfer']);
+            // The assemblies read on this machine, open, so that their table's columns are checked at every width and theme.
+            if (csharp.readOnThisMachine.length > 0) {
+                await panel.locator('details.read-here > summary').click();
+                await expect(panel.locator('table.read-here tbody tr')).toHaveCount(csharp.readOnThisMachine.length);
+            }
         }
         await expectReadsWell(page, 'the C# of a method');
         await expectReadsWellInChosenThemes(page, 'the C# of a method');
@@ -287,9 +298,33 @@ test.describe('the explorer', () => {
         }
 
         await panel.getByRole('tab', { name: 'IL' }).click();
-        await expect(panel.locator('table.il tbody tr')).toHaveCount(method.il?.instructions.length ?? 0);
-        await expect(panel.locator('ol.clauses > li')).toHaveCount(method.il?.exceptionClauses.length ?? 0);
+        const ilClauses = method.il?.exceptionClauses ?? [];
+        await expect(panel.locator('table.il tbody tr[data-offset]')).toHaveCount(method.il?.instructions.length ?? 0);
+        await expect(panel.locator('ol.clauses > li')).toHaveCount(ilClauses.length);
         await expect(panel.locator('ul.locals > li')).toHaveCount(method.il?.locals.length ?? 0);
+        // Each protected block, filter and handler opens and closes in the listing; a try two clauses share, once.
+        const blocks = new Set(
+            ilClauses.flatMap((c) => [
+                `try ${c.tryOffset}+${c.tryLength}`,
+                `handler ${c.handlerOffset}`,
+                ...(c.filterOffset === null ? [] : [`filter ${c.filterOffset}`]),
+            ]),
+        );
+        await expect(panel.locator('table.il tr.il-block')).toHaveCount(blocks.size * 2);
+        // A clause's range marks its blocks in the listing and brings them into view.
+        const first = ilClauses[0];
+        if (first !== undefined) {
+            const inFirst = (method.il?.instructions ?? []).filter(
+                ({ offset }) =>
+                    (offset >= first.tryOffset && offset < first.tryOffset + first.tryLength) ||
+                    (offset >= first.handlerOffset && offset < first.handlerOffset + first.handlerLength) ||
+                    (first.filterOffset !== null && offset >= first.filterOffset && offset < first.handlerOffset),
+            );
+            await panel.locator('ol.clauses > li').first().getByRole('button').last().click();
+            await expect(panel.locator('ol.clauses > li.marked')).toHaveCount(1);
+            await expect(panel.locator('table.il tr.marked[data-offset]')).toHaveCount(inFirst.length);
+            await expect(panel.locator(`table.il tr[data-offset="${String(first.handlerOffset)}"]`)).toBeInViewport();
+        }
         // The frame's line: the cause's wash, and a mark in the gutter in the cause's color.
         const frameLine = panel.locator('table.il tr.here > th');
         await expect(frameLine).toHaveCount(1);
@@ -300,6 +335,26 @@ test.describe('the explorer', () => {
         expect(mark).toBe(cause);
         await expectReadsWell(page, 'the IL of a method');
         await expectReadsWellInChosenThemes(page, 'the IL of a method');
+
+        // The expert view adds the method body and its clauses as stored, and each token, which says what it names.
+        const expertView = page.getByRole('button', { name: 'Expert view' });
+        await expertView.click();
+        await expect(panel.getByRole('heading', { name: 'Method body header' })).toBeVisible();
+        await expect(panel.locator('table.stored-clauses tbody tr')).toHaveCount(ilClauses.length);
+        await expect(panel.locator('table.il thead th')).toHaveText(['Offset', 'Bytes', 'Instruction', 'Token']);
+        await expectReadsWell(page, 'the IL of a method in the expert view', ['light']);
+        const signature = method.il?.localSignature ?? null;
+        if (signature !== null) {
+            await panel.locator('dl.body-header').getByRole('link', { name: signature }).click();
+            const modules = await answered(page, 'Modules', 'token');
+            await expect(modules.getByRole('heading', { level: 3 })).toHaveText('A standalone signature');
+            await expect(modules.locator('.locals-signature li')).toHaveCount(method.il?.locals.length ?? 0);
+            await expect(modules).toContainText('The signature as the metadata stores it:');
+            await expectReadsWell(page, 'a metadata token', ['light']);
+            await page.keyboard.press(backKey);
+            await expect(panel.getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+        }
+        await expertView.click();
 
         await panel.getByRole('tab', { name: 'Native code' }).click();
         const native = panel.locator('table.native tbody tr:not(.part)');
@@ -329,6 +384,13 @@ test.describe('the explorer', () => {
             await expect(panel).toContainText(`The GC information is at ${method.codeHeader.gcInfo}`);
         }
         await expectReadsWell(page, 'the JIT records of a method');
+        // A handler as compiled leads to the IL clause it was compiled from, marked.
+        const compiledFrom = panel.locator('ol.clauses > li').getByRole('button');
+        if ((await compiledFrom.count()) > 0) {
+            await compiledFrom.first().click();
+            await expect(panel.getByRole('tab', { name: 'IL' })).toHaveAttribute('aria-selected', 'true');
+            await expect(panel.locator('ol.clauses > li.marked')).toHaveCount(1);
+        }
 
         await page.keyboard.press(backKey);
         await expect(selectedTab(page)).toHaveText('Threads');
