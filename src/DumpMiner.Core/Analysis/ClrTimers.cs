@@ -5,17 +5,37 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>A periodic timer in the runtime's timer queue that has not been disposed.</summary>
+/// <summary>A timer in one of the runtime's timer queues that has not been disposed.</summary>
 /// <param name="Timer">The runtime's <c>TimerQueueTimer</c>.</param>
 /// <param name="Callback">The <c>TimerCallback</c> it calls.</param>
 /// <param name="State">The state it passes to the callback; not valid when null.</param>
-internal readonly record struct ActiveTimer(ClrObject Timer, ClrObject Callback, ClrObject State);
+/// <param name="Queue">The position of its queue in <c>TimerQueue.Instances</c>, one queue per processor; 0 on .NET Framework, which has one.</param>
+/// <param name="QueueObject">Its <c>TimerQueue</c>.</param>
+/// <param name="List">The queue's list that holds it: <c>_shortTimers</c>, <c>_longTimers</c>, or .NET Framework's <c>m_timers</c>.</param>
+/// <param name="DueTime">
+/// Milliseconds from <paramref name="StartTicks"/> to when it fires next (<c>_dueTime</c>), as SOS's <c>timerinfo</c>
+/// prints it after <c>@</c>.
+/// </param>
+/// <param name="Period">Milliseconds between firings (<c>_period</c>); 0 or <see cref="uint.MaxValue"/> when it fires once.</param>
+/// <param name="StartTicks">The queue's tick count, in milliseconds, when its due time was last set (<c>_startTicks</c>); null on .NET Framework.</param>
+internal readonly record struct ActiveTimer(
+    ClrObject Timer, ClrObject Callback, ClrObject State, int Queue, ClrObject QueueObject, string List, uint DueTime, uint Period, long? StartTicks)
+{
+    /// <summary>Whether it fires again after it fires: its period is neither 0 nor <c>Timeout.Infinite</c>.</summary>
+    public bool IsPeriodic => Period is not (0 or uint.MaxValue);
+}
 
 /// <summary>The timers in the runtime's timer queues.</summary>
-/// <param name="Count">How many timers have not been disposed, periodic or not.</param>
-/// <param name="Periodic">The periodic ones.</param>
+/// <param name="Timers">The timers that have not been disposed, periodic or not, queue by queue and list by list.</param>
 /// <param name="Complete">False when a list of timers led to anything but a timer, or back to a timer already read.</param>
-internal sealed record TimerQueues(int Count, IReadOnlyList<ActiveTimer> Periodic, bool Complete);
+internal sealed record TimerQueues(IReadOnlyList<ActiveTimer> Timers, bool Complete)
+{
+    /// <summary>How many timers have not been disposed, periodic or not.</summary>
+    public int Count => Timers.Count;
+
+    /// <summary>The periodic ones.</summary>
+    public IEnumerable<ActiveTimer> Periodic => Timers.Where(static t => t.IsPeriodic);
+}
 
 /// <summary>
 /// Reads the runtime's timer queues. Every <c>System.Threading.Timer</c>, <c>System.Timers.Timer</c>,
@@ -50,7 +70,7 @@ internal static class ClrTimers
     {
         if (runtime.BaseClassLibrary.GetTypeByName(QueueType) is not { } queueType)
         {
-            return new TimerQueues(0, [], Complete: true);
+            return new TimerQueues([], Complete: true);
         }
 
         if ((queueType.GetStaticFieldByName("<Instances>k__BackingField") ?? queueType.GetStaticFieldByName("s_queue")) is not { IsObjectReference: true } field)
@@ -66,10 +86,16 @@ internal static class ClrTimers
                 continue;
             }
 
-            IEnumerable<ClrObject>? queues = instances.IsArray ? ClrCollections.Elements(instances, MaxQueues) : [instances];
+            IReadOnlyList<ClrObject>? queues = instances.IsArray ? Queues(instances) : [instances];
             walk.Complete &= queues is not null;
-            foreach (ClrObject queue in queues ?? [])
+            for (int index = 0; index < (queues?.Count ?? 0); index++)
             {
+                ClrObject queue = queues![index];
+                if (!queue.IsValid)
+                {
+                    continue;
+                }
+
                 bool known = false;
                 foreach (string list in Lists)
                 {
@@ -79,7 +105,7 @@ internal static class ClrTimers
                     }
 
                     known = true;
-                    if (!walk.List(queue.ReadObjectField(list)))
+                    if (!walk.List(queue.ReadObjectField(list), index, queue, list))
                     {
                         return null;
                     }
@@ -92,7 +118,18 @@ internal static class ClrTimers
             }
         }
 
-        return new TimerQueues(walk.Count, walk.Periodic, walk.Complete);
+        return new TimerQueues(walk.Timers, walk.Complete);
+    }
+
+    /// <summary>The queues of <c>TimerQueue.Instances</c>, at their positions, one per processor; null when it is not an array of references.</summary>
+    private static IReadOnlyList<ClrObject>? Queues(ClrObject instances)
+    {
+        if (instances.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
+        {
+            return null;
+        }
+
+        return [.. Enumerable.Range(0, Math.Min(array.Length, MaxQueues)).Select(array.GetObjectValue)];
     }
 
     /// <summary>
@@ -148,9 +185,7 @@ internal static class ClrTimers
     {
         private readonly HashSet<ulong> _visited = [];
 
-        public List<ActiveTimer> Periodic { get; } = [];
-
-        public int Count { get; private set; }
+        public List<ActiveTimer> Timers { get; } = [];
 
         public bool Complete { get; set; } = true;
 
@@ -159,7 +194,7 @@ internal static class ClrTimers
         /// that leads to anything but a timer, back to a timer already read, or past <see cref="MaxTimers"/> timers ends
         /// there and leaves the walk incomplete.
         /// </summary>
-        public bool List(ClrObject timer)
+        public bool List(ClrObject timer, int queueIndex, ClrObject queue, string list)
         {
             while (timer.Address != 0)
             {
@@ -176,6 +211,7 @@ internal static class ClrTimers
 
                 if (Field(timer, "_canceled", "m_canceled") is not { IsObjectReference: false } canceled ||
                     Field(timer, "_period", "m_period") is not { IsObjectReference: false } period ||
+                    Field(timer, "_dueTime", "m_dueTime") is not { IsObjectReference: false } dueTime ||
                     !TryReadObject(timer, "_timerCallback", "m_timerCallback", out ClrObject callback) ||
                     !TryReadObject(timer, "_state", "m_state", out ClrObject state) ||
                     !TryReadObject(timer, "_next", "m_next", out ClrObject next))
@@ -185,13 +221,9 @@ internal static class ClrTimers
 
                 if (!canceled.Read<bool>(timer.Address, interior: false) && callback.IsValid)
                 {
-                    Count++;
-
-                    // 0 and uint.MaxValue (Timeout.Infinite) mean the timer fires once.
-                    if (period.Read<uint>(timer.Address, interior: false) is not (0 or uint.MaxValue))
-                    {
-                        Periodic.Add(new ActiveTimer(timer, callback, state));
-                    }
+                    long? startTicks = timer.Type?.GetFieldByName("_startTicks") is { ElementType: ClrElementType.Int64 } start ? start.Read<long>(timer.Address, interior: false) : null;
+                    Timers.Add(new ActiveTimer(
+                        timer, callback, state, queueIndex, queue, list, dueTime.Read<uint>(timer.Address, interior: false), period.Read<uint>(timer.Address, interior: false), startTicks));
                 }
 
                 timer = next;
