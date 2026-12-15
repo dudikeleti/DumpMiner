@@ -17,4 +17,10 @@ public sealed class ExceptionStormRuleTests
     [InlineData(1_000, 256L * 1024 * 1024, Confidence.Low)]
     public void Exceptions_rarer_than_one_per_64_KiB_allocated_lower_the_confidence(int dropped, long allocatedBytes, Confidence confidence) =>
         Assert.Equal(confidence, ExceptionStormRule.ConfidenceOf(dropped, allocatedBytes));
+
+    [Theory]
+    [InlineData(1, "At most 1 System.IO.IOException object was thrown in Shop.Files.Read and dropped")]
+    [InlineData(25, "At most 25 System.IO.IOException objects were thrown in Shop.Files.Read and dropped")]
+    public void The_largest_group_too_small_for_a_finding_is_named_in_number(int dropped, string expected) =>
+        Assert.StartsWith(expected, ExceptionStormRule.Largest(dropped, "System.IO.IOException", "Shop.Files.Read"), StringComparison.Ordinal);
 }
