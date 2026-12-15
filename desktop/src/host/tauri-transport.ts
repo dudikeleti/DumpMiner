@@ -3,7 +3,15 @@ import type { HostSymbols } from './symbol-options';
 import type { Transport } from './transport';
 
 /** What the shell sends on the host's channel (src-tauri/src/host.rs). */
-type HostEvent = { event: 'line'; line: string } | { event: 'exit'; code: number | null };
+type HostEvent = { event: 'line'; line: string } | { event: 'exit'; code: number | null; log?: string | null };
+
+/** Why the host is gone, and where to find what it wrote before it ended. */
+export function hostEnded(code: number | null, log: string | null): string {
+    const ended = code === null ? 'The DumpMiner host ended.' : `The DumpMiner host ended with exit code ${code}.`;
+    return log === null
+        ? ended
+        : `${ended} What it wrote before it ended is in ${log}. Attach that file when you report this at https://github.com/dudikeleti/DumpMiner/issues.`;
+}
 
 /** Whether the page runs in the app's window rather than in a browser. */
 export const inTauri = (): boolean => '__TAURI_INTERNALS__' in globalThis;
@@ -20,7 +28,7 @@ export function tauriTransport(symbols: HostSymbols): Transport {
                 if (message.event === 'line') {
                     onLine(message.line);
                 } else {
-                    onClose(message.code === null ? 'The DumpMiner host ended.' : `The DumpMiner host ended with exit code ${message.code}.`);
+                    onClose(hostEnded(message.code, message.log ?? null));
                 }
             };
             await invoke('host_start', { events, symbols });
