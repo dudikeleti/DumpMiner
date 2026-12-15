@@ -37,13 +37,14 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
+| `finalizer-asleep` | a finalizer calls `Thread.Sleep(Timeout.Infinite)` to wait for an interrupt that never comes; 10,000 objects wait in the finalization queue | live |
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
-| `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+| `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
@@ -80,6 +81,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
 | `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
+| `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
@@ -153,12 +155,13 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 116 heap dumps, about 14.6 GB on Linux, a minidump of about 8 MB for
-each of the 110 live cases, and 38 series dumps (19 for each .NET build), about
-3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
-MB (the two deadlocks, the two large object heap cases and the eight UI cases)
-and sixteen UI cases of about 13 MB from the Windows builds, each with its
-minidump.
+full run writes 118 heap dumps, about 14.8 GB on Linux, a minidump of about 8 MB for
+each of the 112 live cases, and 38 series dumps (19 for each .NET build), about
+3.6 GB; `finalizer-touched-cache` calls the GNU C library, so a build that runs
+without it, on Windows or macOS, writes two heap dumps fewer. On Windows it also
+writes twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
+two large object heap cases and the eight UI cases) and sixteen UI cases of
+about 13 MB from the Windows builds, each with its minidump.
 
 ### Large dumps
 

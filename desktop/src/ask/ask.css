@@ -137,7 +137,7 @@
 }
 
 .ask .steps .failed .step-mark {
-    color: var(--cause);
+    color: var(--error);
 }
 
 .ask .steps .read .step-mark {

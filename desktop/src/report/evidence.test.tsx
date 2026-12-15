@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import golden from '../../../tests/golden/0.2/analysis-report.json';
-import { EvidenceBody, whereItStopped } from './Evidence';
+import { EvidenceBody, hasBody, lockSos, RestOfFinding, whereItStopped } from './Evidence';
 
 type Evidence = AnalysisReport['evidence'][string];
 type Frame = Extract<Evidence, { kind: 'thread-group' }>['frames'][number];
@@ -17,7 +17,12 @@ const evidence = (id: string): Evidence => {
     return found;
 };
 
-const textOf = (markup: string): string => markup.replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'");
+const textOf = (markup: string): string =>
+    markup
+        .replace(/<[^>]*>/g, '')
+        .replace(/&#x27;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>');
 
 const frame = (name: string, module: string | null, kind = 'managed'): Frame => ({ kind, name, module, instructionPointer: '0x1' }) as Frame;
 
@@ -53,5 +58,83 @@ describe('EvidenceBody', () => {
         expect(text).toContain('Thread 5 waits for it.');
         expect(text).toContain('Lock on Shop.Account 0x7f2000, held by no live thread');
         expect(text).toContain('No thread waits for it.');
+    });
+});
+
+describe('the calls of an async hang', () => {
+    const calls = evidence('E8') as Extract<Evidence, { kind: 'async-calls' }>;
+
+    it('says once which task calls that all await one task await, and lists each call, which opens its state machine', () => {
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={calls} />));
+        expect(text).toContain('All 2 calls of Checkout.PayAsync, which all await Tasks.Task<System.Int32> 0x7f8000.');
+        expect(text).toContain('0x7f7000');
+        expect(text).toContain('0x7f9000');
+    });
+
+    it('lists each call with the task it awaits when they await different tasks, and says how many it leaves out', () => {
+        const [first, second] = calls.calls;
+        if (first === undefined || second === undefined) {
+            throw new Error('The golden report changed: E8 lists fewer than 2 calls.');
+        }
+
+        const apart: typeof calls = {
+            ...calls,
+            count: 150,
+            calls: [first, { ...second, awaits: { address: '0x7fa000', type: 'System.Threading.SemaphoreSlim+TaskNode' } }],
+        };
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={apart} />));
+        expect(text).toContain('The first 2 of the 150 calls, by address, of Checkout.PayAsync, each with the task it awaits.');
+        expect(text).toContain('CallAwaits0x7f7000Tasks.Task<System.Int32> 0x7f80000x7f9000Threading.SemaphoreSlim+TaskNode 0x7fa000');
+    });
+});
+
+describe('a counter', () => {
+    const counter = evidence('E4') as Extract<Evidence, { kind: 'counter' }>;
+
+    it('shows its value only when its title does not say it, and never its machine name', () => {
+        expect(hasBody(counter)).toBe(true);
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={counter} />))).toBe('64.0 MiB');
+        const said = { ...counter, title: '64.0 MiB in Shop.Cache' };
+        expect(hasBody(said)).toBe(false);
+        expect(renderToStaticMarkup(<EvidenceBody evidence={said} />)).toBe('');
+    });
+});
+
+describe("the rest of a finding's evidence", () => {
+    const report = structuredClone(golden) as unknown as AnalysisReport;
+    const finding = (id: string) => {
+        const found = report.findings.find((f) => f.id === id);
+        if (found === undefined) {
+            throw new Error(`The golden report changed: it has no finding ${id}.`);
+        }
+
+        return found;
+    };
+
+    it('shows every other piece in place, folded under its title, so that no drawer leads to another', () => {
+        const markup = renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F1')} current="E1" />);
+        expect(markup).not.toContain('<button');
+        expect([...markup.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => textOf(m[1] ?? ''))).toEqual([
+            report.evidence.E2?.title,
+            report.evidence.E7?.title,
+            report.evidence.E8?.title,
+        ]);
+    });
+
+    it('says what the rule counted as a line, with its value where the title lacks it', () => {
+        const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
+        expect(text).toContain('64 MB in Shop.Cache: 64.0 MiB.');
+        expect(text).not.toContain('retained-bytes');
+    });
+});
+
+describe('lockSos', () => {
+    const lock = (address: string, type: string) => ({ lockObject: { address, type } });
+
+    it("lists the sync blocks, which name each lock statement's owner, and a System.Threading.Lock's own fields", () => {
+        expect(lockSos([lock('0x10', 'Shop.Account'), lock('0x20', 'Shop.Account')])).toEqual(['syncblk']);
+        expect(lockSos([lock('0x30', 'System.Threading.Lock')])).toEqual(['dumpobj 0x30']);
+        expect(lockSos([lock('0x10', 'Shop.Account'), lock('0x30', 'System.Threading.Lock')])).toEqual(['syncblk', 'dumpobj 0x30']);
+        expect(lockSos([])).toEqual([]);
     });
 });

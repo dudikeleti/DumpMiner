@@ -51,5 +51,5 @@ public sealed class SemaphoreWaitersTests
     public void Nested_and_generic_declaring_types_are_matched_by_name(string field, string declaringType) =>
         Assert.True(SemaphoreWaiters.ReleasesField([Op(0, "ldarg.0"), Op(1, "ldfld", field), Op(6, "callvirt", Release)], declaringType, "_gate"));
 
-    private static ILInstruction Op(int offset, string opCode, string? operand = null) => new(offset, opCode, operand, Token: null);
+    private static ILInstruction Op(int offset, string opCode, string? operand = null) => new(offset, opCode, operand, Token: null, Bytes: "00");
 }

@@ -18,6 +18,7 @@ import {
     TextField,
 } from 'react-aria-components';
 import type { HostClient } from '../host/client';
+import { Experimental } from './measured';
 import { ModelSetup } from './ModelSetup';
 import { LOCAL_SERVERS, isLocalUrl, setAiSettings, settingsProblem, showAiSettings, useAiSettings, useAiSettingsOpen, type ModelPlace } from './settings';
 
@@ -49,6 +50,7 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                         that cites nothing, or names an address, a thread or a name they do not hold, is marked as rejected. Before anything first goes to a
                         service on the internet, you see exactly what goes, and nothing is sent unless you press Send.
                     </p>
+                    <Experimental />
                     <SwitchField
                         className="switch"
                         isSelected={settings.on}
@@ -70,7 +72,7 @@ export function AiSettingsDialog({ client, onSetKey }: { client: HostClient | nu
                             setAiSettings({ place: place as ModelPlace, model: '' });
                         }}
                     >
-                        <Label>Which model</Label>
+                        <Label>Where the model runs</Label>
                         <RadioField value="ollama" className="place">
                             <RadioButton>
                                 <span className="mark" aria-hidden="true" />

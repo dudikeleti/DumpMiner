@@ -151,10 +151,22 @@
     white-space: nowrap;
 }
 
-/* Which drawing of the same answer is shown: a graph or its table. */
+/* Which drawing of the same answer is shown: a graph or its table, after a caption that says what the choice is. */
 .view-switch {
     display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
     margin: 0.25rem 0 0.5rem;
+}
+
+.view-switch-label {
+    font-size: var(--fs-2);
+    color: var(--text-quiet);
+}
+
+.view-switch-options {
+    display: inline-flex;
 }
 
 .view-switch .react-aria-RadioButton {
@@ -166,11 +178,11 @@
     cursor: pointer;
 }
 
-.view-switch > :first-child .react-aria-RadioButton {
+.view-switch-options > :first-child .react-aria-RadioButton {
     border-radius: 4px 0 0 4px;
 }
 
-.view-switch > :last-child .react-aria-RadioButton {
+.view-switch-options > :last-child .react-aria-RadioButton {
     border-radius: 0 4px 4px 0;
     border-inline-start: none;
 }
@@ -307,40 +319,45 @@
     }
 }
 
-.composition .slot-1 {
-    background: var(--viz-cat-1);
-    color: var(--viz-cat-1-label);
+.slot-1 {
+    --part: var(--viz-cat-1);
+    --part-label: var(--viz-cat-1-label);
 }
 
-.composition .slot-2 {
-    background: var(--viz-cat-2);
-    color: var(--viz-cat-2-label);
+.slot-2 {
+    --part: var(--viz-cat-2);
+    --part-label: var(--viz-cat-2-label);
 }
 
-.composition .slot-3 {
-    background: var(--viz-cat-3);
-    color: var(--viz-cat-3-label);
+.slot-3 {
+    --part: var(--viz-cat-3);
+    --part-label: var(--viz-cat-3-label);
 }
 
-.composition .slot-4 {
-    background: var(--viz-cat-4);
-    color: var(--viz-cat-4-label);
+.slot-4 {
+    --part: var(--viz-cat-4);
+    --part-label: var(--viz-cat-4-label);
 }
 
-.composition .slot-5 {
-    background: var(--viz-cat-5);
-    color: var(--viz-cat-5-label);
+.slot-5 {
+    --part: var(--viz-cat-5);
+    --part-label: var(--viz-cat-5-label);
 }
 
-.composition .slot-6 {
-    background: var(--viz-cat-6);
-    color: var(--viz-cat-6-label);
+.slot-6 {
+    --part: var(--viz-cat-6);
+    --part-label: var(--viz-cat-6-label);
 }
 
-.composition .part-other,
-.composition .part-unmeasured {
-    background: var(--viz-other);
-    color: var(--text);
+.part-other,
+.part-unmeasured {
+    --part: var(--viz-other);
+    --part-label: var(--text);
+}
+
+.composition .segment {
+    background: var(--part);
+    color: var(--part-label);
 }
 
 .composition .part-unmeasured {
@@ -356,7 +373,13 @@
     color: var(--text-quiet);
 }
 
-.composition .swatch {
+/* A part's color beside its name, in the bar's key and in the list under it, whose bars take the color too. */
+.swatch {
+    background: var(--part);
+}
+
+.composition .swatch,
+.parts .swatch {
     display: inline-block;
     inline-size: 0.75rem;
     block-size: 0.75rem;
@@ -527,13 +550,13 @@
 
 .growth-chart .growth-line {
     fill: none;
-    stroke: var(--claim);
+    stroke: var(--viz-cat-1);
     stroke-width: 2;
     stroke-linejoin: round;
 }
 
 .growth-chart .growth-dot {
-    fill: var(--claim);
+    fill: var(--viz-cat-1);
     stroke: var(--surface-page);
     stroke-width: 2;
 }

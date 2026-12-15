@@ -29,6 +29,7 @@ public sealed class StackReportTests
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
         int dynamicFrames = 0;
         ModuleInfo[] modules = [.. dump.Runtime.DataTarget.EnumerateModules()];
+        int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
 
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
@@ -66,6 +67,16 @@ public sealed class StackReportTests
                 Assert.NotNull(item.Method.MethodDesc);
                 Assert.True(Assert.Throws<UnknownMethodException>(() => MethodReport.Read(session, Address(item.InstructionPointer))).InDynamicMethod);
                 dynamicFrames++;
+            }
+
+            // A thread that runs no managed code has no roots: the runtime reports none for it either.
+            Assert.Equal(HeapGraph.HoldsNoReferences(thread, frames, protectedObjectsOffset), report.RootsNote == StackRootsNote.NoManagedCode);
+            if (report.RootsNote == StackRootsNote.NoManagedCode)
+            {
+                Assert.DoesNotContain(items, f => f.Kind == FrameKind.Managed);
+                Assert.All(items, f => Assert.Null(f.Roots));
+                Assert.Empty(thread.EnumerateStackRoots());
+                continue;
             }
 
             // Reading the roots of a thread that throws from managed code crashes the .NET 10 runtime's data access
