@@ -12,13 +12,14 @@ import { CompareView } from './CompareView';
 import { Crumbs, generationText, Pager } from './HeapParts';
 import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } from './HeapLists';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
+import { MemoryView } from './MemoryView';
 import { ObjectView } from './ObjectView';
 import { typeCodePlace, type HeapPlace } from './places';
 import { WhatIfView } from './WhatIfView';
 
 /**
- * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, and the
- * runtime's lists of exceptions, objects to finalize, GC handles and segments.
+ * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, the
+ * runtime's lists of exceptions, objects to finalize, GC handles and segments, and the raw memory at an address.
  */
 export function HeapView({ place }: { place: HeapPlace }) {
     return (
@@ -32,6 +33,7 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'finalizer' && <FinalizerList skip={place.skip} />}
             {place.kind === 'handles' && <HandlesList skip={place.skip} />}
             {place.kind === 'segments' && <SegmentsList />}
+            {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} />}
         </div>
     );
 }

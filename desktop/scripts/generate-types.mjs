@@ -37,6 +37,7 @@ const documents = {
     'finalizer-queue-report': 'FinalizerQueueReport',
     'runtime-report': 'RuntimeReport',
     'whatis-report': 'WhatIsReport',
+    'memory-read-report': 'MemoryReadReport',
     'segment-report': 'SegmentReport',
     'exception-list-report': 'ExceptionListReport',
     'object-comparison': 'ObjectComparison',

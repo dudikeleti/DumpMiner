@@ -10,7 +10,7 @@ import { ask, STACK_PREVIEW } from './explore-session';
 import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { Quoted } from './ObjectView';
 import { FrameVariables } from './FrameVariables';
-import { codePlace } from './places';
+import { codePlace, memoryPlace } from './places';
 import { RunAgain } from './ReproduceView';
 
 type HeldLock = LockReport['locks'][number];
@@ -160,7 +160,7 @@ function Frame({ frame, callee, user, locks }: { frame: StackFrame; callee: Stac
             {expert && (
                 <span className="small mute mono">
                     {' '}
-                    ip {frame.instructionPointer} sp {frame.stackPointer}
+                    ip {frame.instructionPointer} sp <PlaceLink to={memoryPlace(frame.stackPointer, 'pointers')}>{frame.stackPointer}</PlaceLink>
                 </span>
             )}
             {where !== '' && <div className="small">{where}</div>}

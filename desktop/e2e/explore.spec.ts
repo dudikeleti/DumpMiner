@@ -156,6 +156,17 @@ interface CliRuntime {
     type: { name: string; slots: { method: string | null }[] } | null;
 }
 
+interface CliMemory {
+    address: string;
+    length: number;
+    unitSize: number;
+    heldBytes: number;
+    meanings: { description: string }[];
+    rows: { address: string; values: (string | null)[]; text: string | null }[];
+    symbols: { value: string; label: string }[] | null;
+    saved: { path: string; bytes: number } | null;
+}
+
 interface CliComparison {
     compared: string | null;
     differences: number | null;
@@ -482,6 +493,68 @@ test.describe('the explorer', () => {
             expect(path.startsWith(folder)).toBe(true);
             expect(Buffer.compare(await readFile(path), await readFile(cli.saved?.path ?? ''))).toBe(0);
             await expectReadsWell(page, "a lock's object, measured and saved");
+        } finally {
+            await rm(folder, { recursive: true, force: true });
+        }
+    });
+
+    test("deadlock.net11.0: an object's raw bytes, as bytes and as named pointers, are the bytes the command-line tool reads and saves", async ({ page }) => {
+        const dump = corpusDump('deadlock.net11.0');
+        const folder = await tempFolder();
+        try {
+            const locks = await cliJson<CliLocks>('locks', dump);
+            const lock = locks.locks[0]?.lockObject.address ?? '';
+            const [asBytes, asPointers, saved] = await Promise.all([
+                cliJson<CliMemory>('read', dump, lock, '--length', '256'),
+                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--unit', 'pointers'),
+                cliJson<CliMemory>('read', dump, lock, '--length', '256', '--save', join(folder, 'cli.bin')),
+                analyze(page, dump),
+            ]);
+            // An object of a dump with the whole heap: every byte is there, so the range saves without zeros.
+            expect(asBytes.heldBytes).toBe(256);
+
+            await page.keyboard.press('Control+k');
+            await page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' }).fill(lock);
+            await page.getByRole('menuitem', { name: `Open the object at ${lock}` }).click();
+            await (await answered(page, 'Heap', 'object')).getByRole('link', { name: 'Raw bytes' }).click();
+            let heap = await answered(page, 'Heap', 'memory');
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at ${lock}`);
+            await expect(heap.locator('section[aria-labelledby="memory"] > p').first()).toHaveText(asBytes.meanings[0]?.description ?? '');
+            await expect(heap.locator('table')).toHaveCount(0);
+
+            await page.getByRole('button', { name: 'Expert view' }).click();
+            const cells = () =>
+                heap.locator('table.memory-grid tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
+            const missing = (report: CliMemory) => '??'.repeat(report.unitSize);
+            expect(await cells()).toEqual(asBytes.rows.map((r) => [r.address, r.values.map((v) => v ?? missing(asBytes)).join(' '), r.text ?? '']));
+            await expectReadsWell(page, "an object's raw bytes");
+            await expectKeyboardReachesEverything(page);
+
+            await choose(heap, 'Pointers, each with what it points to (dps)');
+            heap = await answered(page, 'Heap', 'memory');
+            await expect(heap.locator('table.memory-grid thead')).toContainText('Points to');
+            const labels = new Map((asPointers.symbols ?? []).map((s) => [s.value, s.label]));
+            expect(await cells()).toEqual(
+                asPointers.rows.map((r) => {
+                    const value = r.values[0] ?? null;
+                    return [r.address, value ?? missing(asPointers), value === null ? '' : (labels.get(`0x${BigInt(`0x${value}`).toString(16)}`) ?? '')];
+                }),
+            );
+            // The object's method table is its first pointer, and goes to what the runtime keeps of its type.
+            expect(labels.size).toBeGreaterThan(0);
+            await expectReadsWell(page, "an object's raw bytes as pointers", ['light']);
+
+            await heap.getByLabel('Full path of a folder on this machine').fill(folder);
+            await heap.getByRole('button', { name: 'Save them', exact: true }).click();
+            const status = heap.locator('section[aria-labelledby="save-memory"] [role="status"]');
+            await expect(status).toContainText(`Wrote ${bytes(256)} to `);
+            const path = (await status.locator('.mono').textContent()) ?? '';
+            expect(path.startsWith(folder)).toBe(true);
+            expect(Buffer.compare(await readFile(path), await readFile(saved.saved?.path ?? ''))).toBe(0);
+
+            await heap.getByRole('button', { name: 'Next 256 bytes' }).click();
+            await expect(heap.getByRole('heading', { level: 2 })).toHaveText(`Memory at 0x${(BigInt(lock) + 256n).toString(16)}`);
+            await answered(page, 'Heap', 'memory');
         } finally {
             await rm(folder, { recursive: true, force: true });
         }
@@ -870,6 +943,10 @@ test.describe('the explorer', () => {
         await go(methodDesc, `${methodDesc}: The method descriptor of ${method.method?.signature ?? ''}`);
         await expect(selectedTab(page)).toHaveText('Code');
         await expect((await answered(page, 'Code', 'code')).getByRole('heading', { level: 3 })).toHaveText(method.method?.signature ?? '');
+
+        // Any address also reads the memory there.
+        await go(methodDesc, `Read the memory at ${methodDesc}`);
+        await expect((await answered(page, 'Heap', 'memory')).getByRole('heading', { level: 2 })).toHaveText(`Memory at ${methodDesc}`);
 
         // A bare token is looked up in every module, the program's own first.
         const token = method.method?.metadataToken ?? '';

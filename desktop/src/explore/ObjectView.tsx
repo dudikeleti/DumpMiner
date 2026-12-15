@@ -14,7 +14,7 @@ import { ObjectLink, PlaceLink, ThreadLink, TypeLink } from './links';
 import { chainCuts, delegateRole, holderOf, stepGloss } from './chains';
 import { ReferenceGraph } from './graphs/ReferenceGraph';
 import { ViewSwitch } from './graphs/ViewSwitch';
-import { codePlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
+import { codePlace, memoryPlace, runtimeTypePlace, typeDefinition, whatIfPlace } from './places';
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { Breakable } from '../report/Breakable';
 
@@ -86,7 +86,11 @@ export function ObjectView({ address, elementOffset, graph = false }: { address:
                                         </>
                                     )}
                                     <dt>Size</dt>
-                                    <dd>{bytes(report.target.size)}: this object alone, with its header, not what it references</dd>
+                                    <dd>
+                                        {bytes(report.target.size)}: this object alone, with its header, not what it references
+                                        {' · '}
+                                        <PlaceLink to={memoryPlace(address)}>Raw bytes</PlaceLink>
+                                    </dd>
                                     <dt>Where</dt>
                                     <dd>{generationText(report.target.generation)}</dd>
                                     {expert && report.methodTable !== null && (

@@ -591,7 +591,7 @@ sentence (`description`) and what the other commands take to read more of it:
 | `free`, `heap-segment` | Free space of the GC heap, or a heap segment outside every object. |
 | `method-table` | A type's method table, which `runtime --type` reads. |
 | `method-desc` | A method's descriptor, which `method` and `decompile` take. |
-| `native-code` | A method's native code, with the offset from its start, or its cold part. |
+| `native-code` | A method's native code, with the offset from its start, or its cold part; or a stub the runtime keeps for the method, such as its precode, with no offset. |
 | `module-image` | The image of a .NET or native module, with the offset from its base. |
 | `runtime-module`, `domain`, `thread` | The runtime's record of a module, an application domain or a thread. |
 | `stack` | A thread's stack. |
@@ -631,6 +631,66 @@ with a `failed` report, when no runtime could be opened (`no-runtime`), and 2
 with `invalid-arguments` when the value is neither an address nor a token, or
 names a module the dump does not have. A value nothing of the dump is at gives
 a report with no meanings.
+
+A value is named as a method table only when it is in one of the runtime's
+loader heaps, and as a method descriptor only when the method table its chunk
+names is one; the descriptor of a dynamic method (`DynamicMethod`, a compiled
+LINQ expression) is not named, since the runtime may have freed it. Reading
+anything else as one of the runtime's records can crash its data access
+library, as it crashes SOS's `dumpmt` and `dumpmd`.
+
+### `read <dump> <address>`
+
+Shows a range of the process's memory, as WinDbg's `db`, `dw`, `dd`, `dq` and
+`dps` print it: rows of values, each row's bytes as ASCII, or one pointer a row
+with what it points to. Every pointer that something of the dump is at is named
+as `whatis` names it, once, in `symbols`: an object or a field inside one, a
+method table or descriptor, a method's native code with the offset into it, a
+module's image, a thread's stack, a GC handle or a loader heap. `meanings` says
+what the first address is.
+
+A byte the dump does not hold is never shown as zero: its value is `null`, its
+ASCII `?`, and the Markdown shows `??`. `unreadable` lists each such part of the
+range with why (`reason`):
+
+| `reason` | Why the dump does not hold the bytes |
+|---|---|
+| `not-saved` | The process had memory here, such as a module's image or a mapped file, but the dump did not save it. A heap dump keeps only the parts of module images that the runtime's data access library reads; the module's file holds the rest. |
+| `not-mapped` | The process had no memory here, or had only reserved the addresses. |
+| `not-described` | The dump holds no bytes here and describes no memory of the process here, so whether the process had any is not known. |
+
+| Option | Meaning |
+|---|---|
+| `--length <n>` | Bytes to read, from 1 to 65,536 (64 KiB), rounded up to whole values of `--unit`. Default: 128. |
+| `--unit bytes\|words\|dwords\|qwords\|pointers` | Show the bytes as bytes with ASCII (`db`), 2-byte words (`dw`), 4-byte double words (`dd`), 8-byte quad words (`dq`), or pointers of the process's size, one a row with what each points to (`dps`). Default: `bytes`. |
+| `--save <file>` | Also write the bytes read to this new file, exactly as the process held them. A file is never replaced. |
+| `--fill-unreadable` | With `--save`, write zeros for the bytes the dump does not hold; `saved.filledBytes` counts them. Without it, a range the dump does not hold whole is not saved. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`memory-read-report.schema.json`](../schemas/0.2/memory-read-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The bytes are read
+without a runtime; only naming them needs one, so the exit code is 1, with a
+`partial` report and `no-runtime`, when no runtime could be opened. It is 2
+with `invalid-arguments` for an address or length out of range, and for a
+range to save that the dump does not hold whole without `--fill-unreadable`;
+and 2 with `output-not-writable` when the `--save` file exists or cannot be
+written.
+
+#### Where DumpMiner and SOS differ
+
+The CLI tests compare the values with SOS's `db`, `dw`, `dd`, `dq` and `dp`, as
+`dotnet-dump analyze` prints them, on every corpus dump, and each method a
+pointer is named after with `ip2md`, and each module image with `lm`:
+
+- SOS reads the pages of a module's image that a dump lacks from the module's
+  file on disk; DumpMiner reports them as `not-saved`, since the file may not
+  be the one the process loaded.
+- `dotnet-dump` has no `dps`: `dp` prints the pointers without names.
+- On Linux a .NET module is mapped twice: once as its file, which `lm` lists,
+  and once as the runtime lays it out to run, which `modules` lists and where
+  ready-to-run code returns to. A pointer into either is named after the
+  module.
 
 ### `exceptions <dump>`
 
@@ -1267,12 +1327,12 @@ every case was investigated, whatever the scores, and 1 when one failed; its
 Writes the JSON Schema of one of DumpMiner's JSON outputs, for the version that
 is installed: `analysis-report` (the default), `rule-catalog`, `dump-info`,
 `error-report`, `module-report`, `explanation`, `memory-report`, `diff-report`,
-`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`,
+`retained-report`, `whatif-report`, `thread-report`, `stack-report`, `lock-report`, `type-report`, `object-list-report`, `object-report`, `object-comparison`, `root-path-report`, `handle-report`, `finalizer-queue-report`, `segment-report`, `exception-list-report`, `memory-read-report`,
 `investigation`, `evaluation-report`, `investigation-evaluation`, or the result of an [MCP tool](mcp.md#tools):
 `mcp-opened-dump`, `mcp-closed-dump`, `mcp-analysis-overview`,
 `mcp-finding-detail`, `mcp-evidence-list`, `mcp-module-list`, `mcp-extracted-modules`, `mcp-thread-list`, `mcp-lock-list`,
 `mcp-type-list`, `mcp-object-list`, `mcp-handle-list`, `mcp-finalizer-queue`, `mcp-segment-list`, `mcp-exception-list`,
-`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
+`mcp-object-view`, `mcp-object-comparison`, `mcp-saved-object`, `mcp-memory-read-view`, `mcp-saved-memory`, `mcp-stack`, `mcp-root-path-view`, `mcp-memory-view`, `mcp-retained-view`, `mcp-whatif-view`, `mcp-diff-view`.
 
 ## Exit codes
 
