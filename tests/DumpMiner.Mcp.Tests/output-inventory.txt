@@ -90,6 +90,13 @@ CodeManager.address                      dump-name
 CodeRegion.kind                          generated
 CodeRegion.sizeBytes                     dump-name
 CodeRegion.start                         dump-name
+CodeSequencePoint.column                 generated
+CodeSequencePoint.endColumn              generated
+CodeSequencePoint.endIlOffset            dump-name
+CodeSequencePoint.endLine                generated
+CodeSequencePoint.ilOffset               dump-name
+CodeSequencePoint.line                   generated        # the lines of the code the decompiler wrote that a range of IL became
+CodeSequencePoint.method                 dump-name
 CodeVersion.current                      generated
 CodeVersion.holdsAddress                 generated
 CodeVersion.sizeBytes                    dump-name

@@ -264,6 +264,53 @@
         "null"
       ]
     },
+    "sequencePoints": {
+      "description": "For a method, the lines of this page that each range of its IL became, in the order of the IL, with line 1 the first line of this page: a frame's ilOffset from get_stack finds the line its thread is on. The body of an async method or an iterator is the IL of its state machine's MoveNext, which method names by token.",
+      "type": "array",
+      "items": {
+        "description": "The lines of decompiled C# that a piece of a method's IL became.",
+        "type": "object",
+        "properties": {
+          "method": {
+            "description": "The metadata token of the method whose IL it is: the decompiled method, a lambda or local function in it, or the MoveNext of its state machine.",
+            "type": "string"
+          },
+          "ilOffset": {
+            "description": "Where the IL starts.",
+            "type": "integer"
+          },
+          "endIlOffset": {
+            "description": "Where the IL ends: the offset of the first instruction after it.",
+            "type": "integer"
+          },
+          "line": {
+            "description": "The first line of the code, counted from 1.",
+            "type": "integer"
+          },
+          "column": {
+            "description": "The column the code starts at on its first line, counted from 1.",
+            "type": "integer"
+          },
+          "endLine": {
+            "description": "The last line of the code.",
+            "type": "integer"
+          },
+          "endColumn": {
+            "description": "The column just after the code on its last line.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "ilOffset",
+          "endIlOffset",
+          "line",
+          "column",
+          "endLine",
+          "endColumn"
+        ]
+      }
+    },
     "notes": {
       "description": "What the code may lack and why, such as referenced assemblies that neither the dump nor this machine holds.",
       "type": "array",
@@ -443,6 +490,7 @@
     "decompiler",
     "page",
     "code",
+    "sequencePoints",
     "notes",
     "readOnThisMachine",
     "redactions",

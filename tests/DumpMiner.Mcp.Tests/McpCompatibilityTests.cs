@@ -767,6 +767,7 @@ public sealed class McpCompatibilityTests
                     Decompiler = new DecompilerInfo("ICSharpCode.Decompiler", "11.3.0.10298"),
                     Page = new Page { Total = 14, Truncated = true, NextCursor = "c5" },
                     Code = "public void Refresh(int attempts)\n{\n\ttry\n\t{\n\t\tConsole.WriteLine(\"<withheld>\");",
+                    SequencePoints = [new CodeSequencePoint("0x0600002a", 0, 11, 5, 3, 5, 35)],
                     Notes = ["Neither the dump nor this machine holds the assembly Shop.Pricing, which the module needs, so its types are known only by the names the module gives them, and declarations and code that use them may read less well."],
                     ReadOnThisMachine =
                     [

@@ -5,7 +5,7 @@ import type { AnalysisReport, Finding, RuleCatalog, RuleRun } from '../host/prot
 import { useExpert, useShowCheckIds } from '../app/expert';
 import { kindLabel, roleLabel, sentenceSaysKind } from '../app/labels';
 import { causalChain, type Station } from './chain';
-import { EvidenceDrawer, evidenceTitle, hasBody, type OpenEvidence } from './Evidence';
+import { EvidenceDrawer, evidenceTitle, hasBody, YourLine, type OpenEvidence } from './Evidence';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help } from './Help';
 import { bytes, count, duration, firstSentence, plural, ruleGloss, when } from './format';
@@ -49,6 +49,7 @@ export function Report({
                 <h2 id="verdict">Verdict</h2>
                 {!sentenceSaysKind(report.verdict.kind) && <p className={`kind ${report.verdict.kind}`}>{verdictKind(report)}</p>}
                 <Headline report={report} lead={lead} onOpen={setOpen} />
+                <LeadLine report={report} lead={lead} />
                 {lead?.message.arguments.some((a) => a.evidenceId !== null && opens(report, a.evidenceId)) === true && (
                     <p className="small mute">Underlined words open the evidence from the dump.</p>
                 )}
@@ -94,6 +95,12 @@ export function Report({
  * The verdict's kind; a diagnosis next to checks that could not decide says so, since the problems those checks look
  * for may still be there.
  */
+/** Where in the program's source the lead finding's first group of threads is, when the dump's PDBs say. */
+function LeadLine({ report, lead }: { report: AnalysisReport; lead: Finding | undefined }) {
+    const group = lead?.evidenceIds.map((id) => report.evidence[id]).find((e) => e?.kind === 'thread-group');
+    return group?.kind === 'thread-group' ? <YourLine evidence={group} lead /> : null;
+}
+
 function verdictKind(report: AnalysisReport): string {
     const undecided = report.rules.some((r) => UNDECIDED.includes(r.outcome));
     return report.verdict.kind === 'diagnosed' && undecided ? 'Diagnosed, partly checked' : kindLabel(report.verdict.kind);

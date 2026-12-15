@@ -403,6 +403,11 @@ test.describe('the explorer', () => {
         } else {
             await expect(panel.locator('pre.code')).toHaveText(csharp.code);
             await expect(panel.locator('pre.code .code-def')).toHaveText(['Transfer']);
+            // The frame's line in the C#: the lock statement whose lock the thread waits for, marked as the IL marks it.
+            const csharpLine = panel.locator('pre.code mark.code-here');
+            await expect(csharpLine).toHaveText(/^\s*lock \(to\)\s*$/);
+            await expect(panel.getByText('The marked line makes the call the frame waits in.')).toBeVisible();
+            await expect(csharpLine).toBeInViewport();
             // The assemblies read on this machine, open, so that their table's columns are checked at every width and theme.
             if (csharp.readOnThisMachine.length > 0) {
                 await panel.locator('details.read-here > summary').click();

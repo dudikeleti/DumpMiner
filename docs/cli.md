@@ -1417,6 +1417,15 @@ runtime made the method, or as its module's file name, `!` and its metadata
 token otherwise. Fields, properties, local functions and names from modules the
 dump lacks are not linked.
 
+For a method, `sequencePoints` lists the lines of the code each range of its IL
+became, in the order of the IL, as the decompiler places them: a frame's IL
+offset finds the line its thread is on. The body of an `async` method or an
+iterator is its state machine's `MoveNext`, so `method` names the method whose
+IL each range is in. IL the compiler added that no line holds is left out. The
+call that takes a `lock` statement's lock, which the C# does not write, is
+placed on the `lock` statement, where the decompiler would put it on the first
+line inside the lock, which a thread waiting for the lock has not reached.
+
 | Option | Meaning |
 |---|---|
 | `--project <folder>` | Write the module the target names as a project into this new or empty folder. A folder that holds anything is the error `output-not-writable`, before the dump is read. |
