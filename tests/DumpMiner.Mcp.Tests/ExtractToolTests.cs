@@ -33,7 +33,7 @@ public sealed class ExtractToolTests : IDisposable
         McpClientTool tool = tools.Single(t => t.Name == "extract_modules");
         ListedSchemaAssert.Equivalent(McpSchemas.ExtractedModules, tool.ProtocolTool.OutputSchema!.Value);
         Assert.True(tool.ProtocolTool.Annotations is { ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true });
-        Assert.All(tools.Where(t => t.Name is not ("extract_modules" or "save_object")), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
+        Assert.All(tools.Where(t => t.Name is not ("extract_modules" or "save_object" or "save_memory")), t => Assert.True(t.ProtocolTool.Annotations is { ReadOnlyHint: true, IdempotentHint: true }, t.Name));
         Assert.True(Directory.Exists(FilesFolder));
     }
 

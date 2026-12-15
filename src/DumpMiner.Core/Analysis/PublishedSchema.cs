@@ -108,6 +108,30 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.WhatIsReport"/>.</summary>
     public static PublishedSchema WhatIsReport { get; } = new("whatis-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner whatis report", typeof(WhatIsReport));
 
+    /// <summary>The schema of <see cref="Analysis.MemoryReadReport"/>.</summary>
+    public static PublishedSchema MemoryReadReport { get; } = new("memory-read-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner memory read", typeof(MemoryReadReport));
+
+    /// <summary>The schema of <see cref="Analysis.ThreadPoolReport"/>.</summary>
+    public static PublishedSchema ThreadPoolReport { get; } = new("threadpool-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner thread pool report", typeof(ThreadPoolReport));
+
+    /// <summary>The schema of <see cref="Analysis.TimerReport"/>.</summary>
+    public static PublishedSchema TimerReport { get; } = new("timer-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner timer report", typeof(TimerReport));
+
+    /// <summary>The schema of <see cref="Analysis.AsyncReport"/>.</summary>
+    public static PublishedSchema AsyncReport { get; } = new("async-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner async call report", typeof(AsyncReport));
+
+    /// <summary>The schema of <see cref="Analysis.StringReport"/>.</summary>
+    public static PublishedSchema StringReport { get; } = new("string-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner string report", typeof(StringReport));
+
+    /// <summary>The schema of <see cref="Analysis.SyncBlockReport"/>.</summary>
+    public static PublishedSchema SyncBlockReport { get; } = new("sync-block-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner sync block report", typeof(SyncBlockReport));
+
+    /// <summary>The schema of <see cref="Analysis.HeapVerificationReport"/>.</summary>
+    public static PublishedSchema HeapVerificationReport { get; } = new("heap-verification-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap verification report", typeof(HeapVerificationReport));
+
+    /// <summary>The schema of <see cref="Analysis.OutOfMemoryReport"/>.</summary>
+    public static PublishedSchema OutOfMemoryReport { get; } = new("out-of-memory-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner out-of-memory report", typeof(OutOfMemoryReport));
+
     /// <summary>The schema of <see cref="Analysis.SegmentReport"/>.</summary>
     public static PublishedSchema SegmentReport { get; } = new("segment-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap segment report", typeof(SegmentReport));
 
@@ -118,7 +142,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, RuntimeReport, WhatIsReport, ExceptionListReport, ReproduceReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, StringReport, SyncBlockReport, HeapVerificationReport, OutOfMemoryReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ThreadPoolReport, TimerReport, AsyncReport, ReproduceReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
