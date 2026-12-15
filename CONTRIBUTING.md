@@ -55,8 +55,9 @@ packages in `src/DumpMiner.Cli/bin/Release`: `dumpminer`, which lists the
 systems, and a self-contained package for each of `win-x64`, `linux-x64` and
 `osx-arm64`. Packing needs Node.js, which writes each package's third-party
 notices; `-p:ToolRuntimeIdentifiersToPack=linux-x64` packs that system's package
-only. To try one, install it from that folder:
-`dotnet tool install dumpminer --prerelease --add-source src/DumpMiner.Cli/bin/Release --tool-path <folder>`.
+only. To try one, install it from that folder, with the version `dotnet pack`
+gave it, so that nuget.org's own release of the tool is not taken instead:
+`dotnet tool install dumpminer --version 2.0.0-dev --add-source src/DumpMiner.Cli/bin/Release --tool-path <folder>`.
 [RELEASING.md](RELEASING.md) says how a release is made.
 
 ## Pull requests

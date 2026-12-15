@@ -28,9 +28,10 @@ The examples below use `dumpminer`; put your command in its place.
 
 - A client that runs as a desktop app may not see the `PATH` of your terminal.
   If it cannot start `dumpminer`, give it the full path. The .NET tool's is
-  `/Users/<you>/.dotnet/tools/dumpminer` on macOS,
-  `/home/<you>/.dotnet/tools/dumpminer` on Linux, and
-  `C:\Users\<you>\.dotnet\tools\dumpminer.cmd` on Windows.
+  `/Users/<you>/.dotnet/tools/dumpminer` on macOS and
+  `/home/<you>/.dotnet/tools/dumpminer` on Linux. On Windows it is
+  `C:\Users\<you>\.dotnet\tools\dumpminer.cmd`, which goes after `/c` in
+  `cmd`'s arguments (next point).
 - On Windows, the .NET tool's `dumpminer` is a batch file, `dumpminer.cmd`, and
   a client that starts a server without a shell cannot start a batch file
   itself. Give such a client the command `cmd` with the arguments
@@ -80,9 +81,9 @@ project's root, to commit with it, in an entry such as:
 
 Claude Code asks you before it starts the servers of a project's `.mcp.json`.
 `claude mcp get dumpminer`, or `/mcp` in a session, shows whether the server
-started. Claude Code waits 30 seconds for a server to start; `MCP_TIMEOUT` sets
-another wait in milliseconds, as in `MCP_TIMEOUT=60000 claude`. For calls that
-take long, see [Long calls](#long-calls).
+started. `MCP_TIMEOUT` sets how long Claude Code waits for a server to start, in
+milliseconds, as in `MCP_TIMEOUT=60000 claude`. For calls that take long, see
+[Long calls](#long-calls).
 
 ### Claude Desktop
 
@@ -97,6 +98,19 @@ take long, see [Long calls](#long-calls).
    {
      "mcpServers": {
        "dumpminer": { "command": "/Users/<you>/.dotnet/tools/dumpminer", "args": ["mcp"] }
+     }
+   }
+   ```
+
+   On Windows, with the .NET tool, which `cmd` starts:
+
+   ```json
+   {
+     "mcpServers": {
+       "dumpminer": {
+         "command": "cmd",
+         "args": ["/c", "C:\\Users\\<you>\\.dotnet\\tools\\dumpminer.cmd", "mcp"]
+       }
      }
    }
    ```
@@ -160,10 +174,10 @@ code --add-mcp '{"name":"dumpminer","type":"stdio","command":"dumpminer","args":
 
 VS Code may ask you to trust the server before it starts it.
 
-### Cursor
+### Grok Build (formerly Cursor)
 
-Cursor, now named Grok Build, reads `~/.cursor/mcp.json` for every project and
-`.cursor/mcp.json` for one project. Their key is `mcpServers`:
+Grok Build, the editor formerly named Cursor, still reads `~/.cursor/mcp.json` for
+every project and `.cursor/mcp.json` for one project. Their key is `mcpServers`:
 
 ```json
 {
@@ -200,7 +214,7 @@ A client has limits of its own:
   or add `"timeout": 3700000` to the server's entry in `.mcp.json`. A call that
   runs longer than two minutes goes on as a background task while Claude Code
   keeps working; `/tasks` shows it.
-- Claude Desktop, VS Code and Cursor document no setting for how long a tool call
+- Claude Desktop, VS Code and Grok Build document no setting for how long a tool call
   may take. If one of them gives up on a long call, run the analysis with the
   command-line tool, whose [`analyze`](cli.md#analyze-dump) has a limit of 30
   minutes by default (`--time-limit`).
