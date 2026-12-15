@@ -14,14 +14,19 @@ namespace DumpMiner.Tests.Cli;
 
 /// <summary>
 /// The native frames DumpMiner unwinds for every thread of each corpus dump are those the platform's native debugger
-/// finds, by instruction and stack pointer: gdb on Linux, cdb on Windows. Neither unwinds managed code, so where a
-/// debugger reaches it, only the frames before are compared; on a thread that runs no managed code, every frame is.
+/// finds, by instruction and stack pointer: gdb on Linux, cdb on Windows. gdb does not unwind managed code, so where it
+/// reaches some, only the frames before are compared; on a thread that runs no managed code, every frame is. cdb
+/// unwinds managed code with the runtime's help, so on Windows every native frame of the thread is compared, up to a
+/// managed frame whose caller DumpMiner says it cannot find.
 /// Skipped unless <see cref="Variable"/> names the debugger and <c>DUMPMINER_CORPUS</c> a generated corpus.
 /// </summary>
 public sealed partial class NativeStackAgreementTests
 {
     /// <summary>The native debugger to run: gdb on Linux, cdb on Windows.</summary>
     public const string Variable = "DUMPMINER_NATIVE_DEBUGGER";
+
+    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
+    private const uint ControlAndInteger = 0x100003;
 
     // gdb's Python prints each thread's physical frames, inlined ones left out, and why the last one has no caller.
     private const string GdbScript = """
@@ -68,23 +73,40 @@ public sealed partial class NativeStackAgreementTests
         Assert.NotEmpty(threads);
 
         int compared = 0;
+        byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
         foreach (DebuggerThread thread in threads)
         {
             ThreadFrame[] frames = [.. StackReport.ReadOSThread(session, thread.Id, new StackOptions { Top = 0 }, cancellationToken).Frames!.Items];
-            (ulong, ulong)[] expected = [.. thread.Frames.TakeWhile(f => IsNative(f.InstructionPointer))];
-            bool whole = thread.Outermost && expected.Length == thread.Frames.Count;
-            (ulong, ulong)[] actual = [.. frames.TakeWhile(f => whole || f.Kind != FrameKind.Managed).Where(f => f.Kind == FrameKind.Native)
-                .Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
-            // The debugger names no frame for the innermost instruction of a thread it reads from no register: cdb's
-            // first row is the frame's stack pointer, the next rows' return addresses the callers' instructions.
-            if (thread.FirstInstructionUnknown && expected.Length > 0 && actual.Length > 0)
+            // cdb prints no instruction for the innermost frame: its first row's stack pointer, then each row's return
+            // address, are the next frame's. The thread's registers have the first instruction.
+            if (thread is { FirstInstructionUnknown: true, Frames.Count: > 0 } && reader.GetThreadContext(thread.Id, ControlAndInteger, context))
             {
-                expected[0] = (actual[0].Item1, expected[0].Item2);
+                thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
+            }
+
+            (ulong, ulong)[] expected;
+            (ulong, ulong)[] actual;
+            string scope;
+            if (thread.UnwindsManagedCode)
+            {
+                // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
+                ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
+                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNative(f.InstructionPointer))];
+                actual = [.. frames.Where(f => f.Kind == FrameKind.Native).Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
+                scope = end == ulong.MaxValue ? "every frame" : $"up to managed frame at 0x{end:x}";
+            }
+            else
+            {
+                expected = [.. thread.Frames.TakeWhile(f => IsNative(f.InstructionPointer))];
+                bool whole = thread.Outermost && expected.Length == thread.Frames.Count;
+                actual = [.. frames.TakeWhile(f => whole || f.Kind != FrameKind.Managed).Where(f => f.Kind == FrameKind.Native)
+                    .Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
+                scope = whole ? "every frame" : "up to managed code";
             }
 
             Assert.True(
                 actual.SequenceEqual(expected),
-                $"OS thread {thread.Id} ({(whole ? "every frame" : "up to managed code")}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
+                $"OS thread {thread.Id} ({scope}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.InstructionPointer} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
             compared += expected.Length;
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
@@ -118,7 +140,7 @@ public sealed partial class NativeStackAgreementTests
                 switch (line)
                 {
                     case ['T', ' ', .. var id]:
-                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: false));
+                        threads.Add(new DebuggerThread(uint.Parse(id, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: false, UnwindsManagedCode: false));
                         break;
                     case ['F', ' ', .. var frame] when frame.Split(' ') is [var ip, var sp]:
                         threads[^1].Frames.Add((ulong.Parse(ip, NumberStyles.HexNumber, CultureInfo.InvariantCulture), ulong.Parse(sp, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
@@ -150,7 +172,7 @@ public sealed partial class NativeStackAgreementTests
             {
                 if (CdbThread().Match(line) is { Success: true } thread)
                 {
-                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: true));
+                    threads.Add(new DebuggerThread(uint.Parse(thread.Groups["id"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture), [], [], Outermost: false, FirstInstructionUnknown: true, UnwindsManagedCode: true));
                     returnAddress = null;
                 }
                 else if (threads.Count > 0 && CdbFrame().Match(line) is { Success: true } frame)
@@ -208,5 +230,6 @@ public sealed partial class NativeStackAgreementTests
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
-    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, List<string> Output, bool Outermost, bool FirstInstructionUnknown);
+    /// <param name="UnwindsManagedCode">Whether the debugger unwinds managed code too, as cdb does through the runtime's library.</param>
+    private sealed record DebuggerThread(uint Id, List<(ulong InstructionPointer, ulong StackPointer)> Frames, List<string> Output, bool Outermost, bool FirstInstructionUnknown, bool UnwindsManagedCode);
 }
