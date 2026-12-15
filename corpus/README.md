@@ -34,13 +34,14 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
+| `finalizer-asleep` | a finalizer calls `Thread.Sleep(Timeout.Infinite)` to wait for an interrupt that never comes; 10,000 objects wait in the finalization queue | live |
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
 | `large-object-cache` | an unbounded static cache holds 64 MiB of 1 MiB arrays on the large object heap | live |
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
-| `slow-finalizer` | trap: the finalizer is slow and 5,000 objects are queued, but it makes progress | live |
+| `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |

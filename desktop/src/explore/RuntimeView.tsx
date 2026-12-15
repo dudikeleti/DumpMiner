@@ -44,12 +44,33 @@ const SLOT_CODE: Record<Slot['code'], string> = {
     interpreter: 'run by the interpreter',
 };
 
-/** The runtime's application domains with the loader heaps each keeps, and the JIT compiler's heaps of code. */
+/**
+ * The runtime's application domains with the loader heaps each keeps, and the JIT compiler's heaps of code: open in the
+ * expert view, folded in the plain one, where only someone chasing the runtime's own memory needs them.
+ */
 export function Domains() {
     const session = useExplorer()?.session ?? null;
     const query = ask.runtime();
     const answer = useAnswer(session, query);
     const expert = useExpert();
+    const heaps = (
+        <Answered answer={answer} query={query} doing="Reading the domains and their loader heaps">
+            {(report) => (
+                <>
+                    {(report.domains ?? []).map((domain) => (
+                        <DomainPart key={`${domain.kind}-${domain.address}`} domain={domain} />
+                    ))}
+                    {(report.codeManagers ?? []).map((manager) => (
+                        <div key={manager.address}>
+                            <h3>The JIT compiler&apos;s code{expert && <span className="small mute mono"> · code manager {manager.address}</span>}</h3>
+                            <Heaps heaps={manager.heaps} />
+                        </div>
+                    ))}
+                    {expert && <Sos commands={['dumpdomain', 'eeheap -loader']} />}
+                </>
+            )}
+        </Answered>
+    );
     return (
         <section aria-labelledby="domains">
             <h2 id="domains" tabIndex={-1}>
@@ -60,22 +81,14 @@ export function Domains() {
                 domain; .NET has one application domain, .NET Framework can have several. It reserves each heap&apos;s span and commits it as the heap fills, so
                 the dump holds the part from its start that was used.
             </p>
-            <Answered answer={answer} query={query} doing="Reading the domains and their loader heaps">
-                {(report) => (
-                    <>
-                        {(report.domains ?? []).map((domain) => (
-                            <DomainPart key={`${domain.kind}-${domain.address}`} domain={domain} />
-                        ))}
-                        {(report.codeManagers ?? []).map((manager) => (
-                            <div key={manager.address}>
-                                <h3>The JIT compiler&apos;s code{expert && <span className="small mute mono"> · code manager {manager.address}</span>}</h3>
-                                <Heaps heaps={manager.heaps} />
-                            </div>
-                        ))}
-                        {expert && <Sos commands={['dumpdomain', 'eeheap -loader']} />}
-                    </>
-                )}
-            </Answered>
+            {expert ? (
+                heaps
+            ) : (
+                <details>
+                    <summary>Show the domains and their loader heaps</summary>
+                    {heaps}
+                </details>
+            )}
         </section>
     );
 }

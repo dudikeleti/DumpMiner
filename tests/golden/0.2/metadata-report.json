@@ -127,6 +127,8 @@
   ],
   "types": {
     "total": 392,
+    "skip": 0,
+    "truncated": true,
     "items": [
       {
         "token": "0x02000001",

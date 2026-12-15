@@ -263,7 +263,9 @@ jobs:
         run: npx tauri build --debug --no-bundle --features smoke-test --ci -- --locked
 
       # The app prints what its page shows (src-tauri/src/smoke.rs): first the open screen, then a dump's analysis,
-      # which must match the command-line tool's report on the same dump.
+      # which must match the command-line tool's report on the same dump. A launch that has not ended after 5 minutes
+      # (one takes seconds) fails with the processes still running, and on macOS their stacks, rather than holding
+      # the job until its own time limit.
       - name: Launch the app, render its page, and analyse a dump with the host
         working-directory: desktop/src-tauri/target/debug
         env:
@@ -276,9 +278,42 @@ jobs:
               ./dumpminer-desktop
             fi
           }
-          launch | tee open.txt
+          stuck() {
+            echo "::error::The app's launch did not end within 5 minutes. Its processes still running:"
+            if [ "$RUNNER_OS" = Windows ]; then
+              tasklist //v //fo csv | grep -i dumpminer || true
+              taskkill //f //t //im dumpminer-desktop.exe || true
+            else
+              pids=$(pgrep -d , -f -i dumpminer || true)
+              if [ -n "$pids" ]; then ps -o pid,ppid,etime,command -p "$pids"; else echo "(none)"; fi
+              if [ "$RUNNER_OS" = macOS ]; then
+                for pid in $(pgrep -f -i dumpminer); do sample "$pid" 3 2>&1 | head -n 200 || true; done
+              fi
+              pkill -9 -f -i dumpminer || true
+            fi
+          }
+          # Runs `launch` with its output in $1, then shows it; a launch still running after 300 s is reported and ended.
+          launch_within_limit() {
+            launch > "$1" 2>&1 &
+            local app=$! status=0
+            for _ in $(seq 300); do
+              kill -0 "$app" 2> /dev/null || break
+              sleep 1
+            done
+            if kill -0 "$app" 2> /dev/null; then
+              stuck
+              kill -9 "$app" 2> /dev/null || true
+              wait "$app" || true
+              cat "$1"
+              return 1
+            fi
+            wait "$app" || status=$?
+            cat "$1"
+            return "$status"
+          }
+          launch_within_limit open.txt
           grep -Fqx 'launch test: {"screen":"open"}' open.txt
-          DUMPMINER_LAUNCH_TEST_DUMP="$DUMP" launch | tee analysis.txt
+          DUMPMINER_LAUNCH_TEST_DUMP="$DUMP" launch_within_limit analysis.txt
           "$DUMPMINER_HOST" analyze "$DUMP" --json --offline > cli.json || [ $? -le 1 ]
           node -e '
             const { readFileSync } = require("node:fs");
