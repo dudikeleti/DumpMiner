@@ -51,6 +51,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
 | `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
+| `exception-storm` | `StockImport.Run` validates 20,005 lines by parsing each with `QuantityParser.Parse`, which calls `int.Parse`, and catching the `FormatException`: it keeps the first 5 and drops 20,000, which stay on the heap because the process runs in a no-GC region. It then reads 1,500 bad price lines with `PriceList.Read`, which wraps the `FormatException` of `PriceParser.Parse` in an `InvalidDataException` that it throws, and drops those too: one storm of the outer exceptions, whose inner ones are not a second storm. Then 1,200 calls of the async method `QuoteFeed.RefreshAsync` fault with a `TimeoutException`, which `QuoteFeed.RefreshAll` reads from each task's `Exception`, an `AggregateException` that is never thrown, and drops: a storm of the `TimeoutException`s. Four workers back off inside the `catch` block of the same exception thrown in `QuantityParser.Parse`, and two retriers wait inside theirs for a `FormatException` thrown in `PriceParser.Parse`, so each group is one exception in flight on several threads | live |
+| `exception-log` | trap: a log of the last 3,000 errors keeps that many `FormatException`s thrown in `OrderFeed.ParseQuantity`, all live. Two full collections promoted the first 3,000, and the 1,500 of them that the next errors evicted, in a no-GC region, are garbage of generation 2, thrown before the last collection | live |
+| `scattered-exceptions` | trap: in a no-GC region, an import drops 3,000 exceptions, but 600 at each of five pairs of type and method (`FormatException` in four `FieldParsers` methods, `OverflowException` in `FieldParsers.ParseInt`), and a validator drops 2,000 `InvalidDataException`s that it never threw | live |
 | `timer-leak` | objects dropped without disposing their periodic timers, which after a full garbage collection are all that keep them alive: 300 `PriceWatcher`s, each with a `System.Threading.Timer` that calls `PriceWatcher.Refresh`; 150 `IdleSessionMonitor`s, each with a `System.Timers.Timer` whose `Elapsed` calls `IdleSessionMonitor.OnIdleCheck`; and 120 `AuditFlusher`s that subscribe to a `System.Timers.Timer` they do not keep | live |
 | `timer-leak-callbacks` | the same defect, with timers that reach their objects in other ways: 200 `HealthProbe`s whose timers call a lambda that captured the probe, 110 `StatusBadge`s whose timers call a helper's lambda that wraps `StatusBadge.Blink`, 120 `SessionHeartbeat`s that a static method gets as the timer's state, and 130 `RetryQueue`s that a lambda captured, on a `System.Timers.Timer` they do not keep | live |
 | `timers-in-use` | trap: 300 `PriceWatcher`s with running timers are pinned in `Dashboard.Pinned`, 300 more are disposed after use, 300 `ReminderNote`s keep a timer that fires once in an hour, 150 pinned `CacheJanitor`s pass their timers a weak reference to themselves, 200 pinned `ServerConnection`s ping from a lambda that captured them, schedulers keep the timers of 150 `ReportJob`s and 120 `FolderSync`s that only the timers' callbacks reference, one dropped `FeedReader` has 150 timers that share one callback, 150 dropped `CleanupJob`s hold timers that a registry also holds, 150 dropped `MessageRelay`s publish their timers' callbacks on a bus that keeps them, and a `LogTailer` in use follows 150 files on timers it does not keep, whose handlers captured the tailer and the path | live |
@@ -77,7 +80,8 @@ blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is no
 sync over async, `pool-consumers` is not thread-pool starvation,
 `subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
-task exception, `timers-in-use` has no timer leak, `http-clients-shared` does
+task exception, `exception-log` and `scattered-exceptions` have no exception
+storm, `timers-in-use` has no timer leak, `http-clients-shared` does
 not create an `HttpClient` per use, `async-waits` has no async call that waits
 forever, `loh-few-holes`, `loh-compacted` and
 `loh-mostly-live` are not a fragmented large object heap, `parked-threads`
@@ -139,8 +143,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 94 heap dumps, about 12.3 GB on Linux, a minidump of about 8 MB for
-each of the 88 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 100 heap dumps, about 13.0 GB on Linux, a minidump of about 8 MB for
+each of the 94 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its
@@ -238,6 +242,7 @@ Problem categories:
 | `timer-leak` | running periodic timers keep alive objects that nothing else references |
 | `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
+| `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of

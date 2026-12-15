@@ -32,6 +32,9 @@ internal enum InstanceKind
     /// or before .NET 10 also <c>HttpAuthenticatedConnectionHandler</c>.
     /// </summary>
     HttpConnectionHandler,
+
+    /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
+    Exception,
 }
 
 /// <summary>
@@ -45,7 +48,10 @@ internal sealed class HeapInstances
 
     private readonly Dictionary<InstanceKind, List<ClrObject>> _instances = [];
 
-    internal HeapInstances(ClrHeap heap, CancellationToken cancellationToken)
+    /// <param name="heap">The heap to walk.</param>
+    /// <param name="cancellationToken">Cancels the walk.</param>
+    /// <param name="only">The kinds to keep; every kind when empty.</param>
+    internal HeapInstances(ClrHeap heap, CancellationToken cancellationToken, params ReadOnlySpan<InstanceKind> only)
     {
         Dictionary<ClrType, InstanceKind?> kinds = [];
         long count = 0;
@@ -63,7 +69,7 @@ internal sealed class HeapInstances
 
             if (!kinds.TryGetValue(type, out InstanceKind? kind))
             {
-                kinds.Add(type, kind = KindOf(type));
+                kinds.Add(type, kind = KindOf(type) is { } of && (only.IsEmpty || only.Contains(of)) ? of : null);
             }
 
             if (kind is { } found)
@@ -84,6 +90,7 @@ internal sealed class HeapInstances
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
+        _ when type.IsException => InstanceKind.Exception,
         _ => null,
     };
 }
