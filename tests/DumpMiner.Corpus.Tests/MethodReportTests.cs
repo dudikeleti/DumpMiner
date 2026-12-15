@@ -119,7 +119,7 @@ public sealed class MethodReportTests
             .DistinctBy(static f => f.Item1.MethodDesc)];
         Assert.NotEmpty(frames);
 
-        int clauses = 0, expected = 0, typed = 0, lacked = 0, linked = 0;
+        int clauses = 0, expected = 0, typed = 0, lacked = 0, linked = 0, mapped = 0;
         foreach ((ClrMethod method, ulong ip) in frames)
         {
             MethodReport report = MethodReport.Read(session, ip);
@@ -194,6 +194,9 @@ public sealed class MethodReportTests
 
             Assert.All(native.Where(static c => c.ILClause is not null), c => Assert.Equal(c.Kind, report.IL!.ExceptionClauses[c.ILClause!.Value].Kind));
             linked += native.Count(static c => c.ILClause is not null);
+            // Without the IL-to-native map, as in heap dumps of .NET 10 on Windows, no native clause can be traced to its IL clause.
+            Assert.True(report.ILToNative.Count > 0 || native.All(static c => c.ILClause is null));
+            mapped += report.ILToNative.Count > 0 && report.IL is not null ? native.Count : 0;
 
             expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
             clauses += native.Count;
@@ -201,7 +204,7 @@ public sealed class MethodReportTests
 
         // The JIT compiler keeps the clauses of quickly compiled code, and the map from IL leads back to their IL clauses.
         Assert.True(expected == 0 || clauses > 0, $"No native clause on {id}, although {expected} compiled methods have clauses in their IL.");
-        Assert.True(clauses == 0 || linked > 0, $"No native clause on {id} was linked to its IL clause.");
+        Assert.True(mapped == 0 || linked > 0, $"No native clause on {id} was linked to its IL clause, although {mapped} have an IL-to-native map.");
         // The handled exception was caught by type, by a method the program's module only refers to.
         Assert.True(id != "handled-exception.net11.0" || typed > 0 || lacked > 0, "No catch clause of a named type was compared.");
     }
