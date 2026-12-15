@@ -155,7 +155,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         }
     }
 
-    private static ClrMethod? Loaded(ClrRuntime runtime, ClrModule module, int typeToken, int methodToken)
+    internal static ClrMethod? Loaded(ClrRuntime runtime, ClrModule module, int typeToken, int methodToken)
     {
         foreach ((ulong methodTable, int token) in module.EnumerateTypeDefToMethodTableMap())
         {
@@ -173,7 +173,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
             ? value
             : throw new ArgumentException($"{text} is not {what}: give 0x and 1 to {digits} hexadecimal digits.");
 
-    private static bool Matches(ClrModule module, string name) =>
+    internal static bool Matches(ClrModule module, string name) =>
         string.Equals(FileName(module), name, StringComparison.OrdinalIgnoreCase)
         || string.Equals(DumpAssemblies.NameOf(module), name, StringComparison.OrdinalIgnoreCase);
 }

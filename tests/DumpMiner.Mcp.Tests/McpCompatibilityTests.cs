@@ -303,6 +303,20 @@ public sealed class McpCompatibilityTests
                     Next = [Next("get_runtime", "More slots follow.", ("type", "0x7f29a5ed3650"), ("cursor", "c2"), ("maxItems", 2))],
                 },
                 McpJsonContext.Default.RuntimeView),
+            "mcp-whatis-view" => Serialize(
+                new WhatIsView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Value = CliGolden<WhatIsReport>("whatis-report").Value,
+                    Meanings = CliGolden<WhatIsReport>("whatis-report").Meanings,
+                    Notes = [],
+                    Redactions = redactor.Redactions,
+                    Next = [Next("get_method", "The method's IL, exception clauses and native code.", ("address", "0x7f49ac7f7960"))],
+                },
+                McpJsonContext.Default.WhatIsView),
             "mcp-exception-list" => Serialize(
                 new ExceptionListView
                 {

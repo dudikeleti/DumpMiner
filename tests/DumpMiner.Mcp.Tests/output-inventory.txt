@@ -747,3 +747,26 @@ WhatIfView.handle                        generated
 WhatIfView.reasonCode                    generated
 WhatIfView.schemaVersion                 generated
 WhatIfView.status                        generated
+WhatIsMeaning.description                generated-text
+WhatIsMeaning.field                      dump-name
+WhatIsMeaning.handle                     generated
+WhatIsMeaning.index                      dump-name
+WhatIsMeaning.kind                       generated
+WhatIsMeaning.loaderHeap                 generated
+WhatIsMeaning.member                     generated
+WhatIsMeaning.methodTable                dump-name
+WhatIsMeaning.module                     dump-name        # a module's file name, never a path
+WhatIsMeaning.name                       dump-name
+WhatIsMeaning.objectAddress              dump-name
+WhatIsMeaning.offset                     dump-name
+WhatIsMeaning.osThreadId                 dump-name
+WhatIsMeaning.start                      dump-name
+WhatIsMeaning.thread                     dump-name
+WhatIsMeaning.token                      dump-name
+WhatIsMeaning.type                       dump-name
+WhatIsView.handle                        generated
+WhatIsView.notes                         generated-text
+WhatIsView.reasonCode                    generated
+WhatIsView.schemaVersion                 generated
+WhatIsView.status                        generated
+WhatIsView.value                         generated        # the value the caller gave

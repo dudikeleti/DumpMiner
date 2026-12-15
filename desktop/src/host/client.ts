@@ -30,6 +30,8 @@ import {
     type MetadataReport,
     type RuntimeParams,
     type RuntimeReport,
+    type WhatIsParams,
+    type WhatIsReport,
     type MethodParams,
     type MethodReport,
     type ModelList,
@@ -312,6 +314,11 @@ export class HostClient {
     /** What the runtime keeps of the code it loaded: its domains and loader heaps, or one type's method table. */
     runtime(params: RuntimeParams, signal?: AbortSignal): Promise<RuntimeReport> {
         return this.#request<RuntimeReport>(Methods.runtime, params, signal).result;
+    }
+
+    /** What an address or a metadata token is in the open dump. */
+    whatis(params: WhatIsParams, signal?: AbortSignal): Promise<WhatIsReport> {
+        return this.#request<WhatIsReport>(Methods.whatis, params, signal).result;
     }
 
     /** The open dump's GC handles, every one counted by kind. */

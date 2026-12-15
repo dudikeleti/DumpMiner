@@ -577,6 +577,46 @@ with a `failed` report, when no runtime could be opened (`no-runtime`); 2 with
 loaded type has the name, and with `invalid-arguments` when several loaded
 types have the name.
 
+### `whatis <dump> <value>`
+
+Shows what an address or a metadata token is in the dump, such as an address
+from a log, a native debugger or a crash report. An address can be several
+things at once, listed the most specific first in `meanings`, each with a
+sentence (`description`) and what the other commands take to read more of it:
+
+| `kind` | What the address is |
+|---|---|
+| `object-start` | The start of an object: its type and method table. |
+| `inside-object` | A place inside an object: the object, its type, the offset, and the field or array element there. |
+| `free`, `heap-segment` | Free space of the GC heap, or a heap segment outside every object. |
+| `method-table` | A type's method table, which `runtime --type` reads. |
+| `method-desc` | A method's descriptor, which `method` and `decompile` take. |
+| `native-code` | A method's native code, with the offset from its start, or its cold part. |
+| `module-image` | The image of a .NET or native module, with the offset from its base. |
+| `runtime-module`, `domain`, `thread` | The runtime's record of a module, an application domain or a thread. |
+| `stack` | A thread's stack. |
+| `handle` | A GC handle, with the object it holds. |
+| `loader-heap` | A loader heap of the runtime, where it keeps its data of the types and methods it loaded. |
+
+A value of the form of a metadata token, `0x02…` for a type, `0x04…` for a
+field or `0x06…` for a method, is also looked up as a token (`metadata-token`)
+in every module whose metadata defines it, the program's own modules first and
+at most 50, with the type, field or method it names and its method table or
+method descriptor when the runtime loaded it. `App.dll!0x06000002` looks it up
+in that module only.
+
+| Option | Meaning |
+|---|---|
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`whatis-report.schema.json`](../schemas/0.2/whatis-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+It takes the same DAC and symbol options as `analyze`. The exit code is 1,
+with a `failed` report, when no runtime could be opened (`no-runtime`), and 2
+with `invalid-arguments` when the value is neither an address nor a token, or
+names a module the dump does not have. A value nothing of the dump is at gives
+a report with no meanings.
+
 ### `exceptions <dump>`
 
 Shows the exception objects on the heap, also those no rule reports: every one
