@@ -24,6 +24,7 @@ public sealed class AsyncHangRuleTests
         ["semaphore"] = "a SemaphoreSlim that nothing but hung calls can reach",
         ["never-started"] = "a task that was never started, which nothing but hung calls can reach",
         ["static-completion-source"] = "the task of a TaskCompletionSource that only static fields of the program can reach",
+        ["unheld-lock"] = "the lock {2}, a SemaphoreSlim that no call or thread that can still run holds",
     };
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -62,9 +63,20 @@ public sealed class AsyncHangRuleTests
 
         AnalysisReport report = Analyze(corpusCase);
 
-        // One finding per method, the one with the most calls first.
+        // One finding per method: the calls that wait forever first, then those that wait for a lock that nothing holds,
+        // then those that wait for a source in a static field, each the method with the most calls first.
         Assert.Equal(
-            [.. groups.OrderByDescending(group => corpusCase.Facts[$"{group}Calls"]!.GetValue<int>()).Select(group => Subject.Method(corpusCase.Facts[$"{group}Method"]!.GetValue<string>()))],
+            [
+                .. groups
+                    .OrderBy(group => corpusCase.Facts[$"{group}Waits"]!.GetValue<string>() switch
+                    {
+                        "unheld-lock" => 1,
+                        "static-completion-source" => 2,
+                        _ => 0,
+                    })
+                    .ThenByDescending(group => corpusCase.Facts[$"{group}Calls"]!.GetValue<int>())
+                    .Select(group => Subject.Method(corpusCase.Facts[$"{group}Method"]!.GetValue<string>())),
+            ],
             report.Findings.Select(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Method)));
         foreach (string group in groups)
         {
@@ -77,6 +89,12 @@ public sealed class AsyncHangRuleTests
             if (waits == "static-completion-source")
             {
                 AssertOnStaticSource(corpusCase, report, finding, group, method, calls, what);
+                continue;
+            }
+
+            if (waits == "unheld-lock")
+            {
+                AssertOnUnheldLock(corpusCase, report, finding, group, method, calls, what);
                 continue;
             }
 
@@ -128,6 +146,53 @@ public sealed class AsyncHangRuleTests
         Assert.Equal(finding.Message.Arguments[2].EvidenceId, report.Evidence.Single(e => e.Value == path).Key);
         Assert.Equal((RootKind.StaticField, field), (path.Root.Kind, path.Root.Name));
         Assert.Equal(["System.Threading.Tasks.TaskCompletionSource<System.Int32>", "System.Threading.Tasks.Task<System.Int32>"], path.Steps.Select(static s => s.Type));
+    }
+
+    // Calls that wait for a lock that an object they use holds in a field, and that nothing that can still run holds: code
+    // that reaches the lock only through a static field can still release it, so the finding has medium confidence, says
+    // why, names the field and shows how a root reaches the lock and its first wait.
+    private static void AssertOnUnheldLock(CorpusCase corpusCase, AnalysisReport report, Finding finding, string group, string method, int calls, string what)
+    {
+        string field = corpusCase.Facts[$"{group}Field"]!.GetValue<string>();
+        Assert.Equal((FindingRole.Cause, Severity.High, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+        Assert.Equal([Subject.Method(method), Subject.Field(field)], finding.Subjects);
+        Assert.Empty(finding.NotChecked);
+        Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+        CounterEvidence counter = Assert.Single(evidence.OfType<CounterEvidence>(), c => c.Name == "async-calls-on-unheld-locks");
+        Assert.Equal(calls, counter.Value);
+        Assert.InRange(calls, AsyncHangRule.MinCallsOnUnheldLock, int.MaxValue);
+        string count = counter.Value.ToString("N0", CultureInfo.InvariantCulture);
+        Assert.Equal($"{{0}} of {{1}} may wait forever: each awaits {what}.", finding.Message.Template);
+        Assert.Equal([$"{count} calls", method, field], finding.Message.Arguments.Select(static a => a.Text));
+        Assert.Equal($"{count} calls of {method} that await {what.Replace("{2}", field, StringComparison.Ordinal)}", counter.Title);
+
+        // The chain of references starts at the static field of the lock's owner and goes through the field to the first
+        // wait in the lock's list.
+        string owner = field[..field.LastIndexOf('.')];
+        ObjectPathEvidence path = Assert.Single(evidence.OfType<ObjectPathEvidence>());
+        Assert.Equal(finding.Message.Arguments[2].EvidenceId, report.Evidence.Single(e => e.Value == path).Key);
+        Assert.Equal((RootKind.StaticField, $"{owner}.Instance"), (path.Root.Kind, path.Root.Name));
+        Assert.Equal([owner, "System.Threading.SemaphoreSlim", "System.Threading.SemaphoreSlim+TaskNode"], path.Steps.Select(static s => s.Type));
+        Assert.Equal(field[(field.LastIndexOf('.') + 1)..], path.Steps[1].Field);
+        Assert.Equal(
+            $"Code that reaches the lock only through a static field, such as {path.Root.Name}, can still release it, and so can code that releases a lock it did not take, "
+            + "as a resume after a pause does; the dump cannot show such code.",
+            finding.Doubt);
+
+        // The threads that wait for the lock in SemaphoreSlim.Wait, on its own lock or on a wait in its list, are cited
+        // as waiting rather than holding it.
+        int[] threads = [.. (corpusCase.Facts["waitingThreads"]?[field]?.AsArray() ?? []).Select(static t => t!.GetValue<int>()).Order()];
+        CounterEvidence[] waiting = [.. evidence.OfType<CounterEvidence>().Where(static c => c.Name == "threads-waiting-for-the-lock")];
+        if (threads.Length == 0)
+        {
+            Assert.Empty(waiting);
+        }
+        else
+        {
+            Assert.Equal(
+                $"Threads {string.Join(" and ", threads)} wait for {field} in SemaphoreSlim.Wait, so they do not hold it",
+                Assert.Single(waiting).Title);
+        }
     }
 
     // A thread that sleeps for good is told by the code that made it sleep, read from the dump or, where a heap dump lacks

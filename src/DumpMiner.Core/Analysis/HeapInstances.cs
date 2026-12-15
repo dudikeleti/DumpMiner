@@ -35,6 +35,9 @@ internal enum InstanceKind
 
     /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
     Exception,
+
+    /// <summary>A <c>System.Threading.SemaphoreSlim</c>: a gate that async calls wait for with <c>WaitAsync</c>.</summary>
+    SemaphoreSlim,
 }
 
 /// <summary>
@@ -89,6 +92,7 @@ internal sealed class HeapInstances
         "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
+        SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
         _ => null,

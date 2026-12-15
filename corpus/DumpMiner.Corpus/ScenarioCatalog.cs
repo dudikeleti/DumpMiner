@@ -59,6 +59,8 @@ internal static class ScenarioCatalog
         AsyncHangScenario.Hung,
         AsyncHangScenario.Waiting,
         new AsyncGateScenario(),
+        AsyncLockScenario.Leaked,
+        AsyncLockScenario.Busy,
         LohFragmentationScenario.Fragmented,
         LohFragmentationScenario.Compacted,
         LohFragmentationScenario.FewHoles,

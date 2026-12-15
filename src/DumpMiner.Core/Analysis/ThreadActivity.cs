@@ -96,13 +96,9 @@ internal sealed record ThreadActivity(
             return null;
         }
 
-        if (MethodBodyReader.Read(session, caller).IL is not { MetadataSource: { } names } il)
-        {
-            return new SleepCheck(Thread.ManagedThreadId, caller, ForGood: null, FileSource: null);
-        }
-
-        ModuleFileSource? outside = il.Source is not ModuleFileSource.Dump ? il.Source : names is not ModuleFileSource.Dump ? names : null;
-        return new SleepCheck(Thread.ManagedThreadId, caller, SleepsOnlyForever(il.Instructions), outside);
+        return MethodBodyReader.Read(session, caller).IL is { MetadataSource: not null } il
+            ? new SleepCheck(Thread.ManagedThreadId, caller, SleepsOnlyForever(il.Instructions), MethodBodyReader.ReadOutsideTheDump(il))
+            : new SleepCheck(Thread.ManagedThreadId, caller, ForGood: null, FileSource: null);
     }
 
     /// <summary>Whether <paramref name="il"/> calls <c>Thread.Sleep</c>, each time with an infinite timeout.</summary>

@@ -79,6 +79,10 @@ internal static class MethodBodyReader
         }
     }
 
+    /// <summary>Where <paramref name="il"/>, or the names it uses, was read outside the dump, which lacks it; null when the dump has both.</summary>
+    internal static ModuleFileSource? ReadOutsideTheDump(MethodIL il) =>
+        il.Source is not ModuleFileSource.Dump ? il.Source : il.MetadataSource is { } names and not ModuleFileSource.Dump ? names : null;
+
     private static (MethodIL? IL, string? Note) FromMetadata(
         ModuleSources sources, (MetadataReaderProvider Provider, ModuleFileSource Source)? metadata, ClrMethod method, int rid)
     {
