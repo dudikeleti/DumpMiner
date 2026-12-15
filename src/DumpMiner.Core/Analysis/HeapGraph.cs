@@ -136,6 +136,9 @@ internal sealed class HeapGraph
     /// <summary>The live objects of the types the graph was built to collect, in the order it reached them; null when it collects none.</summary>
     internal List<(ulong Address, ulong Size)>? Collected => _collected;
 
+    /// <summary>The method tables of the collected types that the graph reached an object of; empty when it collects none.</summary>
+    internal IEnumerable<ulong> CollectedMethodTables => _collectedTypes?.Where(static t => t.Value).Select(static t => t.Key) ?? [];
+
     /// <summary>
     /// <see cref="Census"/> by full type name: types of the same name, such as one per application domain or load
     /// context, add up, and types without a name count as <see cref="UnknownType"/>.

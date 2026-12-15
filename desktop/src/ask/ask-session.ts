@@ -46,6 +46,13 @@ export interface Exchange {
     readonly steps: readonly LiveStep[];
     /** The request to the model being waited for, counted from 1; null while a tool runs, and after the answer. */
     readonly asking: number | null;
+    /** How many of the steps went in the latest request to the model. */
+    readonly sent: number;
+    /**
+     * How many of the steps the model is known to have read: those of a request it answered. A request that failed, or
+     * was stopped, leaves the steps it carried unread.
+     */
+    readonly reached: number;
     /** The host's record of the question; it records what was sent also when the model failed. */
     readonly investigation: Investigation | null;
     readonly error: Failure | null;
@@ -215,7 +222,7 @@ export class AskSession {
         const stop = new AbortController();
         this.#stop = stop;
         const id = this.#next++;
-        let exchange: Exchange = { id, question, place, phase: 'asking', steps: [], asking: null, investigation: null, error: null };
+        let exchange: Exchange = { id, question, place, phase: 'asking', steps: [], asking: null, sent: 0, reached: 0, investigation: null, error: null };
         const exchanges = follows ? this.#state.exchanges : [];
         const change = (next: Partial<Exchange>) => {
             exchange = { ...exchange, ...next };
@@ -247,7 +254,7 @@ export class AskSession {
             if (stop.signal.aborted) {
                 change({ phase: 'stopped', asking: null });
             } else if (investigation.status === 'complete') {
-                change({ phase: 'done', asking: null, investigation });
+                change({ phase: 'done', asking: null, reached: exchange.steps.length, investigation });
                 this.#update({ follows: true });
             } else {
                 change({
@@ -313,7 +320,12 @@ export class AskSession {
 export function progressed(exchange: Exchange, progress: AskProgress): Partial<Exchange> {
     if (progress.calling !== null) {
         const { observationId, origin, tool, arguments: args, reason } = progress.calling;
-        return { asking: null, steps: [...exchange.steps, { observationId, origin, tool, arguments: args, reason, result: null }] };
+        return {
+            asking: null,
+            // A call the model asked for answers the request before it, so the model read what that request carried.
+            ...(origin === 'model' && { reached: Math.max(exchange.reached, exchange.sent) }),
+            steps: [...exchange.steps, { observationId, origin, tool, arguments: args, reason, result: null }],
+        };
     }
 
     if (progress.called !== null) {
@@ -336,5 +348,5 @@ export function progressed(exchange: Exchange, progress: AskProgress): Partial<E
         };
     }
 
-    return progress.asking === null ? {} : { asking: progress.asking };
+    return progress.asking === null ? {} : { asking: progress.asking, sent: exchange.steps.length };
 }

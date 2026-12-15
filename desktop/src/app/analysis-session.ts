@@ -22,6 +22,13 @@ export interface AnalysisState {
     readonly report: AnalysisReport | null;
     readonly error: { readonly message: string; readonly hint: string | null } | null;
     readonly stopping: boolean;
+    /** When the user asked for the dump, in milliseconds since the epoch. */
+    readonly started: number;
+    /**
+     * When the check that runs now started: when the checks began, then when the last one completed, since the engine
+     * runs the checks one at a time in the catalog's order. Null before the checks begin.
+     */
+    readonly checkStarted: number | null;
 }
 
 /**
@@ -46,7 +53,19 @@ export class AnalysisSession {
 
     private constructor(client: HostClient, path: string) {
         this.#client = client;
-        this.#state = { path, phase: 'opening', info: null, runs: new Map(), findings: [], firstVerdict: null, report: null, error: null, stopping: false };
+        this.#state = {
+            path,
+            phase: 'opening',
+            info: null,
+            runs: new Map(),
+            findings: [],
+            firstVerdict: null,
+            report: null,
+            error: null,
+            stopping: false,
+            started: Date.now(),
+            checkStarted: null,
+        };
         this.#opened = this.#run();
     }
 
@@ -158,7 +177,7 @@ export class AnalysisSession {
                 return handle;
             }
 
-            this.#update({ phase: 'analyzing', info: opened.info });
+            this.#update({ phase: 'analyzing', info: opened.info, checkStarted: Date.now() });
             const done = this.#client.analyze({ handle }, (progress) => this.#progress(progress), this.#stop.signal);
             this.#update({ phase: 'done', report: await done, stopping: false });
         } catch (error) {
@@ -180,7 +199,7 @@ export class AnalysisSession {
             noteProgressReceived();
             const runs = new Map(this.#state.runs);
             runs.set(progress.run.ruleId, progress.run);
-            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings] });
+            this.#update({ runs, findings: [...this.#state.findings, ...progress.findings], checkStarted: Date.now() });
         } else if (progress.verdict !== null) {
             this.#update({ firstVerdict: progress.verdict });
         }
