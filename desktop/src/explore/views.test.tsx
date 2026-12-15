@@ -1464,6 +1464,22 @@ describe('CodeView', () => {
         expect(shown).toContain('The local variables, with their types and their signature’s token, are in the IL tab.');
     });
 
+    it('says a fault compiled from an IL finally runs it for an exception only', async () => {
+        const copied = structuredClone(method);
+        const first = copied.nativeExceptionClauses?.[0];
+        expect(first?.ilClause).toBe(0);
+        expect(copied.il?.exceptionClauses[0]?.kind).toBe('finally');
+        if (first !== undefined) {
+            first.kind = 'fault';
+        }
+
+        const { session, text } = await explorer([ask.method(frame)], { ...GOLDEN, method: copied });
+        session.kept.set('code.show', 'jit');
+        expect(text(<CodeView target={frame} />)).toContain(
+            'Compiled from the IL’s finally 1. The JIT compiler copied that finally into every way out of the protected code, so this clause runs it for an exception only.',
+        );
+    });
+
     it('draws the blocks of the clauses as IL assembly does, and reads the stored header and clauses', () => {
         const il = method.il;
         expect(il).not.toBeNull();
