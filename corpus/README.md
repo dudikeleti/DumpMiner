@@ -65,6 +65,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 
 Traps look like a problem to a careless rule but are not one: `busy-lock` is not
@@ -134,8 +135,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 86 heap dumps, about 11.1 GB on Linux, a minidump of about 8 MB for
-each of the 80 live cases, and 38 series dumps (19 for each .NET build), about
+full run writes 88 heap dumps, about 11.3 GB on Linux, a minidump of about 8 MB for
+each of the 82 live cases, and 38 series dumps (19 for each .NET build), about
 3.6 GB. On Windows it also writes twelve .NET Framework full dumps of 110 to 150
 MB (the two deadlocks, the two large object heap cases and the eight UI cases)
 and sixteen UI cases of about 13 MB from the Windows builds, each with its

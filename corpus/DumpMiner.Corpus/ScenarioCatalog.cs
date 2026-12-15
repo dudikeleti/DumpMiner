@@ -62,6 +62,7 @@ internal static class ScenarioCatalog
         new DedicatedWorkersScenario(),
         new ThreadStaticCacheScenario(),
         new InFlightWorkSetScenario(),
+        new DelegateKindsScenario(),
         new LargeHeapScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
         UiSyncOverAsyncScenario.Wpf,

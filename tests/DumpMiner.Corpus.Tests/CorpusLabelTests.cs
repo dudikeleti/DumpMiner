@@ -681,6 +681,42 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "delegate-kinds":
+                {
+                    // Each delegate holds the labelled target, other than itself, in _target; one made for a function
+                    // pointer holds the function in _methodPtrAux; one of a compiled expression records its
+                    // DynamicMethod, which has the name the expression gave it.
+                    foreach (JsonNode? held in facts["delegates"]!.AsArray())
+                    {
+                        ClrObject @delegate = dump.StaticObject(held!["field"]!.GetValue<string>());
+                        JsonArray calls = held["calls"]!.AsArray();
+                        Assert.Equal(calls.Count, OpenDump.InvocationCount(@delegate));
+                        // From .NET 11 the invocation list is an array of structs that each wrap a delegate.
+                        bool net11 = @delegate.Type!.GetFieldByName("_invocationList") is null;
+                        ClrObject[] entries = calls.Count == 1
+                            ? [@delegate]
+                            : net11
+                                ? [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_helperObject").AsArray().GetStructValue(i).ReadObjectField("Value"))]
+                                : [.. Enumerable.Range(0, calls.Count).Select(i => @delegate.ReadObjectField("_invocationList").AsArray().GetObjectValue(i))];
+                        foreach ((JsonNode? call, ClrObject entry) in calls.Zip(entries))
+                        {
+                            ClrObject target = entry.ReadObjectField("_target");
+                            Assert.Equal(call!["targetType"]?.GetValue<string>(), target.IsNull || target.Address == entry.Address ? null : target.Type?.Name);
+                            if (call["nativeFunction"]?.GetValue<string>() is { } function)
+                            {
+                                Assert.Equal(function, string.Create(CultureInfo.InvariantCulture, $"0x{entry.ReadField<nuint>("_methodPtrAux"):x}"));
+                            }
+                            else if (call["dynamic"]!.GetValue<bool>())
+                            {
+                                ClrObject method = entry.ReadObjectField(net11 ? "_helperObject" : "_methodBase");
+                                Assert.Equal(("System.Reflection.Emit.DynamicMethod", call["method"]!.GetValue<string>()), (method.Type?.Name, method.ReadStringField("_name")));
+                            }
+                        }
+                    }
+
+                    break;
+                }
+
             case "in-flight-work-set":
                 {
                     var run = facts["thread"]!;

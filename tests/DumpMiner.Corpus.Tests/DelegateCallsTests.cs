@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -9,7 +10,8 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The methods the object report reads for the delegates of every corpus dump, .NET 11's invocation lists included,
-/// checked against the invocation lists read independently and against what the leak scenarios subscribed.
+/// checked against the invocation lists read independently, against what the leak scenarios subscribed, and against the
+/// method, target and kind of each delegate the delegate-kinds scenario made.
 /// </summary>
 public sealed class DelegateCallsTests
 {
@@ -37,12 +39,16 @@ public sealed class DelegateCallsTests
                 Assert.Equal(Hex.Address(@delegate.Address), Assert.Single(all.Invocations).Delegate);
             }
 
-            // Every invocation names its own delegate, and a target only when the delegate holds another object.
+            // Every invocation names its own delegate, and a target only when the delegate holds another object. A
+            // method that is not named comes with the reason, and the DynamicMethod or the native function it calls.
             foreach (DelegateInvocation invocation in all.Invocations)
             {
                 ClrObject entry = session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.Delegate, 16));
                 ClrObject held = entry.ReadObjectField("_target");
                 Assert.Equal(held.IsValid && held.Address != entry.Address ? Hex.Address(held.Address) : null, invocation.Target?.Address);
+                Assert.Equal(invocation.Method is null, invocation.MethodNote is not null);
+                Assert.Equal(invocation.MethodNote == DelegateMethodNote.NativeFunction, invocation.NativeFunction is not null);
+                Assert.True(invocation.MethodNote != DelegateMethodNote.DynamicMethod || invocation.DynamicMethod is not null, $"{invocation.Delegate} gives no DynamicMethod.");
             }
 
             DelegateCalls page = Read(session, @delegate.Address, new ObjectOptions { ElementOffset = 1, MaxElements = 2 }).Delegate!;
@@ -78,6 +84,48 @@ public sealed class DelegateCallsTests
         MethodRef method = Assert.Single(calls.Invocations.Select(i => i.Method!).Distinct());
         Assert.StartsWith(leakedType + ".", method.Name, StringComparison.Ordinal);
         Assert.Equal(leakedType, session.Runtime!.GetMethodByHandle(Convert.ToUInt64(method.MethodDesc, 16))!.Type.Name);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_delegate_of_each_kind_names_its_method_whether_it_is_static_and_its_target(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario == "delegate-kinds", $"{id} labels no delegates of each kind.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using OpenDump dump = corpusCase.Open();
+
+        foreach (JsonNode? held in corpusCase.Facts["delegates"]!.AsArray())
+        {
+            string field = held!["field"]!.GetValue<string>();
+            JsonArray calls = held["calls"]!.AsArray();
+            DelegateCalls read = Read(session, dump.StaticObject(field).Address, new ObjectOptions { MaxElements = 0 }).Delegate!;
+            Assert.Equal(calls.Count, read.InvocationCount);
+            foreach ((JsonNode? call, DelegateInvocation invocation) in calls.Zip(read.Invocations))
+            {
+                string? method = call!["method"]?.GetValue<string>();
+                Assert.Equal((call["isStatic"]?.GetValue<bool>(), call["targetType"]?.GetValue<string>()), (invocation.IsStatic, invocation.Target?.Type));
+                if (call["nativeFunction"]?.GetValue<string>() is { } function)
+                {
+                    Assert.Equal((null, DelegateMethodNote.NativeFunction, function), (invocation.Method, invocation.MethodNote, invocation.NativeFunction));
+                }
+                else if (call["dynamic"]!.GetValue<bool>())
+                {
+                    // The runtime names no method at the code of a method emitted at run time; the delegate records it.
+                    Assert.Equal((null, DelegateMethodNote.DynamicMethod), (invocation.Method, invocation.MethodNote));
+                    Assert.Equal(("System.Reflection.Emit.DynamicMethod", method), (invocation.DynamicMethod!.Type, invocation.DynamicMethod.Name));
+                    Assert.Equal("System.Reflection.Emit.DynamicMethod", session.Runtime!.Heap.GetObject(Convert.ToUInt64(invocation.DynamicMethod.Address, 16)).Type?.Name);
+                }
+                else
+                {
+                    MethodRef named = invocation.Method ?? throw new InvalidOperationException($"{field}: {method} is not named: {invocation.MethodNote}.");
+                    Assert.Equal((call["token"]!.GetValue<string>(), call["module"]!.GetValue<string>()), (named.MetadataToken, named.Module));
+                    // A generic method's name ends with its type arguments, as Take[[System.Int32, System.Private.CoreLib]].
+                    Assert.EndsWith("." + method, named.Name.Split("[[")[0], StringComparison.Ordinal);
+                    Assert.Equal((null, null, null), (invocation.MethodNote, invocation.DynamicMethod, invocation.NativeFunction));
+                }
+            }
+        }
     }
 
     private static ObjectReport Read(DumpSession session, ulong address, ObjectOptions options) =>
